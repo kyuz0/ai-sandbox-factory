@@ -2137,6 +2137,7 @@ establish an image-build result.
 ```sh
 PYTHONPATH=.:tests .venv/bin/python -m unittest test_browser_shell test_settings_controls
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar_controls.py --output /tmp/factory-toolbar-controls
+PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar_visual.py --output /tmp/factory-toolbar-visual
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --output /tmp/factory-toolbar
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --agent codex --output /tmp/factory-toolbar-codex
 PYTHONPATH=.:tests .venv/bin/python tests/browser_editor_updates.py --image WORKSPACE_IMAGE --proxy-image PROXY_IMAGE
@@ -2146,13 +2147,20 @@ The browser fixture creates its own prebuilt sandbox, opens the shipped editor
 and FrostPi, and applies changes through the host toolbar and real CLI workers.
 It checks review/cancel, stale settings, replacement, live destination updates,
 package-manager failure and retry, approval and feature changes, and persistent
-addresses and sign-in. It verifies FrostPi accepts a draft after replacements.
+addresses and sign-in. It forks the profile, applies a Dockerfile edit, checks
+the resulting file inside the container, and verifies FrostPi accepts a draft
+after replacements.
 Screenshots cover desktop, narrow and short windows; inspect them for readable
 controls, keyboard focus and visible actions. Add `--headed` for desktop review.
 The native-client variant accepts `codex`, `claude` or `agy`. It opens the actual
 extension, saves approvals and web search, checks the required restart notice,
 and verifies the editor stays running. It makes no model requests or host sign-in copies.
-The controls fixture checks all four agents and asynchronous form errors without an engine.
+The controls fixture checks all four agents, overlapping preview/apply requests,
+external settings changes and draft preservation without an engine. The visual
+fixture renders every section at desktop and narrow sizes, plus a 200%
+zoom-equivalent viewport and forced colours. It exercises category filtering,
+selection, keyboard dismissal, profiles and review. Inspect the generated images;
+geometry assertions alone do not establish visual quality.
 
 The HTTP tests reject foreign origins, missing authority, reused pairing links,
 unknown fields and superseded reviews. Browser checks exercise cross-origin

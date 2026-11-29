@@ -23,9 +23,38 @@
     if (className) node.className = className;
     return node;
   };
-  let state, section, plan, pending = false, applying = false, generation = 0, displayedJob, categoryKey;
+  // One small outline family; all icons share the same view box and stroke.
+  const paths = {
+    sandbox:['M12 3 3 7.5v9L12 21l9-4.5v-9L12 3Z','m3 7.5 9 4.5 9-4.5M12 12v9M7.5 5.25l9 4.5'],
+    network:['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z','M3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18Z'],
+    destinations:['M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2','M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2'],
+    approvals:['M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6l-8-3Z','m8 12 3 3 5-6'],
+    features:['M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z'],
+    resources:['M6 6h12v12H6zM9 9h6v6H9z','M9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3'],
+    directory:['M3 7V5h6l2 2h10v13H3V7Z'],
+    packages:['m4 6 6 6-6 6M13 18h7'],
+    profile:['M6 3h9l4 4v14H6V3Z','M14 3v5h5M9 12h7M9 16h5'],
+    search:['M11 3a8 8 0 1 0 0 16 8 8 0 0 0 0-16Zm6 14 4 4'],
+    browser:['M3 4h18v16H3V4ZM3 9h18M7 6.5h.01M11 6.5h.01'],
+    settings:['M4 7h16M4 17h16M8 4v6m8 4v6'],
+    fullscreen:['M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5'],
+    close:['m6 6 12 12M6 18 18 6'], back:['m14 5-7 7 7 7'], chevron:['m9 5 7 7-7 7']
+  };
+  function icon(name) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+    for (const [key,value] of Object.entries({viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':'1.6','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true',class:'icon'})) svg.setAttribute(key,value);
+    for (const d of paths[name] || paths.settings) {
+      const path = document.createElementNS(svg.namespaceURI,'path'); path.setAttribute('d',d); svg.append(path);
+    }
+    return svg;
+  }
+  document.querySelectorAll('[data-icon]').forEach(node=>node.replaceChildren(icon(node.dataset.icon)));
+  const drafts = new Map();
+  const view = name => { $('#drawer').dataset.view = name; $('#welcome').hidden = name !== 'categories'; };
+  let state, section, plan, pending = false, applying = false, submitting = false, generation = 0, displayedJob, categoryKey;
   function status(text, error = false) {
-    $('#status').textContent = text;
+    if ($('#status').textContent !== text) $('#status').textContent = text;
+    $('#status').setAttribute('role',error ? 'alert' : 'status');
     $('#status').dataset.error = String(error);
   }
   function toolbar(show) {
@@ -37,13 +66,13 @@
     return Object.fromEntries((section?.fields || []).map(field => {
       const input = document.getElementById(field.key);
       return [field.key, field.type === 'checkbox' ? input.checked : field.type === 'multi'
-        ? [...input.selectedOptions].map(option=>option.value) : input.value];
+        ? [...input.querySelectorAll('input[type=checkbox]:checked')].map(option=>option.value) : input.value];
     }));
   }
   function changed() {
     if (!section) return false;
     const current = values();
-    return section.fields.some(field => modified(field,current[field.key]));
+    return Boolean(section.action) || section.fields.some(field => modified(field,current[field.key]));
   }
   function modified(field,value) {
     const normalized = item => field.type === 'multi' ? [...item].sort() : item;
@@ -56,53 +85,125 @@
       if (field.depends) document.getElementById(field.key+'-dependency').hidden = Boolean(current[field.depends]);
     }
     $('#apply').hidden = !section;
-    $('#apply').disabled = pending || applying || !changed();
-    $('#apply').textContent = applying ? 'Applying…' : plan ? (section?.id === 'packages' ? 'Install packages' : 'Apply') : 'Review change';
+    $('#apply').disabled = pending || applying || !changed() || Boolean(plan && plan.operation === 'profile-apply' && !plan.changes?.length);
+    $('#apply').textContent = applying ? 'Applying…' : pending ? 'Checking…' : plan ? (plan.operation === 'profile-fork' ? 'Create editable copy' : plan.operation === 'profile-apply' ? 'Apply profile changes' : section?.id === 'packages' ? 'Install packages' : 'Apply changes') : (section?.action_label || 'Review changes');
+    $('#cancel').textContent = 'Close';
+    $('#discard').hidden = !section || Boolean(plan) || applying || !section.fields.some(field=>modified(field,current[field.key]));
+    for (const button of document.querySelectorAll('#categories button,#close,#cancel,#discard,#section-back,#edit-change')) button.disabled = submitting;
+    if (section) {
+      const button = [...$('#categories').children].find(node=>node.dataset.section === section.id);
+      const edited = section.fields.some(field=>modified(field,current[field.key]));
+      button?.classList.toggle('nav-dirty',edited);
+      button?.querySelector('.unsaved')?.remove();
+      if (edited) button?.append(element('span','Unsaved changes','visually-hidden unsaved'));
+      if (button) button.title = edited ? 'Unsaved changes' : '';
+    }
   }
   function dirty() {
     generation++;
     pending = false;
     plan = null;
     $('#review').hidden = true;
+    $('#section').hidden = !section;
+    view(section ? 'section' : 'categories');
     controls();
   }
-  function categories() {
-    section = null;
-    $('#section').hidden = true;
-    $('#categories').hidden = false;
-    const key = JSON.stringify((state?.controls || []).map(({id,label})=>[id,label]));
-    // Polling must not replace a focused category button with an identical one.
-    if (key !== categoryKey) $('#categories').replaceChildren(...(state?.controls || []).map(group => {
-      const button = element('button',group.label);
-      button.dataset.section = group.id;
-      button.onclick = () => choose(group.id);
+  function remember() {
+    if (!section) return;
+    const current = values();
+    if (section.fields.some(field=>modified(field,current[field.key]))) drafts.set(section.id,{section,values:current});
+    else drafts.delete(section.id);
+  }
+  function groupValue(group) {
+    if (group.id === 'profile') return group.folder ? 'Editable' : 'Read-only';
+    const first = group.fields[0];
+    if (!first) return '';
+    if (first.type === 'select') return (first.choices.find(([,value])=>value === first.value)?.[0] || first.value).split(' — ')[0];
+    if (group.id === 'destinations') return `${group.fields.find(field=>field.type === 'multi')?.value.length || 0} categories · ${group.fields.find(field=>field.type === 'textarea')?.value.split('\n').filter(line=>line.trim()).length || 0} custom`;
+    if (first.type === 'checkbox') return group.fields.length === 1 ? (first.value ? 'On' : 'Off') : `${group.fields.filter(field=>field.type === 'checkbox' && field.value).length} enabled`;
+    if (group.id === 'directory' && first.value === '.') return 'Workspace root';
+    if (group.id === 'packages') return '';
+    if (group.id === 'resources' && /^[0-9.]+g$/i.test(first.value)) return first.value.slice(0,-1) + ' GB memory';
+    return first.value || 'Not set';
+  }
+  function navigation() {
+    const groups = state?.controls || [];
+    const key = JSON.stringify(groups.map(({id,label})=>[id,label]));
+    if (key !== categoryKey) $('#categories').replaceChildren(...groups.map(group => {
+      const button = element('button'); button.dataset.section = group.id;
+      const copy = element('span',undefined,'nav-copy');
+      copy.append(element('span',group.label,'nav-label'),element('span','','nav-value'));
+      const arrow = icon('chevron'); arrow.classList.add('nav-chevron');
+      button.append(icon(group.id === 'web-search' ? 'search' : group.id),copy,arrow);
+      button.onclick = () => { remember(); choose(group.id); };
       return button;
     }));
     categoryKey = key;
-    dirty();
+    for (const group of groups) {
+      const button = [...$('#categories').children].find(node=>node.dataset.section === group.id);
+      button.querySelector('.nav-value').textContent = groupValue(group);
+      button.classList.toggle('nav-dirty',drafts.has(group.id));
+      button.title = drafts.has(group.id) ? 'Unsaved changes' : '';
+      if (section?.id === group.id) button.setAttribute('aria-current','page'); else button.removeAttribute('aria-current');
+    }
   }
-  function choose(id) {
-    section = state.controls.find(group=>group.id === id);
+  function categories() {
+    remember(); section = null;
+    $('#section').hidden = true;
+    navigation(); dirty();
+  }
+  function multi(field) {
+    const group = element('fieldset'); group.id = field.key;
+    group.append(element('legend',field.label));
+    const search = element('input'); search.type = 'search'; search.placeholder = 'Search categories';
+    search.setAttribute('aria-label',`Search ${field.label.toLowerCase()}`);
+    const searchRow = element('div',undefined,'choice-search'); searchRow.append(icon('search'),search);
+    const count = element('div',undefined,'choice-count'); count.setAttribute('aria-live','polite');
+    const list = element('div',undefined,'choice-list');
+    const empty = element('p','No matching categories.','no-results'); empty.hidden = true;
+    const rows = field.choices.map(([text,value])=>{
+      const row = element('label',undefined,'choice-row');
+      const check = element('input'); check.type = 'checkbox'; check.value = value; check.checked = field.value.includes(value);
+      row.append(check,element('span',text)); list.append(row); return row;
+    });
+    function update() {
+      const query = search.value.trim().toLocaleLowerCase();
+      rows.forEach(row=>{ row.hidden = !row.textContent.toLocaleLowerCase().includes(query); });
+      const visible = rows.filter(row=>!row.hidden).length;
+      count.textContent = `${rows.filter(row=>row.querySelector('input').checked).length} selected` + (query ? ` · ${visible} matching` : '');
+      empty.hidden = visible !== 0;
+    }
+    // Filtering is navigation, never a settings edit. Hidden selections stay selected.
+    search.addEventListener('input',event=>{ event.stopPropagation(); update(); });
+    search.addEventListener('change',event=>event.stopPropagation());
+    group.addEventListener('change',update);
+    list.append(empty); group.append(searchRow,count,list); update();
+    return group;
+  }
+  function choose(id, focus = true) {
+    section = drafts.get(id)?.section || state.controls.find(group=>group.id === id);
+    const saved = drafts.get(id)?.values;
     if (!section) return categories();
-    $('#categories').hidden = true;
+    navigation();
+    if (!applying && $('#job-output').hidden) status('');
     $('#section').hidden = false;
     $('#section-title').textContent = section.label;
-    $('#fields').replaceChildren(...section.fields.map(field => {
+    $('#fields').replaceChildren(...section.fields.map(original => {
+      const field = saved ? {...original,value:saved[original.key]} : original;
       const group = element('div',undefined,'setting');
       const label = element('label',field.label);
       label.htmlFor = field.key;
-      const input = element(field.type === 'select' || field.type === 'multi' ? 'select' : field.type === 'textarea' ? 'textarea' : 'input');
+      if (section.fields.length === 1 && field.label === section.label) label.className = 'visually-hidden';
+      const input = field.type === 'multi' ? multi(field) : element(field.type === 'select' ? 'select' : field.type === 'textarea' ? 'textarea' : 'input');
       input.id = field.key;
+      if (field.key === 'packages') input.placeholder = 'jq ripgrep';
       if (field.type === 'checkbox') {
         input.type = 'checkbox'; input.checked = field.value;
         label.prepend(input); group.append(label);
-      } else {
+      } else if (field.type === 'multi') { group.append(input); } else {
         if (field.type === 'text') input.type = 'text';
         if (field.choices.length) input.replaceChildren(...field.choices.map(([text,value]) => new Option(text,value)));
-        if (field.type === 'multi') {
-          input.multiple = true;
-          for (const option of input.options) option.selected = field.value.includes(option.value);
-        } else input.value = field.value;
+        input.value = field.value;
         group.append(label,input);
       }
       input.addEventListener('input',dirty);
@@ -114,6 +215,18 @@
       }
       return group;
     }));
+    if (section.id === 'profile') {
+      const facts = element('dl',undefined,'profile-facts');
+      if (section.profile_name) facts.append(element('dt','Profile'),element('dd',section.profile_name));
+      if (section.services?.length) { facts.append(element('dt','Services'),element('dd',section.services.join(', '))); }
+      if (section.folder) {
+        facts.append(element('dt','Profile folder'),element('dd',section.folder),element('dt','Inside the sandbox'),element('dd',section.sandbox_folder));
+        $('#fields').prepend(element('p','Ask your agent to edit the profile, then review the changes here.','secondary'));
+      } else {
+        $('#fields').prepend(element('p','Create an editable copy for this sandbox. The original profile stays unchanged.','secondary'));
+      }
+      $('#fields').prepend(facts);
+    }
     const help = section.fields.filter(field=>field.help);
     $('#help').hidden = !help.length;
     $('#help').open = false;
@@ -123,16 +236,18 @@
       return paragraph;
     }));
     dirty();
-    $('#fields input, #fields select, #fields textarea')?.focus();
+    if (focus) $('#section-title').focus();
   }
   function close() {
-    if (!applying) status('');
+    if (!applying && $('#job-output').hidden) status('');
     categories();
     $('#drawer').hidden = true;
     $('#settings').setAttribute('aria-expanded','false');
     $('#handle').focus();
   }
-  $('#section-back').onclick = () => { categories(); $('#categories button')?.focus(); };
+  $('#discard').onclick = () => { const id = section.id; drafts.delete(id); choose(id); };
+  $('#edit-change').onclick = () => { dirty(); $('#section-title').focus(); };
+  $('#section-back').onclick = () => { const id = section.id; categories(); [...$('#categories').children].find(node=>node.dataset.section === id)?.focus(); };
   $('#handle').onclick = () => {
     if (!$('#drawer').hidden) { $('#drawer').hidden = true; $('#settings').setAttribute('aria-expanded','false'); }
     toolbar($('#toolbar').hidden);
@@ -140,13 +255,17 @@
   $('#settings').onclick = () => {
     $('#drawer').hidden = false; $('#settings').setAttribute('aria-expanded','true'); toolbar(false);
     if (section) $('#fields input, #fields select, #fields textarea')?.focus();
+    else if (matchMedia('(min-width:701px)').matches && state?.controls.length) choose(state.controls[0].id);
     else $('#categories button')?.focus();
   };
   $('#close').onclick = close;
   $('#cancel').onclick = close;
   window.addEventListener('blur',()=>setTimeout(()=>{ if (document.activeElement === $('#editor')) toolbar(false); },0));
   document.addEventListener('keydown',event=>{
-    if (event.key !== 'Escape') return;
+    if (event.key !== 'Escape' || submitting) return;
+    const search = document.activeElement;
+    if (search?.type === 'search' && search.value) { search.value = ''; search.dispatchEvent(new Event('input')); event.preventDefault(); return; }
+    if (plan) { dirty(); $('#section-title').focus(); return; }
     if (!$('#drawer').hidden) close();
     else if (!$('#toolbar').hidden) { toolbar(false); $('#handle').focus(); }
   });
@@ -157,7 +276,8 @@
     catch (error) { toolbar(false); $('#drawer').hidden = false; status(`Could not ${exiting ? 'exit' : 'enter'} full screen: ${error.message}`,true); }
   };
   document.addEventListener('fullscreenchange',()=>{
-    $('#fullscreen').textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen';
+    const label = document.fullscreenElement ? 'Exit full screen' : 'Full screen';
+    $('#fullscreen span:last-child').textContent = label; $('#fullscreen').setAttribute('aria-label',label); $('#fullscreen').title = label;
   });
   function render(next) {
     const initial = !state;
@@ -166,8 +286,10 @@
     $('#sandbox-name').textContent = state.name;
     $('#settings-name').textContent = state.name;
     const network = state.controls.find(group=>group.id === 'network').fields[0];
-    $('#mode').textContent = `${network.label}: ${network.choices.find(([,value])=>value === state.network)[0].split(' — ')[0]}`;
+    $('#mode').textContent = network.choices.find(([,value])=>value === state.network)[0].split(' — ')[0];
+    $('#mode').title = `${network.label}: ${$('#mode').textContent}`;
     if (initial || (!section && categoryKey !== JSON.stringify(state.controls.map(({id,label})=>[id,label])))) categories();
+    navigation();
     applying = state.job?.status === 'running';
     const editorChanged = state.editor && $('#editor').getAttribute('src') !== state.editor;
     if (editorChanged) $('#editor').src = state.editor;
@@ -179,6 +301,10 @@
       displayedJob = state.job.id;
       sessionStorage.removeItem('factory-watched-job');
       const selected = section?.id;
+      const ownership = JSON.parse(sessionStorage.getItem('factory-job-owner') || 'null');
+      const applied = ownership?.id === state.job.id ? ownership.section : null;
+      if (selected && selected !== applied) remember();
+      if (ownership?.id === state.job.id) sessionStorage.removeItem('factory-job-owner');
       // Replacement failure can restore the previous editor. Reconnect after
       // either outcome, without reloading for a live settings/package change.
       if (state.job.effect === 'replace' && !editorChanged && state.editor && sessionStorage.getItem('factory-reloaded-job') !== state.job.id) {
@@ -186,8 +312,9 @@
       }
       sessionStorage.setItem('factory-reloaded-job',state.job.id);
       if (state.job.status === 'succeeded') {
-        status(state.job.completion || 'Settings updated.');
+        if (applied) drafts.delete(applied);
         if (selected) choose(selected); else categories();
+        status(state.job.completion || 'Settings updated.');
       } else {
         status(state.job.error,true);
         $('#drawer').hidden = false;
@@ -197,6 +324,17 @@
       }
       $('#job-output').hidden = !state.job.output;
       $('#job-output pre').textContent = state.job.output || '';
+    }
+    if (section && !pending && !applying && !plan) {
+      const nextSection = state.controls.find(group=>group.id === section.id);
+      const current = values();
+      if (!nextSection) {
+        const previous = section; categories();
+        status(previous.id === 'destinations' ? 'Network mode is now Unrestricted. Allowed destinations apply only in Restricted mode.' : `${previous.label} is no longer available. Choose a current setting.`);
+      } else if (!section.fields.some(field=>modified(field,current[field.key])) && JSON.stringify(section) !== JSON.stringify(nextSection)) {
+        const focus = document.activeElement?.id; drafts.delete(section.id); choose(section.id,false);
+        if (focus) document.getElementById(focus)?.focus();
+      }
     }
     controls();
   }
@@ -211,32 +349,55 @@
                        element('strong','Selected'),element('pre',text(change.after)));
         return details;
       }
-      return element('p',`${change.label}: ${display(change.before)} → ${display(change.after)}`);
+      const row = element('div',undefined,'change-row');
+      const values = element('div',undefined,'change-values');
+      values.append(element('span',display(change.before),'change-before'),element('span','→'),element('span',display(change.after),'change-after'));
+      row.append(element('strong',change.label),values); return row;
     }));
     if (result.packages) $('#change').append(element('p',`Install: ${result.packages.join(', ')}`));
     $('#effect').replaceChildren(...result.notes.map(note=>element('li',note)));
-    $('#review').hidden = false;
+    for (const [key,label] of [['added_services','Services to add'],['replaced_services','Services to replace'],['removed_services','Services to remove']]) {
+      if (result[key]?.length) { const row = element('div',undefined,'change-row'); row.append(element('strong',label),element('span',result[key].join(', '))); $('#change').append(row); }
+    }
+    if (result.retained_volumes?.length) {
+      const details = element('details'); details.append(element('summary','Service data kept for recovery'));
+      const list = element('ul'); result.retained_volumes.forEach(name=>list.append(element('li',name))); details.append(list); $('#change').append(details);
+    }
+    if (result.shared_with?.length) $('#change').append(element('p',`Profile folder shared with ${result.shared_with.join(', ')}. Applying here updates only this sandbox.`));
+    $('#review-files').replaceChildren();
+    if (result.diff !== undefined) {
+      const details = element('details'); details.append(element('summary',`File changes (${result.changes.length})`));
+      const files = element('ul'); result.changes.forEach(name=>files.append(element('li',name))); details.append(files);
+      const diff = element('pre');
+      result.diff.split('\n').forEach(line=>diff.append(element('span',line+'\n',line.startsWith('---') || line.startsWith('+++') || line.startsWith('@@') ? 'diff-heading' : line.startsWith('+') ? 'diff-add' : line.startsWith('-') ? 'diff-remove' : '')));
+      details.append(diff); $('#review-files').append(details);
+    }
+    $('#review').hidden = false; $('#section').hidden = true; view('review');
+    $('#review h2').focus();
   }
   $('#apply').onclick = async () => {
     const owner = ++generation;
-    pending = true; controls(); status(''); $('#job-output').hidden = true;
+    pending = true; submitting = plan ? owner : false; controls(); status(''); $('#job-output').hidden = true;
     try {
       if (!plan) {
         const current = values();
-        const edits = Object.fromEntries(section.fields.filter(field=>modified(field,current[field.key])).map(field=>[field.key,current[field.key]]));
+        const edits = Object.fromEntries(section.fields.filter(field=>section.action || modified(field,current[field.key])).map(field=>[field.key,current[field.key]]));
         const result = await request('/preview',{section:section.id, values:edits});
         if (owner !== generation) return;
         plan = result; showReview(result);
       } else {
+        const submittedSection = section.id;
         const result = await request('/apply',{plan:plan.id});
+        if (result.job) sessionStorage.setItem('factory-job-owner',JSON.stringify({id:result.job.id,section:submittedSection}));
         // A submitted job belongs to the sandbox even if its panel was closed.
-        if (result.job) render({...state,job:result.job}); else status(result.notes.join(' '));
+        if (result.job) { dirty(); render({...state,job:result.job}); }
+        else { const selected = section.id; drafts.delete(selected); render(await request('/state')); choose(selected); status(result.notes.join(' ')); }
         plan = null; $('#review').hidden = true;
       }
     } catch (error) {
       if (owner !== generation) return;
-      status(error.message,true); plan = null; $('#review').hidden = true;
-    } finally { if (owner === generation) pending = false; controls(); }
+      dirty(); status(error.message,true);
+    } finally { if (submitting === owner) submitting = false; if (owner === generation) pending = false; controls(); }
   };
   controls();
   try {

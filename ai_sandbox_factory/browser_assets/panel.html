@@ -7,14 +7,14 @@
 <link rel="stylesheet" href="/panel.css">
 <div id="toolbar-shell">
   <header id="toolbar" hidden aria-label="Sandbox toolbar">
-    <span id="sandbox-name"></span>
-    <span id="mode">Network mode: Restricted</span>
-    <button id="settings" aria-expanded="false">Settings</button>
-    <button id="fullscreen">Full screen</button>
+    <span class="sandbox-identity"><span data-icon="sandbox"></span><span id="sandbox-name"></span></span>
+    <span class="network-status"><span data-icon="network"></span><span id="mode">Restricted</span></span>
+    <button id="settings" aria-expanded="false" aria-label="Settings" title="Settings"><span data-icon="settings"></span><span class="button-label">Settings</span></button>
+    <button id="fullscreen" aria-label="Full screen" title="Full screen"><span data-icon="fullscreen"></span><span class="button-label">Full screen</span></button>
   </header>
   <button id="handle" aria-controls="toolbar" aria-expanded="false"
           aria-label="Show sandbox toolbar" title="Sandbox toolbar">
-    <span class="chevron" aria-hidden="true"></span>
+    <span class="grip" aria-hidden="true"></span>
   </button>
 </div>
 <main>
@@ -24,26 +24,30 @@
 </main>
 <aside id="drawer" hidden aria-label="Sandbox settings">
   <div class="heading">
-    <h1>Sandbox settings</h1><button id="close" aria-label="Close settings">×</button>
+    <div><h1>Sandbox settings</h1><p id="settings-name" class="secondary"></p></div>
+    <button id="close" class="icon-button" aria-label="Close settings"><span data-icon="close"></span></button>
   </div>
-  <p id="settings-name" class="secondary"></p>
-  <div class="panel-content">
-  <nav id="categories" aria-label="Sandbox settings"></nav>
-  <div id="section" hidden>
-    <button id="section-back" class="text-button">‹ All settings</button>
-    <h2 id="section-title"></h2>
-    <div id="fields"></div>
-    <details id="help" hidden><summary>More information</summary><div id="help-content"></div></details>
+  <div class="panel-body">
+    <nav id="categories" aria-label="Settings categories"></nav>
+    <div class="panel-content">
+      <div id="welcome"><h2>Choose a setting</h2></div>
+      <div id="section" hidden>
+        <button id="section-back" class="text-button"><span data-icon="back"></span>All settings</button>
+        <h2 id="section-title" tabindex="-1"></h2>
+        <div id="fields"></div>
+        <details id="help" hidden><summary>More information</summary><div id="help-content"></div></details>
+      </div>
+      <div id="review" hidden>
+        <button id="edit-change" class="text-button"><span data-icon="back"></span>Back to settings</button>
+        <h2 tabindex="-1">Review changes</h2><div id="change"></div><ul id="effect"></ul><div id="review-files"></div>
+      </div>
+      <details id="job-output" hidden><summary>Diagnostic output</summary><pre></pre></details>
+    </div>
   </div>
-  <div id="review" hidden>
-    <h2>Review change</h2><div id="change"></div><ul id="effect"></ul>
-  </div>
-  <p id="status" role="status"></p>
-  <p id="connection" class="secondary" role="status"></p>
-  <details id="job-output" hidden><summary>Diagnostic output</summary><pre></pre></details>
-  </div>
+  <div class="feedback"><p id="status" role="status"></p><p id="connection" class="secondary" role="status"></p></div>
   <div class="actions">
-    <button id="cancel">Cancel</button><button id="apply" class="primary" disabled>Review change</button>
+    <button id="discard" class="text-button" hidden>Discard edits</button>
+    <button id="cancel">Close</button><button id="apply" class="primary" disabled>Review changes</button>
   </div>
 </aside>
 <script src="/panel.js"></script>

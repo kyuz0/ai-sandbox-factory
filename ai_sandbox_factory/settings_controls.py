@@ -6,7 +6,7 @@ shared settings, network and package operations, not in browser handlers.
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import image_sources, primary_workspace, settings_catalog
+from . import folders, image_sources, primary_workspace, profile_edit, profile_services, settings_catalog
 from .sandbox_options import APPROVAL_MODES, options
 
 NATIVE_APPROVAL_LABELS = {'codex': 'Approve for me', 'claude': 'Auto', 'agy': 'Allow configured tools'}
@@ -94,8 +94,22 @@ def groups(config):
 
 
 def describe(config, state):
-    return [{'id': key, 'label': label, 'fields': [field.describe(config,state) for field in fields]}
+    controls = [{'id': key, 'label': label, 'fields': [field.describe(config,state) for field in fields]}
             for key,(label,fields) in groups(config).items()]
+    editable = config.get(profile_edit.EDIT)
+    destination = Path.home() / 'sandbox-profiles' / Path(state).name
+    if config.get('workspace') and folders.overlaps(destination, config['workspace']):
+        destination = Path(config['workspace']).resolve().parent / (Path(state).name + '-profile')
+    field = Field('destination', 'New profile folder on this computer', 'text',
+                  help='Choose a new or empty folder outside the project. Your agent will edit it at ' + profile_edit.PATH + '.')
+    controls.append({'id': 'profile', 'label': 'Profile and services',
+                     'action': 'profile-apply' if editable else 'profile-fork',
+                     'action_label': 'Review profile changes' if editable else 'Make profile editable',
+                     'folder': editable['path'] if editable else '',
+                     'sandbox_folder': profile_edit.PATH, 'profile_name': config.get('profile', {}).get('name', ''),
+                     'services': sorted(profile_services.selected(config)),
+                     'fields': [] if editable else [{**field.describe(config, state), 'value': str(destination)}]})
+    return controls
 
 
 def prepare(config, state, section, values):

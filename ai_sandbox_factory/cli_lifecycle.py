@@ -519,7 +519,7 @@ def supervise(args):
     manager = operations.Service(host_platform.resolve_path(args.state_dir))
     command = [args.command, args.name]
     for field, flag in (('settings_file','--settings-file'),('profile','--profile'),('directory','--directory'),
-                        ('revision','--revision'),('saved','--saved'),('volume','--volume'),
+                        ('revision','--revision'),('settings_revision','--settings-revision'),('saved','--saved'),('volume','--volume'),
                         ('output','--output'),('service','--service'),('image_source','--image-source')):
         value = getattr(args, field, None)
         if value is not None:

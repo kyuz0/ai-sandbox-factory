@@ -43,7 +43,8 @@ reasoning and approval controls remain available.
 
 Select the small tab at the top centre of the page to open **Settings** or
 **Full screen**. The toolbar hides while you work in the editor. Escape closes
-the settings panel without applying its draft.
+the settings panel without applying its draft. Drafts remain while this page is open;
+**Discard edits** resets the current section.
 
 Settings shows the choices relevant to this sandbox:
 
@@ -57,15 +58,21 @@ Settings shows the choices relevant to this sandbox:
 | Resources | Memory limit and prebuilt or locally built images |
 | Starting directory | The folder used by the next client or terminal launch |
 | Install system packages | Debian packages installed in the running container |
+| Profile and services | Make the profile editable, review file changes and apply them |
 
-Choose a setting, make your changes, then select **Review change**. The review
+Choose a setting, make your changes, then select **Review changes**. The review
 explains whether applying will interrupt work or take effect on a later launch.
 The editor reconnects at its original address after a successful replacement.
 Package installation and live destination changes leave it running.
 Failures keep their diagnostic output in the panel so you can correct the input
 and retry. Closing the panel or reloading the page does not cancel an accepted job.
 
-Model connections, sign-ins, connectors, host folders and profile editing keep
+Under **Profile and services**, choose **Make profile editable** to create a
+separate copy outside your project. Your agent can edit it at
+`/opt/sandbox/profile`. Then choose **Review profile changes** to inspect the
+files and affected services before applying. [Editable profiles](profiles.md#write-a-profile)
+
+Model connections, sign-ins, connectors and additional host folders keep
 their existing Factory forms. Open **More information** in a section for details
 about its settings.
 

@@ -2,6 +2,9 @@
  * Factory browser controls: shared channel palette and native font stacks.
  */
 :root {
+  --brand-selection:#f2b54414;
+  --brand-diff-add:#b8cba3;
+  --brand-diff-remove:#e4a39d;
     color-scheme: dark;
     --brand-ink: #171a1d;
     --brand-charcoal: #25292e;

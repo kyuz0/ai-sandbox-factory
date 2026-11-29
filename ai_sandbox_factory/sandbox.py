@@ -2021,6 +2021,8 @@ def main(*, startup_notice=''):
             cmd.add_argument('--output', required=True, type=Path, help='New archive file on this computer')
         if command == 'service-data-restore':
             cmd.add_argument('--service', required=True, help='Service whose data will be replaced')
+        if command in ('profile-fork', 'profile-apply'):
+            cmd.add_argument('--settings-revision', help='Require the sandbox settings recorded at review')
         if command == 'profile-fork':
             cmd.add_argument('--directory', required=True, help='New or empty host folder outside the project')
         if command == 'profile-review':
@@ -2254,6 +2256,9 @@ def sandbox_command(args, state, parser):
         except updating.UpdateCancelled:
             print('Service data operation cancelled. Existing service data was kept.', flush=True)
             return
+    if args.command in ('profile-fork', 'profile-apply') and args.settings_revision:
+        from . import settings_plan
+        settings_plan.check(state, args.settings_revision)
     if args.command == 'profile-fork':
         return profile_edit.fork(config, state, args.directory, args.apply_gate)
     if args.command == 'profile-review':

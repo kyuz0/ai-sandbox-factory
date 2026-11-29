@@ -10,30 +10,9 @@ from textual.screen import Screen
 from textual.widgets import Button, Footer, Header, Input, Label, Static
 
 from . import profile_edit
+from .profile_edit import consequences
 from .file_browser import PathField
 from .tui_widgets import Bullet, Details, Feedback
-
-
-def consequences(record, review=None):
-    notes = []
-    # The runtime may change while review runs or this screen is open.
-    notes.append(f'If {record["name"]} is running, its agent work, terminals and browser processes stop when its main agent sandbox is replaced.')
-    notes.append(f'If {record["name"]} is stopped, it stays stopped.')
-    notes.append('Project files, private home, saved chats and sign-ins are kept.')
-    affected = (review or {}).get('replaced_services', []) + (review or {}).get('removed_services', [])
-    if affected:
-        notes.append('These services stop during preparation: ' + ', '.join(affected) + '.')
-        if review.get('replaced_services'):
-            notes.append('Replaced services use copies of their data volumes. Only data stored in declared volumes survives replacement.')
-        if review.get('removed_services'):
-            notes.append('Removed service containers are deleted. Their data volumes are kept until you delete this sandbox.')
-        if (review or {}).get('retained_volumes'):
-            notes.append('Factory keeps the previous service data in Actions… → Profile and services… → Saved service data…, where you can export or restore it.')
-        notes.append('Factory does not perform application-specific data migrations.')
-    else:
-        notes.append('Existing profile services and their application data are kept.')
-    notes.append('Packages installed manually in the container must be added to the Dockerfile to survive replacement.')
-    return notes
 
 
 class EditProfile(Screen):

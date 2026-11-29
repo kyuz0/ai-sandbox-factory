@@ -23,6 +23,28 @@ PURPOSE = (
 )
 
 
+def consequences(record, review=None):
+    notes = []
+    # The runtime may change while review runs or this screen is open.
+    notes.append(f'If {record["name"]} is running, its agent work, terminals and browser processes stop when its main agent sandbox is replaced.')
+    notes.append(f'If {record["name"]} is stopped, it stays stopped.')
+    notes.append('Project files, private home, saved chats and sign-ins are kept.')
+    affected = (review or {}).get('replaced_services', []) + (review or {}).get('removed_services', [])
+    if affected:
+        notes.append('These services stop during preparation: ' + ', '.join(affected) + '.')
+        if review.get('replaced_services'):
+            notes.append('Replaced services use copies of their data volumes. Only data stored in declared volumes survives replacement.')
+        if review.get('removed_services'):
+            notes.append('Removed service containers are deleted. Their data volumes are kept until you delete this sandbox.')
+        if (review or {}).get('retained_volumes'):
+            notes.append('Factory keeps the previous service data in Actions… → Profile and services… → Saved service data…, where you can export or restore it.')
+        notes.append('Factory does not perform application-specific data migrations.')
+    else:
+        notes.append('Existing profile services and their application data are kept.')
+    notes.append('Packages installed manually in the container must be added to the Dockerfile to survive replacement.')
+    return notes
+
+
 def action_label(config):
     return EDITABLE_PROFILE if config.get(EDIT) else MAKE_EDITABLE
 
@@ -132,14 +154,14 @@ def source(config, state):
     return Path(value['path']) / 'profile' if value and value.get('path') else Path(config['profile']['path'])
 
 
-def _folder(path, config, state):
+def _folder(path, config, state, *, allow_new=False):
     from . import folders, host_platform, primary_workspace
     path = host_platform.local_path(str(path)).expanduser().resolve()
-    if not path.is_dir():
+    if not allow_new and not path.is_dir():
         raise ValueError(f'Editable profile folder {path} is missing or is not a directory. '
                          'Restore it at this saved location, then retry. The applied profile and private sandbox state are kept.')
     folders.validate([{'source': str(path), 'name': 'profile', 'read_only': False}],
-                     config['workspace'], Path(state).parent, private_paths=[config.get('pi_config')])
+                     config['workspace'], Path(state).parent, private_paths=[config.get('pi_config')], allow_new=allow_new)
     if any(folders.overlaps(path, row['source']) for row in config.get('extra_folders', [])):
         raise ValueError(f'Editable profile folder {path} overlaps an additional project folder. Choose a separate profile folder.')
     primary_workspace.validate_mounts({**config, 'extra_folders': [{'source': str(path)}]}, Path(state).parent)
@@ -251,8 +273,8 @@ def _copy_source(source, destination):
             shutil.copyfile(path, target)
 
 
-def fork(config, state, destination, gate=None):
-    from . import sandbox, profile_replacement, updating, host_platform
+def fork_destination(config, state, destination):
+    from . import host_platform
     if config.get(EDIT):
         raise ValueError(f'This sandbox already has an editable profile at {config[EDIT]["path"]}. Choose Review changes to apply edits.')
     state = Path(state)
@@ -260,11 +282,23 @@ def fork(config, state, destination, gate=None):
     pending = state / 'editable-profile-pending.json'
     previous = json.loads(pending.read_text()) if pending.exists() else {}
     retry = previous.get('path') == str(destination) and previous.get('base') == config['profile']['digest']
-    created = False
     if destination.exists():
         if not destination.is_dir() or (any(destination.iterdir()) and not retry):
             raise ValueError(f'Cannot create editable profile at {destination}: the destination is not an empty folder. Choose a new or empty folder; existing files were not changed.')
-    else:
+    try:
+        _folder(destination, config, state, allow_new=True)
+    except ValueError as error:
+        raise ValueError(f'Cannot use {destination} for the editable profile: {error} Choose a separate profile folder.') from error
+    return destination, retry
+
+
+def fork(config, state, destination, gate=None):
+    from . import sandbox, profile_replacement, updating
+    state = Path(state)
+    destination, retry = fork_destination(config, state, destination)
+    pending = state / 'editable-profile-pending.json'
+    created = False
+    if not destination.exists():
         destination.mkdir(parents=True)
         created = True
     try:

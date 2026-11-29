@@ -5,6 +5,7 @@ import os
 import fcntl
 import subprocess
 import socket
+import shutil
 import time
 import sys
 from pathlib import Path
@@ -97,6 +98,78 @@ class ShellCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(body)['token'], self.shell.bearer)
         self.assertEqual((await self.request('/pair', {'code':code}, headers=headers))[0], 403)
 
+    async def test_profile_fork_and_editable_review_through_authenticated_host(self):
+        from ai_sandbox_factory import sandbox
+        external = tempfile.TemporaryDirectory(prefix='factory-profile-project-')
+        self.addCleanup(external.cleanup)
+        workspace = Path(external.name) / 'workspace'
+        workspace.mkdir()
+        folder = Path(external.name) / 'editable'
+        base = sandbox.snapshot_profile(sandbox.load_profile(str(sandbox.ROOT / 'profiles/base')), self.state)
+        self.config.update(workspace=str(workspace), profile=base)
+        write_json(self.state / 'config.json', self.config)
+
+        async def preview(values):
+            code, _, body = await self.request('/preview', {'section':'profile', 'values':values})
+            return code, json.loads(body)
+
+        control = next(row for row in (await self.shell.snapshot())['controls'] if row['id'] == 'profile')
+        self.assertEqual(control['action'], 'profile-fork')
+        self.assertFalse(Path(control['fields'][0]['value']).is_relative_to(workspace))
+        for values in ({}, {'destination':''}, {'destination':str(folder), 'revision':'injected'},
+                       {'destination':str(workspace / 'invalid')}):
+            code, error = await preview(values)
+            self.assertEqual(code, 400, error)
+        with browser_shell.operation_locks.sandbox('example', 'hold'):
+            code, error = await preview({'destination': str(folder)})
+            self.assertEqual(code, 400)
+            self.assertIn('another Factory operation', error['error'])
+        code, plan = await preview({'destination': str(folder)})
+        self.assertEqual(code, 200, plan)
+        self.assertEqual(plan['runtime_effect'], 'replace')
+        self.assertIn(str(folder), plan['notes'][0])
+        self.assertFalse(folder.exists())
+        self.assertEqual(plan['operation'], 'profile-fork')
+        self.assertEqual(self.shell.plan['destination'], str(folder))
+
+        shutil.copytree(base['path'], folder)
+        self.config['editable_profile'] = {'path': str(folder)}
+        write_json(self.state / 'config.json', self.config)
+        code, _, body = await self.request('/apply', {'plan':plan['id']})
+        self.assertEqual(code, 400)
+        self.assertIn('changed after review', json.loads(body)['error'])
+        control = next(row for row in (await self.shell.snapshot())['controls'] if row['id'] == 'profile')
+        self.assertEqual((control['action'], control['folder'], control['fields']), ('profile-apply', str(folder), []))
+        self.assertEqual((await preview({'destination': str(folder)}))[0], 400)
+        with patch.object(operations.Service, 'command', lambda service,*args: browser_shell.command(self.state,*args)):
+            code, plan = await preview({})
+            self.assertEqual(code, 200, plan)
+            self.assertEqual((plan['operation'], plan['runtime_effect']), ('profile-apply', 'none'))
+            with (folder / 'profile.md').open('a') as file:
+                file.write('Changed fixture instructions.\n')
+            code, plan = await preview({})
+        self.assertEqual(code, 200, plan)
+        self.assertEqual(plan['runtime_effect'], 'replace')
+        self.assertEqual(plan['changes'], ['Changed: profile.md'])
+        self.assertIn('+Changed fixture instructions.', plan['diff'])
+        self.assertEqual(plan['added_services'], [])
+        self.assertNotIn('profile_revision', plan)
+        with (folder / 'profile.md').open('a') as file:
+            file.write('Unreviewed edit.\n')
+        cli = browser_shell.command(self.state, 'profile-apply', 'example', '--revision', self.shell.plan['profile_revision'],
+                                    '--apply-gate', str(self.state / 'gate'), '--settings-revision', self.shell.plan['revision'])
+        result = await asyncio.to_thread(subprocess.run, cli, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('changed after review', result.stderr)
+        for operation, flags in (('profile-fork', ['--directory', str(folder)]),
+                                 ('profile-apply', ['--revision', self.shell.plan['profile_revision']])):
+            with self.subTest(operation=operation):
+                cli = browser_shell.command(self.state, operation, 'example', *flags,
+                                            '--apply-gate', str(self.state / 'gate'), '--settings-revision', 'stale')
+                result = await asyncio.to_thread(subprocess.run, cli, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Settings for example changed after review', result.stderr)
+
     async def test_real_cli_preview_and_revision_reject_changed_config(self):
         code, _, body = await self.request('/preview', {'section':'network','values':{'network':'unrestricted'}})
         self.assertEqual(code, 200, body)
@@ -164,6 +237,30 @@ class ShellCase(unittest.IsolatedAsyncioTestCase):
 
 
 class JobReceipt(unittest.TestCase):
+    def test_profile_jobs_use_reviewed_cli_arguments_and_keep_review_contents_out_of_receipt(self):
+        for operation, inputs, flags in (
+                ('profile-fork', {'destination': '/tmp/profile copy'}, ['--directory', '/tmp/profile copy']),
+                ('profile-apply', {'profile_revision': '0123456789abcdef'}, ['--revision', '0123456789abcdef'])):
+            with self.subTest(operation=operation), tempfile.TemporaryDirectory() as temporary:
+                state = Path(temporary) / 'example'
+                state.mkdir()
+                write_json(state / 'config.json', {'network': 'unrestricted'})
+                (state / 'allowlist.txt').touch()
+                plan = {'operation': operation, **inputs, 'revision': 'settings-revision',
+                        'runtime_effect': 'replace', 'diff': 'synthetic profile contents', 'changes': ['profile.md']}
+                with patch.object(browser_shell.subprocess, 'Popen'):
+                    browser_shell.start_job(state, plan)
+                directory = browser_shell.directory(state)
+                self.assertEqual(json.loads((directory / 'request.json').read_text()), {'operation': operation, **inputs})
+                self.assertFalse((directory / 'changes.json').exists())
+                with (directory / 'job.lock').open('a+') as lock, patch.object(browser_shell.subprocess, 'run') as run:
+                    run.return_value.returncode = 0
+                    browser_shell.run_job(state, plan['revision'], os.dup(lock.fileno()))
+                self.assertEqual(run.call_args.args[0], browser_shell.command(
+                    state, operation, 'example', '--settings-revision', plan['revision'], *flags))
+                job = json.loads((directory / 'job.json').read_text())
+                self.assertEqual((job['status'], job['effect']), ('succeeded', 'replace'))
+
     def test_package_failure_keeps_cause_without_nested_cli_error_prefixes(self):
         with tempfile.TemporaryDirectory() as folder:
             state=Path(folder)

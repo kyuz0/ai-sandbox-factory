@@ -208,7 +208,10 @@ The browser renders these descriptors; `show --section controls` exposes the
 same catalogue. `prepare()` translates a form into existing CLI inputs while
 preserving unrelated saved options. Preview and execution use shared operations,
 with a revision check under the lifecycle lock. The browser handler accepts a
-review identifier, never an arbitrary command, sandbox name or host path.
+review identifier, never an arbitrary command or sandbox name. The profile
+adapter validates the editable-folder destination through the same rules as
+`profile-fork`; `profile-review` and `profile-apply` retain their frozen-file
+and sandbox-settings revision checks.
 
 To expose an existing setting, add a `Field` to its group and remove its entry
 from the dedicated-workflow list. The completeness test requires every new
@@ -216,4 +219,7 @@ option to be exposed or assigned to an existing specialised form. Put validation
 and runtime effects in the shared operation, reuse labels and choices in the
 TUI, and test the permitted case, rejected input and failure/retry. A new
 operation needs a named CLI route and an explicit adapter; do not add browser-only
-execution logic. Credentials and host file selection retain their dedicated forms.
+execution logic. Credentials and additional host mounts retain their dedicated forms.
+The shared browser renderer handles field layout, help, drafts and review; add
+a navigation icon in `panel.js` for a new group. Keep profile consequences in
+`profile_edit.py` so the CLI-backed browser and TUI use the same explanation.

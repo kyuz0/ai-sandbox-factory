@@ -18,7 +18,7 @@ import sys
 import time
 from urllib.parse import urlsplit
 
-from . import browser_editor, editor_settings, host_platform, operation_locks, settings_controls
+from . import browser_editor, editor_settings, host_platform, operation_locks, operations, profile_edit, settings_controls, settings_plan
 from .sandbox_options import write_json
 
 ASSETS = Path(__file__).with_name('browser_assets')
@@ -201,8 +201,9 @@ def start_job(state, plan):
         except BlockingIOError:
             raise ValueError('An update is already running for this sandbox. Wait for its result.') from None
         identifier = secrets.token_hex(16)
-        write_json(path / 'changes.json', plan.get('changes', {}))
-        write_json(path / 'request.json', {key:plan[key] for key in ('operation','packages') if key in plan})
+        if plan.get('operation', 'update') == 'update':
+            write_json(path / 'changes.json', plan.get('changes', {}))
+        write_json(path / 'request.json', {key:plan[key] for key in ('operation','packages','destination','profile_revision') if key in plan})
         write_json(path / 'job.json', {'id': identifier, 'status': 'running',
             'network_before': json.loads((Path(state) / 'config.json').read_text()).get('network', 'allowlist'),
             'controls_before': settings_controls.describe(json.loads((Path(state) / 'config.json').read_text()),state),
@@ -234,6 +235,12 @@ def run_job(state, revision, lock_fd):
             elif request['operation'] == 'install-system-packages':
                 from . import system_packages
                 argv = ['install-system-packages', Path(state).name, '--revision', revision, *system_packages.package_names(request['packages'])]
+            elif request['operation'] in ('profile-fork', 'profile-apply'):
+                argv = [request['operation'], Path(state).name, '--settings-revision', revision]
+                if request['operation'] == 'profile-fork':
+                    argv.extend(['--directory', request['destination']])
+                else:
+                    argv.extend(['--revision', request['profile_revision']])
             else:
                 raise ValueError('Unknown browser operation. Review the requested action again.')
             result = subprocess.run(command(state, *argv), pass_fds=(lock_fd,))
@@ -285,6 +292,8 @@ class Shell:
         # the saved options between translation and revision capture.
         with operation_locks.sandbox(self.state.name, 'review browser settings for'):
             config = json.loads((self.state/'config.json').read_text())
+            if body['section'] == 'profile':
+                return self.prepare_profile(config, body['values'])
             prepared = settings_controls.prepare(config,self.state,body['section'],body['values'])
             with tempfile.TemporaryDirectory(prefix='preview-', dir=directory(self.state)) as temporary:
                 path = Path(temporary) / 'settings.json'
@@ -304,6 +313,30 @@ class Shell:
                 plan['notes'] = ['No ' + prepared['title'].lower() + ' settings changed.']
             return plan
 
+    def prepare_profile(self, config, values):
+        plan = {'revision': settings_plan.revision(self.state), 'id': secrets.token_hex(16),
+                'runtime_effect': 'replace'}
+        if not config.get(profile_edit.EDIT):
+            if (not isinstance(values, dict) or set(values) != {'destination'}
+                    or not isinstance(values['destination'], str) or not values['destination'].strip()):
+                raise ValueError('Enter a new or empty host folder in the profile destination field.')
+            folder, _ = profile_edit.fork_destination(config, self.state, values['destination'].strip())
+            return {**plan, 'operation': 'profile-fork', 'destination': str(folder),
+                    'title': 'Make profile editable', 'completion': 'Editable profile ready.',
+                    'notes': [f'Factory will attach {folder} as {profile_edit.PATH} in the sandbox.',
+                              *profile_edit.consequences(config)]}
+        if values != {}:
+            raise ValueError('Review profile changes uses the attached profile folder and accepts no other settings. Reload the form.')
+        reviewed = operations.Service(self.state.parent).review_profile(self.state.name)
+        return {**plan, 'operation': 'profile-apply', 'title': 'Apply profile changes',
+                'completion': 'Profile changes applied.', 'profile_revision': reviewed['revision'],
+                'runtime_effect': 'replace' if reviewed['changes'] else 'none',
+                'notes': (['Factory builds images first, then prepares services before replacing the main agent sandbox.',
+                           *profile_edit.consequences(config, reviewed)] if reviewed['changes'] else
+                          ['These files match the profile version installed in this sandbox. There is nothing to install.']),
+                **{key: reviewed[key] for key in ('changes', 'diff', 'added_services', 'removed_services',
+                                                  'replaced_services', 'retained_volumes', 'shared_with')}}
+
     async def route(self, target, body):
         if target == '/pair':
             if set(body) != {'code'} or not isinstance(body['code'], str) or not self.pair_code or not secrets.compare_digest(body['code'], self.pair_code):
@@ -320,11 +353,13 @@ class Shell:
             if self.plan is not owner:
                 raise ValueError('A newer review replaced this one. Review the selected settings again.')
             self.plan = plan
-            return {key:plan[key] for key in ('id','title','notes','runtime_effect','summary','packages') if key in plan}
+            public = ('id','title','operation','notes','runtime_effect','summary','packages')
+            if plan.get('operation') == 'profile-apply':
+                public += ('changes','diff','added_services','removed_services','replaced_services','retained_volumes','shared_with')
+            return {key:plan[key] for key in public if key in plan}
         if target == '/apply':
             if not isinstance(self.plan, dict) or body != {'plan': self.plan['id']}:
                 raise ValueError('This review is no longer current. Review the change again before applying.')
-            from . import settings_plan
             settings_plan.check(self.state, self.plan['revision'])
             if self.plan['runtime_effect'] == 'none':
                 notes = self.plan['notes']

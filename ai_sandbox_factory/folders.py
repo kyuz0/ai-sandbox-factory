@@ -42,7 +42,7 @@ def suggested_name(source, rows):
     return name
 
 
-def validate(rows, workspace, state_root, *, saved=False, private_paths=()):
+def validate(rows, workspace, state_root, *, saved=False, private_paths=(), allow_new=False):
     if not isinstance(rows, list):
         raise ValueError('Extra folders must be a list.')
     result = []
@@ -58,13 +58,13 @@ def validate(rows, workspace, state_root, *, saved=False, private_paths=()):
             raise ValueError('Choose a host folder whose path contains no commas, double quotes or control characters.')
         path = host_platform.local_path(raw)
         try:
-            source = path.resolve(strict=True)
+            source = path.resolve(strict=not allow_new)
         except OSError:
             raise ValueError(f'Host folder is missing: {path}. Edit it in Settings → Folders.') from None
         if ',' in str(source) or '"' in str(source) or any(ord(c) < 32 or ord(c) == 127 for c in str(source)):
             raise ValueError('Host folder paths cannot contain commas, double quotes or control characters.')
         host_platform.validate_data_path(source)
-        if not source.is_dir():
+        if not source.is_dir() and (not allow_new or source.exists()):
             raise ValueError(f'Host folder is not a directory: {path}')
         if saved and source != path:
             raise ValueError(f'Host folder changed location: {path}. Edit it in Settings → Folders.')

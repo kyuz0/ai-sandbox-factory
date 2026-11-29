@@ -427,6 +427,15 @@ Application CSS can override a screen's `DEFAULT_CSS` regardless of selector
 specificity. Put overrides at the appropriate stylesheet precedence and check
 rendered control text as well as widget bounds after a label changes.
 
+### Browser controls
+
+Use the shared brand tokens and field renderer. Keep icons, navigation, labels,
+control spacing and review actions consistent across sections. Use searchable
+checkboxes for multiple selections. Inspect every changed screen over the real
+editor and at narrow sizes, including drafts, help, review, progress and errors.
+Check asynchronous results and preserved drafts as well as layout; see the
+browser toolbar fixtures in `TESTING.md`.
+
 ## Changes and docs
 
 Keep CLI and TUI parity for new or changed Factory operations. Share behavior

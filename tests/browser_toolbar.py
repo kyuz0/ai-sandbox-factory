@@ -49,7 +49,13 @@ def exercise(state, output, *, headed=False):
                 errors.append(message)
         page.on('pageerror', page_error)
         frame = page.frame_locator('#editor')
+        last_editor_document = None
         def chat():
+            nonlocal last_editor_document
+            if replacing and last_editor_document is not None:
+                # Apply publishes its result in the same event that reloads
+                # the iframe. Wait for that navigation before using its editor.
+                page.frames[1].wait_for_function('previous => performance.timeOrigin !== previous',arg=last_editor_document,timeout=120000)
             frame.locator('.monaco-workbench').wait_for(timeout=120000)
             frame.locator('.monaco-workbench').click(position={'x':600,'y':400})
             page.keyboard.press('Control+Shift+p')
@@ -72,6 +78,7 @@ def exercise(state, output, *, headed=False):
                         field.fill('Toolbar compatibility draft — not sent')
                         actual = field.evaluate('(node) => node.value ?? node.textContent')
                         assert actual.strip() == 'Toolbar compatibility draft — not sent',repr(actual)
+                        last_editor_document = page.frames[1].evaluate('performance.timeOrigin')
                         return
                 page.wait_for_timeout(100)
             raise AssertionError('Shipped FrostPi composer did not appear: '+str(last_error))
@@ -144,7 +151,10 @@ def exercise(state, output, *, headed=False):
             page.wait_for_timeout(1800)
             expect(category).to_be_focused()
             passed('settings polling preserves keyboard focus')
-            if page.locator('#categories').is_visible(): page.locator('[data-section=network]').click()
+            for group in ('network','destinations','approvals','features','resources','directory','packages','profile'):
+                section(group)
+                page.screenshot(path=str(output/f'live-{group}.png'))
+            section('network')
             for width,height in ((1440,900),(900,650),(820,650),(390,844)):
                 page.set_viewport_size({'width':width,'height':height})
                 expect(page.locator('#apply')).to_be_in_viewport()
@@ -160,9 +170,11 @@ def exercise(state, output, *, headed=False):
             page.locator('#handle').click()
             page.locator('#settings').click()
             if page.locator('#categories').is_visible(): page.locator('[data-section=network]').click()
-            expect(page.locator('#network')).to_have_value('allowlist')
+            expect(page.locator('#network')).to_have_value('unrestricted')
             expect(page.locator('#review')).to_be_hidden()
-            passed('responsive panel, review cancellation and draft reset')
+            page.locator('#discard').click()
+            expect(page.locator('#network')).to_have_value('allowlist')
+            passed('responsive panel, close preserves draft, explicit discard resets it')
 
             for mode in ('unrestricted','allowlist'):
                 section('network')
@@ -266,6 +278,41 @@ def exercise(state, output, *, headed=False):
             replacing = False
             passed('Pi feature change applies, long forms keep actions visible, and FrostPi recovers')
 
+            section('profile')
+            profile_folder = state.parent.parent / 'editable-profile'
+            page.locator('#destination').fill(str(profile_folder))
+            replacing = True
+            apply('Editable profile ready.')
+            expect(page.locator('#apply')).to_have_text('Review profile changes')
+            assert browser_editor.runtime(state)['url'] == editor
+            assert request(editor,headers={'Cookie':cookie})[0] == 200
+            page.locator('#cancel').click(); chat()
+            replacing = False
+            passed('Make profile editable creates and attaches the copy; original editor address and FrostPi survive')
+            dockerfile = profile_folder/'Dockerfile'
+            with dockerfile.open('a') as file:
+                file.write("\nUSER root\nRUN printf 'profile-browser-test\\n' > /opt/factory-profile-test\nUSER node\n")
+            section('profile')
+            page.locator('#apply').click()
+            page.locator('#review-files summary').click()
+            expect(page.locator('#review-files')).to_contain_text('factory-profile-test')
+            page.screenshot(path=str(output/'profile-review.png'))
+            replacing = True
+            page.locator('#apply').click()
+            expect(page.locator('#status')).to_have_text('Profile changes applied.',timeout=300000)
+            current=json.loads((state/'config.json').read_text())
+            actual=sandbox.run(['podman','exec',sandbox.names(current)[0],'cat','/opt/factory-profile-test'],capture=True).stdout
+            assert actual.strip()=='profile-browser-test',actual
+            assert browser_editor.runtime(state)['url']==editor
+            assert request(editor,headers={'Cookie':cookie})[0]==200
+            page.locator('#cancel').click(); chat()
+            replacing = False
+            section('profile')
+            page.locator('#apply').click()
+            expect(page.locator('#effect')).to_contain_text('nothing to install')
+            expect(page.locator('#apply')).to_be_disabled()
+            passed('Profile review shows exact Dockerfile edit; Apply builds it and preserves editor; unchanged review cannot apply')
+
             # Real CLI refusal: another owner changes the saved settings after review.
             section('network')
             page.locator('#network').select_option('unrestricted')
@@ -328,7 +375,7 @@ def exercise_native(state,output,*,headed=False):
             expect(page.locator('#status')).to_have_text('Settings saved. Restart the sandbox to use them.',timeout=60000)
             assert json.loads((state/'config.json').read_text())['options']['native_approval']=='manual'
             assert browser_editor.runtime(state)['container']==runtime['container']
-            page.locator('#section-back').click();page.locator('[data-section=web-search]').click()
+            page.locator('[data-section=web-search]').click()
             page.locator('#'+agent+'_web_search').check()
             page.locator('#apply').click();expect(page.locator('#review')).to_be_visible();page.locator('#apply').click()
             expect(page.locator('#status')).to_have_text('Web search saved. Restart the selected agent to use it.',timeout=60000)
