@@ -6,7 +6,6 @@ from pathlib import Path
 import queue
 import re
 import secrets
-import shutil
 import subprocess
 import sys
 import threading
@@ -253,7 +252,8 @@ class Creation:
             service.run(['delete', state.name], log)
         else:
             # No container launch was permitted before the resource checkpoint.
-            shutil.rmtree(state)
+            from . import sandbox
+            sandbox.remove_state(state)
 
     def _worker(self, service, draft, key, token, log):
         # Keys travel only over stdin, never temporary files, argv or environment.

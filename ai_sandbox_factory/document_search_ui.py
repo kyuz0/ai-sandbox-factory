@@ -115,7 +115,9 @@ class DocumentSearchDialog(ModalScreen[Optional[dict]]):
             with VerticalScroll(id='document-search-fields', classes='spaced-form-fields'):
                 with Vertical(classes='setting', id='embedding-mode-setting'):
                     yield Label('Search mode')
-                    yield Select(modes, value=self.current['knowledge_embedding'], allow_blank=False, id='knowledge-embedding')
+                    needs_replacement = self.current['knowledge_embedding'] == 'local' and not self.allow_offline
+                    yield Select(modes, value=Select.NULL if needs_replacement else self.current['knowledge_embedding'],
+                                 allow_blank=needs_replacement, prompt='Choose a replacement', id='knowledge-embedding')
                     yield Static('', id='knowledge-model-help', classes='setting-help', markup=False)
                 with Vertical(id='embedding-server-fields'):
                     with Vertical(classes='setting', id='embedding-provider-setting'):
@@ -164,6 +166,7 @@ class DocumentSearchDialog(ModalScreen[Optional[dict]]):
         self.query_one('#embedding-url-setting').display = provider == CUSTOM
         source = self.sources.get(provider)
         help_text = {
+            Select.NULL: 'The offline model is not included. Choose keyword search or semantic search for this sandbox.',
             'off': KEYWORD_HELP,
             'local': 'This sandbox already has an offline embedding model.',
             'endpoint': SEMANTIC_HELP,
@@ -288,7 +291,7 @@ class DocumentSearchDialog(ModalScreen[Optional[dict]]):
     def validate_save(self, field=None):
         mode = self.query_one('#knowledge-embedding', Select).value
         provider = self.query_one('#embedding-provider', Select).value
-        valid = True
+        valid = mode in DOCUMENT_SEARCH_MODES
         if mode == 'endpoint':
             valid = provider == CUSTOM or provider in self.sources
             checks = [('model', self.model_id(), embedding_model)]
@@ -314,6 +317,8 @@ class DocumentSearchDialog(ModalScreen[Optional[dict]]):
     @on(Button.Pressed, '#save-document-search')
     def save(self):
         mode = self.query_one('#knowledge-embedding', Select).value
+        if mode not in DOCUMENT_SEARCH_MODES:
+            return
         values = dict(knowledge_embedding=mode, knowledge_embedding_provider='',
                       knowledge_embedding_url='', knowledge_embedding_model='')
         if mode == 'endpoint':

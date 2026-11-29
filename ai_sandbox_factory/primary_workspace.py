@@ -102,7 +102,7 @@ def image(config):
     worker_source = sandbox.tree_digest(sandbox.ROOT / 'containers/primary-worker')
     identity = f'{agent(config)}-{config["uid"]}-{config["gid"]}-{worker_source}-{digest.hexdigest()[:16]}'
     if config.get('profile'):
-        identity += '-profile-' + config['profile']['digest']
+        identity += '-profile-' + sandbox.package_image_revision(config['profile'])
     selected = options(config.get('options'))
     if selected['browser']:
         common = Path(config['common']['path'])
@@ -110,7 +110,7 @@ def image(config):
     if config.get('aws_access'):
         identity += '-aws-' + sandbox.tree_digest(sandbox.ROOT / 'containers/aws-access/client')
     if config.get('extra_skills'):
-        skills = '\n'.join(s['name'] + ':' + s['digest'] for s in config['extra_skills'])
+        skills = '\n'.join(s['name'] + ':' + sandbox.package_image_revision(s) for s in config['extra_skills'])
         identity += '-skills-' + hashlib.sha256(skills.encode()).hexdigest()[:16]
     return sandbox.stage_image(f'localhost/pi-sandbox-factory-workspace:{identity}')
 

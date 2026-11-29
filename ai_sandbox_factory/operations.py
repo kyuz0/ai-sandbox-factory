@@ -12,7 +12,7 @@ import tempfile
 
 from . import (activity, chat_history, editor_settings, host_platform, hosted_models, image_sources,
                inference, model_providers, operation_locks, primary_workspace, profile_edit,
-               provider_credentials, prompt_library, registry, runtime_context, sandbox, web_access)
+               provider_credentials, prompt_library, registry, runtime_context, sandbox, settings_projection, web_access)
 from .primary_workspace import DEFAULT_AUTH, agent as coding_agent
 from .sandbox_options import DEFAULTS, memory_limit, options, write_json
 from .settings_catalog import ADVISORS_PATH
@@ -120,24 +120,13 @@ def copy_draft(record, state_root):
     """Copy declarative settings, never private state or credential file paths."""
     config = copy.deepcopy(record['config'])
     value = copy.deepcopy(DEFAULT_SETTINGS)
-    for field in ('engine', 'network', 'memory', 'subagents', 'local_model_ports',
-                  'model_providers', 'advisors', 'extra_skills', 'extra_folders'):
-        if field in config:
-            value[field] = copy.deepcopy(config[field])
-    value.update(primary_agent=coding_agent(config), primary_auth=DEFAULT_AUTH, image_source=image_sources.mode(config),
-                 profile=config['profile']['path'], options=options(config.get('options')),
-                 name='', workspace=config['workspace'], workspace_parent=config['workspace'],
+    value.update(settings_projection.local_copy(config, Path(state_root) / record['name']))
+    value.update(name='', workspace=config['workspace'], workspace_parent=config['workspace'],
                  env_file='', pi_config='', working_directory='.',
                  reuse_from=record['name'], reused_profile=copy.deepcopy(config['profile']))
     value['_reuse_config_revision'] = sandbox.config_revision(config)
     value['share_editable_profile'] = False
     value['source_editable_profile'] = copy.deepcopy(config.get(profile_edit.EDIT))
-    value['options']['approval_model'] = 'current'  # Copies start without provider credentials.
-    value['editor'] = editor_settings.copy_choice(editor_settings.load(Path(state_root) / record['name']))
-    value['allowlist'] = (Path(state_root) / record['name'] / 'allowlist.txt').read_text()
-    value['system_prompt'] = prompt_library.selection(Path(state_root) / record['name'])
-    for row in value['options']['web_access']['providers'].values():
-        row['has_key'] = False
     return value
 
 
@@ -161,8 +150,11 @@ def copy_for_agent(value, agent):
         shared['native_approval'] = selected['native_approval']
     draft.update(primary_agent=agent, model_providers={}, local_model_ports=None, subagents=False, advisors={},
                  options=options(shared), _copy_source_agent=source)
+    # Hosted model setup belongs to Pi, in both saved declarations and review drafts.
+    draft.pop('hosted_connections', None)
+    draft.pop('_hosted_changes', None)
     draft['allowlist'] = '\n'.join(
-        f'{host}:{port}' for host, port in sandbox.parse_rules(draft['allowlist'])
+        f'{host}:{port}' for host, port in sandbox.parse_rules(draft.get('allowlist', ''))
         if host != 'local-model.internal')
     return draft
 
@@ -206,6 +198,10 @@ class Service:
 
     def command(self, *args):
         return host_platform.python_command('ai_sandbox_factory', '--state-dir', str(self.state), *args)
+
+    def export_settings(self, name, output):
+        from . import settings_transfer
+        return settings_transfer.export(self.state / name, output)
 
     def cli_recipe(self, name, *, existing_names=()):
         """Read saved-key references without exporting tokens or starting a stopped runtime."""
@@ -565,6 +561,10 @@ class Service:
                     '--engine', draft['engine'], '--image-source',
                     image_sources.choice(draft.get('image_source', DEFAULT_SETTINGS['image_source'])),
                     '--options-file', str(selected)]
+            if draft.get('_frozen_inputs'):
+                frozen_file = Path(temp) / 'inputs.json'
+                write_json(frozen_file, {**draft['_frozen_inputs'], 'advisors': draft.get('advisors', {})})
+                args += ['--frozen-inputs', str(frozen_file)]
             if draft.get('_curlie_list'):
                 args += ['--curlie-list', draft['_curlie_list']]
             if coding_agent(draft) != 'pi':
@@ -604,8 +604,8 @@ class Service:
                     args += ['--reuse-config-revision', draft['_reuse_config_revision']]
                 if shares_editable_profile(draft):
                     args += ['--reuse-editable-profile']
-                for skill in draft.get('remove_skills', []):
-                    args += ['--omit-skill', skill]
+            for skill in draft.get('remove_skills', []):
+                args += ['--omit-skill', skill]
             if draft['network'] == 'allowlist':
                 rules = Path(temp) / 'allowlist.txt'
                 rules.write_text(draft['allowlist'])

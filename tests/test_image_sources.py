@@ -341,6 +341,7 @@ class ImageSourcesTests(unittest.TestCase):
     def test_image_preference_edit_preserves_runtime_images_and_preview(self):
         state = self.root / self.config['name']
         state.mkdir()
+        (state / 'allowlist.txt').write_text('')
         service = operations.Service(self.root)
         self.config.update(image_source='local', image_refs={'workspace': IMAGE_ID, 'gateway': LOCAL})
         saved = state / 'config.json'

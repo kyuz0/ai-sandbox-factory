@@ -7,7 +7,7 @@ import shlex
 import shutil
 import sys
 
-from . import credential_inputs, editor_settings
+from . import credential_inputs, editor_settings, settings_projection
 from .sandbox_options import options, SANDBOX_NAME_LIMIT
 
 LABEL = 'CLI commands…'
@@ -233,6 +233,44 @@ def creation(draft, state_root, *, web_keys=None, optional_credentials=()):
         if tuple(prompt['path']) in optional_credentials:
             prompt['required'] = False
             prompt['label'] += ' (press Enter to skip)'
+    if archive := draft.get('_settings_archive'):
+        # Imported settings are the baseline, including choices the recipient
+        # has since disabled. Reproduce those edits even when they equal defaults.
+        if value.get('profile') == draft['_frozen_inputs']['profile']['path']:
+            value.pop('profile')
+        value.update(options=selected_options, editor=selected_editor, hosted_connections=hosted,
+                     connectors=value.get('connectors', []), advisors=draft.get('advisors') or {},
+                     ssh=draft.get('ssh') or {}, aws_access=draft.get('aws_access') or {})
+        if original := archive.get('settings'):
+            from . import settings_transfer
+            baseline = settings_transfer.import_baseline(original, value)
+            changes = {'primary_agent': value['primary_agent']} if baseline is not original else {}
+            for key, setting in value.items():
+                if key == 'editor':
+                    change = settings_projection.changed_settings(setting, {**editor_settings.DEFAULTS, **baseline.get(key, {})}, (key,))
+                elif key == 'options':
+                    change = settings_projection.changed_settings(setting, baseline.get(key, {}), (key,))
+                else:
+                    if key != 'extra_folders' and (setting == baseline.get(key) or
+                            (key not in baseline and setting in ('', [], {}, None))):
+                        continue
+                    changes[key] = setting
+                    continue
+                if change:
+                    changes[key] = change
+            value = changes
+        argv = ['create', draft['name'], '--from-settings', archive['path'],
+                '--settings-digest', archive['sha256'], '--config', '-', '--start']
+        for skill in draft.get('remove_skills', []):
+            argv.extend(['--omit-skill', skill])
+        if draft.get('open_editor'):
+            argv.append('--open')
+        steps = []
+        if draft.get('mkdir'):
+            steps.append(Step(('mkdir', '-p', '--', draft['workspace']), factory=False))
+        steps.append(document(argv, value))
+        notes = ('Asks for the required keys and passwords before creating the sandbox.',) if prompts else ()
+        return Recipe('Create sandbox', tuple(steps), str(state_root), notes)
     argv = ['create', draft['name'], '--config', '-', '--start']
     notes = []
     if draft.get('reuse_from'):
@@ -284,24 +322,17 @@ def creation(draft, state_root, *, web_keys=None, optional_credentials=()):
 
 def saved(config, state_root, *, existing_names=(), credential_status=None):
     """An explicit local creation request retaining the applied package snapshots."""
-    from . import connectors, prompt_library, sandbox
+    from . import connectors, sandbox
     name = original = config['name'][:SANDBOX_NAME_LIMIT - len('-copy')].rstrip('-') + '-copy'
     number = 2
     while name in existing_names:
         suffix = '-' + str(number)
         name, number = original[:SANDBOX_NAME_LIMIT - len(suffix)] + suffix, number + 1
     state = Path(state_root) / config['name']
-    draft = copy.deepcopy(config)
-    draft.update(name=name, profile=config['profile']['path'],
-                 model_providers={row['name']: row.get('settings', {}) for row in config.get('model_providers', [])},
-                 editor=editor_settings.copy_choice(editor_settings.load(state)), system_prompt=prompt_library.selection(state),
-                 allowlist=(state / 'allowlist.txt').read_text(), reuse_from=config['name'],
+    draft = settings_projection.saved(config, state)
+    draft.update(name=name, reuse_from=config['name'],
                  _reuse_config_revision=sandbox.config_revision(config), open_editor=False, env_file='', pi_config='')
-    # Creation's public schema uses paths; the reuse source supplies frozen skills/providers.
-    draft.pop('common', None)
-    draft.pop('extra_skills', None)
     notices = []
-    draft['options'] = options(draft.get('options'))
     if draft['options']['knowledge_embedding'] == 'local':
         draft['options']['knowledge_embedding'] = 'off'
         notices.append('The new sandbox uses keyword document search. Choose an embedding server in Document search for semantic search.')

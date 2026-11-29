@@ -52,7 +52,9 @@ def stock_eligible(config):
     # Matching content, not a registration name: edited profiles keep their own build.
     return (config.get('primary_agent', 'pi') == 'pi'
             and config.get('profile', {}).get('digest') == sandbox.tree_digest(sandbox.ROOT / 'profiles/base')
-            and image_sources._files(config['profile']['path']) == image_sources._files(sandbox.ROOT / 'profiles/base')
+            and not config['profile'].get('imported_setup')
+            and sandbox.build_context_digest(config['profile']['path'], portable=config['profile'].get('portable_files', False), all_permissions=True)
+            == sandbox.build_context_digest(sandbox.ROOT / 'profiles/base', all_permissions=True)
             and not sandbox.pendant_versions(config))
 
 

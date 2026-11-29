@@ -100,7 +100,7 @@ using the selected sandbox's saved setup. [Command recipes](cli.md#get-commands-
 
 **Main agent sandbox** identifies the container with your project files, shell
 and development tools. Additional profile services and credential containers are
-listed separately. The same name appears on **Profile and services…** and in the
+listed separately. The same name appears on **Software & services…** and in the
 agent’s sandbox instructions.
 
 Press **D** on the dashboard to change the defaults for new sandboxes.

@@ -163,6 +163,7 @@ class CreationJob(Job):
     def __init__(self, name, *, preview=None):
         super().__init__(name, 'Create sandbox · ' + name, 'Creating sandbox')
         self.preview = preview
+        self.imported = None
         self.creation = Creation(progress=self.set_progress)
         self.cancel_question = (f'Stop creating {name} and remove the containers and private state from this attempt? '
                                 'Your project files and build cache will be kept.')
@@ -184,3 +185,17 @@ class CreationJob(Job):
     @property
     def completion_message(self):
         return f'{self.name} is ready.'
+
+    def close_import(self):
+        if self.imported is not None:
+            self.imported.close()
+            self.imported = None
+
+    def discard_followup(self):
+        super().discard_followup()
+        self.close_import()
+
+    def run(self, task):
+        super().run(task)
+        if self.result != 'Failed':
+            self.close_import()

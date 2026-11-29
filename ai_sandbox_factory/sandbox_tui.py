@@ -24,6 +24,7 @@ from inspect import isawaitable
 
 from . import sandbox, editor_settings, sandbox_ssh, prompt_library, system_packages, profile_spec, profile_services, profile_runtime, profile_edit
 from .profile_edit_ui import EditProfile
+from .settings_transfer_ui import SettingsTransfer
 from .service_data_ui import SavedServiceData
 from . import chat_history
 from .sandbox_jobs import CreationJob, Job, RebuildJob
@@ -49,7 +50,7 @@ from .repository_ui import SSHDestinationFields
 from .connector_fields import ConnectorFields, connector_summary
 from . import hosted_models, inference, provider_credentials
 from .tui_widgets import WrappingCollapsible, Bullet, Command, Details, EntryDialog, Checkbox, Feedback
-from .aws_ui import AWSProfileChoices, AWSProfilePicker
+from .aws_ui import AWSAccessDialog, AWSProfileChoices, AWSProfilePicker
 from .document_search_ui import CUSTOM, DocumentSearchDialog, DocumentSearchHelp, search_description, search_summary
 from . import embedding_models
 from . import sandbox_skills
@@ -61,6 +62,7 @@ from . import image_sources, settings_effects
 from . import curlie_catalog
 from . import host_platform, registry, model_providers, updates, web_access, network_groups, communications
 from . import operation_locks
+from .frozen_inputs import saved_profile_only
 from .updating import Update
 from .sandbox_options import (APPROVAL_MODES, DEFAULTS, MAIN_AGENT_SANDBOX, SKILLS, PROFILE_SKILLS, options,
                               endpoint_rule, memory_limit, write_json, SANDBOX_NAME,
@@ -706,7 +708,7 @@ class NetworkRulesFields(Vertical):
                 yield Button('Import file', id='network-import')
                 yield Button('Export file', id='network-export')
                 if self.profile:
-                    yield Button('Profile defaults', id='reset-rules')
+                    yield Button('Software defaults', id='reset-rules')
             yield Feedback('', id='network-file-error')
 
     @on(TextArea.Changed, '#allowlist')
@@ -980,10 +982,10 @@ class ProfileServicesHelp(ModalScreen[None]):
 
     def compose(self):
         with Vertical(id='confirm-box'):
-            yield Label('Profile services', classes='title')
+            yield Label('Services', classes='title')
             with VerticalScroll(id='profile-details-body'):
                 for heading, text in (
-                    ('Startup', 'Profile services start with this sandbox.'),
+                    ('Startup', 'Services start with this sandbox.'),
                     ('Stop, start and rebuild', 'Application data is kept.'),
                     ('Create from existing…', 'Each new service initializes new application data. Existing application data is not copied.'),
                     ('Delete sandbox', 'This sandbox’s application data is permanently deleted.'),
@@ -1000,11 +1002,6 @@ class ProfileServicesHelp(ModalScreen[None]):
     @on(Button.Pressed, '#close-profile-services-help')
     def action_close(self):
         self.dismiss()
-
-
-def saved_profile_only(config):
-    return (coding_agent(config) != 'pi' or bool(config.get(profile_edit.EDIT))
-            or bool(config.get('profile', {}).get('customized_from')))
 
 
 class MoreActions(ModalScreen[Optional[str]]):
@@ -1024,7 +1021,7 @@ class MoreActions(ModalScreen[Optional[str]]):
         native = coding_agent(record.get('config', {})) != 'pi'
         use_saved_profile = saved_profile_only(record.get('config', {}))
         opening = [('Open', 'open'), ('Open with…', 'launch-with'), ('Settings', 'settings'),
-                   (cli_recipes.LABEL, 'cli-commands')]
+                   ('Export settings…', 'export-settings'), (cli_recipes.LABEL, 'cli-commands')]
         lifecycle = [('Stop sandbox' if running else 'Start sandbox', 'stop' if running else 'start'),
                      ('Rebuild sandbox…' if use_saved_profile else 'Update sources and recreate…', 'rebuild')]
         lifecycle.append(('Container updates…', 'container-updates'))
@@ -1035,7 +1032,7 @@ class MoreActions(ModalScreen[Optional[str]]):
         related = []
         saved_profile = record.get('config', {}).get('profile')
         if isinstance(saved_profile, dict) and all(key in saved_profile for key in ('name', 'digest', 'path')):
-            related.append(('Profile and services…', 'profile-information'))
+            related.append((profile_edit.SOFTWARE_LABEL + '…', 'profile-information'))
         profile = record.get('config', {}).get('profile') or {}
         if profile.get('path') and (Path(profile['path']) / 'start-here.md').is_file():
             related.append(('Getting started…', 'profile-guide'))
@@ -1163,35 +1160,35 @@ class AppliedProfile(Screen):
 
     def compose(self):
         yield Header()
-        yield Label('Profile and services · ' + self.record['name'], classes='title focused-settings-title')
+        yield Label('Software & services · ' + self.record['name'], classes='title focused-settings-title')
         yield Feedback('', id='profile-information-error', classes='profile-page-feedback', markup=False)
         with VerticalScroll(classes='form'):
             profile = self.record['config']['profile']
             with Vertical(classes='setting'):
                 yield Label(MAIN_AGENT_SANDBOX, id='profile-main-agent', classes='group-title', markup=False)
-                yield Details([('Profile', profile.get('description') or profile['name'])])
-                yield Details([('Installed profile version', profile['digest'])])
+                yield Details([('Software', profile.get('description') or profile['name'])])
+                yield Details([('Installed software version', profile['digest'])])
                 editable = self.record['config'].get(profile_edit.EDIT)
                 origin = profile.get('customized_from')
                 origin = origin or (editable and {'name': editable['origin_name'], 'digest': editable['origin_digest']})
                 if origin:
                     yield Details([('Customized from', origin['name'] + ' · ' + origin['digest'])])
                 if editable:
-                    yield Details([('Profile folder', editable['path'])])
+                    yield Details([('Software folder', editable['path'])])
                     if self.record.get('shared_profiles'):
                         yield Details([('Shared with', ', '.join(self.record['shared_profiles']))])
                 if profile_runtime.applied(self.state):
                     yield Details([('Read-only build files', profile_runtime.PATH)])
                 else:
                     yield Static('Rebuild this sandbox to make its applied recipes available inside the main agent sandbox.', markup=False)
-                yield Static('The profile and base-image recipes are separate from your project files.', classes='setting-help')
+                yield Static('The software and base-image recipes are separate from your project files.', classes='setting-help')
             if not profile.get('services'):
-                yield Static('This profile has no additional profile services.')
+                yield Static('This software has no additional services.')
             else:
                 with Horizontal(classes='profile-guide-row review-profile-row'):
-                    yield Static('Profile services', classes='section-heading')
+                    yield Static('Services', classes='section-heading')
                     yield Button('More information…', id='profile-services-information')
-                yield Feedback('Checking profile services…', id='profile-service-status', markup=False)
+                yield Feedback('Checking services…', id='profile-service-status', markup=False)
                 for name, spec in profile['services'].items():
                     with Vertical(classes='setting'):
                         yield Label(name + ' · Checking…', id='profile-service-' + name)
@@ -1299,13 +1296,15 @@ class AppliedProfile(Screen):
 
 class SettingsMenu(ModalScreen[Optional[str]]):
     BINDINGS = [('escape', 'cancel', 'Close')]
-    ACTIONS = [(category.label, action) for action, category in CATEGORIES.items()]
+    ACTIONS = [(profile_edit.SOFTWARE_LABEL, 'profile-information'),
+               *((category.label, action) for action, category in CATEGORIES.items())]
 
     def __init__(self, name, config, editor_mode, system_prompt=None, *, state=None):
         super().__init__()
         self.sandbox_name = name
         agent = coding_agent(config)
-        self.actions = ([(category.label, action) for action, category in primary_categories(agent).items()]
+        self.actions = ([(profile_edit.SOFTWARE_LABEL, 'profile-information'),
+                         *((category.label, action) for action, category in primary_categories(agent).items())]
                         if agent != 'pi' else self.ACTIONS)
         self.set_class(agent != 'pi', 'native-settings-menu')
         self.summaries = {'editor-settings': editor_settings.modes(agent)[editor_mode], 'connectors': connector_summary(config, state)}
@@ -2051,7 +2050,7 @@ class ProfileDetails(ModalScreen[None]):
 
     def compose(self):
         with Vertical(id='confirm-box'):
-            yield Label('Profile · ' + self.profile_name, markup=False, classes='title')
+            yield Label('Software · ' + self.profile_name, markup=False, classes='title')
             with VerticalScroll(id='profile-details-body'):
                 if self.description and self.description != self.profile_name:
                     yield Static(safe_text(self.description), classes='section-intro', markup=False)
@@ -2293,27 +2292,27 @@ class CopySandboxHelp(ModalScreen[None]):
                     yield Static('The new sandbox copies the source’s network rules, tools and other settings. '
                                  'Next, choose a new name and workspace, then review.', markup=False)
                 with Vertical(classes='setting'):
-                    yield Label('Profile', classes='section-heading')
-                    yield Static('The new sandbox starts with the profile version installed in the source sandbox, ' + self.record['name'] + '.', markup=False)
+                    yield Label('Software', classes='section-heading')
+                    yield Static('The new sandbox starts with the software version installed in the source sandbox, ' + self.record['name'] + '.', markup=False)
                     if editable := config.get(profile_edit.EDIT):
-                        yield Details([('Profile folder', editable['path'])])
+                        yield Details([('Software folder', editable['path'])])
                 if editable:
                     with Vertical(classes='setting'):
-                        yield Label('Sharing the profile folder', classes='section-heading')
-                        yield Static('Select Share the profile folder so both sandboxes use the same profile files. '
-                                     'Leave it unchecked for a separate copy of the installed profile.', markup=False)
+                        yield Label('Sharing the software folder', classes='section-heading')
+                        yield Static('Select Share the software folder so both sandboxes use the same software files. '
+                                     'Leave it unchecked for a separate copy of the installed software.', markup=False)
                     with Vertical(classes='setting'):
-                        yield Label('Installing later profile edits', classes='section-heading')
+                        yield Label('Installing later software edits', classes='section-heading')
                         yield Static('Editing files does not update either sandbox. In each sandbox you want to update, choose '
-                                     'Actions… → Profile and services… → Editable profile… → Review changes… → Apply profile changes.', markup=False)
-                        yield Static('To edit a separate copy later, choose Actions… → Profile and services… → Make profile editable…', markup=False)
+                                     + profile_edit.action_path(config) + ' → Review software changes… → Apply software changes.', markup=False)
+                        yield Static('To edit a separate copy later, choose ' + profile_edit.action_path({}), markup=False)
                 with Vertical(classes='setting'):
                     yield Label('Project files', classes='section-heading')
                     yield Static('Project files are not copied. Choosing the same workspace shares its files.', markup=False)
                 if profile_services.selected(config):
                     with Vertical(classes='setting'):
                         yield Label('Application data', classes='section-heading')
-                        yield Static('Application data, such as databases, is not copied. Profile services initialize new data.', markup=False)
+                        yield Static('Application data, such as databases, is not copied. Services initialize new data.', markup=False)
                 with Vertical(classes='setting'):
                     yield Label('Credentials and chats', classes='section-heading')
                     yield Static('Model and advisor credentials, including sign-ins, are not copied. Set them up on Review sandbox.', markup=False)
@@ -2373,8 +2372,8 @@ class CreateFromSandbox(EntryDialog):
                     yield Select([(name, name) for name in self.records], value=self.selected,
                                  allow_blank=False, id='copy-source')
                 with Vertical(classes='setting', id='copy-profile-setting'):
-                    yield Checkbox('Share the profile folder', value=False, id='copy-share-profile')
-                    yield Static('Both sandboxes use the same editable profile files.', classes='setting-help', id='copy-share-help')
+                    yield Checkbox('Share the software folder', value=False, id='copy-share-profile')
+                    yield Static('Both sandboxes use the same editable software files.', classes='setting-help', id='copy-share-help')
                 with Vertical(classes='setting', id='copy-credentials'):
                     yield Checkbox('Include Web Search API keys', value=False, id='copy-keys')
                     yield Static('', id='copy-keys-help', classes='setting-help', markup=False)
@@ -2543,14 +2542,17 @@ class CreationRequest(NamedTuple):
     keys: dict
     provider_label: str | None
     guide: bool
+    imported: object = None
 
 
 class NewSandbox(Screen):
-    def __init__(self, draft=None, search_keys=None):
+    def __init__(self, draft=None, search_keys=None, *, imported=None):
         super().__init__()
         self.copied_draft = draft
         self.connector_draft = {}
         self.search_keys = search_keys
+        self.imported = imported
+        self.review_screen = None
         self.AUTO_FOCUS = '#workspace' if draft else '#primary-agent'
 
     BINDINGS = [Binding('escape', 'back', 'Back')]
@@ -2563,11 +2565,12 @@ class NewSandbox(Screen):
         if self.copied_draft:
             source = settings['reused_profile']
             title = source.get('description') or source['name']
-            profiles[settings['profile']] = title + (' (saved customized profile)' if source.get('customized_from') else ' (saved profile)')
+            profiles[settings['profile']] = title + (' (saved customized software)' if source.get('customized_from') else ' (saved software)')
             self.profile_paths[settings['profile']] = source['path']
         self.profiles = profiles
         yield Header()
-        yield Label('New sandbox · 1 of 2' + (' · from ' + settings['reuse_from'] if self.copied_draft else ''),
+        yield Label('New sandbox · 1 of 2' + (' · imported settings' if self.imported else
+                                            ' · from ' + settings['reuse_from'] if self.copied_draft else ''),
                     classes='title focused-settings-title', id='new-title')
         with VerticalScroll(classes='form'):
             with Vertical(id='coding-agent-setting', classes='setting'):
@@ -2576,16 +2579,16 @@ class NewSandbox(Screen):
                              value=coding_agent(settings), allow_blank=False, id='primary-agent')
             with Vertical(id='profile-setting', classes='setting'):
                 with Horizontal(classes='profile-guide-row'):
-                    yield Label('Profile', id='profile-label')
+                    yield Label('Software', id='profile-label')
                     yield Static('', classes='action-spacer')
                     yield Button('Getting started…', id='new-profile-guide')
-                yield Select([(v, k) for k, v in profiles.items()] + [('Custom profile…', 'custom')],
+                yield Select([(v, k) for k, v in profiles.items()] + [('Custom software…', 'custom')],
                              value=settings['profile'] if settings['profile'] in profiles else 'custom',
                              allow_blank=False, id='profile')
                 yield Static('', id='profile-summary', classes='setting-help', markup=False)
             with Vertical(id='custom-profile-fields', classes='setting'):
-                yield Label('Custom profile folder')
-                yield PathField('custom-profile', title='Choose custom profile folder', placeholder='~/profiles/my-profile')
+                yield Label('Custom software folder')
+                yield PathField('custom-profile', title='Choose custom software folder', placeholder='~/profiles/my-profile')
                 yield Static('Folder containing profile.json, Dockerfile and profile.md.', classes='setting-help')
             with Vertical(classes='setting'):
                 yield Label('Workspace')
@@ -2619,7 +2622,7 @@ class NewSandbox(Screen):
             except (OSError, ValueError):
                 continue
         current = selector.value
-        selector.set_options([*choices, ('Custom profile…', 'custom')])
+        selector.set_options([*choices, ('Custom software…', 'custom')])
         selector.value = current if current == 'custom' or any(value == current for _, value in choices) else 'base'
 
     @on(Select.Changed, '#primary-agent')
@@ -2682,11 +2685,11 @@ class NewSandbox(Screen):
                     path = host_platform.local_path(profile)
                     if not path.is_dir():
                         problem = 'does not exist' if not path.exists() else 'is not a folder'
-                        raise ValueError(f'Profile folder {profile!r} {problem}. Choose an existing folder containing profile.json, Dockerfile and profile.md.')
+                        raise ValueError(f'Software folder {profile!r} {problem}. Choose an existing folder containing profile.json, Dockerfile and profile.md.')
                 metadata = (self.copied_draft['reused_profile'] if self.copied_draft and profile == self.copied_draft['reused_profile']['path']
                             else sandbox.load_profile(profile))
                 if not profile_spec.compatible(metadata, agent):
-                    raise ValueError(f'Profile {metadata["name"]!r} does not declare support for {PRIMARY_AGENTS[agent]}. Choose a compatible profile.')
+                    raise ValueError(f'Software {metadata["name"]!r} does not declare support for {PRIMARY_AGENTS[agent]}. Choose compatible software.')
                 focus = '#name'
                 name = self.query_one('#name', Input).value.strip()
                 if not SANDBOX_NAME.fullmatch(name):
@@ -2709,7 +2712,7 @@ class NewSandbox(Screen):
                          else preset(metadata['name'], self.app.defaults, metadata.get('defaults')))
                 draft.update(profile=profile, name=name, workspace=str(workspace),
                              mkdir=self.query_one('#mkdir', Checkbox).value,
-                             primary_agent=agent, primary_auth=DEFAULT_AUTH)
+                             primary_agent=agent, primary_auth=draft.get('primary_auth', DEFAULT_AUTH) if self.imported else DEFAULT_AUTH)
                 if agent != 'pi' and not self.copied_draft:
                     draft.update(model_providers={}, local_model_ports=None, subagents=False,
                                  allowlist='', env_file='', pi_config='',
@@ -2719,9 +2722,24 @@ class NewSandbox(Screen):
                 draft.update({k: v for k, v in self.connector_draft.items() if k != 'git_identity'})
                 if 'git_identity' in self.connector_draft:
                     draft['options']['git_identity'] = self.connector_draft['git_identity']
-                self.app.push_screen(SettingsForm(draft, search_keys=self.search_keys if agent == 'pi' else {},
-                                                  on_create=self.start_creation),
-                                     self.remember_connectors)
+                if self.imported and self.review_screen and (self.review_screen.primary, self.review_screen.draft['profile']) == (agent, profile):
+                    review = self.review_screen
+                    review.draft.update(name=name, workspace=str(workspace), mkdir=draft['mkdir'])
+                    review.query_one('#review-project', Details).set_rows([
+                        ('Software', review.profile.get('description') or review.profile_name), ('Workspace', str(workspace))])
+                    review.query_one('#review-agent-name', Static).update(PRIMARY_AGENTS[agent] + ' · ' + name)
+                    fields = review.query_one(FolderFields)
+                    fields.config = review.draft
+                    fields.query_one('#main-workspace', Details).set_rows([('Main workspace', str(workspace) + ' → /workspace')])
+                    fields.query_one('#working-directory-field', PathField).root = str(workspace)
+                else:
+                    self.dispose_review()
+                    review = SettingsForm(draft, search_keys=self.search_keys if agent == 'pi' else {},
+                                          on_create=self.start_creation, imported=self.imported)
+                    if self.imported:
+                        self.review_screen = review
+                        self.app.install_screen(review, 'import-review-' + str(id(self)))
+                self.app.push_screen(review, self.remember_connectors)
             except (OSError, ValueError) as error:
                 feedback = self.query_one('#workspace-error' if focus == '#workspace' else '#new-error', Feedback)
                 if focus == '#workspace':
@@ -2736,11 +2754,25 @@ class NewSandbox(Screen):
 
     def start_creation(self, request):
         app = self.app
+        self.imported = None  # The request now owns the staged packages.
+        self.dispose_review()
         self.dismiss()
         app.call_later(app.start_creation, request)
 
     def action_back(self):
         self.app.pop_screen()
+
+    def dispose_review(self):
+        if self.review_screen and self.review_screen not in self.app.screen_stack:
+            self.app.uninstall_screen(self.review_screen)
+            self.review_screen.remove()
+            self.review_screen = None
+
+    def on_unmount(self):
+        self.dispose_review()
+        if self.imported:
+            self.imported.close()
+            self.imported = None
 
 
 class PrimarySignIn(ModalScreen):
@@ -2793,10 +2825,13 @@ class SettingsForm(Screen):
     BINDINGS = [Binding('escape', 'back', 'Back'), Binding('escape', 'cancel_edit', 'Cancel')]
 
     def __init__(self, draft, editing=False, defaults=False, search_keys=None, section=None, setting=None,
-                 on_create=None):
+                 on_create=None, imported=None, owns_import=False):
         super().__init__(classes='settings-review' if not editing and not defaults else None)
         self.draft, self.editing, self.defaults_mode = draft, editing, defaults
         self.on_create = on_create
+        self.imported = imported
+        self.owns_import = owns_import
+        self._creation_check = None
         self.provider_key_choices = dict(draft.get('_provider_credential_choices', {}))
         self.local_key_choices = dict(draft.get('_local_model_keys', {}))
         self.setting = setting
@@ -2813,7 +2848,7 @@ class SettingsForm(Screen):
                                                                'knowledge_embedding_url', 'knowledge_embedding_model')}
         self.document_search_sources = embedding_models.sources(draft) if isinstance(draft.get('model_providers'), list) else {}
         self.allow_offline_search = editing and self.document_search['knowledge_embedding'] == 'local'
-        if self.document_search['knowledge_embedding'] == 'local' and not editing:
+        if self.document_search['knowledge_embedding'] == 'local' and not editing and not imported:
             self.document_search['knowledge_embedding'] = 'off'
         self.initial_section = (self.categories[setting].section if self.native else EDIT_FORMS[setting].section) if setting else section
         self.search_keys = search_keys
@@ -2839,7 +2874,7 @@ class SettingsForm(Screen):
             if self.defaults_mode:
                 with Vertical(classes='spaced-form-fields default-profile-setting'):
                     with Vertical(classes='setting'):
-                        yield Label('Default profile')
+                        yield Label('Default software')
                         yield Select([(v, k) for k, v in profile_titles().items()], value=self.profile_name if self.profile_name in profile_titles() else 'base',
                                      allow_blank=False, id='default-profile')
                 with Vertical(classes='setting'):
@@ -2848,28 +2883,28 @@ class SettingsForm(Screen):
             if not self.defaults_mode and not self.setting:
                 with Vertical(classes='setting review-profile-summary'):
                     with Horizontal(classes='profile-guide-row review-profile-row'):
-                        yield Static(PRIMARY_AGENTS[self.primary] + ' · ' + value['name'], markup=False)
+                        yield Static(PRIMARY_AGENTS[self.primary] + ' · ' + value['name'], markup=False, id='review-agent-name')
                         if self.guide:
                             yield Button('Getting started…', id='review-profile-guide')
-                    copied_profile = value.get('reuse_from') and value.get('reused_profile', {}).get('path') == value['profile']
+                    copied_profile = bool(value.get('reuse_from') or self.imported) and value.get('reused_profile', {}).get('path') == value['profile']
                     title = self.profile.get('description') or self.profile_name
                     if copied_profile:
-                        title += ' (saved customized profile)' if self.profile.get('customized_from') else ' (saved profile)'
-                    project = Details([('Profile', title if copied_profile else profile_titles().get(self.profile_name, self.profile_name)),
+                        title += ' (saved customized software)' if self.profile.get('customized_from') else ' (saved software)'
+                    project = Details([('Software', title if copied_profile else profile_titles().get(self.profile_name, self.profile_name)),
                                        ('Workspace', value['workspace'])], id='review-project')
                     project.tooltip = value['workspace']
                     yield project
                     if copied_profile and value.get('source_editable_profile'):
                         if shares_editable_profile(value):
-                            yield Details([('Profile folder', 'shared with ' + value['reuse_from'] + '. Editing files does not update either sandbox automatically.')],
+                            yield Details([('Software folder', 'shared with ' + value['reuse_from'] + '. Editing files does not update either sandbox automatically.')],
                                           id='review-profile-copy')
                         else:
-                            yield Details([('Profile folder', 'not shared. To edit the new sandbox’s profile later, choose Actions… → Profile and services… → Make profile editable…')],
+                            yield Details([('Software folder', 'not shared. To edit the new sandbox’s software later, choose Actions… → Software & services… → Customize software…')],
                                           id='review-profile-copy')
             if review and self.profile.get('services'):
                 with Vertical(classes='setting', id='review-profile-services'):
                     with Horizontal(classes='profile-guide-row review-profile-row'):
-                        yield Static('Profile services', classes='section-heading')
+                        yield Static('Services', classes='section-heading')
                         yield Button('More information…', id='profile-services-information')
                     yield Details([(name, spec['description']) for name, spec in self.profile['services'].items()])
             if value.get('_copy_source_agent') is not None:
@@ -2995,11 +3030,14 @@ class SettingsForm(Screen):
                     adapter.apply_draft(self.draft, value)
                     self.update_connector_fields()
 
-            self.app.push_screen(adapter.draft_editor(self.draft, connector), selected)
+            editor = (AWSAccessDialog(self.draft.get('aws_access'), sandbox_only=True)
+                      if self.imported and connector.id == 'aws' else adapter.draft_editor(self.draft, connector))
+            self.app.push_screen(editor, selected)
         else:
             enabled = connector.id in self.draft.get('connector_ids', [])
             granted = self.draft.get('connector_operations', {}).get(connector.id)
-            self.app.push_screen(ExternalConnectorDialog(connector, enabled=enabled, enabled_operations=granted, draft=True),
+            imported = connector.id in self.draft.get('_frozen_inputs', {}).get('connector_manifests', {})
+            self.app.push_screen(ExternalConnectorDialog(connector, enabled=enabled, enabled_operations=granted, draft=True, imported=imported),
                                  lambda value: self.save_connector_selection(connector, value))
 
     def update_connector_fields(self):
@@ -3060,9 +3098,10 @@ class SettingsForm(Screen):
     def compose_models(self, category, value, selected):
         configured=value.get('model_providers',{'local':{}})
         if isinstance(configured,list):configured={r['name']:r.get('settings',{}) for r in configured}
-        saved_rows={r['name']:r for r in value.get('model_providers',[]) if isinstance(r,dict)}
+        saved_rows={r['name']:r for r in value.get('model_providers',[]) if isinstance(r,dict) and 'manifest' in r}
+        saved_rows.update({r['name']:r for r in value.get('_frozen_inputs', {}).get('model_providers', []) if 'manifest' in r})
         available=registry.choices('provider')
-        available.update({name:row['manifest'].get('description',name) for name,row in saved_rows.items() if name not in available})
+        available.update({name:row['manifest'].get('description',name) for name,row in saved_rows.items()})
         self.provider_forms={}
         with Collapsible(title=category.label, collapsed=self.editing or self.defaults_mode, id=category.section, classes='spaced-form-fields'):
             ports = value.get('local_model_ports')
@@ -3979,6 +4018,7 @@ class SettingsForm(Screen):
         self.app.push_screen(ConfirmWithoutModel(), confirmed)
 
     def begin_creation_check(self, draft, key, approved=None):
+        self._creation_check = request = object()
         button = self.query_one('#apply', Button)
         button.disabled = True
         feedback = self.query_one('#form-error', Feedback)
@@ -3986,21 +4026,28 @@ class SettingsForm(Screen):
         feedback.update('Checking the sandbox name…' if approved is None else 'Deleting the listed resources…')
         feedback.scroll_visible(animate=False)
         self.query_one('VerticalScroll.form').disabled = True
-        self.check_creation(draft, key, approved)
+        self.check_creation(draft, key, approved, request)
 
     @work(exit_on_error=False)
-    async def check_creation(self, draft, key, approved):
+    async def check_creation(self, draft, key, approved, request):
         app = self.app
         error = None
         try:
+            if self.imported:
+                from . import settings_transfer
+                await asyncio.to_thread(settings_transfer.creation_settings, self.imported, {
+                    'extra_folders': draft.get('extra_folders', []),
+                    'aws_access': draft.get('aws_access', {}),
+                    'options': draft['options']})
+                await asyncio.to_thread(settings_transfer.check_start, draft, draft['_settings_archive']['path'])
             conflicts = await asyncio.to_thread(app.service.check_creation, draft, approved)
         except (OSError, ValueError) as cause:
             error = str(cause)
         finally:
-            if self.is_attached:
+            if self.is_attached and request is self._creation_check:
                 self.query_one('#apply', Button).disabled = False
                 self.query_one('VerticalScroll.form').disabled = False
-        if not self.is_attached or app.screen is not self:
+        if not self.is_attached or app.screen is not self or request is not self._creation_check:
             return
         feedback = self.query_one('#form-error', Feedback)
         feedback.remove_class('checking-creation')
@@ -4063,9 +4110,11 @@ class SettingsForm(Screen):
         choices = list(draft.get('_provider_credential_choices', {}))
         provider_label = self.provider_forms.get(choices[0], {}).get('description') if len(choices) == 1 else None
         if not self.editing:
+            imported = self.imported
+            self.owns_import = False
             self.dismiss()
             app.call_later(self.on_create or app.start_creation,
-                           CreationRequest(draft, key, provider_label, bool(self.guide)))
+                           CreationRequest(draft, key, provider_label, bool(self.guide), imported))
             return
         self.dismiss()
         app.call_later(app.update_configuration, draft, key, provider_label)
@@ -4081,6 +4130,9 @@ class SettingsForm(Screen):
         self.action_back()
 
     def action_back(self):
+        self._creation_check = None
+        self.query_one('#apply', Button).disabled = False
+        self.query_one('VerticalScroll.form').disabled = False
         if self.has_class('settings-review'):
             selections = {key: self.draft[key] for key in ('ssh', '_ssh_key', '_ssh_key_file', '_ssh_key_duration',
                                                            'aws_access', 'connector_ids', 'connector_operations',
@@ -4089,6 +4141,12 @@ class SettingsForm(Screen):
             self.dismiss(selections)
         else:
             self.app.pop_screen()
+
+    def on_unmount(self):
+        self._creation_check = None
+        if self.owns_import and self.imported:
+            self.imported.close()
+            self.imported = None
 
 
 def banner_title():
@@ -4351,6 +4409,9 @@ class Cockpit(App):
     #home > .buttons { margin: 0 0 1 0; }
     #home > .buttons Label { width: 1fr; }
     #home > .buttons Button:last-child { margin-right: 0; }
+    .narrow-terminal #home-primary-actions { layout: grid; grid-size: 2; grid-columns: 1fr 1fr; grid-gutter: 1 1; height: 3; }
+    .narrow-terminal #home-primary-actions Label { display: none; }
+    .narrow-terminal #home-primary-actions Button { width: 100%; margin: 0; }
     .path-row { height: 1; margin: 1 0; }
     NewSandbox .form .path-row { padding: 0 1 0 0; }
     .path-row Input { width: 1fr; margin: 0; }
@@ -4438,7 +4499,8 @@ class Cockpit(App):
     #factory-update-details { height: auto; max-height: 55vh; padding: 0 2 0 0; }
     #application-update-help { width: auto; margin: 0 0 0 2; }
     Screen:nocolor #application-update { border-left: solid white; }
-    #home { width: 100%; padding: 1 3; }
+    #home { width: 100%; padding: 1 3; overflow-x: hidden; }
+    #home-sandbox-actions { dock: bottom; height: 3; padding: 1 0; margin: 0; background: $background; }
     .compact-terminal #home { padding: 1 3 0 3; }
     .compact-terminal.missing-dependencies #details { padding: 0 0 1 0; min-height: 3; }
     .toolbar-control { height: 1; margin: 0; }
@@ -4540,7 +4602,7 @@ class Cockpit(App):
     .sandbox-alert-description { height: auto; margin-top: 1; }
     SettingsMenu #confirm-box { width: 80; max-width: 98%; height: 95%; max-height: 26; }
     .compact-terminal SettingsMenu #confirm-box { height: 100%; max-height: 100%; }
-    SettingsMenu #confirm-box > #settings-actions { height: 1fr; max-height: 100%; margin: 0; }
+    SettingsMenu #confirm-box > #settings-actions { height: 1fr; max-height: 100%; margin: 0; border: none; padding: 0; }
     SettingsMenu.native-settings-menu #confirm-box { height: auto; max-height: 95%; }
     SettingsMenu.native-settings-menu #confirm-box > #settings-actions { height: auto; max-height: 60vh; }
     InstallPackage #package-error { margin: 0 3; }
@@ -4607,11 +4669,12 @@ class Cockpit(App):
                 yield Button('Upgrade now', id='application-update-run', variant='primary', classes='toolbar-control')
                 yield Button('Update instructions…', id='application-update-help', classes='toolbar-control')
                 yield Static('', id='application-update-hint', markup=False)
-        with Vertical(id='home'):
-            with Horizontal(classes='buttons'):
+        with VerticalScroll(id='home'):
+            with Horizontal(classes='buttons', id='home-primary-actions'):
                 yield Label('Sandboxes', classes='title')
                 yield Button('New sandbox', id='new')
                 yield Button('Create from existing…', id='create-from', disabled=True)
+                yield Button('Import settings…', id='import-settings')
                 yield Button('Library…', id='packages')
             with Horizontal(id='dashboard-filters'):
                 with Vertical(id='dashboard-search'):
@@ -4632,7 +4695,7 @@ class Cockpit(App):
             yield Static('Choose a sandbox, or create your first one.', id='details', markup=False)
             yield Feedback('', id='home-error', markup=False)
             yield Feedback('', id='open-error', classes='error', markup=False)
-            with Horizontal(classes='buttons'):
+            with Horizontal(classes='buttons', id='home-sandbox-actions'):
                 yield Button('Settings', id='settings')
                 yield Button('Actions…', id='more')
                 yield Button('Jobs… (0)', id='jobs')
@@ -4656,6 +4719,7 @@ class Cockpit(App):
     def resize_banner(self):
         self.set_class(self.size.height >= 32, 'tall-terminal')
         self.set_class(self.size.height < 32, 'compact-terminal')
+        self.set_class(self.size.width < 100, 'narrow-terminal')
         self.screen_stack[0].sub_title = f'v{self.version}' if self.size.height < 32 else ''
         title = self.query_one('#title-banner', Static)
         available = self.size.width - title.styles.padding.width
@@ -5014,6 +5078,8 @@ class Cockpit(App):
             job.run(task)
             if self.is_running:
                 self.call_from_thread(self.poll_jobs)
+            elif isinstance(job, CreationJob):
+                job.close_import()
         self.run_worker(run, thread=True, exit_on_error=False)
         self.poll_jobs()
         return job
@@ -5028,7 +5094,7 @@ class Cockpit(App):
 
         def completed(finished):
             if finished.result == 'Complete':
-                finished.notice = success_message
+                finished.notice = success_message(finished.value) if callable(success_message) else success_message
             if finished.result == 'Complete' and on_success:
                 async def resume():
                     result = on_success(finished.value)
@@ -5065,7 +5131,17 @@ class Cockpit(App):
             'profile': str(draft.get('profile') or PRIMARY_AGENTS[agent]),
             'config': {'primary_agent': agent, 'network': draft.get('network', 'allowlist')},
         })
-        job.cli_recipe = cli_recipes.creation(draft, self.state_root, web_keys=request.keys)
+        job.imported = request.imported
+        try:
+            job.cli_recipe = cli_recipes.creation(draft, self.state_root, web_keys=request.keys)
+        except (OSError, ValueError) as error:
+            job.imported = None
+            job.close()
+            page = SettingsForm(draft, search_keys=request.keys, imported=request.imported,
+                                owns_import=bool(request.imported))
+            self.push_screen(page)
+            self.notify(str(error), severity='error')
+            return None
 
         def create_sandbox(log):
             if draft.get('mkdir'):
@@ -5074,13 +5150,23 @@ class Cockpit(App):
 
         def completed(finished):
             if finished.result == 'Complete':
+                finished.close_import()
                 self.prepare_job_setup(finished, draft, request.provider_label, creating=True, guide=request.guide)
             elif finished.result == 'Failed' and not job.creation.retry_blocked:
-                finished.edit = lambda: self.push_screen(SettingsForm(draft, search_keys=request.keys))
+                def edit():
+                    owner, finished.imported = finished.imported, None
+                    self.push_screen(SettingsForm(draft, search_keys=request.keys, imported=owner, owns_import=bool(owner)))
+                finished.edit = edit
                 if not os.path.lexists(self.state_root / name):
-                    finished.retry = lambda: self.start_creation(request)
+                    def retry():
+                        finished.imported = None
+                        self.start_creation(request)
+                    finished.retry = retry
             elif finished.result == 'Failed' and finished.error.startswith('Creation stopped, but cleanup failed'):
                 finished.notice = 'From the sandbox list, choose Actions… → Delete sandbox… to finish cleanup.'
+                finished.close_import()
+            else:
+                finished.close_import()
 
         return self.start_job(job, create_sandbox, completed)
 
@@ -5202,7 +5288,7 @@ class Cockpit(App):
                                  '\n', ('Engine: ', 'bold'), safe_text(record.get('engine') or 'Unknown'),
                                  ' · ', ('Gateway: ', 'bold'), safe_text(record.get('proxy', 'Unknown')))
             agent = coding_agent(record['config'])
-            label, value = ('Profile', record['profile']) if agent == 'pi' else ('Coding agent', PRIMARY_AGENTS[agent])
+            label, value = ('Software', record['profile']) if agent == 'pi' else ('Coding agent', PRIMARY_AGENTS[agent])
             text.append(' · ').append(label + ': ', style='bold').append(safe_text(value))
         details = self.query_one('#details', Static)
         details.update(text)
@@ -5284,6 +5370,9 @@ class Cockpit(App):
         return value
 
     def perform_action(self, action, *, record=None):
+        if action == 'import-settings':
+            self.push_screen(SettingsTransfer())
+            return
         if action == 'jobs':
             self.action_jobs()
             return
@@ -5327,6 +5416,8 @@ class Cockpit(App):
         elif action == 'cli-commands':
             names = [row['name'] for row in self.records]
             self.push_screen(CLICommands(loader=lambda: self.service.cli_recipe(name, existing_names=names)))
+        elif action == 'export-settings':
+            self.push_screen(SettingsTransfer(name))
         elif action == 'primary-sign-in' and native:
             self.push_screen(PrimarySignIn(record))
         elif action == 'launch-with':
@@ -5467,17 +5558,17 @@ class Cockpit(App):
             use_saved_profile = saved_profile_only(config)
             action_label = 'Rebuild sandbox' if use_saved_profile else 'Update sources and recreate'
             if use_saved_profile:
-                question = f'Rebuild {name} using its saved profile and current Factory software?'
+                question = f'Rebuild {name} using its saved software and current Factory software?'
             else:
                 args += ['--profile', source if source in profile_titles() else profile['path']]
-                profile_source = 'the installed profile' if source in profile_titles() else 'its saved profile'
+                profile_source = 'the installed software' if source in profile_titles() else 'its saved software'
                 question = f'Update {name} to FrostPi?' if migration else f'Rebuild {name} using {profile_source} and current Factory software?'
             notes = ['Workspace files, private home and saved chats are kept.']
             notes[0:0] = ['If the sandbox is running, work in its main agent sandbox stops after the build.',
                           'This includes active tasks, terminals and browser processes.',
                           'If the sandbox is stopped, it stays stopped.']
             if profile.get('services'):
-                notes.append('Profile services and their application data are kept.')
+                notes.append('Services and their application data are kept.')
             self.push_screen(Confirm(question + '\n' + settings_effects.bullets(notes), action_label, confirm_by_default=True),
                 lambda yes: self.start_rebuild(name, args) if yes else None)
         elif action == 'start':

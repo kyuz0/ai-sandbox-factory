@@ -15,8 +15,9 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from . import browser_editor, editor_settings, host_platform, operation_locks, operations, profile_edit, settings_controls, settings_plan
 from .sandbox_options import write_json
@@ -321,17 +322,17 @@ class Shell:
         if not config.get(profile_edit.EDIT):
             if (not isinstance(values, dict) or set(values) != {'destination'}
                     or not isinstance(values['destination'], str) or not values['destination'].strip()):
-                raise ValueError('Enter a new or empty host folder in the profile destination field.')
+                raise ValueError('Enter a new or empty folder in New software folder on this computer.')
             folder, _ = profile_edit.fork_destination(config, self.state, values['destination'].strip())
             return {**plan, 'operation': 'profile-fork', 'destination': str(folder),
-                    'title': 'Make profile editable', 'completion': 'Editable profile ready.',
+                    'title': 'Customize software', 'completion': 'Editable software ready.',
                     'notes': [f'Factory will attach {folder} as {profile_edit.PATH} in the sandbox.',
                               *profile_edit.consequences(config)]}
         if values != {}:
-            raise ValueError('Review profile changes uses the attached profile folder and accepts no other settings. Reload the form.')
+            raise ValueError('Review software changes uses the attached profile folder and accepts no other settings. Reload the form.')
         reviewed = operations.Service(self.state.parent).review_profile(self.state.name)
-        return {**plan, 'operation': 'profile-apply', 'title': 'Apply profile changes',
-                'completion': 'Profile changes applied.', 'profile_revision': reviewed['revision'],
+        return {**plan, 'operation': 'profile-apply', 'title': 'Apply software changes',
+                'completion': 'Software changes applied.', 'profile_revision': reviewed['revision'],
                 'runtime_effect': 'replace' if reviewed['changes'] else 'none',
                 'notes': (['Factory builds images first, then prepares services before replacing the main agent sandbox.',
                            *profile_edit.consequences(config, reviewed)] if reviewed['changes'] else
@@ -438,6 +439,11 @@ class Shell:
                 body = json.loads(await asyncio.wait_for(reader.readexactly(length), 60))
                 if not isinstance(body, dict):
                     raise ValueError('Browser control request must be a JSON object.')
+                if target == '/export-settings':
+                    if body:
+                        raise ValueError('Export settings downloads this sandbox’s saved settings and accepts no other values.')
+                    await self.export_settings(writer)
+                    return
                 data = json.dumps(await self.route(target, body)).encode()
             else:
                 status, data = 404, b'{"error":"No such browser control. Reload the Factory toolbar."}'
@@ -450,6 +456,34 @@ class Shell:
         headers.update({'Content-Type': content_type, 'Content-Length': str(len(data)), 'Connection': 'close'})
         writer.write((f'HTTP/1.1 {status} Response\r\n' + ''.join(f'{key}: {value}\r\n' for key, value in headers.items()) + '\r\n').encode() + data)
         await writer.drain()
+
+    async def export_settings(self, writer):
+        # Keep archive preparation off the event loop. Its private stream stays
+        # alive until the worker finishes, including when the page disconnects.
+        with tempfile.TemporaryFile('w+b') as archive:
+            worker = asyncio.create_task(asyncio.to_thread(
+                operations.Service(self.state.parent).export_settings, self.state.name, archive))
+            try:
+                result = await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                await worker
+                raise
+            length = archive.tell()
+            archive.seek(0)
+            headers = self.response_headers()
+            headers.update({'Content-Type': 'application/zip', 'Content-Length': str(length),
+                            'Content-Disposition': "attachment; filename*=UTF-8''" + quote(self.state.name + '-settings.zip', safe=''),
+                            'X-Factory-Export-Notices': json.dumps(result['notices'], ensure_ascii=True),
+                            'Connection': 'close'})
+            try:
+                writer.write(('HTTP/1.1 200 OK\r\n' + ''.join(f'{key}: {value}\r\n' for key, value in headers.items()) + '\r\n').encode())
+                while chunk := archive.read(65536):
+                    writer.write(chunk)
+                    await writer.drain()
+            except OSError as error:
+                # A failed download already has response headers. Do not append
+                # a second JSON HTTP response to the partial archive.
+                print(f'Settings download for {self.state.name} interrupted: {error}', file=sys.stderr, flush=True)
 
 
 

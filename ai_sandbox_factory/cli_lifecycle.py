@@ -151,7 +151,7 @@ def secrets(args, value=None):
     return value
 
 
-def complete_draft(value, args):
+def complete_draft(value, args, *, staged_inputs=None):
     if not isinstance(value, dict) or set(value) - REQUEST_FIELDS:
         invalid = sorted(set(value) - REQUEST_FIELDS) if isinstance(value, dict) else ['not an object']
         raise ValueError(f'Unknown creation fields: {", ".join(invalid)}. Use the documented CLI creation fields.')
@@ -177,7 +177,9 @@ def complete_draft(value, args):
     if not getattr(args, 'use_defaults', False):
         baseline.update(memory=None, primary_agent='pi', primary_auth=primary_workspace.DEFAULT_AUTH,
                         library_skills=[], open_editor=False, editor={**editor_settings.DEFAULTS})
-    profile = sandbox.load_profile(value.get('profile') or baseline['profile'])
+    selected_profile = value.get('profile') or baseline['profile']
+    profile = (staged_inputs['profile'] if staged_inputs and selected_profile == staged_inputs['profile']['path']
+               else sandbox.load_profile(selected_profile))
     draft = operations.preset(value.get('profile') or baseline['profile'], baseline, profile.get('defaults'))
     if primary_workspace.agent(value) != 'pi':
         draft.update(model_providers={}, local_model_ports=None, subagents=False,
@@ -186,6 +188,8 @@ def complete_draft(value, args):
         draft['options'] = options({'git_identity': draft['options']['git_identity'],
                                     'website_groups': draft['options']['website_groups']})
     draft.update(copy.deepcopy(value), name=args.name)
+    if staged_inputs is not None:
+        draft['_frozen_inputs'] = copy.deepcopy(staged_inputs)
     draft['options'] = options(draft.get('options'))
     if isinstance(draft.get('editor'), str):
         draft['editor'] = {**editor_settings.DEFAULTS, 'mode': draft['editor']}
@@ -313,12 +317,13 @@ def validate_draft(draft, state_root=None):
         aws_access.settings(draft['aws_access'])
     rules = sandbox.parse_rules(draft.get('allowlist', ''))
     sandbox.configure_local_gateway(dict(draft), draft.get('local_model_ports'), rules)
-    profile = sandbox.load_profile(draft['profile'])
+    staged = draft.get('_frozen_inputs', {}).get('profile')
+    profile = staged if staged and draft['profile'] == staged['path'] else sandbox.load_profile(draft['profile'])
     if not profile_spec.compatible(profile, primary_workspace.agent(draft)):
         raise ValueError(f'Profile {profile["name"]!r} does not support {primary_workspace.AGENTS[primary_workspace.agent(draft)]}. Choose a compatible profile.')
 
 
-def from_arguments(args):
+def from_arguments(args, *, opened=None):
     if args.config == '-' and args.secrets_stdin:
         raise ValueError('Use a creation file when reading credentials from stdin; stdin cannot contain both documents.')
     value = read_json(args.config) if args.config else {}
@@ -326,7 +331,7 @@ def from_arguments(args):
         raise ValueError('Creation configuration must be a JSON object.')
     supplied = getattr(args, '_supplied', set())
     def choose(field, flag, arg=None):
-        if flag in supplied or (not args.config and not args.use_defaults and getattr(args, arg or field, None) is not None):
+        if flag in supplied or (opened is None and not args.config and not args.use_defaults and getattr(args, arg or field, None) is not None):
             value[field] = getattr(args, arg or field)
     for field, flag in (('workspace','--workspace'),('profile','--profile'),('primary_agent','--primary-agent'),
                         ('primary_auth','--primary-auth'),('network','--network'),('memory','--memory'),
@@ -337,7 +342,7 @@ def from_arguments(args):
     if args.engine != 'auto' or '--engine' in supplied:
         value['engine'] = args.engine
     # Resolve engine precedence separately from the other saved creation choices.
-    engine = value.pop('engine', args.engine if not args.use_defaults or '--engine' in supplied else None)
+    engine = value.pop('engine', args.engine if opened is None and (not args.use_defaults or '--engine' in supplied) else None)
     for field, attribute in (('options','options_file'),('extra_folders','folders_file'),
                              ('model_providers','providers_file'),('ssh','ssh_file'),
                              ('aws_access','aws_access_file'),('system_prompt','system_prompt_file')):
@@ -350,8 +355,10 @@ def from_arguments(args):
         value['curlie_list'] = args.curlie_list
     if args.model_provider:
         value['model_providers'] = {name: {} for name in args.model_provider}
-    elif not args.config and args.local_model_ports and not args.providers_file:
+    elif opened is None and not args.config and args.local_model_ports and not args.providers_file:
         value['model_providers'] = {'local': {}}
+    if opened is not None and 'options' in value and not isinstance(value['options'], dict):
+        raise ValueError('Import options must be a JSON object of the settings to change.')
     selected = dict(value.get('options') or {})
     for key in ('knowledge_embedding','knowledge_embedding_url','knowledge_embedding_model','browser'):
         setting = getattr(args, key, None)
@@ -362,7 +369,10 @@ def from_arguments(args):
     if args.subagents is not None:
         value['subagents'] = args.subagents
     if args.editor:
-        value['editor'] = args.editor
+        if opened is not None and isinstance(value.get('editor'), dict):
+            value['editor']['mode'] = args.editor
+        else:
+            value['editor'] = args.editor
     if args.allowlist:
         value['allowlist'] = host_platform.local_path(args.allowlist).read_text()
     elif args.allow_domain:
@@ -396,7 +406,15 @@ def from_arguments(args):
         if selected_profile != source['profile']['path']:
             raise ValueError('Sharing requires the source sandbox’s applied profile. Omit --profile or select its saved profile path.')
         value['profile'] = selected_profile
-    draft = complete_draft(value, args)
+    if opened is not None:
+        from . import settings_transfer
+        value = settings_transfer.creation_settings(opened, value)
+        if engine is None:
+            engine = value.get('engine', 'auto')
+    draft = complete_draft(value, args, staged_inputs=opened.inputs if opened else None)
+    if opened is not None:
+        draft['_settings_archive'] = {'path': str(host_platform.resolve_path(args.from_settings)),
+                                      'sha256': opened.digest, 'settings': copy.deepcopy(opened.settings)}
     draft['engine'] = sandbox.choose_engine(engine or draft['engine'], quiet=True)
     if 'editor' not in value and not args.use_defaults:
         draft['editor']['mode'] = editor_settings.default_for_agent(primary_workspace.agent(draft), draft['engine'])
@@ -440,6 +458,9 @@ def start_creation(args, draft, secret_values=None):
     if primary_workspace.agent(draft) != 'pi' and any(value for field, value in values.items() if field != 'editor'):
         raise ValueError('Pi model, Web Search and Slack credentials apply only to Pi sandboxes. Use primary-login for this coding agent.')
     keys = attach_secrets(draft, values)
+    if archive := draft.get('_settings_archive'):
+        from . import settings_transfer
+        settings_transfer.check_start(draft, archive['path'])
     validate_draft(draft, manager.state)
     if getattr(args, 'use_defaults', False) and primary_workspace.agent(draft) == 'pi':
         defaults_keys = web_access.saved_keys(operations.search_keys_path(), draft['options']['web_access'])
@@ -549,7 +570,60 @@ def supervise(args):
         emit(args, {'name': args.name, 'operation': args.command, 'status': 'complete'})
 
 
+def export_settings(args):
+    from . import settings_transfer
+    output = host_platform.local_path(args.output).absolute()
+    result = settings_transfer.export(host_platform.resolve_path(args.state_dir) / args.name, output)
+    print(f'Exported settings to {output}\nSHA256 {result["sha256"]}')
+    for notice in result['notices']:
+        print(notice)
+
+
+def inspect_settings(args):
+    from . import settings_archive, settings_catalog, settings_projection, settings_transfer
+    with settings_archive.open_settings(host_platform.resolve_path(args.file)) as opened:
+        result = settings_transfer.inspect(opened)
+    if args.json:
+        return emit(args, result)
+    settings = result['settings']
+    print(f'Software: {result["software"]}')
+    print(f'Coding agent: {primary_workspace.AGENTS[primary_workspace.agent(settings)]}')
+    print(f'Network: {settings_catalog.network_mode_label(settings["network"])}')
+    for label, names in (('Services', result['services']), ('Skills', result['skills']),
+                         ('Model providers', settings.get('model_providers')),
+                         ('Hosted connections', settings.get('hosted_connections')),
+                         ('Connectors', settings.get('connectors'))):
+        if names:
+            print(f'{label}: {", ".join(names)}')
+    print('Choose a sandbox name and workspace on this computer.')
+    for message in settings_projection.unresolved(result['requirements'], {}):
+        print(message)
+    for notice in result['notices']:
+        print(notice)
+    print(f'SHA256 {result["sha256"]}')
+
+
+@contextmanager
+def creation_draft(args):
+    if not args.from_settings:
+        yield from_arguments(args)
+        return
+    from . import settings_archive
+    if args.use_defaults or args.reuse_from or args.frozen_inputs:
+        raise ValueError('Choose one settings source. Remove --use-defaults, --reuse-from or --frozen-inputs when using --from-settings.')
+    with settings_archive.open_settings(host_platform.resolve_path(args.from_settings), args.settings_digest) as opened:
+        yield from_arguments(args, opened=opened)
+
+
 def register(sub):
+    p = sub.add_parser('export-settings', help='Export applied sandbox settings and software')
+    p.add_argument('name')
+    p.add_argument('--output', metavar='FILE', required=True)
+    p.set_defaults(cli_handler=export_settings)
+    p = sub.add_parser('inspect-settings', help='Inspect a portable settings archive')
+    p.add_argument('file', metavar='FILE')
+    p.add_argument('--json', action='store_true')
+    p.set_defaults(cli_handler=inspect_settings)
     p = sub.add_parser('copy', help='Create a sandbox from an existing sandbox’s settings')
     p.add_argument('source'); p.add_argument('name'); p.add_argument('--workspace')
     p.add_argument('--primary-agent', choices=primary_workspace.AGENTS)

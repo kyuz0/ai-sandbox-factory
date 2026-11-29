@@ -7,9 +7,10 @@
   const binding = sessionStorage.getItem('factory-window');
   if (!binding || window.name !== binding) sessionStorage.removeItem('factory-control');
   let token = sessionStorage.getItem('factory-control') || '';
-  async function request(path, body = {}) {
-    const response = await fetch(path, {method:'POST', credentials:'omit',
+  const send = (path, body = {}) => fetch(path, {method:'POST', credentials:'omit',
       headers:{'Authorization':`Bearer ${token}`, 'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  async function request(path, body = {}) {
+    const response = await send(path, body);
     const text = await response.text();
     let value;
     try { value = JSON.parse(text); }
@@ -39,6 +40,7 @@
     browser:['M3 4h18v16H3V4ZM3 9h18M7 6.5h.01M11 6.5h.01'],
     settings:['M4 7h16M4 17h16M8 4v6m8 4v6'],
     fullscreen:['M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5'],
+    download:['M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4'],
     close:['m6 6 12 12M6 18 18 6'], back:['m14 5-7 7 7 7'], chevron:['m9 5 7 7-7 7']
   };
   function icon(name) {
@@ -52,7 +54,7 @@
   document.querySelectorAll('[data-icon]').forEach(node=>node.replaceChildren(icon(node.dataset.icon)));
   const drafts = new Map();
   const view = name => { $('#drawer').dataset.view = name; $('#welcome').hidden = name !== 'categories'; };
-  let state, section, plan, pending = false, applying = false, submitting = false, generation = 0, displayedJob, categoryKey;
+  let state, section, plan, pending = false, applying = false, submitting = false, exporting = false, generation = 0, displayedJob, categoryKey;
   const sections = () => (state?.controls || []).flatMap(group=>[group,...(group.children || [])]);
   const findSection = id => sections().find(group=>group.id === id);
   const parentSection = id => state?.controls.find(group=>group.children?.some(child=>child.id === id));
@@ -88,6 +90,7 @@
     return JSON.stringify(normalized(value)) !== JSON.stringify(normalized(field.value));
   }
   function controls() {
+    $('#export-settings').disabled = exporting || applying || Boolean(submitting);
     const current = section ? values() : {};
     for (const field of section?.fields || []) {
       document.getElementById(field.key).closest('.setting').hidden = !visible(field,current);
@@ -96,7 +99,7 @@
     }
     $('#apply').hidden = !section || Boolean(section.children) || (!section.fields.length && !section.action);
     $('#apply').disabled = pending || applying || !changed() || Boolean(plan && plan.operation === 'profile-apply' && !plan.changes?.length);
-    $('#apply').textContent = applying ? 'Applying…' : pending ? 'Checking…' : plan ? (plan.operation === 'profile-fork' ? 'Create editable copy' : plan.operation === 'profile-apply' ? 'Apply profile changes' : section?.id === 'packages' ? 'Install packages' : 'Apply changes') : (section?.action_label || 'Review changes');
+    $('#apply').textContent = applying ? 'Applying…' : pending ? 'Checking…' : plan ? (plan.operation === 'profile-fork' ? 'Create editable copy' : plan.operation === 'profile-apply' ? 'Apply software changes' : section?.id === 'packages' ? 'Install packages' : 'Apply changes') : (section?.action_label || 'Review changes');
     $('#cancel').textContent = 'Close';
     $('#discard').hidden = !section || Boolean(plan) || applying || !section.fields.some(field=>modified(field,current[field.key]));
     for (const button of document.querySelectorAll('#categories button,.connector-row,#close,#cancel,#discard,#section-back,#edit-change')) button.disabled = submitting;
@@ -104,7 +107,7 @@
       const parent = parentSection(section.id);
       const button = [...$('#categories').children].find(node=>node.dataset.section === (parent?.id || section.id));
       const edited = hasEdits(section,current) || (parent?.children || section.children)?.some(child=>child.id !== section.id && draftEdited(child.id));
-      button?.classList.toggle('nav-dirty',edited);
+      button?.classList.toggle('nav-dirty',Boolean(edited));
       button?.querySelector('.unsaved')?.remove();
       if (edited) button?.append(element('span','Unsaved changes','visually-hidden unsaved'));
       if (button) button.title = edited ? 'Unsaved changes' : '';
@@ -274,13 +277,13 @@
     if (section.description) $('#fields').prepend(element('p',section.description,'secondary'));
     if (section.id === 'profile') {
       const facts = element('dl',undefined,'profile-facts');
-      if (section.profile_name) facts.append(element('dt','Profile'),element('dd',section.profile_name));
+      if (section.profile_name) facts.append(element('dt','Software'),element('dd',section.profile_name));
       if (section.services?.length) { facts.append(element('dt','Services'),element('dd',section.services.join(', '))); }
       if (section.folder) {
-        facts.append(element('dt','Profile folder'),element('dd',section.folder),element('dt','Inside the sandbox'),element('dd',section.sandbox_folder));
-        $('#fields').prepend(element('p','Ask your agent to edit the profile, then review the changes here.','secondary'));
+        facts.append(element('dt','Software folder'),element('dd',section.folder),element('dt','Inside the sandbox'),element('dd',section.sandbox_folder));
+        $('#fields').prepend(element('p','Ask your agent to edit the software files, then review the changes here.','secondary'));
       } else {
-        $('#fields').prepend(element('p','Create an editable copy for this sandbox. The original profile stays unchanged.','secondary'));
+        $('#fields').prepend(element('p','Create an editable copy for this sandbox.','secondary'));
       }
       $('#fields').prepend(facts);
     }
@@ -307,6 +310,7 @@
   }
   function close() {
     if (!applying && $('#job-output').hidden) status('');
+    if (!exporting) $('#export-status').textContent = '';
     categories();
     $('#drawer').hidden = true;
     $('#settings').setAttribute('aria-expanded','false');
@@ -331,6 +335,39 @@
   };
   $('#close').onclick = close;
   $('#cancel').onclick = close;
+  $('#export-settings').onclick = async () => {
+    const button = $('#export-settings');
+    let downloadUrl;
+    exporting = true; controls();
+    const feedback = $('#export-status');
+    feedback.textContent = ''; feedback.dataset.error = 'false'; feedback.setAttribute('role','status');
+    button.querySelector('span:last-child').textContent = 'Exporting…';
+    try {
+      const response = await send('/export-settings');
+      if (!response.ok) {
+        const text = await response.text();
+        let message;
+        try { message = JSON.parse(text).error; } catch { message = text; }
+        throw new Error(`Cannot export settings (HTTP ${response.status}): ${message || 'empty response'}`);
+      }
+      const blob = await response.blob();
+      const link = element('a');
+      downloadUrl = URL.createObjectURL(blob);
+      link.href = downloadUrl;
+      const filename = response.headers.get('Content-Disposition')?.split("filename*=UTF-8''")[1];
+      link.download = filename ? decodeURIComponent(filename) : `${state?.name || 'sandbox'}-settings.zip`;
+      document.body.append(link);
+      link.click(); link.remove();
+      const notices = JSON.parse(response.headers.get('X-Factory-Export-Notices') || '[]');
+      feedback.textContent = ['Settings exported.', ...notices].join(' ');
+    } catch (error) { feedback.textContent = error.message; feedback.dataset.error = 'true'; feedback.setAttribute('role','alert'); }
+    finally {
+      // Keep the URL alive until the browser has accepted the download.
+      if (downloadUrl) setTimeout(()=>URL.revokeObjectURL(downloadUrl),0);
+      exporting = false; controls();
+      button.querySelector('span:last-child').textContent = 'Export settings';
+    }
+  };
   window.addEventListener('blur',()=>setTimeout(()=>{ if (document.activeElement === $('#editor')) toolbar(false); },0));
   document.addEventListener('keydown',event=>{
     if (event.key !== 'Escape' || submitting) return;

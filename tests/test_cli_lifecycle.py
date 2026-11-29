@@ -318,6 +318,225 @@ class PublicCreation(CliCase):
         self.assertEqual(self.jobs, [])
 
 
+class PortableSettingsCLI(CliCase):
+    def setUp(self):
+        super().setUp()
+        state = self.sandbox('source')
+        profile = sandbox.snapshot_profile(sandbox.load_profile('base'), state)
+        self.config = {'name': 'source', 'profile': profile, 'primary_agent': 'pi', 'primary_auth': 'login',
+            'engine': 'docker', 'network': 'unrestricted', 'subagents': False, 'working_directory': 'src',
+            'options': {'browser': False}, 'workspace': '/sender/workspace', 'model_providers': []}
+        (state / 'allowlist.txt').write_text('')
+        (self.workspace / 'src').mkdir()
+        self.archive = str(self.root / 'setup.zip')
+        self.export()
+        self.enterContext(patch.object(sandbox, 'choose_engine', side_effect=lambda engine, **kwargs: engine))
+
+    def export(self):
+        state = self.state / 'source'
+        (state / 'config.json').write_text(json.dumps(self.config))
+        result = self.cli('export-settings', 'source', '--output', self.archive)
+        self.assertEqual(result[0], 0, result)
+
+    def test_export_inspect_and_explicit_overrides(self):
+        from ai_sandbox_factory import cli_recipes
+        code, output, error = self.cli('inspect-settings', self.archive, '--json')
+        self.assertEqual(code, 0, error)
+        digest = json.loads(output)['sha256']
+        self.assertNotIn('/sender', output)
+        summary = self.cli('inspect-settings', self.archive)[1]
+        self.assertIn(digest, summary)
+        self.assertIn('Software: base', summary)
+        self.assertIn('Network: Unrestricted', summary)
+        self.assertEqual(json.loads(output)['settings']['network'], 'unrestricted')
+        self.assertNotIn('disabled_skills', summary)
+        self.assertNotEqual(self.cli('export-settings', 'source', '--output', self.archive)[0], 0)
+        seen = []
+        def record(service, draft, *args, **kwargs):
+            staged = Path(draft['profile'])
+            self.assertTrue((staged / 'profile.json').exists())
+            recipe = cli_recipes.creation(draft, self.state)
+            self.assertNotIn(str(staged.parent), recipe.render())
+            self.assertIn(digest, recipe.render())
+            seen.append((draft, recipe.steps[-1], staged))
+        with patch.object(operations.Service, 'save_configuration', autospec=True, side_effect=record):
+            code, _, error = self.cli('create', 'saved', '--from-settings', self.archive, '--workspace', str(self.workspace))
+            self.assertEqual(code, 0, error)
+        draft, step, staged = seen[-1]
+        self.assertNotIn('options', json.loads(step.stdin))
+        self.assertNotIn('profile', json.loads(step.stdin))
+        self.assertEqual((draft['engine'], draft['network'], draft['working_directory']), ('docker', 'unrestricted', 'src'))
+        self.assertFalse(draft['subagents'])
+        self.assertFalse(draft['options']['browser'])
+        self.assertFalse(staged.exists())
+        with patch.object(operations.Service, 'check_creation', return_value=creation.ResourceConflicts('docker', None, (), ())), patch.object(
+                operations.Service, 'create', autospec=True, side_effect=record):
+            code, _, error = self.cli(*step.argv, '--browser', '--working-directory', '.', stdin=step.stdin)
+            self.assertEqual(code, 0, error)
+        self.assertTrue(seen[-1][0]['options']['browser'])
+        self.assertEqual(seen[-1][0]['working_directory'], '.')
+        self.assertFalse(seen[-1][2].exists())
+
+    def test_editor_flag_preserves_explicit_recipient_upload_permission(self):
+        editor_settings.save(self.state / 'source', {'mode': 'pi', 'allow_uploads': True})
+        self.archive = str(self.root / 'editor.zip')
+        self.export()
+        override = self.file('editor.json', {'editor': {'allow_uploads': False}})
+        with patch.object(operations.Service, 'save_configuration') as save:
+            code, _, error = self.cli('create', 'target', '--workspace', str(self.workspace),
+                    '--from-settings', self.archive, '--config', override, '--editor', 'browser')
+        self.assertEqual(code, 0, error)
+        selected = save.call_args.args[0]['editor']
+        self.assertEqual(selected['mode'], 'browser')
+        self.assertFalse(selected['allow_uploads'])
+
+    def test_import_agent_switch_resets_pi_choices_before_explicit_native_overrides(self):
+        from ai_sandbox_factory import cli_recipes, model_providers
+        self.config.update(model_providers=model_providers.prepare({'local': {}}, self.state / 'source'),
+                           advisors={'providers': ['claude']}, subagents=True, local_model_ports='8000',
+                           network='allowlist', options={'browser': False, 'approval': 'manual',
+                           'knowledge_embedding': 'local', 'codex_web_search': True},
+                           hosted_connections={'azure': {'endpoint': 'https://example.openai.azure.com'}})
+        (self.state / 'source' / 'allowlist.txt').write_text('local-model.internal:8000\nshared.test:443')
+        self.archive = str(self.root / 'agent.zip')
+        self.export()
+        seen = []
+        with patch.object(operations.Service, 'check_creation', return_value=creation.ResourceConflicts('docker', None, (), ())), patch.object(
+                operations.Service, 'create', side_effect=lambda draft, *args, **kwargs: seen.append(draft)):
+            args = ('create', 'converted', '--from-settings', self.archive, '--workspace', str(self.workspace),
+                    '--primary-agent', 'codex', '--start')
+            for override in (False, True):
+                flags = ('--config', self.file('native.json', {'options': {'codex_web_search': True}})) if override else ()
+                code, _, error = self.cli(*args, *flags)
+                self.assertEqual(code, 0, error)
+                draft = seen[-1]
+                self.assertEqual(draft['primary_agent'], 'codex')
+                self.assertEqual(draft['allowlist'], 'shared.test:443')
+                self.assertFalse(draft.get('_hosted_changes'))
+                self.assertEqual(draft['advisors'], {})
+                self.assertEqual(draft['model_providers'], {})
+                self.assertFalse(draft['subagents'])
+                self.assertIsNone(draft['local_model_ports'])
+                self.assertFalse(draft['options']['browser'])
+                self.assertEqual(draft['options']['approval'], 'automatic')
+                self.assertEqual(draft['options']['codex_web_search'], override)
+                step = cli_recipes.creation(draft, self.state).steps[-1]
+                code, _, error = self.cli(*step.argv, stdin=step.stdin)
+                self.assertEqual(code, 0, error)
+                self.assertEqual(seen[-1]['primary_agent'], 'codex')
+                self.assertEqual(seen[-1]['options'], draft['options'])
+
+    def test_imported_web_search_selection_and_network_override_replay(self):
+        from ai_sandbox_factory import cli_recipes
+        self.config.update(network='allowlist', options={'web_access': {
+            'enabled': True, 'providers': {'exa': {}, 'brave': {}}}})
+        (self.state / 'source' / 'allowlist.txt').write_text('example.org:443')
+        self.archive = str(self.root / 'network.zip')
+        self.export()
+        args = ('create', 'target', '--from-settings', self.archive, '--workspace', str(self.workspace),
+                '--network', 'unrestricted')
+        drafts = []
+        with patch.object(operations.Service, 'save_configuration', side_effect=lambda draft, log: drafts.append(draft)), patch.object(
+                operations.Service, 'check_creation', return_value=creation.ResourceConflicts('docker', None, (), ())), patch.object(
+                operations.Service, 'create', side_effect=lambda draft, *args, **kwargs: drafts.append(draft)):
+            for providers in ({'exa': {}}, {}):
+                with self.subTest(providers=providers):
+                    config = {'options': {'web_access': {'enabled': bool(providers), 'providers': providers}}}
+                    code, _, error = self.cli(*args, '--config', self.file('override.json', config))
+                    self.assertEqual(code, 0, error)
+                    reviewed = drafts[-1]
+                    self.assertEqual(set(reviewed['options']['web_access']['providers']), set(providers))
+                    self.assertEqual(reviewed['allowlist'], '')
+                    step = cli_recipes.creation(reviewed, self.state).steps[-1]
+                    code, _, error = self.cli(*step.argv, stdin=step.stdin)
+                    self.assertEqual(code, 0, error)
+                    self.assertEqual(drafts[-1]['options']['web_access'], reviewed['options']['web_access'])
+                    self.assertEqual(drafts[-1]['allowlist'], '')
+                    self.assertEqual(drafts[-1]['network'], 'unrestricted')
+            code, _, error = self.cli(*args, '--allow-domain', 'contradiction.test:443')
+            self.assertNotEqual(code, 0)
+            self.assertIn('Unrestricted networking cannot include an allowlist', error)
+
+    def test_save_only_import_runs_the_raw_creation_subprocess_with_staged_files(self):
+        child = """
+import sys
+from pathlib import Path
+from ai_sandbox_factory import cli, creation, operation_locks, sandbox
+locks = Path(sys.argv.pop(1))
+operation_locks.private_runtime_dir = lambda: locks
+sandbox.choose_engine = lambda value, **kwargs: value
+sandbox.host_platform.check_engine = lambda *args: None
+creation.resource_conflicts = lambda config: creation.ResourceConflicts(config['engine'], None, (), ())
+cli.main()
+"""
+        def command(service, *arguments):
+            return [sys.executable, '-c', child, str(self.locks), '--state-dir', str(service.state), *arguments]
+        with patch.object(operations.Service, 'command', command):
+            code, out, error = self.cli('create', 'target', '--from-settings', self.archive, '--workspace',
+                                        str(self.workspace), '--json')
+        self.assertEqual(code, 0, error)
+        self.assertEqual(json.loads(out)['status'], 'configured')
+        saved = operations.Service(self.state).config('target')
+        self.assertTrue(Path(saved['profile']['path']).is_relative_to(self.state / 'target'))
+        self.assertTrue((Path(saved['profile']['path']) / 'Dockerfile').is_file())
+        self.assertEqual(saved['network'], 'unrestricted')
+        self.assertFalse(saved['options']['browser'])
+
+    def test_failure_releases_staging_and_digest_guard_precedes_engine_work(self):
+        seen = []
+        def fail(draft, log):
+            seen.append(Path(draft['profile']))
+            raise ValueError('synthetic save interrupted')
+        with patch.object(operations.Service, 'save_configuration', side_effect=fail):
+            args = ('create', 'target', '--from-settings', self.archive, '--workspace', str(self.workspace))
+            self.assertIn('synthetic save interrupted', self.cli(*args)[2])
+            self.assertFalse(seen[0].exists())
+            with patch.object(sandbox, 'choose_engine', side_effect=AssertionError('unexpected engine check')):
+                self.assertIn('changed since review', self.cli(*args, '--settings-digest', '0' * 64)[2])
+                for conflicting in (('--use-defaults',), ('--reuse-from', 'source')):
+                    self.assertIn('Choose one settings source', self.cli(*args, *conflicting)[2])
+
+    def test_missing_recipient_bindings_diagnosed_before_creation(self):
+        self.config['extra_folders'] = [{'name': 'reports', 'source': '/sender/reports', 'read_only': True}]
+        self.config['hosted_connections'] = {'azure': {'endpoint': 'https://test.openai.azure.com'}}
+        self.archive = str(self.root / 'bindings.zip')
+        self.export()
+        args = ('create', 'target', '--from-settings', self.archive, '--workspace', str(self.workspace), '--start')
+        with patch.object(operations.Service, 'check_creation', side_effect=AssertionError('unexpected reservation')):
+            self.assertIn('Choose local folders for reports', self.cli(*args)[2])
+            self.assertIn('needs credentials on this computer', self.cli(*args, '--config', self.file('override.json', {'extra_folders': []}))[2])
+        self.assertFalse((self.state / 'target').exists())
+
+    def test_imported_connector_login_uses_exact_manifest_and_routes(self):
+        from ai_sandbox_factory import connectors
+        plugin = {'version': 1, 'id': 'service', 'title': 'Build status', 'description': 'Build status',
+                  'documentation': 'Shows build status.', 'operations': {'read': {'url': 'https://service.example.test/status'}}}
+        folder = self.state / 'source' / 'connector-manifests'
+        folder.mkdir()
+        (folder / 'service.json').write_text(json.dumps(plugin))
+        self.config['connector_ids'] = ['service']
+        self.archive = str(self.root / 'connector.zip')
+        self.export()
+        with patch.object(connectors, 'has_token', return_value=False), patch.object(operations.Service, 'save_configuration',
+                side_effect=AssertionError('Unconnected import must be resolved before saving')):
+            code, _, error = self.cli('create', 'target', '--from-settings', self.archive, '--workspace', str(self.workspace))
+        self.assertEqual(code, 1)
+        self.assertIn(f'connector-login service --from-settings {self.archive}', error)
+        with patch.object(connectors, 'catalog', side_effect=AssertionError('unexpected lookup')), patch('ai_sandbox_factory.connector_settings.getpass.getpass', return_value='test-token') as prompt:
+            # Invoke login through the real parser with a terminal that accepts masked input.
+            class Terminal(io.StringIO):
+                def isatty(self):
+                    return True
+            with patch.object(sys, 'stdin', Terminal()), patch.object(sys, 'argv', ['factory', 'connector-login', 'service', '--from-settings', self.archive]), patch.object(
+                    connectors, 'store_token') as save, redirect_stdout(io.StringIO()) as output:
+                cli.main()
+            self.assertIn('https://service.example.test/status', output.getvalue())
+            self.assertEqual(save.call_args.args[0].id, 'service')
+            self.assertEqual(save.call_args.args[1], 'test-token')
+            prompt.assert_called_once()
+        self.assertIn('does not contain connector', self.cli('connector-login', 'missing', '--from-settings', self.archive)[2])
+
+
 class WorkerInvocation(CliCase):
     """The saved-configuration step re-enters the CLI; it must reach the worker path, not the public adapter."""
 

@@ -312,12 +312,12 @@ def exercise(state, output, *, headed=False, connectors_only=False):
             page.locator('#destination').fill(str(profile_folder))
             replacing = True
             apply('Editable profile ready.')
-            expect(page.locator('#apply')).to_have_text('Review profile changes')
+            expect(page.locator('#apply')).to_have_text('Review software changes')
             assert browser_editor.runtime(state)['url'] == editor
             assert request(editor,headers={'Cookie':cookie})[0] == 200
             page.locator('#cancel').click(); chat()
             replacing = False
-            passed('Make profile editable creates and attaches the copy; original editor address and FrostPi survive')
+            passed('Customize software creates and attaches the copy; original editor address and FrostPi survive')
             dockerfile = profile_folder/'Dockerfile'
             with dockerfile.open('a') as file:
                 file.write("\nUSER root\nRUN printf 'profile-browser-test\\n' > /opt/factory-profile-test\nUSER node\n")
@@ -328,7 +328,7 @@ def exercise(state, output, *, headed=False, connectors_only=False):
             page.screenshot(path=str(output/'profile-review.png'))
             replacing = True
             page.locator('#apply').click()
-            expect(page.locator('#status')).to_have_text('Profile changes applied.',timeout=300000)
+            expect(page.locator('#status')).to_have_text('Software changes applied.',timeout=300000)
             current=json.loads((state/'config.json').read_text())
             actual=sandbox.run(['podman','exec',sandbox.names(current)[0],'cat','/opt/factory-profile-test'],capture=True).stdout
             assert actual.strip()=='profile-browser-test',actual

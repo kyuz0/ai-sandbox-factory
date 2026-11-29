@@ -773,6 +773,31 @@ class RecoveryTests(LifecycleTestCase):
             self.assertEqual(json.loads((state / 'primary-runtime/sandbox-state.json').read_text())['network'],
                              'unrestricted')
 
+    def test_imported_categories_skip_refresh_until_first_full_start_succeeds(self):
+        groups = {'dev-python': {'domains': ['source.example.org']}}
+        self.config.update(imported_website_groups_pending=True, website_groups=groups)
+        self.config['options']['website_groups'] = list(groups)
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            (state / 'allowlist.txt').write_text('')
+            sandbox.activity.save_config(state, self.config)
+            with patch.object(sandbox, 'inspect', return_value=self.container()), patch.object(
+                    sandbox, 'run', return_value=subprocess.CompletedProcess([], 0)), patch.object(
+                    sandbox.network_groups, 'snapshots', return_value=groups) as refresh, patch.object(
+                    sandbox.profile_services, 'ready', side_effect=[ValueError('service probe failed'), None, None]):
+                with self.assertRaisesRegex(ValueError, 'service probe failed'):
+                    sandbox.up(self.config, state)
+                self.assertTrue(json.loads((state / 'config.json').read_text())['imported_website_groups_pending'])
+                sandbox.up(self.config, state, workspace_only=True)
+                refresh.assert_not_called()
+                self.assertTrue(self.config['imported_website_groups_pending'])
+                sandbox.up(self.config, state)
+                refresh.assert_not_called()
+                self.assertNotIn('imported_website_groups_pending', self.config)
+                sandbox.up(self.config, state)
+                refresh.assert_called_once()
+                self.assertEqual(self.config['website_groups'], groups)
+
     def test_up_preserves_healthy_containers_without_requiring_image_tags(self):
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp)

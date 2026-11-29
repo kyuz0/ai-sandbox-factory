@@ -6,10 +6,13 @@ import argparse
 import asyncio
 import copy
 from pathlib import Path
+import re
 import tempfile
+import threading
+from unittest.mock import patch
 
 from playwright.async_api import async_playwright, expect
-from ai_sandbox_factory import browser_shell, settings_controls
+from ai_sandbox_factory import browser_shell, settings_controls, sandbox, settings_archive, settings_transfer, operation_locks
 from ai_sandbox_factory.sandbox_options import options, write_json
 
 
@@ -18,7 +21,8 @@ async def check(output):
     with tempfile.TemporaryDirectory(prefix='factory-toolbar-visual-') as temporary:
         state=Path(temporary)/'project-development'; state.mkdir()
         config={'name':state.name,'primary_agent':'pi','network':'allowlist','memory':'8g',
-                'subagents':False,'options':options()}
+                'subagents':False,'options':options(), 'engine':'podman', 'workspace':str(Path(temporary)/'project'),
+                'profile':sandbox.snapshot_profile(sandbox.load_profile(str(sandbox.ROOT/'profiles/base')),state)}
         write_json(state/'config.json',config)
         (state/'allowlist.txt').write_text('example.test:443')
         shell=browser_shell.Shell(state)
@@ -50,7 +54,7 @@ async def check(output):
             async def capture(name):
                 await page.screenshot(path=str(output/(name+'.png')))
                 assert await page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-                for target in ('#close','#cancel','#apply'):
+                for target in ('#close','#cancel','#apply','#export-settings'):
                     node=page.locator(target)
                     if await node.is_visible():
                         box=await node.bounding_box()
@@ -68,8 +72,53 @@ async def check(output):
                     for group in current['controls']:
                         await select(group['id'])
                         await expect(page.locator('#section-title')).to_have_text(group['label'])
+                        if group['id'] == 'profile':
+                            await expect(page.locator('[data-section=profile]')).not_to_have_class(re.compile(r'nav-dirty'))
                         await capture(f'{width}-{group["id"]}')
+                locks=Path(temporary)/'locks'; locks.mkdir()
+                with patch.object(operation_locks,'private_runtime_dir',return_value=locks):
+                    for width,height in ((1440,900),(320,568)):
+                        await page.set_viewport_size({'width':width,'height':height})
+                        with patch.object(browser_shell.operations.Service,'export_settings',side_effect=ValueError('Cannot read software file: fixture permission denied. Restore access and retry.')):
+                            await page.locator('#export-settings').click()
+                            await expect(page.locator('#export-status')).to_contain_text('fixture permission denied')
+                            await expect(page.locator('#export-settings')).to_be_enabled()
+                            await capture(f'{width}-export-error')
+                        async with page.expect_download() as pending_download:
+                            await page.locator('#export-settings').click()
+                        download=await pending_download.value
+                        assert download.suggested_filename == state.name+'-settings.zip'
+                        downloaded=Path(temporary)/f'download-{width}.zip'
+                        await download.save_as(downloaded)
+                        with settings_archive.open_settings(downloaded) as opened:
+                            assert settings_transfer.inspect(opened)['software']=='base'
+                        await expect(page.locator('#export-status')).to_have_text('Settings exported.')
+                        await capture(f'{width}-exported')
                 await page.set_viewport_size({'width':1440,'height':900})
+                started, release = threading.Event(), threading.Event()
+                export = browser_shell.operations.Service.export_settings
+                def delayed(service, name, destination):
+                    started.set()
+                    release.wait()
+                    result = export(service, name, destination)
+                    result['notices'].append('Unapplied software edits are not included.')
+                    return result
+                with patch.object(operation_locks,'private_runtime_dir',return_value=locks), patch.object(browser_shell.operations.Service,'export_settings',delayed):
+                    try:
+                        async with page.expect_download():
+                            await page.locator('#export-settings').click()
+                            await asyncio.to_thread(started.wait)
+                            await expect(page.locator('#export-settings')).to_be_disabled()
+                            await select('network')
+                            await page.locator('#network').select_option('unrestricted')
+                            await page.locator('#close').click()
+                            release.set()
+                    finally:
+                        release.set()
+                await open_panel()
+                await expect(page.locator('#export-status')).to_contain_text('Unapplied software edits are not included.')
+                await expect(page.locator('#network')).to_have_value('unrestricted')
+                await page.locator('#discard').click()
                 await select('destinations')
                 search=page.get_by_role('searchbox',name='Search website categories')
                 await search.fill('python')
@@ -159,6 +208,7 @@ async def check(output):
                 await capture('390-dependency')
                 current['job']={'id':'visual-job','status':'running','title':'Profile','effect':'replace'}
                 await expect(page.locator('#status')).to_contain_text('applying',timeout=10000)
+                await expect(page.locator('#export-settings')).to_be_disabled()
                 await capture('390-applying')
                 current['job']={**current['job'],'status':'failed','error':'Profile build failed (exit 100): package example-tools was not found. Correct the package name in the Dockerfile and review again.', 'output':'Synthetic build diagnostic: unable to locate package example-tools.'}
                 await expect(page.locator('#status')).to_contain_text('exit 100',timeout=10000)
@@ -167,8 +217,8 @@ async def check(output):
                 await capture('390-failure')
                 current['job']={'id':'visual-retry','status':'running','title':'Profile','effect':'replace'}
                 await expect(page.locator('#status')).to_contain_text('applying',timeout=10000)
-                current['job']={**current['job'],'status':'succeeded','completion':'Profile changes applied.'}
-                await expect(page.locator('#status')).to_have_text('Profile changes applied.',timeout=10000)
+                current['job']={**current['job'],'status':'succeeded','completion':'Software changes applied.'}
+                await expect(page.locator('#status')).to_have_text('Software changes applied.',timeout=10000)
                 await capture('390-success')
                 for agent in ('codex','claude','agy'):
                     config['primary_agent']=agent
@@ -185,6 +235,19 @@ async def check(output):
                         await capture(f'{agent}-{group}')
                     await page.set_viewport_size({'width':390,'height':844})
                     await capture(f'390-{agent}-browser')
+                # Export remains usable if the initial settings summary fails.
+                async def unavailable():
+                    raise ValueError('Synthetic settings summary unavailable. Retry the summary.')
+                shell.snapshot=unavailable
+                await page.goto('about:blank')
+                await page.goto(shell.pair())
+                await expect(page.locator('#status')).to_contain_text('Synthetic settings summary unavailable')
+                with patch.object(operation_locks,'private_runtime_dir',return_value=locks):
+                    async with page.expect_download() as pending_download:
+                        await page.locator('#export-settings').click()
+                    download=await pending_download.value
+                    assert download.suggested_filename == state.name+'-settings.zip'
+                    await expect(page.locator('#export-status')).to_have_text('Settings exported.')
                 assert not errors,errors
                 print('PASS every settings screen at six sizes, toolbar, searchable selections, drafts, review, live state, profiles, forced colors and 200% zoom viewport',flush=True)
             finally:

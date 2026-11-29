@@ -1970,8 +1970,8 @@ PYTHONPATH=.:tests .venv/bin/python tests/render_profile_service_help.py /tmp/fa
 The UI checks cover help being absent from the main form, opening and dismissing
 the popup by keyboard and button, unchanged form values, and profiles without services.
 The renderer captures both entry points at 80×24, 120×40 and 220×50.
-The Actions menu has one **Profile and services…** entry. Its page shows
-**Make profile editable…** until a copy is attached, then **Editable profile…**.
+The Actions menu has one **Software & services…** entry. Its page shows
+**Customize software…** until a copy is attached, then **Editable software…**.
 It shows **Saved service data…** only when data exists.
 Keyboard checks cover both paths, returning after editing, and redirecting to
 an existing job. Returning reads the saved configuration without waiting for the
@@ -2049,8 +2049,33 @@ completion after leaving Job details. Inspect the actual screenshots before
 committing UI changes.
 Applying a reviewed profile must first show its replacement notice, including
 at 80×24. Enter confirms; Escape returns to the unchanged review without starting
-a job. Keep Review and Profile and services actions within their bounded forms
+a job. Keep Review software changes and Software & services actions within their bounded forms
 at wide terminal sizes.
+
+### Portable sandbox settings
+
+```sh
+PYTHONPATH=.:tests .venv/bin/python -m unittest test_settings_archive test_frozen_inputs test_settings_transfer test_cli_lifecycle.PortableSettingsCLI
+PYTHONPATH=.:tests .venv/bin/python tests/check_button_heights.py test_settings_transfer_ui
+PYTHONPATH=.:tests .venv/bin/python tests/render_settings_transfer.py /tmp/factory-sharing-ui
+PYTHONPATH=.:tests .venv/bin/python tests/render_settings_transfer.py /tmp/factory-sharing-mono --monochrome
+PYTHONPATH=.:tests .venv/bin/python tests/settings_sharing_integration.py
+```
+
+The unit and CLI tests cover archive integrity, package identity, recipient
+settings and credential choices, and the export, inspect and create commands.
+The TUI checks cover Back, cancellation, late results and failed creation followed
+by retry. Inspect the rendered import/export, folder and connection forms at all
+three terminal sizes in colour and monochrome. Browser export is covered by the
+browser toolbar checks below, including failed downloads and navigation during export.
+The integration fixture requires rootless Podman on Linux and OpenSSL. It
+exports a customized Developer + PostgreSQL sandbox, deletes the sender and
+its ZIP after staging, then creates a recipient with conflicting Library
+entries. It checks the running database software, fresh service credentials
+and data, and a real HTTPS provider request through the credential companion.
+A synthetic HTTP 503 exercises rollback and retry with the same sandbox name.
+The fixture verifies cleanup of its containers, volumes, networks and generated
+images. Shared build images remain available for subsequent runs.
 
 ### Shared editable profiles
 

@@ -11,17 +11,20 @@ from .tui_widgets import Checkbox, EntryDialog, Feedback
 class AWSAccessDialog(EntryDialog):
     BINDINGS = [('escape', 'cancel', 'Cancel')]
 
-    def __init__(self, current=None, *, duplicate=False):
+    def __init__(self, current=None, *, duplicate=False, sandbox_only=False):
         super().__init__()
         self.current = current or {}
+        self.sandbox_only = sandbox_only
         self.original = self.current if self.current.get('profile_id') and not duplicate else None
         self.title_text = 'Duplicate AWS access profile' if duplicate else 'Edit AWS access profile' if self.original else 'New AWS access profile'
+        if sandbox_only:
+            self.title_text = 'AWS access for this sandbox'
         self.initial_name = self.current.get('profile_name', '')
         if duplicate and self.initial_name:
             self.initial_name += ' copy'
 
     def on_mount(self):
-        self.set_focus(self.query_one('#aws-name', Input), scroll_visible=False)
+        self.set_focus(self.query_one('#aws-profile' if self.sandbox_only else '#aws-name', Input), scroll_visible=False)
         self.call_after_refresh(self.query_one('#aws-fields').scroll_home, animate=False)
 
     def compose(self):
@@ -34,6 +37,8 @@ class AWSAccessDialog(EntryDialog):
                     ('role', 'IAM role ARN', 'arn:aws:iam::123456789012:role/Sandbox'),
                     ('region', 'AWS region', 'eu-west-1'),
                 ]:
+                    if key == 'name' and self.sandbox_only:
+                        continue
                     with Vertical(classes='setting'):
                         yield Label(title)
                         yield Input(self.initial_name if key == 'name' else self.current.get(key, ''), placeholder=example, id='aws-' + key)
@@ -49,12 +54,18 @@ class AWSAccessDialog(EntryDialog):
                                  classes='setting-help')
                     yield Feedback('', id='aws-grants-error', markup=False)
             with Horizontal(classes='dialog-actions'):
+                if self.sandbox_only:
+                    yield Button('Remove', id='aws-remove')
                 yield Button('Cancel', id='aws-cancel')
                 yield Button('Save', id='aws-save', variant='primary')
 
     @on(Button.Pressed, '#aws-cancel')
     def action_cancel(self):
         self.dismiss(None)
+
+    @on(Button.Pressed, '#aws-remove')
+    def remove_access(self):
+        self.dismiss({})
 
     @on(Button.Pressed, '#aws-save')
     def save(self):
@@ -69,8 +80,9 @@ class AWSAccessDialog(EntryDialog):
                     if len(fields) != 2:
                         raise ValueError('Enter an action and a resource on each line.')
                     grants.append({'Action':fields[0], 'Resource':fields[1]})
-            saved = aws_profiles.save(self.query_one('#aws-name', Input).value, {**value, 'grants': grants},
-                                      original=self.original)
+            saved = (aws_access.settings({**value, 'grants': grants}) if self.sandbox_only else
+                     aws_profiles.save(self.query_one('#aws-name', Input).value, {**value, 'grants': grants},
+                                       original=self.original))
             self.dismiss(saved)
         except (ValueError, OSError) as exc:
             field = self.query_one('#aws-' + getattr(exc, 'field', 'grants'))

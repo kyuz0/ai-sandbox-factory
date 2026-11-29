@@ -34,7 +34,7 @@ def prepare(values, state, *, saved=(), refresh=False):
     for name, settings in values.items():
         previous = next((row for row in saved if row["name"] == name), None)
         use_saved = previous and (
-            not refresh or (name != "local" and name not in registry.installed("provider"))
+            not refresh or previous.get("imported_setup") or (name != "local" and name not in registry.installed("provider"))
         )
         source = Path(previous["path"]) if use_saved else registry.resolve("provider", name)
         if use_saved and sandbox.tree_digest(source) != previous["digest"]:
@@ -47,9 +47,10 @@ def prepare(values, state, *, saved=(), refresh=False):
                 raise ValueError(
                     "Secrets must be entered through configure, not saved in sandbox settings"
                 )
-        snapshot = sandbox.snapshot_profile(
-            {"name": name, "path": str(source), "digest": sandbox.tree_digest(source)}, state
-        )
+        package = {"name": name, "path": str(source), "digest": sandbox.tree_digest(source)}
+        if use_saved and previous.get('imported_setup'):
+            package.update(imported_setup=True, portable_files=True)
+        snapshot = sandbox.snapshot_profile(package, state)
         result.append(dict(snapshot, settings=settings, manifest=info))
     return result
 
@@ -84,10 +85,11 @@ def validate_network(config, rules):
 
 def digest(config):
     import hashlib
+    from . import sandbox
 
     return hashlib.sha256(
         json.dumps(
-            [(p["name"], p["digest"], p["settings"]) for p in selections(config)], sort_keys=True
+            [(p["name"], sandbox.package_image_revision(p), p["settings"]) for p in selections(config)], sort_keys=True
         ).encode()
     ).hexdigest()[:12]
 

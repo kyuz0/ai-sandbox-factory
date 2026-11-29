@@ -146,7 +146,7 @@ def save(config, state, value):
     activity.save_config(state, updated)
     inference.write_connection_checks(updated, state)
     if sandbox.network_mode(updated) == 'allowlist':
-        sandbox.update_network(updated, state, (state / 'allowlist.txt').read_text())
+        sandbox.update_network(updated, state, (state / 'allowlist.txt').read_text(), refresh_categories=False)
     activity.record(state, 'edited')
     reply = request(updated, 'configure', provider=provider, endpoint=inference.client_url(provider,saved), region=saved.get('region',''))
     if first_inference:
@@ -173,7 +173,7 @@ def remove(config, state, provider):
     else: inference.down(config, remove=True)
     inference.write_connection_checks(updated, state)
     if sandbox.network_mode(updated) == 'allowlist':
-        sandbox.update_network(updated, state, (state / 'allowlist.txt').read_text())
+        sandbox.update_network(updated, state, (state / 'allowlist.txt').read_text(), refresh_categories=False)
     request(updated, 'remove', provider=provider)
 
 

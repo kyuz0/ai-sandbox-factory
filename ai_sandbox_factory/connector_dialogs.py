@@ -5,13 +5,60 @@ import asyncio
 from textual import on, work
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, Collapsible, Label, Static
+from textual.widgets import Button, Collapsible, Input, Label, Static
 
 from . import connectors
 from .connector_fields import ConnectorFields
-from .tui_widgets import Checkbox, Command, Details, Feedback
+from .tui_widgets import Checkbox, Command, Details, EntryDialog, Feedback
 
 DISCONNECT_EFFECT = 'Disconnecting removes access for this sandbox. Your saved token stays on this computer.'
+
+
+class ConnectorToken(EntryDialog):
+    BINDINGS = [('escape', 'cancel', 'Cancel')]
+    AUTO_FOCUS = '#import-connector-token'
+    DEFAULT_CSS = '''
+    ConnectorToken { align: center middle; background: #000000 70%; }
+    ConnectorToken VerticalScroll { height: auto; max-height: 55vh; }
+    '''
+
+    def __init__(self, plugin):
+        super().__init__()
+        self.plugin = plugin
+
+    def compose(self):
+        with Vertical(id='confirm-box'):
+            yield Label('Connect ' + self.plugin.title, markup=False, classes='title')
+            with VerticalScroll(classes='spaced-form-fields'):
+                yield Details([(operation, url) for operation, url in self.plugin.routes], classes='setting')
+                with Vertical(classes='setting'):
+                    yield Label('Service token')
+                    yield Input(password=True, id='import-connector-token')
+                    yield Feedback('', id='import-connector-error', markup=False)
+            with Horizontal(classes='dialog-actions'):
+                yield Button('Cancel', id='import-connector-cancel')
+                yield Button('Save token', id='import-connector-save', variant='primary')
+
+    @on(Button.Pressed, '#import-connector-save')
+    def save(self):
+        self.query_one('#import-connector-save', Button).disabled = True
+        self.save_token(self.query_one('#import-connector-token', Input).value)
+
+    @work(exit_on_error=False)
+    async def save_token(self, value):
+        try:
+            await asyncio.to_thread(connectors.store_token, self.plugin, value)
+        except (ValueError, OSError) as error:
+            if self.is_attached:
+                self.query_one('#import-connector-error', Feedback).update(str(error))
+                self.query_one('#import-connector-save', Button).disabled = False
+        else:
+            if self.is_attached:
+                self.dismiss(True)
+
+    @on(Button.Pressed, '#import-connector-cancel')
+    def action_cancel(self):
+        self.dismiss(None)
 
 
 class ConnectorSetup(ModalScreen):
@@ -23,16 +70,20 @@ class ConnectorSetup(ModalScreen):
     ConnectorSetup .connector-command { padding: 0 2; margin: 1 0; }
     """
 
-    def __init__(self, connector):
+    def __init__(self, connector, *, imported=False):
         super().__init__()
         self.connector = connector
+        self.imported = imported
 
     def compose(self):
-        installed = next((item for item in connectors.catalog() if item.id == self.connector.id), None)
+        installed = (next((item for item in connectors.catalog() if item.id == self.connector.id), None)
+                     if not self.imported else None)
         with Vertical(id='confirm-box'):
             yield Label('Set up ' + self.connector.title, markup=False, classes='title')
             with VerticalScroll(classes='connector-setup-body'):
-                if installed and installed.account == self.connector.account:
+                if self.imported:
+                    yield Static('Use Set up token… in the connector dialog to save a token for these requests.')
+                elif installed and installed.account == self.connector.account:
                     yield Static('Run this command on your computer to save your service token.')
                     yield Command('ai-sandbox-factory connector-login ' + self.connector.id,
                                   classes='connector-command')
@@ -61,22 +112,24 @@ class ExternalConnectorDialog(ModalScreen):
     ExternalConnectorDialog .connector-endpoint Static { width: 100%; height: auto; }
     ExternalConnectorDialog #connector-scope-help { height: auto; padding: 0 0 1 0; }
     ExternalConnectorDialog .connector-help-actions { height: auto; }
-    ExternalConnectorDialog #connector-retry { margin: 0 1 0 0; }
+    ExternalConnectorDialog #connector-retry, ExternalConnectorDialog #connector-token-setup { margin: 0 1 0 0; }
     ExternalConnectorDialog #connector-agent-guide { height: auto; margin: 0 0 1 0; }
     ExternalConnectorDialog #connector-agent-text { height: auto; }
     ExternalConnectorDialog .token-state { height: auto; margin: 0 0 1 0; }
-    ExternalConnectorDialog #connector-retry, ExternalConnectorDialog #connector-setup { width: auto; padding: 0 2; }
+    ExternalConnectorDialog #connector-retry, ExternalConnectorDialog #connector-token-setup, ExternalConnectorDialog #connector-setup { width: auto; padding: 0 2; }
     ExternalConnectorDialog #connector-confirm:disabled { background: $surface-lighten-1; color: $text-muted; }
     ExternalConnectorDialog:nocolor #connector-confirm:disabled { background: #292929; color: #c9c9c9; }
     ExternalConnectorDialog:nocolor Button:focus { color: black; background: white; text-style: bold underline; }
     """
 
-    def __init__(self, connector, *, enabled, enabled_operations=None, draft=False):
+    def __init__(self, connector, *, enabled, enabled_operations=None, draft=False, imported=False):
         super().__init__()
         self.connector = connector
         self.enabled = enabled
         self.draft = draft
-        self.token_ready = enabled
+        self.imported = imported
+        self.check_credentials = not enabled or imported
+        self.token_ready = enabled and not imported
         self.multiple = len(connector.routes) > 1
         self.original = set(dict(connector.routes) if enabled_operations is None else enabled_operations)
         if not enabled:
@@ -100,12 +153,14 @@ class ExternalConnectorDialog(ModalScreen):
                 if connector.agent_instructions or connector.operation_instructions:
                     with Collapsible(title='Instructions for the coding agent', id='connector-agent-guide'):
                         yield Static('', id='connector-agent-text', markup=False)
-                if not self.enabled:
+                if self.check_credentials:
                     yield Static('Checking for a saved token…', classes='token-state', id='connector-token', markup=False)
                 if connector.routes:
                     with Horizontal(classes='connector-help-actions'):
-                        if not self.enabled:
+                        if self.check_credentials:
                             yield Button('Check again', id='connector-retry')
+                        if self.imported:
+                            yield Button('Set up token…', id='connector-token-setup')
                         yield Button('Setup instructions…', id='connector-setup')
             with Horizontal(classes='dialog-actions'):
                 if self.enabled:
@@ -121,7 +176,7 @@ class ExternalConnectorDialog(ModalScreen):
             self.query_one(Checkbox).focus()
         elif self.enabled:
             self.query_one('#connector-cancel', Button).focus()
-        if not self.enabled:
+        if self.check_credentials:
             self.query_one('#connector-retry', Button).display = False
             self.check_token(initial=True)
 
@@ -130,8 +185,9 @@ class ExternalConnectorDialog(ModalScreen):
         try:
             self.token_ready = await asyncio.to_thread(connectors.has_token, self.connector)
             message = ('Token saved on this computer.' if self.token_ready else
-                       'Save your service token on this computer, then choose Check again.\n'
-                       'ai-sandbox-factory connector-login ' + self.connector.id)
+                       'Save your service token on this computer, then choose Check again.\n' +
+                       ('Choose Set up token… to save it for the imported service.' if self.imported else
+                        'ai-sandbox-factory connector-login ' + self.connector.id))
         except (ValueError, OSError) as exc:
             self.token_ready = False
             message = 'Could not check the saved token. ' + str(exc)
@@ -141,12 +197,18 @@ class ExternalConnectorDialog(ModalScreen):
         self.query_one('#connector-retry', Button).display = not self.token_ready
         self.update_choices()
         if self.is_active and not self.multiple and (initial or self.focused is None):
-            self.query_one('#connector-confirm' if self.token_ready else '#connector-retry', Button).focus()
+            self.query_one('#connector-cancel' if self.enabled else
+                           '#connector-confirm' if self.token_ready else '#connector-retry', Button).focus()
 
     @on(Button.Pressed, '#connector-retry')
     def retry_token(self):
         self.query_one('#connector-token', Static).update('Checking for a saved token…')
         self.check_token()
+
+    @on(Button.Pressed, '#connector-token-setup')
+    def setup_token(self):
+        self.app.push_screen(ConnectorToken(self.connector),
+                             lambda saved: self.check_token() if saved and self.is_attached else None)
 
     def selected_operations(self):
         if not self.multiple:
@@ -184,7 +246,7 @@ class ExternalConnectorDialog(ModalScreen):
 
     @on(Button.Pressed, '#connector-setup')
     def instructions(self):
-        self.app.push_screen(ConnectorSetup(self.connector))
+        self.app.push_screen(ConnectorSetup(self.connector, imported=self.imported))
 
     @on(Button.Pressed, '#connector-confirm')
     def confirm(self):

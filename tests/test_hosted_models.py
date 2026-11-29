@@ -153,7 +153,7 @@ class HostedModelsTests(unittest.TestCase):
                 raise OSError('cannot write applied versions')
             with patch.object(h, 'request', side_effect=request), patch.object(inference, 'build'), \
                  patch.object(inference, 'up'), patch.object(inference, 'credentials', return_value={}), \
-                 patch.object(sandbox, 'update_network', side_effect=lambda *args: events.append('network')), \
+                 patch.object(sandbox, 'update_network', side_effect=lambda *args, **kwargs: events.append('network')), \
                  patch.object(container_updates, 'record_applied', side_effect=record):
                 with self.assertRaisesRegex(OSError, 'cannot write applied versions'):
                     h.save(config, state, {'provider': 'openrouter', 'key': 'synthetic-key'})

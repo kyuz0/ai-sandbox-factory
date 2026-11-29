@@ -44,10 +44,13 @@
       <details id="job-output" hidden><summary>Diagnostic output</summary><pre></pre></details>
     </div>
   </div>
-  <div class="feedback"><p id="status" role="status"></p><p id="connection" class="secondary" role="status"></p></div>
+  <div class="feedback"><p id="status" role="status"></p><p id="export-status" role="status"></p><p id="connection" class="secondary" role="status"></p></div>
   <div class="actions">
-    <button id="discard" class="text-button" hidden>Discard edits</button>
-    <button id="cancel">Close</button><button id="apply" class="primary" disabled>Review changes</button>
+    <div class="actions-secondary">
+      <button id="export-settings" class="text-button" title="Download saved settings and installed software definitions"><span data-icon="download"></span><span>Export settings</span></button>
+      <button id="discard" class="text-button" hidden>Discard edits</button>
+    </div>
+    <div class="actions-primary"><button id="cancel">Close</button><button id="apply" class="primary" disabled>Review changes</button></div>
   </div>
 </aside>
 <script src="/panel.js"></script>

@@ -8,7 +8,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from textual.widgets import Button, Input, OptionList, Static
+from textual.widgets import Button, Input, Label, OptionList, Static
 from ai_sandbox_factory import profile_edit, sandbox
 from ai_sandbox_factory.profile_edit_ui import EditProfile, ReviewProfile, consequences
 from ai_sandbox_factory.chat_history_ui import DeleteSandbox
@@ -117,7 +117,7 @@ class ProfileEditUI(unittest.IsolatedAsyncioTestCase):
                         await app.workers.wait_for_complete()
                         await pilot.pause()
                         text=str(page.query_one('#review-profile-copy',Static).render())
-                        self.assertEqual('Make profile editable…' in text,not shared)
+                        self.assertEqual('Customize software…' in text,not shared)
                         self.assertNotIn('→ Edit profile…',text)
                         await pilot.press('escape')
 
@@ -151,13 +151,13 @@ class ProfileEditUI(unittest.IsolatedAsyncioTestCase):
                     self.assertIsInstance(app.screen,AppliedProfile)
                     page=app.screen
                     control = page.query_one('#profile-information-edit', Button)
-                    self.assertEqual(str(control.label), 'Make profile editable…')
-                    self.assertIn('Make profile editable…', control.render_line(0).text)
+                    self.assertEqual(str(control.label), 'Customize software…')
+                    self.assertIn('Customize software…', control.render_line(0).text)
                     self.assertEqual(app.focused.id,'profile-information-back')
                     await pilot.press('tab','enter')
                     await pilot.pause()
                     self.assertIsInstance(app.screen,EditProfile)
-                    self.assertEqual(str(app.screen.query_one('.focused-settings-title').render()), 'Make profile editable · example')
+                    self.assertEqual(str(app.screen.query_one('.focused-settings-title').render()), 'Customize software · example')
                     await pilot.press('escape')
                     await app.workers.wait_for_complete()
                     self.assertIs(app.screen,page)
@@ -180,14 +180,14 @@ class ProfileEditUI(unittest.IsolatedAsyncioTestCase):
                 await app.workers.wait_for_complete()
                 page=AppliedProfile(record(),Path(temp))
                 await app.push_screen(page)
-                self.assertEqual(str(page.query_one('#profile-information-edit', Button).label), 'Make profile editable…')
+                self.assertEqual(str(page.query_one('#profile-information-edit', Button).label), 'Customize software…')
                 page.query_one('#profile-information-edit',Button).press()
                 await pilot.pause()
                 await pilot.press('escape')
                 await app.workers.wait_for_complete()
                 await pilot.pause()
                 self.assertEqual(page.record['config'],updated['config'])
-                self.assertEqual(str(page.query_one('#profile-information-edit', Button).label), 'Editable profile…')
+                self.assertEqual(str(page.query_one('#profile-information-edit', Button).label), 'Editable software…')
                 self.assertEqual(app.focused.id,'profile-information-edit')
                 self.assertIn(updated['config'][profile_edit.EDIT]['path'],
                               ' '.join(str(widget.render()) for widget in page.query(Static)))
@@ -298,7 +298,7 @@ class ProfileEditUI(unittest.IsolatedAsyncioTestCase):
                         await app.push_screen(deletion)
                         await pilot.pause()
                         text = ' '.join(str(item.render()) for item in deletion.query(Static))
-                        self.assertIn('Factory kept old service data when you applied profile changes or restored saved data.',text)
+                        self.assertIn('Factory kept old service data when you applied software changes or restored saved data.',text)
                         self.assertIn('It is stored in Podman volumes on this computer.',text)
                         self.assertIn('Deleting this sandbox permanently deletes that data.',text)
                         self.assertNotIn('kept from previous profile',text)
@@ -351,6 +351,7 @@ class ProfileEditUI(unittest.IsolatedAsyncioTestCase):
                     screen=ReviewProfile(record(True),review(changed))
                     await app.push_screen(screen)
                     await pilot.pause()
+                    self.assertEqual(str(screen.query_one('Label.title', Label).render()), 'Review software changes · example')
                     text=' '.join(str(item.render()) for item in screen.query(Static))
                     self.assertIn('Review ID',text)
                     self.assertIn(review()['revision'],text)
@@ -364,7 +365,7 @@ class ProfileEditUI(unittest.IsolatedAsyncioTestCase):
                             await pilot.press('enter')
                             await pilot.pause()
                             start.assert_not_called()
-                            self.assertIn('Apply the reviewed profile changes to example?',app.screen.message)
+                            self.assertIn('Apply the reviewed software changes to example?',app.screen.message)
                             self.assertIn('saved chats',' '.join(app.screen.notes))
                             await pilot.press('escape')
                             self.assertIs(app.screen,screen)
@@ -393,12 +394,12 @@ class ProfileEditUI(unittest.IsolatedAsyncioTestCase):
                             await pilot.pause()
                             check_input_layout(screen)
                             if isinstance(screen,AppliedProfile):
-                                expected = 'Editable profile…' if screen.record['config'].get(profile_edit.EDIT) else 'Make profile editable…'
+                                expected = 'Editable software…' if screen.record['config'].get(profile_edit.EDIT) else 'Customize software…'
                                 control = screen.query_one('#profile-information-edit', Button)
                                 self.assertEqual(str(control.label), expected)
                                 self.assertIn(expected, control.render_line(0).text)
                             elif isinstance(screen,EditProfile):
-                                expected = 'Editable profile' if screen.record['config'].get(profile_edit.EDIT) else 'Make profile editable'
+                                expected = 'Editable software' if screen.record['config'].get(profile_edit.EDIT) else 'Customize software'
                                 self.assertEqual(str(screen.query_one('.focused-settings-title').render()), expected + ' · example')
                             if isinstance(screen,(EditProfile,ReviewProfile)):
                                 self.assertLessEqual(screen.query_one('.form').region.width,100)
@@ -410,7 +411,7 @@ class ProfileEditUI(unittest.IsolatedAsyncioTestCase):
                             await pilot.press('escape')
                         app.perform('rebuild',record=record(True))
                         await pilot.pause()
-                        self.assertIn('saved profile',app.screen.message)
+                        self.assertIn('saved software',app.screen.message)
                         with patch.object(app,'start_rebuild') as rebuild:
                             await pilot.press('enter')
                             await pilot.pause()
@@ -453,7 +454,7 @@ class ProfileEditUI(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(app.configuration_draft(row)['profile'],row['config']['profile']['path'])
                 app.perform('rebuild',record=row)
                 await pilot.pause()
-                self.assertIn('saved profile',app.screen.message)
+                self.assertIn('saved software',app.screen.message)
                 with patch.object(app,'start_rebuild') as rebuild:
                     await pilot.press('enter')
                     await pilot.pause()
@@ -470,11 +471,31 @@ class ProfileEditUI(unittest.IsolatedAsyncioTestCase):
                 await app.push_screen(copied)
                 await pilot.pause()
                 self.assertEqual(copied.profiles[draft['profile']],
-                                 row['config']['profile']['description']+' (saved customized profile)')
+                                 row['config']['profile']['description']+' (saved customized software)')
 
     def test_replacement_notice_covers_state_changes_while_review_is_open(self):
         self.assertEqual(consequences(record(running=True)),consequences(record(running=False)))
         self.assertIn('If example is stopped, it stays stopped.',consequences(record())[1])
+
+    async def test_imported_profile_name_cannot_select_a_recipient_library_profile(self):
+        for name in ('base', 'recipient-profile'):
+            row = record()
+            row['config']['profile'].update(name=name, path='/applied/imported/software', imported_setup=True)
+            row['config']['profile'].pop('registry_name', None)
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp, patch(
+                    'ai_sandbox_factory.updates.available_update', return_value=None):
+                app = Cockpit(Path(tmp), FakeService([]))
+                async with app.run_test(size=(80, 24)) as pilot:
+                    await app.workers.wait_for_complete()
+                    (Path(tmp) / 'example').mkdir()
+                    (Path(tmp) / 'example/allowlist.txt').write_text('')
+                    self.assertEqual(app.configuration_draft(row)['profile'], '/applied/imported/software')
+                    app.perform('rebuild', record=row)
+                    await pilot.pause()
+                    with patch.object(app, 'start_rebuild') as rebuild:
+                        await pilot.press('enter')
+                        await pilot.pause()
+                        rebuild.assert_called_once_with('example', ['recreate', 'example'])
 
 
 if __name__=='__main__':

@@ -60,7 +60,12 @@ def curlie_needed(config, changes):
     from .sandbox_options import options
     if not isinstance(changes,dict) or changes.get('network', config.get('network','allowlist')) != 'allowlist':
         return False
+    current = options(config.get('options'))['website_groups']
     names = options(changes.get('options',config.get('options')))['website_groups']
+    if config.get('imported_website_groups_pending') and names == current:
+        # A non-network edit must not attach the workstation's Curlie revision
+        # to the initial rules accepted during import.
+        return False
     return (not changes.get('curlie_list') and not curlie_catalog.assigned(config.get('website_groups',{}))
             and any(network_groups.catalog()[name].get('curlie') for name in names))
 

@@ -161,12 +161,22 @@ def validate_key(key):
     return key
 
 
+def validate_choice(binding, *, key='', ref=None, label='', replace=None):
+    """Validate an explicit saved/new key choice without changing credentials."""
+    if not binding:
+        raise ValueError('This provider uses a different credential flow.')
+    if ref:
+        if key or label or replace:
+            raise ValueError('Choose a saved key or enter a new one.')
+    else:
+        validate_key(key)
+
+
 def assign(config, state, provider, *, key='', ref=None, label='', replace=None):
     from . import inference
     route = inference.routes(config).get(provider)
     binding = scope('local' if route and route.get('local') else provider, route)
-    if not binding:
-        raise ValueError('This provider uses a different credential flow.')
+    validate_choice(binding, key=key, ref=ref, label=label, replace=replace)
     status = inference.credentials(config, state, {'status': True})
     if 'assignments' not in status:
         inference.up(config, state)
@@ -174,8 +184,6 @@ def assign(config, state, provider, *, key='', ref=None, label='', replace=None)
         if 'assignments' not in status:
             raise ValueError('The inference service does not support saved key assignments.')
     if ref:
-        if key or label or replace:
-            raise ValueError('Choose a saved key or enter a new one.')
         key = read(ref, binding)
         label = entries(binding).get(ref, {}).get('label')
         if not label:

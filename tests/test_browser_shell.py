@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 import fcntl
+import io
 import subprocess
 import socket
 import shutil
@@ -10,6 +11,7 @@ import time
 import sys
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -75,6 +77,61 @@ class ShellCase(unittest.IsolatedAsyncioTestCase):
                              'Cross-Origin-Opener-Policy: same-origin', 'Referrer-Policy: no-referrer'):
                 self.assertIn(expected, head)
             self.assertNotIn(self.shell.bearer, body.decode())
+
+    async def test_settings_download_uses_saved_sandbox_and_existing_auth_boundary(self):
+        from ai_sandbox_factory import sandbox, settings_archive, settings_transfer
+        self.config.update(profile=sandbox.snapshot_profile(
+            sandbox.load_profile(str(sandbox.ROOT / 'profiles/base')), self.state),
+            workspace='/sender/project', subagents=False, primary_agent='pi')
+        write_json(self.state / 'config.json', self.config)
+        (self.state / 'private-key').write_text('PRIVATE_SENTINEL')
+        expected = io.BytesIO()
+        result = settings_transfer.export(self.state, expected)
+        for changes in ({'Authorization': ''}, {'Origin': 'http://editor.invalid'}, {'Host': 'evil.invalid'}):
+            code, _, _ = await self.request('/export-settings', headers={**self.headers, **changes})
+            self.assertIn(code, (400, 403))
+        code, _, content = await self.request('/export-settings', {'name': 'another-sandbox'})
+        self.assertEqual(code, 400)
+        self.assertIn('accepts no other values', json.loads(content)['error'])
+        code, headers, content = await self.request('/export-settings')
+        self.assertEqual(code, 200, content)
+        self.assertIn('Content-Type: application/zip', headers)
+        self.assertIn("filename*=UTF-8''example-settings.zip", headers)
+        self.assertIn('Cache-Control: no-store', headers)
+        self.assertEqual(content, expected.getvalue())
+        archive = self.state.parent / 'download.zip'
+        archive.write_bytes(content)
+        with settings_archive.open_settings(archive, expected_digest=result['sha256']) as opened:
+            self.assertEqual(settings_transfer.inspect(opened)['software'], 'base')
+            self.assertNotIn('/sender/project', json.dumps(opened.settings))
+        with browser_shell.operation_locks.sandbox('example', 'update'):
+            code, _, content = await self.request('/export-settings')
+        self.assertEqual(code, 400)
+        self.assertIn('another Factory operation', json.loads(content)['error'])
+
+    async def test_cancelled_export_joins_writer_before_closing_archive(self):
+        started = threading.Event()
+        release = threading.Event()
+        streams = []
+        def export(service, name, stream):
+            streams.append(stream)
+            started.set()
+            release.wait()
+            stream.write(b'completed')
+            return {'notices': []}
+        with patch.object(operations.Service, 'export_settings', export):
+            task = asyncio.create_task(self.shell.export_settings(None))
+            try:
+                await asyncio.to_thread(started.wait)
+                task.cancel()
+                await asyncio.sleep(0)
+                self.assertFalse(task.done())
+                self.assertFalse(streams[0].closed)
+            finally:
+                release.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        self.assertTrue(streams[0].closed)
 
     async def test_wrong_host_origin_cookie_and_bearer_cannot_control(self):
         for changes in ({'Host': 'evil.example'}, {'Origin': 'http://evil.example'}, {'Origin': ''},

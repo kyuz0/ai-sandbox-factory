@@ -8,6 +8,7 @@ Run `ai-sandbox-factory COMMAND --help` for every option of a command.
 - [Creation files and credentials](#creation-files-and-credentials)
 - [Inspect and change settings](#inspect-and-change-settings)
 - [Models and keys](#models-and-keys)
+- [Import and export settings](sharing.md#command-line)
 - [Copies and profiles](#copies-and-profiles)
 - [Chats](#chats)
 - [Libraries and defaults](#libraries-and-defaults)
@@ -435,8 +436,10 @@ These commands can be cancelled: `create --start`, `copy`, `update`, `recreate`,
 | **Install system packages…** | `install-system-packages dev PACKAGE…` |
 | **Update sources and recreate…**, **Rebuild sandbox…** | `recreate dev` |
 | **Container updates…** | `inspect dev --section updates`, then `update-containers dev --revision REVIEW_ID` |
-| **Make profile editable…** | `profile-fork` |
-| **Review changes…** | `profile-review`, then `profile-apply` |
+| **Customize software…** | `profile-fork` |
+| **Export settings…** | `export-settings NAME --output FILE` |
+| **Import settings…** | `create NAME --from-settings FILE --workspace PATH` |
+| **Review software changes…** | `profile-review`, then `profile-apply` |
 | **Export chat history…** | `chat export` |
 | **Import chat history…** | `chat import` |
 | **Continue in another sandbox…** | `chat copy` |

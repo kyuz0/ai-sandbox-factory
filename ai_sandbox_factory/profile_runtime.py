@@ -15,6 +15,13 @@ AUTHORING = PATH + '/authoring/README.md'
 def identity(config, image_id):
     values = [image_id, config['profile']['digest'], config['common']['digest'],
               config.get('primary_agent', 'pi'), validator_digest()]
+    for key in ('profile', 'common'):
+        package = config[key]
+        directory = Path(package.get('path', '')).name
+        # Snapshot variants distinguish mode or directory changes even when
+        # the build produces identical container image bytes.
+        if directory.startswith(package['digest'] + '-'):
+            values.append([key, directory])
     if 'workspace_layers' in config:
         values.append(config['workspace_layers'])
     if config.get('image_refs') or config.get('image_artifacts'):

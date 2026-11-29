@@ -37,7 +37,7 @@ continues to forward to the new application. [Migration details](docs/usage.md#u
 
 ## Create a sandbox
 
-1. Choose **New sandbox** and select a **Coding agent**. Choose a compatible **Profile**. Pick your **Workspace**, check the **Sandbox name**, then choose **Continue**.
+1. Choose **New sandbox** and select a **Coding agent**. Choose compatible **Software**. Pick your **Workspace**, check the **Sandbox name**, then choose **Continue**.
 2. On **Review sandbox**, set up the agent you chose.
    - **Pi** — Open **Model Providers**. For a local model, enable **Connect to models on this computer** and enter the server port, usually `8000`. If a model is missing, check that the server is running and refresh the model list. For OpenRouter, Together, Azure/Foundry or Bedrock, choose **Connect hosted provider…**. Hosted credentials stay in a separate container. [Local models](docs/usage.md#local-models) · [Hosted models](docs/hosted-models.md)
    - **Codex, Claude Code or Antigravity** — **Copy sign-in from this computer** is selected by default where supported. Choose **Sign in inside the sandbox** if you want a fresh login. [Agent sign-in](docs/usage.md#choose-a-coding-agent)
@@ -63,6 +63,13 @@ SSH & Git and AWS are built in. [Connectors](docs/connectors.md) explains how to
 
 If a hosted-only setup hits a `pasta` error on Linux or WSL, turn off
 **Connect to models on this computer**. [Linux local model requirements](docs/platforms.md#linux-local-models)
+
+## Share a sandbox setup
+
+Choose **Actions… → Export settings…** to save the sandbox’s settings and installed
+software definitions in one file. On another computer, choose **Import settings…**,
+pick a workspace and review the setup. In the browser editor, open **Settings → Export settings**.
+[What is included and CLI commands](docs/sharing.md)
 
 ## What the sandbox can access
 
@@ -96,9 +103,9 @@ Change network rules, approvals and other common settings, or install packages,
 without returning to the terminal. Review the effect before applying.
 [Browser toolbar](docs/browser-editor.md#sandbox-toolbar)
 
-Make permanent profile changes with **Actions… → Profile and services… → Make profile editable…**.
+Customize installed software and services with **Settings → Software & services → Customize software…**.
 Factory creates a separate writable copy outside the project for you or your agent.
-Use **Editable profile… → Review changes…** to review and apply later edits.
+Use **Editable software… → Review software changes…** to review and apply later edits.
 Factory keeps existing application data when applying these changes.
 [Edit and validate profiles](ai_sandbox_factory/containers/dev/profile-authoring/README.md#edit-the-profile-of-an-existing-sandbox)
 

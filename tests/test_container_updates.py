@@ -53,6 +53,72 @@ class UpdatePlanTests(unittest.TestCase):
         self.assertEqual(sorted(self.state.rglob('*')), before)
         self.run.assert_not_called()
 
+    def test_mode_only_difference_survives_identical_legacy_profile_digests(self):
+        import shutil
+        installed = sandbox.load_profile('base')
+        copied = self.state / 'saved'
+        shutil.copytree(installed['path'], copied)
+        file = copied / 'profile.md'
+        file.chmod(file.stat().st_mode ^ 0o100)
+        self.metadata['factory_profile_digest'] = installed['digest']
+        self.save_build()
+        self.target['profile'] = installed
+        self.config['profile'] = {**installed, 'path':str(copied), 'imported_setup':True,
+                                  'import_origin':{'name':'base','factory_version':'2.0','matched_installed': True}}
+        with patch('ai_sandbox_factory.updates.installed_version', return_value='2.0') as version:
+            self.assertEqual(self.plan()['status'], 'unknown')
+            version.return_value = '2.1'
+            plan = self.plan()
+            self.assertEqual(plan['status'], 'available')
+            self.assertTrue(plan['profile_update'])
+
+    def test_common_update_refreshes_nonimport_builtin_when_applied_starter_evidence_is_missing(self):
+        del self.metadata['factory_profile_digest']
+        self.save_build()
+        self.target['common']['digest'] = 'new-common'
+        self.target['profile']['factory_profile_digest'] = 'new-starter'
+        with patch('ai_sandbox_factory.profile_services.changes', return_value={'replaced_services': ['db']}):
+            plan = self.plan()
+        self.assertTrue(plan['profile_services'])
+        self.assertTrue(any('Changed profile services restart' in effect for effect in plan['effects']))
+        self.assertTrue(plan['workspace'])
+        self.assertTrue(plan['profile_update'])
+        with patch.object(sandbox, 'snapshot_profile', side_effect=lambda profile, state: profile):
+            updated = updates.target_config(self.config, self.state, plan)
+        self.assertEqual(updated['profile'], self.target['profile'])
+
+    def test_unclassified_import_keeps_software_on_common_update_and_rechecks_installed_version(self):
+        self.config['profile'].update(imported_setup=True, import_origin={
+            'name': 'base', 'factory_version': '2.0', 'matched_installed': True})
+        self.target['profile']['factory_profile_digest'] = 'new-installed-profile'
+        self.target['common']['digest'] = 'new-common'
+        with patch('ai_sandbox_factory.updates.installed_version', return_value='2.0') as installed:
+            plan = self.plan()
+            self.assertTrue(plan['workspace'])
+            self.assertFalse(plan['profile_update'])
+            self.assertFalse(plan['profile_services'])
+            with patch.object(sandbox, 'snapshot_profile', side_effect=lambda package, state: package):
+                proposed = updates.target_config(self.config, self.state, plan)
+                self.assertEqual(proposed['profile'], self.config['profile'])
+                self.assertEqual(proposed['common'], self.target['common'])
+                installed.return_value = '2.1'
+                newer = self.plan()
+                self.assertTrue(newer['profile_update'])
+                self.assertNotEqual(plan['revision'], newer['revision'])
+                proposed = updates.target_config(self.config, self.state, newer)
+                self.assertEqual(proposed['profile'], self.target['profile'])
+                self.assertNotIn('import_origin', proposed['profile'])
+                self.assertIn('import_origin', self.config['profile'])
+
+    def test_unclassified_import_reports_version_difference_without_rebuild_advice(self):
+        self.config['profile'].update(imported_setup=True, import_origin={
+            'name': 'base', 'factory_version': '2.0', 'matched_installed': True})
+        with patch('ai_sandbox_factory.updates.installed_version', return_value='1.0'):
+            plan = self.plan()
+        self.assertEqual(plan['status'], 'unknown')
+        self.assertIn('which version is newer', plan['reason'])
+        self.assertFalse(plan['profile_update'])
+
     def test_changed_recipe_flags_only_used_helper_without_workspace_restart(self):
         self.recipe.return_value = 'recipe-2'
         plan = self.plan()

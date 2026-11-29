@@ -1,9 +1,14 @@
 # Profiles
 
-Choose a profile for the kind of work you want to do. A profile can add
+Choose **Software** when creating a sandbox. These starting choices are supplied by profiles. A profile can add
 software, skills and instructions for the selected coding agent. Pi profiles can
 also add Pi extensions. For Pi, choose model providers separately so the same
 profile can work with a local or hosted model.
+
+A profile supplies software, services and instructions. A sandbox keeps its own
+settings, such as network access and connectors. Profile defaults seed a new
+sandbox once; later software changes keep its settings. To share an already
+configured sandbox, use [Export settings](sharing.md).
 
 ## What profiles inherit
 
@@ -80,10 +85,10 @@ or use different build folders and images.
 The same guide and example are readable inside new sandboxes at
 `/opt/sandbox/base-profile/authoring/README.md`. Factory tells the agent where to
 find them when explaining its applied profile. Applied files are read-only.
-**Actions… → Profile and services… → Make profile editable…** creates a separate writable
+**Settings → Software & services → Customize software…** creates a separate writable
 copy outside the project, available to the agent at `/opt/sandbox/profile`.
-After editing the copy, choose **Editable profile… → Review changes… →
-Apply profile changes** to install an edited image
+After editing the copy, choose **Editable software… → Review software changes… →
+Apply software changes** to install an edited image
 or add, change or remove services in that sandbox. [Editing, validation and versioning](../ai_sandbox_factory/containers/dev/profile-authoring/README.md#edit-the-profile-of-an-existing-sandbox)
 
 Attaching or applying an editable profile replaces the main agent sandbox.
@@ -95,10 +100,10 @@ container and its browser editor before returning the error.
 **Create from existing** copies the installed profile, including customizations, and starts with
 separate private state and application data. Its **Rebuild sandbox…** action
 keeps that saved profile; it does not fetch the original Library profile.
-If the source has an editable profile, **Share the profile folder** shares its
+If the source has an editable profile, **Share the software folder** shares its
 folder. Both sandboxes see the same files, but editing them does not update either
-sandbox automatically. To install edits, choose **Actions… → Profile and services… → Editable profile… → Review changes… →
-Apply profile changes** in each sandbox you want to update. Databases and private state remain separate.
+sandbox automatically. To install edits, choose **Settings → Software & services → Editable software… → Review software changes… →
+Apply software changes** in each sandbox you want to update. Databases and private state remain separate.
 
 Copy [examples/profile](../examples/profile) into a new repository. It contains:
 
@@ -162,7 +167,7 @@ Delete the disposable sandbox afterward; its project folder is kept.
 
 ## Applied recipes and coding agents
 
-**Actions… → Profile and services…** identifies the sandbox's saved profile and
+**Settings → Software & services** identifies the sandbox's saved profile and
 lists its profile services. The coding agent can read the exact profile files
 used for its image at `/opt/sandbox/base-profile/profile/`. Its base build inputs and
 `build.json` are in the same read-only directory. These files are separate from
@@ -193,7 +198,7 @@ declaring other agents does not translate those extensions.
 
 **Review sandbox** lists the services included in the selected profile.
 Choose **More information…** beside the list for startup and application-data
-details. The same help is available in **Actions… → Profile and services…**.
+details. The same help is available in **Settings → Software & services**.
 
 ![Applied profile recipes and a running PostgreSQL profile service](profile-services.png)
 
@@ -301,7 +306,7 @@ for environment routing and credential handling.
 Stopping and starting a sandbox keeps its profile containers, application data,
 generated passwords and SSH keys. A rebuild keeps running profile services running and leaves a stopped sandbox
 stopped when it finishes. If a rebuild fails, Factory restores the previous main agent sandbox,
-Factory helper containers and settings. **Editable profile… → Review changes… → Apply profile changes**
+Factory helper containers and settings. **Editable software… → Review software changes… → Apply software changes**
 can add, replace or remove services. Review lists affected services and the data
 volumes that will be kept. Factory builds images before stopping affected
 services. Replacements use copies of their declared data volumes; a failed
@@ -317,7 +322,7 @@ A normal rebuild uses the saved applied service layout.
 
 ### Find, export or restore previous service data
 
-Open **Actions… → Profile and services… → Saved service data…**. Factory lists
+Open **Settings → Software & services → Saved service data…**. Factory lists
 each service's saved data with its date, source image, profile version and data
 volumes. Saved data remains available after removing all services.
 These are Podman volumes on your computer, separate from your project files.
@@ -331,14 +336,14 @@ and before restoring saved data. This is not a scheduled backup of running servi
   source image, current image and data paths before confirming. Only that service
   stops during restore; its current data is kept as another entry in **Saved service data**.
   Other services and coding-agent sessions keep running.
-- If the service was removed, add it back through **Editable profile… → Review changes…
-  → Apply profile changes**, then restore its saved data. You can export its data
+- If the service was removed, add it back through **Editable software… → Review software changes…
+  → Apply software changes**, then restore its saved data. You can export its data
   without adding it back.
 
 Restore changes application data, not the service's current image, profile or
 connection settings. The target service's current image must read the saved data
-format. If necessary, change its image through **Editable profile… → Review changes…
-→ Apply profile changes** before restoring. Factory
+format. If necessary, change its image through **Editable software… → Review software changes…
+→ Apply software changes** before restoring. Factory
 does not convert database versions or passwords stored inside application files.
 If restore fails, Factory restores the previous container, SSH access and data.
 After an interrupted worker, the next Start or Open completes recovery before

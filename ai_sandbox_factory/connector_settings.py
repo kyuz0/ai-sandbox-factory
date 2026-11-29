@@ -24,21 +24,21 @@ def parse_cli_grants(arguments):
     return connectors.validate_ids(identifiers), operations
 
 
-def capture(ids, state, reviewed=None, reviewed_instructions=None, *, source=None):
+def capture(ids, state, reviewed=None, reviewed_instructions=None, *, source=None, manifests=None):
+    from .sandbox_options import write_json
+    frozen = dict(manifests or {})
     if source is not None:
         config, previous = source
-        copied = set(ids) & set(config.get('connector_ids', []))
-        # Copy declarative manifests only; service tokens stay in their private volumes.
-        connectors.saved({'connector_ids': list(copied)}, previous)
-        from .sandbox_options import write_json
-        for identifier in copied:
-            manifest = json.loads((Path(previous) / 'connector-manifests' / (identifier + '.json')).read_text())
+        for identifier in set(ids) & set(config.get('connector_ids', [])):
+            path = Path(previous) / 'connector-manifests' / (identifier + '.json')
+            _, frozen[identifier] = connectors._read(path, identifier)
+    for identifier in ids:
+        if identifier in frozen:
+            connectors._parse(frozen[identifier], identifier)
             target = Path(state) / 'connector-manifests' / (identifier + '.json')
             target.parent.mkdir(mode=0o700, exist_ok=True)
-            write_json(target, manifest)
-        connectors.snapshot([identifier for identifier in ids if identifier not in copied], state, refresh=True)
-    else:
-        connectors.snapshot(ids, state, refresh=True)
+            write_json(target, frozen[identifier])
+    connectors.snapshot([identifier for identifier in ids if identifier not in frozen], state, refresh=True)
     if reviewed is None and reviewed_instructions is None:
         return
     plugins = connectors.saved({'connector_ids': ids}, state)
@@ -250,8 +250,9 @@ def apply(config, state, changes, apply_gate):
         print('Connector settings saved. They will apply the next time this sandbox starts.')
 
 
-def login(identifier):
-    plugin = next((item for item in connectors.catalog() if item.external and item.id == identifier), None)
+def login(identifier, *, manifest=None):
+    plugin = (connectors._parse(manifest, identifier) if manifest is not None else
+              next((item for item in connectors.catalog() if item.external and item.id == identifier), None))
     if plugin is None:
         raise ValueError('Choose an installed HTTPS connector.')
     if not sys.stdin.isatty():

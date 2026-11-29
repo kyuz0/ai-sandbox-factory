@@ -35,6 +35,60 @@ class ContainerUpdateApplyTests(unittest.TestCase):
                 self.assertTrue({advisor, controller, profile_services.container(config, 'database')}.isdisjoint(names))
                 workspace.assert_not_called()
 
+    def test_imported_lineage_rollback_and_neutral_common_update_preserve_applied_services(self):
+        for offered, fail in ((False, False), (True, True), (True, False)):
+            with self.subTest(offered=offered, fail=fail), TemporaryDirectory() as folder:
+                state = Path(folder)
+                starter = sandbox.load_profile('developer-postgres')
+                prior = state / 'old-source'
+                shutil.copytree(starter['path'], prior)
+                (prior / 'profile.md').write_text('Previously applied instructions.')
+                original = {**starter, 'path': str(prior), 'digest': sandbox.tree_digest(prior),
+                            'imported_setup': True, 'import_origin': {'name':'developer-postgres',
+                            'factory_version':'1.0', 'matched_installed':True}}
+                workspace = state / 'workspace'
+                workspace.mkdir()
+                config = dict(name='fixture', uid=1000, gid=1000, engine='podman', workspace=str(workspace),
+                              profile=original, network='allowlist', common=original)
+                sandbox.write_json(state / 'config.json', config)
+                db = profile_services.container(config, 'database')
+                running = {'Id':'original-db', 'Image':'original-db-image', 'State':{'Running':True}}
+                def inspect(cfg, name):
+                    return running if name == db else None
+                def switch(old, new, path, **kwargs):
+                    # Fail after candidate settings have hit disk to exercise journal rollback.
+                    sandbox.activity.save_config(path, new)
+                    if fail:
+                        raise ValueError('Workspace startup rejected the candidate')
+                plan = dict(revision='reviewed', status='available', roles=['workspace'], workspace=True,
+                            profile_update=offered, profile_id='developer-postgres', profile_services=False)
+                destination = starter if offered else sandbox.load_profile('base')
+                target = {**config, 'profile':destination, 'common':starter}
+                with patch.object(container_updates, 'plan', return_value=plan), patch.object(
+                        container_updates, '_target', return_value=copy.deepcopy(target)), patch.object(
+                        sandbox, 'image_graph', return_value=nullcontext()), patch.object(apply, '_prepare'), patch.object(
+                        sandbox, 'inspect', side_effect=inspect), patch.object(profile_services, 'check_ownership'), patch.object(
+                        sandbox, 'run', side_effect=AssertionError('Unrelated service operation')), patch.object(
+                        apply.profile_replacement, 'apply', side_effect=switch), patch.object(
+                        profile_services, 'up') as start_services, patch.object(container_updates, 'record_applied'):
+                    if fail:
+                        with self.assertRaisesRegex(ValueError, 'Workspace startup rejected'):
+                            apply.apply(config, state, plan)
+                    else:
+                        apply.apply(config, state, plan)
+                start_services.assert_not_called()
+                saved = json.loads((state / 'config.json').read_text())
+                self.assertFalse((state / 'profile-preparation').exists())
+                if fail or not offered:
+                    self.assertEqual(saved['profile'], original)
+                    self.assertEqual(saved['profile']['services'], starter['services'])
+                else:
+                    self.assertNotIn('import_origin', saved['profile'])
+                    self.assertNotIn('imported_setup', saved['profile'])
+                    self.assertEqual(saved['profile']['factory_profile'], 'developer-postgres')
+                self.assertEqual(inspect(saved, db), running)
+                self.assertEqual((prior / 'profile.md').read_text(), 'Previously applied instructions.')
+
     def test_stopped_advisor_is_probed_before_retiring_previous_container(self):
         config = {'name': 'demo', 'engine': 'podman', 'uid': 1000, 'gid': 1000,
                   'advisors': {'providers': ['codex']}, 'image_refs': {'advisor': 'previous-image'}}
