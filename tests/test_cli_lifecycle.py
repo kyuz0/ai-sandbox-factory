@@ -503,8 +503,25 @@ class PortableSettingsCLI(CliCase):
                         self.assertEqual(code, 0, error)
                         save.assert_called_once()
                     else:
-                        self.assertIn('Approvals use this provider', error)
+                        self.assertIn('openrouter/reviewer uses the removed connection openrouter', error)
+                        self.assertIn('Review sandbox → Approvals & sandbox', error)
+                        self.assertIn('With --config, set options.approval_model to "current"', error)
                         save.assert_not_called()
+
+    def test_import_removing_local_reviewer_port_names_affected_model(self):
+        from ai_sandbox_factory import model_providers
+        self.config.update(engine='podman', network='allowlist', local_model_ports='8000',
+                           model_providers=model_providers.prepare({'local': {}}, self.state / 'source'),
+                           options={'approval_model': 'local-8000/reviewer'})
+        (self.state / 'source' / 'allowlist.txt').write_text('local-model.internal:8000')
+        self.archive = str(self.root / 'local-reviewer.zip')
+        self.export()
+        with patch.object(operations.Service, 'save_configuration') as save:
+            code, _, error = self.cli('create', 'target', '--from-settings', self.archive, '--workspace',
+                                      str(self.workspace), '--config', self.file('remove.json', {'local_model_ports': None}))
+            self.assertNotEqual(code, 0)
+            self.assertIn('local-8000/reviewer uses the removed connection local-8000', error)
+            save.assert_not_called()
 
     def test_save_only_import_runs_the_raw_creation_subprocess_with_staged_files(self):
         child = """
@@ -582,6 +599,7 @@ cli.main()
                     'factory', '--state-dir', str(self.state), 'connector-login', 'service', *source]), patch(
                     'ai_sandbox_factory.connector_settings.getpass.getpass', return_value=value), redirect_stdout(io.StringIO()) as output:
                 cli.main()
+            self.assertIn('Sandboxes with the same connector ID, operation names and service URLs share this token.', output.getvalue())
             self.assertIn('https://service.example.test/status', output.getvalue())
             self.assertNotIn(value, output.getvalue())
 

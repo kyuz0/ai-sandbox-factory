@@ -148,7 +148,12 @@ def _check_reviewer_connection(draft):
                 | (adapters & original.get('model_providers', {}).keys()))
     selected = set(draft.get('_hosted_changes', {})) | local_routes(draft.get('local_model_ports')) | set(draft.get('model_providers', {}))
     if provider in previous - selected:
-        check_reviewer_provider(draft, provider)
+        try:
+            check_reviewer_provider(draft, provider)
+        except ValueError:
+            raise ValueError(f'The imported approval model {reviewer} uses the removed connection {provider}. '
+                             'Keep that connection or choose the current model in Review sandbox → Approvals & sandbox. '
+                             'With --config, set options.approval_model to "current".') from None
 
 
 def check_start(draft, archive_path=None, *, starting=True):

@@ -9,6 +9,9 @@ from pathlib import Path
 from . import activity, connectors, updating
 
 
+TOKEN_SHARING = 'Sandboxes with the same connector ID, operation names and service URLs share this token.'
+
+
 def parse_cli_grants(arguments):
     """Read repeated --connector ID[:OPERATION,...] choices."""
     identifiers = []
@@ -260,6 +263,7 @@ def login(identifier, *, plugin=None):
     print(f'{plugin.title} will send this token to these service URLs:')
     for _, url in plugin.routes:
         print('  ' + url)
+    print(TOKEN_SHARING)
     token = getpass.getpass('Service token (hidden): ')
     connectors.store_token(plugin, token)
     print('Token saved in your computer’s keyring.')

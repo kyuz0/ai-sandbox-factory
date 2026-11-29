@@ -692,6 +692,8 @@ class TUITests(unittest.TestCase):
                     await pilot.pause()
                     field = app.screen.query_one('#import-connector-token', Input)
                     self.assertTrue(field.password)
+                    self.assertIn('Sandboxes with the same connector ID, operation names and service URLs share this token.',
+                                  str(app.screen.query_one('#connector-token-sharing', Static).render()))
                     field.value = 'synthetic-replacement'
                     app.screen.query_one('#import-connector-save', Button).press()
                     await self.ready(app, pilot)

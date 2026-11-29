@@ -58,7 +58,7 @@ class FolderEditor(EntryDialog):
             if source:
                 windows = host_platform.is_wsl() and len(source) > 2 and source[1:3] in (':\\', ':/')
                 if windows and field.has_focus and (self.resolved_preview is None or self.resolved_preview[0] != source):
-                    preview.update('Leave this field to preview the Windows folder name.')
+                    preview.update('Leave the path field to preview the Windows folder name.')
                     return
                 try:
                     if not windows or self.resolved_preview is None or self.resolved_preview[0] != source:

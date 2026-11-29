@@ -67,7 +67,7 @@ role, region and grants. Supply credentials through the existing
 [creation credential input](cli.md#creation-files-and-credentials).
 For an included HTTPS connector, save its token with
 `connector-login ID --from-settings FILE` before creating the sandbox. To replace its token later, open the service in **Settings → Connectors** and choose **Set up token…**, or run
-`connector-login ID --sandbox NAME`. Sandboxes using the same connector ID and service URLs share the token. Each connector uses the replacement at its next start.
+`connector-login ID --sandbox NAME`. Sandboxes using the same connector ID, operation names and service URLs share the token. Each connector uses the replacement at its next start.
 
 ## Customize or share software
 

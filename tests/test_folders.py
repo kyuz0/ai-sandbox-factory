@@ -282,7 +282,7 @@ class FolderTests(unittest.TestCase):
                         await pilot.pause()
                         convert.assert_not_called()
                         if windows:
-                            self.assertIn('Leave this field', str(dialog.query_one('#folder-preview').render()))
+                            self.assertIn('Leave the path field', str(dialog.query_one('#folder-preview').render()))
                             await pilot.press('tab')
                             convert.assert_called_once_with(['wslpath', '-u', raw], text=True,
                                                             stderr=host_platform.subprocess.STDOUT)

@@ -9,6 +9,7 @@ from textual.widgets import Button, Collapsible, Input, Label, Static
 
 from . import connectors
 from .connector_fields import ConnectorFields
+from .connector_settings import TOKEN_SHARING
 from .tui_widgets import Checkbox, Command, Details, EntryDialog, Feedback
 
 DISCONNECT_EFFECT = 'Disconnecting removes access for this sandbox. Your saved token stays on this computer.'
@@ -34,6 +35,7 @@ class ConnectorToken(EntryDialog):
                 with Vertical(classes='setting'):
                     yield Label('Service token')
                     yield Input(password=True, id='import-connector-token')
+                    yield Static(TOKEN_SHARING, id='connector-token-sharing')
                     yield Feedback('', id='import-connector-error', markup=False)
             with Horizontal(classes='dialog-actions'):
                 yield Button('Cancel', id='import-connector-cancel')
