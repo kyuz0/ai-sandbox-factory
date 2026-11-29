@@ -4527,7 +4527,8 @@ class Cockpit(App):
     #sandbox-sort-controls { height: 1; width: auto; }
     #sort-field { width: 18; }
     #sort-direction { min-width: 16; margin: 0 0 0 2; }
-    #sandboxes { height: 1fr; min-height: 4; }
+    /* Keep the two-line header and two complete two-line entries above the horizontal scrollbar. */
+    #sandboxes { height: 1fr; min-height: 7; }
     #sandboxes > .datatable--even-row, #sandboxes > .datatable--odd-row {
         background: $surface-darken-1 40%;
     }

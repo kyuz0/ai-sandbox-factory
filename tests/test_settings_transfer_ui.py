@@ -292,9 +292,19 @@ class SettingsTransferUI(unittest.IsolatedAsyncioTestCase):
             page.query_one('#workspace', Input).value = str(self.root)
             page.query_one('#name', Input).value = 'before-back'
             page.query_one('#continue', Button).press()
-            await pilot.pause()
+            # Continue queues a new screen. Waiting on the old screen does not
+            # guarantee its replacement's Select widgets have mounted yet.
+            expected_search = draft['options']['web_access']
+            async with asyncio.timeout(10):
+                while True:
+                    await pilot.pause()
+                    if isinstance(app.screen, SettingsForm):
+                        modes = list(app.screen.query('#web-mode'))
+                        if modes and modes[0].value == expected_search['mode']:
+                            break
             review = app.screen
             value, keys = review.collect()
+            self.assertEqual(value['options']['web_access'], expected_search)
             review.begin_creation_check(value, keys)
             try:
                 await asyncio.wait_for(asyncio.to_thread(entered.wait), 10)
