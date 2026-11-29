@@ -9,26 +9,33 @@ from threading import Event
 import unittest
 from unittest.mock import patch
 
-from textual.widgets import Button, Collapsible, Input, Select, Static
-from ai_sandbox_factory import settings_archive, settings_transfer
+from textual.widgets import Button, Checkbox, Collapsible, Input, Select, Static
+from ai_sandbox_factory import cli_recipes, creation, operations, sandbox, settings_archive, settings_transfer, web_access
 from ai_sandbox_factory.aws_ui import AWSAccessDialog
 from ai_sandbox_factory import connectors
 from ai_sandbox_factory.connector_dialogs import ConnectorToken, ExternalConnectorDialog
 from ai_sandbox_factory.document_search_ui import DocumentSearchDialog
-from ai_sandbox_factory.folders_ui import FolderFields
-from ai_sandbox_factory.sandbox_tui import Cockpit, CreationRequest, NewSandbox, SettingsForm
+from ai_sandbox_factory.folders_ui import FolderEditor, FolderFields
+from ai_sandbox_factory.sandbox_tui import Cockpit, CreationRequest, NewSandbox, SettingsForm, WebAccessForm
 from ai_sandbox_factory.settings_transfer_ui import SettingsTransfer, imported_draft
 import test_settings_transfer as transfer_fixture
 from test_tui import FakeService
+from test_cli_lifecycle import CliCase
 
 
-def fixture(root, *, legacy_search=False):
+def fixture(root, *, legacy_search=False, web_enabled=False, native_supported=False):
     # Reuse the maintained synthetic export fixture, never the host's configuration.
     source = transfer_fixture.SettingsTransferTests()
     source.setUp()
     try:
+        if native_supported:
+            profile = Path(source.config['profile']['path'])
+            manifest = json.loads((profile / 'profile.json').read_text())
+            manifest['agents'] = ['pi', 'codex']
+            (profile / 'profile.json').write_text(json.dumps(manifest))
+            source.config['profile'] = sandbox.load_profile(str(profile))
         source.config['working_directory'] = ''
-        source.config['options']['web_access']['enabled'] = False
+        source.config['options']['web_access']['enabled'] = web_enabled
         if legacy_search:
             source.config['options']['knowledge_embedding'] = 'local'
         source.save()
@@ -71,6 +78,133 @@ class SettingsTransferUI(unittest.IsolatedAsyncioTestCase):
                 await pilot.press('escape')
                 self.assertEqual(page.query_one('#settings-transfer-path', Input).value, str(self.root / 'missing.zip'))
                 await pilot.press('escape')
+
+    async def test_import_does_not_consult_default_search_keys(self):
+        self.path.unlink()
+        self.path = fixture(self.root, web_enabled=True)
+        self.enterContext(patch.dict(os.environ, XDG_CONFIG_HOME=str(self.root / 'config')))
+        web_access.save_keys(operations.search_keys_path(),
+                             {'enabled': True, 'providers': {'brave': {}}},
+                             {'brave': 'synthetic-workstation-default'})
+        opened = settings_archive.open_settings(self.path)
+        self.addCleanup(opened.close)
+        draft = imported_draft(opened, self.path)
+        draft.update(extra_folders=[], aws_access={})
+        service = FakeService([])
+        created = []
+        service.create = lambda value, keys, log, cancellation: created.append((value, keys))
+        app = Cockpit(self.root / 'state', service)
+        with patch.object(web_access, 'saved_keys', wraps=web_access.saved_keys) as defaults:
+            async with app.run_test(size=(120, 40)) as pilot:
+                await app.workers.wait_for_complete()
+                page = NewSandbox(draft, imported=opened)
+                await app.push_screen(page)
+                page.query_one('#workspace', Input).value = str(self.root)
+                page.query_one('#name', Input).value = 'isolated-search'
+                page.query_one('#continue', Button).press()
+                async with asyncio.timeout(10):
+                    while True:
+                        await pilot.pause()
+                        if isinstance(app.screen, SettingsForm):
+                            modes = list(app.screen.query('#web-mode'))
+                            if modes and modes[0].value == 'auto' and app.screen.query_one(WebAccessForm).is_mounted:
+                                break
+                review = app.screen
+                web = review.query_one(WebAccessForm)
+                self.assertEqual(web.keys, {})
+                self.assertFalse(web.providers['brave']['has_key'])
+                defaults.assert_not_called()
+                with self.assertRaisesRegex(ValueError, 'Configure a search provider'):
+                    review.collect()
+                self.assertFalse(created)
+                web.query_one('#web-enabled', Checkbox).value = False
+                await pilot.pause()
+                value, keys = review.collect()
+                self.assertEqual(keys, {})
+                recipe = cli_recipes.creation(value, app.state_root, web_keys=keys)
+                self.assertNotIn('synthetic-workstation-default', recipe.render())
+                self.assertNotIn('web_keys', '\n'.join(step.stdin or '' for step in recipe.steps))
+                review.begin_creation_check(value, keys)
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+                self.assertEqual(len(created), 1)
+                self.assertEqual(created[0][1], {})
+
+    async def test_legacy_search_import_switches_to_native_and_replays_recipe(self):
+        self.path.unlink()
+        self.path = fixture(self.root, legacy_search=True, native_supported=True)
+        opened = settings_archive.open_settings(self.path)
+        self.addCleanup(opened.close)
+        draft = imported_draft(opened, self.path)
+        draft.update(extra_folders=[], aws_access={})
+        service = FakeService([])
+        created = []
+        service.create = lambda value, keys, log, cancellation: created.append((value, keys))
+        app = Cockpit(self.root / 'state', service)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await app.workers.wait_for_complete()
+            page = NewSandbox(draft, imported=opened)
+            await app.push_screen(page)
+            page.query_one('#primary-agent', Select).value = 'codex'
+            await pilot.pause()
+            page.query_one('#workspace', Input).value = str(self.root)
+            page.query_one('#name', Input).value = 'native-import'
+            page.query_one('#continue', Button).press()
+            async with asyncio.timeout(10):
+                while not isinstance(app.screen, SettingsForm) or not app.screen.is_mounted:
+                    await pilot.pause()
+            review = app.screen
+            self.assertTrue(review.native)
+            review.query_one('#open-editor', Checkbox).value = False
+            value, keys = review.collect()
+            self.assertEqual(value['options']['knowledge_embedding'], 'off')
+            review.query_one('#settings-cli', Button).press()
+            await pilot.pause()
+            recipe = app.screen.recipe
+            self.assertIn('--from-settings', recipe.render())
+            await pilot.press('escape')
+            review.begin_creation_check(value, keys)
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            self.assertEqual(len(created), 1)
+            self.assertEqual(created[0][0]['primary_agent'], 'codex')
+            self.assertEqual(created[0][0]['options']['knowledge_embedding'], 'off')
+        case = CliCase()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        replayed = []
+        with patch.object(sandbox, 'choose_engine', side_effect=lambda engine, **kwargs: engine), \
+                patch.object(operations.Service, 'check_creation',
+                             return_value=creation.ResourceConflicts('podman', None, (), ())), \
+                patch.object(operations.Service, 'create', autospec=True,
+                             side_effect=lambda service, value, keys, log, **kwargs: replayed.append((value, keys))):
+            for step in recipe.steps:
+                self.assertTrue(step.factory)
+                code, _, error = case.cli(*step.argv, stdin=step.stdin or '')
+                self.assertEqual(code, 0, error)
+        self.assertEqual(len(replayed), 1)
+        self.assertEqual(replayed[0][0]['primary_agent'], 'codex')
+        self.assertEqual(replayed[0][0]['options']['knowledge_embedding'], 'off')
+
+    async def test_added_folder_reserves_unbound_imported_names(self):
+        reports, workspace = self.root / 'reports', self.root / 'project'
+        reports.mkdir()
+        workspace.mkdir()
+        rows = [{'name': 'reports', 'source': '', 'read_only': True}]
+        values = []
+        app = Cockpit(self.root / 'state', FakeService([]))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await app.workers.wait_for_complete()
+            dialog = FolderEditor(None, rows, str(workspace), app.state_root)
+            await app.push_screen(dialog, values.append)
+            dialog.query_one('#folder-source', Input).value = str(reports)
+            await pilot.pause()
+            self.assertEqual(dialog.query_one('#folder-name', Input).value, '')
+            self.assertIn('/mnt/reports-2', str(dialog.query_one('#folder-preview').render()))
+            dialog.query_one('#folder-save', Button).press()
+            await pilot.pause()
+            self.assertEqual(values[0]['name'], 'reports-2')
+            self.assertEqual(rows[0]['name'], 'reports')
 
     async def test_imported_offline_search_requires_an_explicit_replacement(self):
         self.path.unlink()
@@ -130,6 +264,8 @@ class SettingsTransferUI(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
             self.assertIsInstance(app.screen, SettingsForm)
             review = app.screen
+            software_summary = str(review.query_one('#review-project').render())
+            self.assertIn('(saved software)', software_summary)
             review.query_one('#memory', Input).value = '12g'
             folders = review.query_one(FolderFields)
             with self.assertRaisesRegex(ValueError, 'reports'):
@@ -149,6 +285,7 @@ class SettingsTransferUI(unittest.IsolatedAsyncioTestCase):
             page.query_one('#continue', Button).press()
             await pilot.pause()
             self.assertIs(app.screen, review)
+            self.assertEqual(str(review.query_one('#review-project').render()), software_summary)
             self.assertEqual(review.query_one('#memory', Input).value, '12g')
             self.assertEqual(review.query_one(FolderFields).rows[0]['source'], str(reports))
             await pilot.press('escape')

@@ -2550,7 +2550,7 @@ class NewSandbox(Screen):
         super().__init__()
         self.copied_draft = draft
         self.connector_draft = {}
-        self.search_keys = search_keys
+        self.search_keys = {} if imported is not None and search_keys is None else search_keys
         self.imported = imported
         self.review_screen = None
         self.AUTO_FOCUS = '#workspace' if draft else '#primary-agent'
@@ -2726,7 +2726,7 @@ class NewSandbox(Screen):
                     review = self.review_screen
                     review.draft.update(name=name, workspace=str(workspace), mkdir=draft['mkdir'])
                     review.query_one('#review-project', Details).set_rows([
-                        ('Software', review.profile.get('description') or review.profile_name), ('Workspace', str(workspace))])
+                        ('Software', review.software_title()), ('Workspace', str(workspace))])
                     review.query_one('#review-agent-name', Static).update(PRIMARY_AGENTS[agent] + ' · ' + name)
                     fields = review.query_one(FolderFields)
                     fields.config = review.draft
@@ -2857,6 +2857,14 @@ class SettingsForm(Screen):
         self.profile_name = self.profile['name']
         self.guide = registry.profile_guide(self.profile['path']) if not (editing or defaults) else ''
 
+    def software_title(self):
+        value = self.draft
+        copied = bool(value.get('reuse_from') or self.imported) and value.get('reused_profile', {}).get('path') == value['profile']
+        if copied:
+            title = self.profile.get('description') or self.profile_name
+            return title + (' (saved customized software)' if self.profile.get('customized_from') else ' (saved software)')
+        return profile_titles().get(self.profile_name, self.profile_name)
+
     def compose(self):
         value, selected = self.draft, options(self.draft.get('options'))
         review = self.has_class('settings-review')
@@ -2887,10 +2895,7 @@ class SettingsForm(Screen):
                         if self.guide:
                             yield Button('Getting started…', id='review-profile-guide')
                     copied_profile = bool(value.get('reuse_from') or self.imported) and value.get('reused_profile', {}).get('path') == value['profile']
-                    title = self.profile.get('description') or self.profile_name
-                    if copied_profile:
-                        title += ' (saved customized software)' if self.profile.get('customized_from') else ' (saved software)'
-                    project = Details([('Software', title if copied_profile else profile_titles().get(self.profile_name, self.profile_name)),
+                    project = Details([('Software', self.software_title()),
                                        ('Workspace', value['workspace'])], id='review-project')
                     project.tooltip = value['workspace']
                     yield project
@@ -2899,7 +2904,7 @@ class SettingsForm(Screen):
                             yield Details([('Software folder', 'shared with ' + value['reuse_from'] + '. Editing files does not update either sandbox automatically.')],
                                           id='review-profile-copy')
                         else:
-                            yield Details([('Software folder', 'not shared. To edit the new sandbox’s software later, choose Actions… → Software & services… → Customize software…')],
+                            yield Details([('Software folder', 'not shared. To edit the new sandbox’s software later, choose Settings → Software & services → Customize software…')],
                                           id='review-profile-copy')
             if review and self.profile.get('services'):
                 with Vertical(classes='setting', id='review-profile-services'):

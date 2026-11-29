@@ -329,14 +329,14 @@ class Shell:
                     'notes': [f'Factory will attach {folder} as {profile_edit.PATH} in the sandbox.',
                               *profile_edit.consequences(config)]}
         if values != {}:
-            raise ValueError('Review software changes uses the attached profile folder and accepts no other settings. Reload the form.')
+            raise ValueError('Review software changes uses the attached software folder and accepts no other settings. Reload the form.')
         reviewed = operations.Service(self.state.parent).review_profile(self.state.name)
         return {**plan, 'operation': 'profile-apply', 'title': 'Apply software changes',
                 'completion': 'Software changes applied.', 'profile_revision': reviewed['revision'],
                 'runtime_effect': 'replace' if reviewed['changes'] else 'none',
                 'notes': (['Factory builds images first, then prepares services before replacing the main agent sandbox.',
                            *profile_edit.consequences(config, reviewed)] if reviewed['changes'] else
-                          ['These files match the profile version installed in this sandbox. There is nothing to install.']),
+                          ['These files match the software version installed in this sandbox. There is nothing to install.']),
                 **{key: reviewed[key] for key in ('changes', 'diff', 'added_services', 'removed_services',
                                                   'replaced_services', 'retained_volumes', 'shared_with')}}
 

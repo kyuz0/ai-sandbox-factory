@@ -245,6 +245,9 @@ def creation(draft, state_root, *, web_keys=None, optional_credentials=()):
             from . import settings_transfer
             baseline = settings_transfer.import_baseline(original, value)
             changes = {'primary_agent': value['primary_agent']} if baseline is not original else {}
+            if value.get('local_model_ports') != baseline.get('local_model_ports'):
+                baseline = {**baseline, 'model_providers': settings_transfer.providers_for_local_ports(
+                    baseline.get('model_providers', {}), value.get('local_model_ports'))}
             for key, setting in value.items():
                 if key == 'editor':
                     change = settings_projection.changed_settings(setting, {**editor_settings.DEFAULTS, **baseline.get(key, {})}, (key,))

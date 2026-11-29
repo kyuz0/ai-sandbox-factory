@@ -250,9 +250,9 @@ def apply(config, state, changes, apply_gate):
         print('Connector settings saved. They will apply the next time this sandbox starts.')
 
 
-def login(identifier, *, manifest=None):
-    plugin = (connectors._parse(manifest, identifier) if manifest is not None else
-              next((item for item in connectors.catalog() if item.external and item.id == identifier), None))
+def login(identifier, *, plugin=None):
+    if plugin is None:
+        plugin = next((item for item in connectors.catalog() if item.external and item.id == identifier), None)
     if plugin is None:
         raise ValueError('Choose an installed HTTPS connector.')
     if not sys.stdin.isatty():

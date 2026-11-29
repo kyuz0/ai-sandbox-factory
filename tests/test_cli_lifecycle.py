@@ -457,6 +457,55 @@ class PortableSettingsCLI(CliCase):
             self.assertNotEqual(code, 0)
             self.assertIn('Unrestricted networking cannot include an allowlist', error)
 
+    def test_local_model_port_overrides_and_explicit_providers_replay(self):
+        from ai_sandbox_factory import cli_recipes, model_providers
+        drafts = []
+        with patch.object(operations.Service, 'save_configuration', side_effect=lambda draft, log: drafts.append(draft)), patch.object(
+                operations.Service, 'check_creation', return_value=creation.ResourceConflicts('podman', None, (), ())), patch.object(
+                operations.Service, 'create', side_effect=lambda draft, *args, **kwargs: drafts.append(draft)):
+            for enabled in (False, True):
+                self.config.update(engine='podman', network='allowlist', local_model_ports='8000' if enabled else None,
+                                   model_providers=model_providers.prepare({'local': {}}, self.state / 'source') if enabled else [])
+                (self.state / 'source' / 'allowlist.txt').write_text('local-model.internal:8000')
+                self.archive = str(self.root / f'local-{enabled}.zip')
+                self.export()
+                for explicit in (False, True):
+                    with self.subTest(enabled=enabled, explicit=explicit):
+                        overrides = {'local_model_ports': None} if enabled else {}
+                        if explicit:
+                            overrides['model_providers'] = {'local': {}} if enabled else {}
+                        flags = [] if enabled else ['--local-model-ports', '8000']
+                        code, _, error = self.cli('create', 'target', '--from-settings', self.archive, '--workspace',
+                                                  str(self.workspace), '--config', self.file('local.json', overrides), *flags)
+                        self.assertEqual(code, 0, error)
+                        draft = drafts[-1]
+                        self.assertEqual(bool(draft['local_model_ports']), not enabled)
+                        self.assertEqual('local' in draft['model_providers'], enabled if explicit else not enabled)
+                        step = cli_recipes.creation(draft, self.state).steps[-1]
+                        code, _, error = self.cli(*step.argv, stdin=step.stdin)
+                        self.assertEqual(code, 0, error)
+                        self.assertEqual(drafts[-1]['local_model_ports'], draft['local_model_ports'])
+                        self.assertEqual(drafts[-1]['model_providers'], draft['model_providers'])
+
+    def test_remove_imported_reviewer_connection_requires_an_active_reviewer(self):
+        self.config.update(hosted_connections={'openrouter': {}}, options={'approval_model': 'openrouter/reviewer'})
+        self.archive = str(self.root / 'reviewer.zip')
+        self.export()
+        args = ('create', 'target', '--from-settings', self.archive, '--workspace', str(self.workspace))
+        with patch.object(operations.Service, 'save_configuration') as save:
+            for options, allowed in (({}, False), ({'approval': 'assisted'}, False), ({'approval_model': 'current'}, True),
+                                     ({'approval_model': 'private/reviewer'}, True), ({'approval': 'manual'}, True)):
+                with self.subTest(options=options):
+                    save.reset_mock()
+                    code, _, error = self.cli(*args, '--config', self.file('remove.json', {
+                        'hosted_connections': {}, 'options': options}))
+                    if allowed:
+                        self.assertEqual(code, 0, error)
+                        save.assert_called_once()
+                    else:
+                        self.assertIn('Approvals use this provider', error)
+                        save.assert_not_called()
+
     def test_save_only_import_runs_the_raw_creation_subprocess_with_staged_files(self):
         child = """
 import sys
@@ -522,19 +571,52 @@ cli.main()
             code, _, error = self.cli('create', 'target', '--from-settings', self.archive, '--workspace', str(self.workspace))
         self.assertEqual(code, 1)
         self.assertIn(f'connector-login service --from-settings {self.archive}', error)
-        with patch.object(connectors, 'catalog', side_effect=AssertionError('unexpected lookup')), patch('ai_sandbox_factory.connector_settings.getpass.getpass', return_value='test-token') as prompt:
-            # Invoke login through the real parser with a terminal that accepts masked input.
-            class Terminal(io.StringIO):
-                def isatty(self):
-                    return True
-            with patch.object(sys, 'stdin', Terminal()), patch.object(sys, 'argv', ['factory', 'connector-login', 'service', '--from-settings', self.archive]), patch.object(
-                    connectors, 'store_token') as save, redirect_stdout(io.StringIO()) as output:
+        self.assertIn('does not contain connector', self.cli('connector-login', 'missing', '--from-settings', self.archive)[2])
+
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+
+        def login(value, *source):
+            with patch.object(sys, 'stdin', Terminal()), patch.object(sys, 'argv', [
+                    'factory', '--state-dir', str(self.state), 'connector-login', 'service', *source]), patch(
+                    'ai_sandbox_factory.connector_settings.getpass.getpass', return_value=value), redirect_stdout(io.StringIO()) as output:
                 cli.main()
             self.assertIn('https://service.example.test/status', output.getvalue())
-            self.assertEqual(save.call_args.args[0].id, 'service')
-            self.assertEqual(save.call_args.args[1], 'test-token')
-            prompt.assert_called_once()
-        self.assertIn('does not contain connector', self.cli('connector-login', 'missing', '--from-settings', self.archive)[2])
+            self.assertNotIn(value, output.getvalue())
+
+        def raw_create(args, log):
+            with patch.object(sys, 'argv', ['factory', '--state-dir', str(self.state), *args]):
+                sandbox.main()
+
+        from ai_sandbox_factory import provider_credentials
+        store = self.enterContext(patch.object(provider_credentials, 'os_store')).return_value
+        keys = {}
+        store.get_password.side_effect = lambda service, account: keys.get((service, account))
+        store.set_password.side_effect = lambda service, account, value: keys.update({(service, account): value})
+        other = connectors._parse({**plugin, 'operations': {'read': 'https://another.example.test/status'}}, 'service')
+        connectors.store_token(other, 'synthetic-other')
+        with patch.object(connectors, 'catalog', side_effect=AssertionError('Unexpected catalog substitution')):
+            login('synthetic-first', '--from-settings', self.archive)
+            with patch.object(operations.Service, 'run', side_effect=raw_create), patch.object(
+                    sandbox.host_platform, 'check_engine', return_value=None), patch.object(
+                    creation, 'resource_conflicts', return_value=creation.ResourceConflicts('docker', None, (), ())):
+                code, _, error = self.cli('create', 'target', '--from-settings', self.archive, '--workspace', str(self.workspace))
+            self.assertEqual(code, 0, error)
+            Path(self.archive).unlink()
+            target = self.state / 'target'
+            config = operations.Service(self.state).config('target')
+            saved = connectors.saved(config, target)[0]
+            self.assertEqual(keys.pop((saved.service, saved.account)), 'synthetic-first')
+            with self.assertRaisesRegex(ValueError, 'connector-login service --sandbox target'):
+                connectors.require_tokens(config, target)
+            login('synthetic-replacement', '--sandbox', 'target')
+            with patch('ai_sandbox_factory.connectors.runtime._owned', return_value=None):
+                self.assertEqual(connectors.prepare(config, target)['service'], (saved.account, 'synthetic-replacement'))
+            self.assertEqual(keys[other.service, other.account], 'synthetic-other')
+            self.assertNotIn('synthetic-replacement', (target / 'config.json').read_text())
+            self.assertIn('no saved grant', self.cli('connector-login', 'missing', '--sandbox', 'target')[2])
+
 
 
 class WorkerInvocation(CliCase):

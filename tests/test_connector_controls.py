@@ -109,11 +109,10 @@ class ConnectorControls(unittest.TestCase):
     def test_rotation_uses_the_service_urls_in_the_saved_sandbox(self):
         self.config['connector_ids'] = ['test-results']
         connectors.snapshot(['test-results'], self.state)
-        self.assertEqual(self.child()['setup_command'], 'ai-sandbox-factory connector-login test-results')
+        self.assertEqual(self.child()['setup_command'], 'ai-sandbox-factory connector-login test-results --sandbox demo')
         self.install({**self.plugin, 'operations':{'latest':'https://different.example.test/latest'}})
         rotated = self.child()
-        self.assertNotIn('setup_command', rotated)
-        self.assertIn('same service URLs', rotated['help'])
+        self.assertEqual(rotated['setup_command'], 'ai-sandbox-factory connector-login test-results --sandbox demo')
         self.assertNotIn('different.example.test', json.dumps(rotated))
         self.assertEqual(self.prepare(rotated, enabled=False)['changes']['connector_ids'], [])
 

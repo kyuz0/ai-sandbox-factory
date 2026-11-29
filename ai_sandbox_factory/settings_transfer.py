@@ -60,6 +60,15 @@ def import_baseline(settings, overrides):
     return value
 
 
+def providers_for_local_ports(providers, ports):
+    selected = dict(providers)
+    if ports:
+        selected.setdefault('local', {})
+    else:
+        selected.pop('local', None)
+    return selected
+
+
 def creation_settings(opened, overrides):
     """Bind explicit recipient choices to a previously verified, privately held archive."""
     inspect(opened)
@@ -73,6 +82,8 @@ def creation_settings(opened, overrides):
         raise ValueError('Settings import needs local choices. ' + ' '.join(missing)
                          + ' Supply these choices with --config FILE or in Review sandbox.')
     value = settings_projection.merge_import(baseline, overrides)
+    if 'local_model_ports' in overrides and 'model_providers' not in overrides:
+        value['model_providers'] = providers_for_local_ports(value.get('model_providers', {}), value['local_model_ports'])
     if overrides.get('network') == 'unrestricted' and 'allowlist' not in overrides:
         value['allowlist'] = ''
     if 'aws_access' in overrides and set(overrides['aws_access']) == {'profile'}:
@@ -119,6 +130,27 @@ def reviewed_connectors(choices, manifests, previous_operations=None):
             'operations': grants}
 
 
+def _check_reviewer_connection(draft):
+    from . import inference, sandbox
+    from .sandbox_options import check_reviewer_provider
+    original = draft.get('_settings_archive', {}).get('settings', {})
+    options = draft.get('options', {})
+    reviewer = options.get('approval_model', 'current')
+    if not original or reviewer == 'current' or options.get('approval', 'automatic') not in ('automatic', 'assisted'):
+        return
+    provider = reviewer.partition('/')[0]
+    # Pi can also discover reviewers from the user's own configuration.
+    # Check only connections that Factory supplied in the exported sandbox.
+    def local_routes(ports):
+        return {inference.local_route_id(port) for port in sandbox.local_model_ports(ports)} if ports else set()
+    adapters = {row['name'] for row in draft['_frozen_inputs']['model_providers'] if row.get('manifest', {}).get('inference')}
+    previous = (set(original.get('hosted_connections', {})) | local_routes(original.get('local_model_ports'))
+                | (adapters & original.get('model_providers', {}).keys()))
+    selected = set(draft.get('_hosted_changes', {})) | local_routes(draft.get('local_model_ports')) | set(draft.get('model_providers', {}))
+    if provider in previous - selected:
+        check_reviewer_provider(draft, provider)
+
+
 def check_start(draft, archive_path=None, *, starting=True):
     """Check required recipient credentials before an import reserves resources.
 
@@ -129,6 +161,7 @@ def check_start(draft, archive_path=None, *, starting=True):
     if not draft.get('_frozen_inputs'):
         return
     from . import connectors, hosted_models, provider_credentials
+    _check_reviewer_connection(draft)
     manifests = draft['_frozen_inputs']['connector_manifests']
     for plugin in _selected_connectors(draft.get('connector_ids', []), manifests):
         identifier = plugin.id

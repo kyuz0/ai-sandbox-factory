@@ -70,26 +70,26 @@ class ConnectorSetup(ModalScreen):
     ConnectorSetup .connector-command { padding: 0 2; margin: 1 0; }
     """
 
-    def __init__(self, connector, *, imported=False):
+    def __init__(self, connector, *, imported=False, sandbox_name=None):
         super().__init__()
         self.connector = connector
+        self.sandbox_name = sandbox_name
         self.imported = imported
 
     def compose(self):
         installed = (next((item for item in connectors.catalog() if item.id == self.connector.id), None)
-                     if not self.imported else None)
+                     if not self.imported and not self.sandbox_name else None)
         with Vertical(id='confirm-box'):
             yield Label('Set up ' + self.connector.title, markup=False, classes='title')
             with VerticalScroll(classes='connector-setup-body'):
                 if self.imported:
                     yield Static('Use Set up token… in the connector dialog to save a token for these requests.')
-                elif installed and installed.account == self.connector.account:
+                elif self.sandbox_name or (installed and installed.account == self.connector.account):
                     yield Static('Run this command on your computer to save your service token.')
-                    yield Command('ai-sandbox-factory connector-login ' + self.connector.id,
+                    yield Command(connectors.login_command(self.connector.id, self.sandbox_name),
                                   classes='connector-command')
                 else:
-                    yield Static('This sandbox uses a saved copy of the connector. To change its token, '
-                                 'reinstall the connector version this sandbox uses.',
+                    yield Static('Choose Set up token… in the connector dialog to save a token for these requests.',
                                  classes='section-intro')
                 yield Static(self.connector.documentation, markup=False)
             with Horizontal(classes='dialog-actions'):
@@ -122,11 +122,12 @@ class ExternalConnectorDialog(ModalScreen):
     ExternalConnectorDialog:nocolor Button:focus { color: black; background: white; text-style: bold underline; }
     """
 
-    def __init__(self, connector, *, enabled, enabled_operations=None, draft=False, imported=False):
+    def __init__(self, connector, *, enabled, enabled_operations=None, draft=False, imported=False, sandbox_name=None):
         super().__init__()
         self.connector = connector
         self.enabled = enabled
         self.draft = draft
+        self.sandbox_name = sandbox_name
         self.imported = imported
         self.check_credentials = not enabled or imported
         self.token_ready = enabled and not imported
@@ -155,12 +156,15 @@ class ExternalConnectorDialog(ModalScreen):
                         yield Static('', id='connector-agent-text', markup=False)
                 if self.check_credentials:
                     yield Static('Checking for a saved token…', classes='token-state', id='connector-token', markup=False)
+                elif connector.routes:
+                    status = Static('', classes='token-state', id='connector-token', markup=False)
+                    status.display = False
+                    yield status
                 if connector.routes:
                     with Horizontal(classes='connector-help-actions'):
                         if self.check_credentials:
                             yield Button('Check again', id='connector-retry')
-                        if self.imported:
-                            yield Button('Set up token…', id='connector-token-setup')
+                        yield Button('Set up token…', id='connector-token-setup')
                         yield Button('Setup instructions…', id='connector-setup')
             with Horizontal(classes='dialog-actions'):
                 if self.enabled:
@@ -207,8 +211,15 @@ class ExternalConnectorDialog(ModalScreen):
 
     @on(Button.Pressed, '#connector-token-setup')
     def setup_token(self):
-        self.app.push_screen(ConnectorToken(self.connector),
-                             lambda saved: self.check_token() if saved and self.is_attached else None)
+        def finished(saved):
+            if saved and self.is_attached:
+                if self.check_credentials:
+                    self.check_token()
+                else:
+                    status = self.query_one('#connector-token', Static)
+                    status.update('Token saved. The connector uses it the next time it starts.')
+                    status.display = True
+        self.app.push_screen(ConnectorToken(self.connector), finished)
 
     def selected_operations(self):
         if not self.multiple:
@@ -246,7 +257,7 @@ class ExternalConnectorDialog(ModalScreen):
 
     @on(Button.Pressed, '#connector-setup')
     def instructions(self):
-        self.app.push_screen(ConnectorSetup(self.connector, imported=self.imported))
+        self.app.push_screen(ConnectorSetup(self.connector, imported=self.imported, sandbox_name=self.sandbox_name))
 
     @on(Button.Pressed, '#connector-confirm')
     def confirm(self):
@@ -337,7 +348,8 @@ class ConnectorSettings(ModalScreen):
                 cli_recipe=cli_recipes.update(self.sandbox_name, changes, self.app.state_root))
 
         self.app.push_screen(ExternalConnectorDialog(connector, enabled=enabled,
-                                                    enabled_operations=operations.get(connector.id)), selected)
+                                                    enabled_operations=operations.get(connector.id),
+                                                    sandbox_name=self.sandbox_name if enabled else None), selected)
 
     @on(Button.Pressed, '#connector-settings-back')
     def action_back(self):

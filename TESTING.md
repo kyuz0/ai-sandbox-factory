@@ -2064,8 +2064,9 @@ PYTHONPATH=.:tests .venv/bin/python tests/settings_sharing_integration.py
 
 The unit and CLI tests cover archive integrity, package identity, recipient
 settings and credential choices, and the export, inspect and create commands.
-The TUI checks cover Back, cancellation, late results and failed creation followed
-by retry. Inspect the rendered import/export, folder and connection forms at all
+The TUI checks cover Back, cancellation, late results, failed creation followed
+by retry, isolation from default search keys, imported folder names, and native-agent
+conversion with CLI recipe replay. Inspect the rendered import/export, folder and connection forms at all
 three terminal sizes in colour and monochrome. Browser export is covered by the
 browser toolbar checks below, including failed downloads and navigation during export.
 The integration fixture requires rootless Podman on Linux and OpenSSL. It

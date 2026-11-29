@@ -2045,7 +2045,10 @@ def main(*, startup_notice=''):
     sub.add_parser('profiles', help='List available profiles')
     connector_login = sub.add_parser('connector-login', help='Save a service token for an installed or exported HTTPS connector')
     connector_login.add_argument('connector_id')
-    connector_login.add_argument('--from-settings', metavar='FILE', help='Use the HTTPS service definition from this settings archive')
+    connector_source = connector_login.add_mutually_exclusive_group()
+    connector_source.add_argument('--sandbox', metavar='NAME', dest='name', default=argparse.SUPPRESS,
+                                  help='Use the HTTPS service definition saved for this sandbox')
+    connector_source.add_argument('--from-settings', metavar='FILE', help='Use the HTTPS service definition from this settings archive')
     for kind in ('profile','provider'):
         package=sub.add_parser(kind,help='Manage installed '+kind+' packages')
         operations=package.add_subparsers(dest='package_action',required=True)
@@ -2300,7 +2303,16 @@ def main(*, startup_notice=''):
                 manifests = opened.inputs['connector_manifests']
                 if args.connector_id not in manifests:
                     raise ValueError(f'Settings archive {args.from_settings} does not contain connector {args.connector_id!r}. Inspect the archive and choose one of its connectors.')
-                connector_settings.login(args.connector_id, manifest=manifests[args.connector_id])
+                connector_settings.login(args.connector_id, plugin=connectors._parse(manifests[args.connector_id], args.connector_id))
+        elif hasattr(args, 'name'):
+            root = host_platform.resolve_path(args.state_dir)
+            with operation_locks.sandbox(args.name, 'read connector settings from'):
+                config = cli_lifecycle.operations.Service(root).config(args.name)
+                if args.connector_id not in connectors.validate_ids(config.get('connector_ids', [])):
+                    raise ValueError(f'Sandbox {args.name!r} has no saved grant for connector {args.connector_id!r}. '
+                                     'Choose a connected service in Settings → Connectors.')
+                plugin = connectors.saved({'connector_ids': [args.connector_id]}, root / args.name)[0]
+            connector_settings.login(args.connector_id, plugin=plugin)
         else:
             connector_settings.login(args.connector_id)
         return

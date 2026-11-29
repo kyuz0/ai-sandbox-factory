@@ -84,7 +84,7 @@ class EditProfile(Screen):
             return
         self.query_one('#profile-edit-error', Feedback).update('')
         from .sandbox_tui import Confirm
-        message = f'Create an editable software for {name}?'
+        message = f'Create an editable software copy for {name}?'
         def confirmed(yes):
             if yes:
                 app.pop_screen()

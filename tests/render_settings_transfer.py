@@ -8,7 +8,7 @@ import tempfile
 from unittest.mock import patch
 
 from textual.widgets import Button, Collapsible, Input, Select
-from ai_sandbox_factory import settings_archive
+from ai_sandbox_factory import host_platform, settings_archive
 from ai_sandbox_factory.aws_ui import AWSAccessDialog
 from ai_sandbox_factory import connectors
 from ai_sandbox_factory.connector_dialogs import ExternalConnectorDialog
@@ -59,7 +59,9 @@ async def capture(output, size):
                 await pilot.press('escape')
                 page = NewSandbox(draft, imported=opened)
                 await app.push_screen(page)
-                page.query_one('#workspace', Input).value = str(root)
+                workspace = root / 'project'
+                workspace.mkdir()
+                page.query_one('#workspace', Input).value = str(workspace)
                 page.query_one('#name', Input).value = 'project-copy'
                 await shot('sharing-workspace')
                 page.query_one('#continue', Button).press()
@@ -77,6 +79,26 @@ async def capture(output, size):
                         parent.collapsed = False
                 fields.scroll_visible(top=True, animate=False)
                 await shot('sharing-folders')
+                reports = root / 'reports'
+                reports.mkdir()
+                fields.query_one('#folder-add', Button).press()
+                await pilot.pause()
+                app.screen.query_one('#folder-source', Input).value = str(reports)
+                await shot('sharing-folder-name')
+                with patch.object(host_platform, 'is_wsl', return_value=True), \
+                        patch.object(host_platform.subprocess, 'check_output', return_value=str(reports)) as convert:
+                    source = app.screen.query_one('#folder-source', Input)
+                    source.focus()
+                    source.value = r'C:\data\reports'
+                    await shot('sharing-folder-windows-typing')
+                    convert.assert_not_called()
+                    await pilot.press('tab')
+                    await shot('sharing-folder-windows-preview')
+                    app.screen.query_one('#folder-save', Button).press()
+                    await pilot.pause()
+                assert [row['name'] for row in fields.rows] == ['reports', 'reports-2']
+                fields.scroll_visible(top=True, animate=False)
+                await shot('sharing-folder-added')
                 await app.push_screen(AWSAccessDialog(draft['aws_access'], sandbox_only=True))
                 await shot('sharing-aws')
                 await pilot.press('escape')

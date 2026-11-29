@@ -478,7 +478,7 @@
       const details = element('details'); details.append(element('summary','Service data kept for recovery'));
       const list = element('ul'); result.retained_volumes.forEach(name=>list.append(element('li',name))); details.append(list); $('#change').append(details);
     }
-    if (result.shared_with?.length) $('#change').append(element('p',`Profile folder shared with ${result.shared_with.join(', ')}. Applying here updates only this sandbox.`));
+    if (result.shared_with?.length) $('#change').append(element('p',`Software folder shared with ${result.shared_with.join(', ')}. Applying here updates only this sandbox.`));
     $('#review-files').replaceChildren();
     if (result.diff !== undefined) {
       const details = element('details'); details.append(element('summary',`File changes (${result.changes.length})`));

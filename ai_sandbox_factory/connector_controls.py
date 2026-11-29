@@ -41,16 +41,7 @@ def _external(plugin, config):
               'instructions':plugin.reviewed_instructions}
     if not plugin.routes:
         return detail
-    if enabled:
-        try:
-            installed, _ = connectors._read(connectors.directory() / plugin.id / 'connector.json', plugin.id)
-        except ValueError:
-            installed = None
-        if installed is None or installed.account != plugin.account:
-            detail['help'] = ('This sandbox uses a saved copy of the connector. To replace its service token, '
-                              'reinstall the connector version with the same service URLs on this computer.')
-            return detail
-    detail['setup_command'] = 'ai-sandbox-factory connector-login ' + plugin.id
+    detail['setup_command'] = connectors.login_command(plugin.id, config['name'] if enabled else None)
     return detail
 
 

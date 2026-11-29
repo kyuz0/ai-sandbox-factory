@@ -6,7 +6,7 @@ from textual import on
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, Input, Label, Static
 
-from . import folders
+from . import folders, host_platform
 from .file_browser import PathField
 from .tui_widgets import Details, EntryDialog, Checkbox, Feedback
 
@@ -24,6 +24,7 @@ class FolderEditor(EntryDialog):
         super().__init__()
         self.row, self.rows, self.workspace, self.state_root = row, rows, workspace, state_root
         self.private_paths = private_paths
+        self.resolved_preview = None
 
     def compose(self):
         with Vertical():
@@ -47,11 +48,27 @@ class FolderEditor(EntryDialog):
         self.preview()
 
     @on(Input.Changed)
+    @on(Input.Blurred, '#folder-source')
     def preview(self):
-        source = self.query_one('#folder-source', Input).value.strip()
+        field = self.query_one('#folder-source', Input)
+        source = field.value.strip()
         name = self.query_one('#folder-name', Input).value.strip()
         if not name:
-            name = folders.suggested_name(source, self.rows) if source else '<folder-name>'
+            preview = self.query_one('#folder-preview', Static)
+            if source:
+                windows = host_platform.is_wsl() and len(source) > 2 and source[1:3] in (':\\', ':/')
+                if windows and field.has_focus and (self.resolved_preview is None or self.resolved_preview[0] != source):
+                    preview.update('Leave this field to preview the Windows folder name.')
+                    return
+                try:
+                    if not windows or self.resolved_preview is None or self.resolved_preview[0] != source:
+                        self.resolved_preview = (source, host_platform.resolve_path(source))
+                    name = folders.suggested_name(self.resolved_preview[1], self.rows)
+                except (ValueError, OSError) as error:
+                    preview.update(str(error))
+                    return
+            else:
+                name = '<folder-name>'
         self.query_one('#folder-preview', Static).update('Available in the sandbox at /mnt/' + name)
 
     @on(Button.Pressed)
@@ -64,6 +81,8 @@ class FolderEditor(EntryDialog):
                        name=self.query_one('#folder-name', Input).value.strip(),
                        read_only=self.query_one('#folder-read-only', Checkbox).value)
             try:
+                if not row['name']:
+                    row['name'] = folders.suggested_name(host_platform.resolve_path(row['source']), self.rows)
                 if any(not existing.get('source') and existing['name'] == row['name'] for existing in self.rows):
                     raise ValueError(f'The mount name {row["name"]!r} is already selected for another imported folder. Choose a different name.')
                 result = folders.validate([existing for existing in self.rows if existing.get('source')] + [row],
