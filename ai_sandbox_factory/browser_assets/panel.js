@@ -33,6 +33,7 @@
     resources:['M6 6h12v12H6zM9 9h6v6H9z','M9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3'],
     directory:['M3 7V5h6l2 2h10v13H3V7Z'],
     packages:['m4 6 6 6-6 6M13 18h7'],
+    connectors:['M8 3v4m8-4v4M6 7h12v3a6 6 0 0 1-12 0V7Zm6 9v5'],
     profile:['M6 3h9l4 4v14H6V3Z','M14 3v5h5M9 12h7M9 16h5'],
     search:['M11 3a8 8 0 1 0 0 16 8 8 0 0 0 0-16Zm6 14 4 4'],
     browser:['M3 4h18v16H3V4ZM3 9h18M7 6.5h.01M11 6.5h.01'],
@@ -52,6 +53,12 @@
   const drafts = new Map();
   const view = name => { $('#drawer').dataset.view = name; $('#welcome').hidden = name !== 'categories'; };
   let state, section, plan, pending = false, applying = false, submitting = false, generation = 0, displayedJob, categoryKey;
+  const sections = () => (state?.controls || []).flatMap(group=>[group,...(group.children || [])]);
+  const findSection = id => sections().find(group=>group.id === id);
+  const parentSection = id => state?.controls.find(group=>group.children?.some(child=>child.id === id));
+  const visible = (field,current) => Object.entries(field.visible_when || {}).every(([key,value])=>current[key] === value);
+  const hasEdits = (group,current) => group.fields.some(field=>visible(field,current) && modified(field,current[field.key]));
+  const draftEdited = id => { const draft = drafts.get(id); return draft && hasEdits(draft.section,draft.values); };
   function status(text, error = false) {
     if ($('#status').textContent !== text) $('#status').textContent = text;
     $('#status').setAttribute('role',error ? 'alert' : 'status');
@@ -66,13 +73,15 @@
     return Object.fromEntries((section?.fields || []).map(field => {
       const input = document.getElementById(field.key);
       return [field.key, field.type === 'checkbox' ? input.checked : field.type === 'multi'
-        ? [...input.querySelectorAll('input[type=checkbox]:checked')].map(option=>option.value) : input.value];
+        ? [...input.querySelectorAll('input[type=checkbox]:checked')].map(option=>option.value)
+        : field.type === 'rows' ? [...input.querySelectorAll('.data-row')].map(row=>Object.fromEntries(
+          [...row.querySelectorAll('input')].map(cell=>[cell.dataset.column,cell.type === 'number' && cell.value !== '' ? Number(cell.value) : cell.value]))) : input.value];
     }));
   }
   function changed() {
     if (!section) return false;
     const current = values();
-    return Boolean(section.action) || section.fields.some(field => modified(field,current[field.key]));
+    return Boolean(section.action) || hasEdits(section,current);
   }
   function modified(field,value) {
     const normalized = item => field.type === 'multi' ? [...item].sort() : item;
@@ -81,18 +90,20 @@
   function controls() {
     const current = section ? values() : {};
     for (const field of section?.fields || []) {
+      document.getElementById(field.key).closest('.setting').hidden = !visible(field,current);
       document.getElementById(field.key).disabled = pending || applying || Boolean(field.depends && !current[field.depends]);
       if (field.depends) document.getElementById(field.key+'-dependency').hidden = Boolean(current[field.depends]);
     }
-    $('#apply').hidden = !section;
+    $('#apply').hidden = !section || Boolean(section.children) || (!section.fields.length && !section.action);
     $('#apply').disabled = pending || applying || !changed() || Boolean(plan && plan.operation === 'profile-apply' && !plan.changes?.length);
     $('#apply').textContent = applying ? 'Applying…' : pending ? 'Checking…' : plan ? (plan.operation === 'profile-fork' ? 'Create editable copy' : plan.operation === 'profile-apply' ? 'Apply profile changes' : section?.id === 'packages' ? 'Install packages' : 'Apply changes') : (section?.action_label || 'Review changes');
     $('#cancel').textContent = 'Close';
     $('#discard').hidden = !section || Boolean(plan) || applying || !section.fields.some(field=>modified(field,current[field.key]));
-    for (const button of document.querySelectorAll('#categories button,#close,#cancel,#discard,#section-back,#edit-change')) button.disabled = submitting;
+    for (const button of document.querySelectorAll('#categories button,.connector-row,#close,#cancel,#discard,#section-back,#edit-change')) button.disabled = submitting;
     if (section) {
-      const button = [...$('#categories').children].find(node=>node.dataset.section === section.id);
-      const edited = section.fields.some(field=>modified(field,current[field.key]));
+      const parent = parentSection(section.id);
+      const button = [...$('#categories').children].find(node=>node.dataset.section === (parent?.id || section.id));
+      const edited = hasEdits(section,current) || (parent?.children || section.children)?.some(child=>child.id !== section.id && draftEdited(child.id));
       button?.classList.toggle('nav-dirty',edited);
       button?.querySelector('.unsaved')?.remove();
       if (edited) button?.append(element('span','Unsaved changes','visually-hidden unsaved'));
@@ -115,6 +126,8 @@
     else drafts.delete(section.id);
   }
   function groupValue(group) {
+    if (group.status !== undefined) return group.status;
+    if (group.children) return `${group.children.length} available`;
     if (group.id === 'profile') return group.folder ? 'Editable' : 'Read-only';
     const first = group.fields[0];
     if (!first) return '';
@@ -142,9 +155,10 @@
     for (const group of groups) {
       const button = [...$('#categories').children].find(node=>node.dataset.section === group.id);
       button.querySelector('.nav-value').textContent = groupValue(group);
-      button.classList.toggle('nav-dirty',drafts.has(group.id));
-      button.title = drafts.has(group.id) ? 'Unsaved changes' : '';
-      if (section?.id === group.id) button.setAttribute('aria-current','page'); else button.removeAttribute('aria-current');
+      const edited = draftEdited(group.id) || group.children?.some(child=>draftEdited(child.id));
+      button.classList.toggle('nav-dirty',Boolean(edited));
+      button.title = edited ? 'Unsaved changes' : '';
+      if (section?.id === group.id || group.children?.some(child=>child.id === section?.id)) button.setAttribute('aria-current','page'); else button.removeAttribute('aria-current');
     }
   }
   function categories() {
@@ -155,12 +169,12 @@
   function multi(field) {
     const group = element('fieldset'); group.id = field.key;
     group.append(element('legend',field.label));
-    const search = element('input'); search.type = 'search'; search.placeholder = 'Search categories';
+    const search = element('input'); search.type = 'search'; search.placeholder = `Search ${field.label.toLowerCase()}`;
     search.setAttribute('aria-label',`Search ${field.label.toLowerCase()}`);
     const searchRow = element('div',undefined,'choice-search'); searchRow.append(icon('search'),search);
     const count = element('div',undefined,'choice-count'); count.setAttribute('aria-live','polite');
     const list = element('div',undefined,'choice-list');
-    const empty = element('p','No matching categories.','no-results'); empty.hidden = true;
+    const empty = element('p',`No matching ${field.label.toLowerCase()}.`,'no-results'); empty.hidden = true;
     const rows = field.choices.map(([text,value])=>{
       const row = element('label',undefined,'choice-row');
       const check = element('input'); check.type = 'checkbox'; check.value = value; check.checked = field.value.includes(value);
@@ -180,29 +194,54 @@
     list.append(empty); group.append(searchRow,count,list); update();
     return group;
   }
+  function rows(field) {
+    const group = element('fieldset'); group.id = field.key;
+    group.append(element('legend',field.label));
+    const list = element('div',undefined,'data-rows');
+    function add(value = {}) {
+      const row = element('div',undefined,'data-row');
+      for (const column of field.columns) {
+        const label = element('label',column.label);
+        const input = element('input'); input.type = column.type || 'text'; input.dataset.column = column.key;
+        input.value = value[column.key] ?? column.default ?? '';
+        if (column.placeholder) input.placeholder = column.placeholder;
+        label.append(input); row.append(label);
+      }
+      const remove = element('button',undefined,'icon-button'); remove.type = 'button'; remove.append(icon('close'));
+      remove.setAttribute('aria-label',`Remove ${field.row_label || 'row'}`);
+      remove.onclick = () => { const next = row.nextElementSibling?.querySelector('input') || row.previousElementSibling?.querySelector('input') || button; row.remove(); dirty(); next.focus(); };
+      row.append(remove); list.append(row); return row;
+    }
+    const button = element('button',field.add_label || 'Add row','add-row'); button.type = 'button';
+    button.onclick = () => { const row = add(); dirty(); row.querySelector('input').focus(); };
+    field.value.forEach(add); group.append(list,button); return group;
+  }
   function choose(id, focus = true) {
-    section = drafts.get(id)?.section || state.controls.find(group=>group.id === id);
+    section = drafts.get(id)?.section || findSection(id);
     const saved = drafts.get(id)?.values;
     if (!section) return categories();
     navigation();
-    if (!applying && $('#job-output').hidden) status('');
+    if (focus && !applying && $('#job-output').hidden) status('');
     $('#section').hidden = false;
     $('#section-title').textContent = section.label;
+    const parent = parentSection(id);
+    $('#section-back').classList.toggle('nested-back',Boolean(parent));
+    $('#section-back span:last-child').textContent = parent ? parent.label : 'All settings';
     $('#fields').replaceChildren(...section.fields.map(original => {
       const field = saved ? {...original,value:saved[original.key]} : original;
       const group = element('div',undefined,'setting');
       const label = element('label',field.label);
       label.htmlFor = field.key;
       if (section.fields.length === 1 && field.label === section.label) label.className = 'visually-hidden';
-      const input = field.type === 'multi' ? multi(field) : element(field.type === 'select' ? 'select' : field.type === 'textarea' ? 'textarea' : 'input');
+      const input = field.type === 'multi' ? multi(field) : field.type === 'rows' ? rows(field) : element(field.type === 'select' ? 'select' : field.type === 'textarea' ? 'textarea' : 'input');
       input.id = field.key;
       if (field.key === 'packages') input.placeholder = 'jq ripgrep';
       if (field.type === 'checkbox') {
         input.type = 'checkbox'; input.checked = field.value;
         label.prepend(input); group.append(label);
-      } else if (field.type === 'multi') { group.append(input); } else {
+      } else if (field.type === 'multi' || field.type === 'rows') { group.append(input); } else {
         if (field.type === 'text') input.type = 'text';
-        if (field.choices.length) input.replaceChildren(...field.choices.map(([text,value]) => new Option(text,value)));
+        if (field.choices?.length) input.replaceChildren(...field.choices.map(([text,value]) => new Option(text,value)));
         input.value = field.value;
         group.append(label,input);
       }
@@ -210,11 +249,29 @@
       input.addEventListener('change',dirty);
       if (field.depends) {
         const dependency = section.fields.find(candidate=>candidate.key === field.depends);
-        const hint = element('small',`Enable ${dependency.label} first.`,'dependency');
+        const hint = element('small',`Select “${dependency.label}” first.`,'dependency');
         hint.id = field.key+'-dependency'; input.setAttribute('aria-describedby',hint.id); group.append(hint);
       }
       return group;
     }));
+    if (section.children) {
+      const list = element('div',undefined,'connector-list');
+      for (const child of section.children) {
+        const button = element('button',undefined,'connector-row'); button.dataset.connector = child.id;
+        const copy = element('span',undefined,'connector-copy');
+        copy.append(element('strong',child.label),element('span',child.status || 'Off','secondary'));
+        button.append(icon('connectors'),copy,icon('chevron'));
+        button.onclick = () => { remember(); choose(child.id); };
+        if (draftEdited(child.id)) {
+          button.classList.add('nav-dirty'); button.title = 'Unsaved changes';
+          button.append(element('span','Unsaved changes','visually-hidden'));
+        }
+        list.append(button);
+      }
+      $('#fields').append(list);
+      for (const error of section.errors || []) $('#fields').append(element('p',error,'catalog-error'));
+    }
+    if (section.description) $('#fields').prepend(element('p',section.description,'secondary'));
     if (section.id === 'profile') {
       const facts = element('dl',undefined,'profile-facts');
       if (section.profile_name) facts.append(element('dt','Profile'),element('dd',section.profile_name));
@@ -228,13 +285,23 @@
       $('#fields').prepend(facts);
     }
     const help = section.fields.filter(field=>field.help);
-    $('#help').hidden = !help.length;
+    $('#help').hidden = !help.length && !section.documentation && !section.setup_command && !section.help && !section.facts?.length;
     $('#help').open = false;
     $('#help-content').replaceChildren(...help.map(field => {
       const paragraph = element('p');
       paragraph.append(element('strong',field.label + '. '),document.createTextNode(field.help));
       return paragraph;
     }));
+    if (section.help) $('#help-content').append(element('p',section.help));
+    if (section.facts?.length) {
+      const facts = element('dl',undefined,'profile-facts');
+      for (const fact of section.facts) facts.append(element('dt',fact.label),element('dd',fact.value));
+      $('#help-content').append(facts);
+    }
+    if (section.documentation) $('#help-content').append(element('p',section.documentation));
+    if (section.setup_command) {
+      $('#help-content').append(element('p','Run on your computer to set up or replace credentials:'),element('pre',section.setup_command));
+    }
     dirty();
     if (focus) $('#section-title').focus();
   }
@@ -247,7 +314,11 @@
   }
   $('#discard').onclick = () => { const id = section.id; drafts.delete(id); choose(id); };
   $('#edit-change').onclick = () => { dirty(); $('#section-title').focus(); };
-  $('#section-back').onclick = () => { const id = section.id; categories(); [...$('#categories').children].find(node=>node.dataset.section === id)?.focus(); };
+  $('#section-back').onclick = () => {
+    const id = section.id, parent = parentSection(id);
+    if (parent) { remember(); choose(parent.id); [...document.querySelectorAll('.connector-row')].find(node=>node.dataset.connector === id)?.focus(); }
+    else { categories(); [...$('#categories').children].find(node=>node.dataset.section === id)?.focus(); }
+  };
   $('#handle').onclick = () => {
     if (!$('#drawer').hidden) { $('#drawer').hidden = true; $('#settings').setAttribute('aria-expanded','false'); }
     toolbar($('#toolbar').hidden);
@@ -326,14 +397,16 @@
       $('#job-output pre').textContent = state.job.output || '';
     }
     if (section && !pending && !applying && !plan) {
-      const nextSection = state.controls.find(group=>group.id === section.id);
+      const nextSection = findSection(section.id);
       const current = values();
       if (!nextSection) {
         const previous = section; categories();
         status(previous.id === 'destinations' ? 'Network mode is now Unrestricted. Allowed destinations apply only in Restricted mode.' : `${previous.label} is no longer available. Choose a current setting.`);
-      } else if (!section.fields.some(field=>modified(field,current[field.key])) && JSON.stringify(section) !== JSON.stringify(nextSection)) {
-        const focus = document.activeElement?.id; drafts.delete(section.id); choose(section.id,false);
+      } else if (!hasEdits(section,current) && JSON.stringify(section) !== JSON.stringify(nextSection)) {
+        const focus = document.activeElement?.id, connector = document.activeElement?.dataset.connector;
+        drafts.delete(section.id); choose(section.id,false);
         if (focus) document.getElementById(focus)?.focus();
+        else if (connector) [...document.querySelectorAll('.connector-row')].find(node=>node.dataset.connector === connector)?.focus();
       }
     }
     controls();
@@ -341,10 +414,11 @@
   function showReview(result) {
     $('#change').replaceChildren(...(result.summary || []).map(change=>{
       const display = value => change.type === 'checkbox' ? (value ? 'On' : 'Off')
-        : (change.choices.find(([,key])=>key === value)?.[0] || value || 'None');
-      if (change.type === 'textarea' || change.type === 'multi') {
+        : (change.choices?.find(([,key])=>key === value)?.[0] || value || 'None');
+      if (change.type === 'textarea' || change.type === 'multi' || change.type === 'rows') {
         const details = element('details');
-        const text = value => Array.isArray(value) ? value.map(item=>display(item)).join('\n') || 'None' : value || 'None';
+        details.open = Boolean(change.expanded);
+        const text = value => Array.isArray(value) ? value.map(item=>typeof item === 'object' ? Object.entries(item).map(([key,value])=>`${key}: ${value}`).join(' · ') : display(item)).join('\n') || 'None' : value || 'None';
         details.append(element('summary',change.label),element('strong','Current'),element('pre',text(change.before)),
                        element('strong','Selected'),element('pre',text(change.after)));
         return details;
@@ -355,6 +429,10 @@
       row.append(element('strong',change.label),values); return row;
     }));
     if (result.packages) $('#change').append(element('p',`Install: ${result.packages.join(', ')}`));
+    if (result.instructions?.length) {
+      const details = element('details'); details.append(element('summary','Instructions for the coding agent'),element('pre',Array.isArray(result.instructions) ? result.instructions.join('\n\n') : result.instructions));
+      $('#change').append(details);
+    }
     $('#effect').replaceChildren(...result.notes.map(note=>element('li',note)));
     for (const [key,label] of [['added_services','Services to add'],['replaced_services','Services to replace'],['removed_services','Services to remove']]) {
       if (result[key]?.length) { const row = element('div',undefined,'change-row'); row.append(element('strong',label),element('span',result[key].join(', '))); $('#change').append(row); }
@@ -381,14 +459,18 @@
     try {
       if (!plan) {
         const current = values();
-        const edits = Object.fromEntries(section.fields.filter(field=>section.action || modified(field,current[field.key])).map(field=>[field.key,current[field.key]]));
+        const edits = Object.fromEntries(section.fields.filter(field=>visible(field,current) && (section.action || modified(field,current[field.key]))).map(field=>[field.key,current[field.key]]));
+        if (section.settings_revision) edits.settings_revision = section.settings_revision;
         const result = await request('/preview',{section:section.id, values:edits});
         if (owner !== generation) return;
         plan = result; showReview(result);
       } else {
         const submittedSection = section.id;
         const result = await request('/apply',{plan:plan.id});
-        if (result.job) sessionStorage.setItem('factory-job-owner',JSON.stringify({id:result.job.id,section:submittedSection}));
+        if (result.job) {
+          sessionStorage.setItem('factory-job-owner',JSON.stringify({id:result.job.id,section:submittedSection}));
+          sessionStorage.setItem('factory-watched-job',result.job.id);
+        }
         // A submitted job belongs to the sandbox even if its panel was closed.
         if (result.job) { dirty(); render({...state,job:result.job}); }
         else { const selected = section.id; drafts.delete(selected); render(await request('/state')); choose(selected); status(result.notes.join(' ')); }

@@ -2,6 +2,11 @@
 
 Open **Review sandbox → Connectors** during creation, or **Settings → Connectors** for an existing sandbox. Choose the service and the access that sandbox needs. Any process in the sandbox can use the access you grant.
 
+The browser editor's toolbar also has **Settings → Connectors**. It discovers the
+same installed services. Select access there and review the change before applying.
+Use **More information** for host credential setup. Installing an HTTPS connector
+adds it to both interfaces without changing browser code.
+
 | Connector | What the sandbox can do | Where the credentials stay |
 | --- | --- | --- |
 | SSH & Git | Connect to the SSH users and hosts you select. The server controls shell, repository and branch permissions. You can set a Git commit author here even if you grant no SSH access. | A separate SSH container holds the private key. [SSH setup](ssh.md) · [Git repository access](repository-access.md) |
@@ -90,7 +95,7 @@ Install the file at `~/.config/ai-sandbox-factory/connectors/<id>/connector.json
 | `id` | The name of the enclosing folder. Start with a lowercase ASCII letter, then use lowercase letters, digits or hyphens. Built-in identifiers are reserved. The full socket path `/opt/pi-security/config/connectors/<id>/api.sock` must fit the 107-byte Unix socket pathname limit. |
 | `title` | The service name shown in Connectors. |
 | `description` | A single line explaining what the sandbox can do with this service. |
-| `documentation` | Plain-text setup instructions shown under **Setup instructions…**. Include the permissions the service token needs. |
+| `documentation` | Plain-text setup instructions shown under **Setup instructions…**, or **More information** in the browser. Include the permissions the service token needs. |
 | `operations` | One or more named GET requests. Names follow the same character rules as `id`. Use an exact HTTPS URL, or an object with `url` and optional `instructions`. |
 | `agent_instructions` | Optional plain text for the coding agent. Use it for guidance that applies to every request. Put advice about individual requests under that operation’s `instructions`. |
 
@@ -116,7 +121,7 @@ The connector makes the selected GET request with its bearer token. Callers cann
 | What you see | What to do |
 | --- | --- |
 | The service is missing from Connectors | Check that the folder name matches `id` and the file is named `connector.json`. Reopen Connectors. An invalid manifest produces a message beside the list. |
-| A token is missing or the keyring is locked | Unlock your computer’s keyring and run `ai-sandbox-factory connector-login <id>` on the host. Enter a bearer token for the listed URLs, then choose **Check again** in the dialog. Changing the operation names or URLs requires saving a token for the new set. |
+| A token is missing or the keyring is locked | Unlock your computer’s keyring and run `ai-sandbox-factory connector-login <id>` on the host. Enter a bearer token for the listed URLs, then choose **Check again** in the dialog or **Review changes** in the browser. Changing the operation names or URLs requires saving a token for the new set. |
 | The connector returns HTTP 404 | Check the operation name and the requests allowed in this sandbox. Use the command in its `connectors.md` file. |
 | The connector returns HTTP 502 | Read the error message. A service status such as 401 or 403 means the service rejected the request. Check the token and its permissions. A connection error means the connector could not reach the service over HTTPS. The service’s error body stays private. |
 
@@ -134,5 +139,15 @@ For a new protocol, implement a settings adapter in `plugin.py` and register it 
 | `draft_editor(draft, connector)` and `apply_draft(draft, value)` | Open the creation form and store its accepted choices in the draft. |
 | `saved_action` | Identify the existing Settings action that applies changes to a saved sandbox. |
 | `hint(config)` | Describe the access actually granted to the agent. Return `None` when no service access is enabled. Use the full reference for longer guidance. |
+| `browser_describe(config, state)` | Return public fields and help for the shared browser renderer. Never return credential values. |
+| `browser_prepare(config, state, values, expected_revision=...)` | Check the displayed revision and merge selected fields into a shared CLI update request with a readable summary. Reuse the protocol's validators. |
+| `browser_options` and `browser_settings` | Declare which saved options and settings these controls cover. The completeness test checks these declarations alongside the other browser sections. |
+
+Browser descriptors use `fields` with a key, label, type and value. A `rows` field
+declares its editable `columns`; `visible_when` shows dependent fields and
+`depends` disables a field until its checkbox is selected. Put read-only `facts`,
+longer help and host `setup_command` text under More information. Include a
+`settings_revision` for the configuration the form displays and check it when
+preparing the update. The built-in adapters are runnable examples of this contract.
 
 The adapter handles the UI and agent instructions. Connect the new protocol to sandbox creation, startup, update, stop and cleanup separately. The SSH and AWS credential containers are managed by [sandbox_ssh.py](../ai_sandbox_factory/sandbox_ssh.py) and [aws_access.py](../ai_sandbox_factory/aws_access.py). Test allowed and denied operations from inside a sandbox, how it recovers from a failed change, and where a workspace process can read credentials. Installing an external JSON manifest never loads Python code from that folder.

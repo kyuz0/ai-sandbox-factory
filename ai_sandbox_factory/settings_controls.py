@@ -94,6 +94,7 @@ def groups(config):
 
 
 def describe(config, state):
+    from . import connector_controls
     controls = [{'id': key, 'label': label, 'fields': [field.describe(config,state) for field in fields]}
             for key,(label,fields) in groups(config).items()]
     editable = config.get(profile_edit.EDIT)
@@ -109,11 +110,15 @@ def describe(config, state):
                      'sandbox_folder': profile_edit.PATH, 'profile_name': config.get('profile', {}).get('name', ''),
                      'services': sorted(profile_services.selected(config)),
                      'fields': [] if editable else [{**field.describe(config, state), 'value': str(destination)}]})
+    controls.append(connector_controls.describe(config, state))
     return controls
 
 
 def prepare(config, state, section, values):
     """Translate one form into existing CLI inputs, rejecting hidden/unknown keys."""
+    if section.startswith('connector:'):
+        from . import connector_controls
+        return connector_controls.prepare(config, state, section, values)
     available = groups(config)
     if section not in available:
         raise ValueError(f'Settings section {section!r} is not available for this sandbox. Reload its current settings.')
@@ -155,8 +160,8 @@ def prepare(config, state, section, values):
                         'after':value, 'type':allowed[key].kind, 'choices':allowed[key].choices}
                        for key,value in changed.items()]}
 
-# New settings must be added above or deliberately assigned to their existing
-# dedicated flow. The completeness test prevents silent browser omissions.
+# New settings must have fields above, a connector adapter declaration, or an
+# explicit dedicated flow. The completeness test prevents silent omissions.
 DEDICATED_OPTIONS = {
     'approval_model':'Reviewer model discovery and availability checks.',
     'knowledge_embedding':'Document search provider setup.',
@@ -166,12 +171,9 @@ DEDICATED_OPTIONS = {
     'disabled_skills':'Installed skill selection.',
     'web_access':'Search providers and endpoint-bound credentials.',
     'communications':'Channel setup and private credentials.',
-    'git_identity':'SSH & Git connector settings.',
 }
 DEDICATED_SETTINGS = {
-    'aws_access':'AWS grants and credential companion.',
     'extra_folders':'Host folder selection and mount grants.',
-    'ssh':'SSH destinations, host keys and private key setup.',
     'advisors':'Advisor selection and sign-in.',
     'env_file':'Host credential environment file selection.',
     'skill_source':'Skill installation.',

@@ -1,6 +1,18 @@
 """Configure SSH destinations, key setup and the Git author for a sandbox."""
 
 saved_action = 'ssh-settings'
+browser_options = ('git_identity',)
+browser_settings = ('ssh',)
+
+
+def browser_describe(config, state):
+    from .browser import describe
+    return describe(config, state)
+
+
+def browser_prepare(config, state, values, *, expected_revision=None):
+    from .browser import prepare
+    return prepare(config, state, values, expected_revision=expected_revision)
 
 
 def status(config):

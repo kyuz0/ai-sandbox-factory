@@ -30,13 +30,20 @@ class Controls(unittest.TestCase):
         write_json(self.state/'config.json',self.config)
 
     def test_every_setting_is_exposed_or_has_an_explicit_dedicated_flow(self):
+        from ai_sandbox_factory.connectors.builtin import ADAPTERS
         fields=[field for agent in ('pi','codex','claude','agy')
                 for _,group in controls.groups({**self.config,'primary_agent':agent}).values() for field in group]
         option_keys={field.key for field in fields if field.option}
         config_keys={field.key for field in fields if not field.option} - {'packages'}
+        for adapter in ADAPTERS.values():
+            self.assertTrue(callable(adapter.browser_describe))
+            self.assertTrue(callable(adapter.browser_prepare))
+            option_keys.update(getattr(adapter,'browser_options',()))
+            config_keys.update(getattr(adapter,'browser_settings',()))
         self.assertEqual(set(DEFAULTS),option_keys|controls.DEDICATED_OPTIONS.keys())
         self.assertEqual(sandbox.EDITABLE_SETTINGS,config_keys|{'options'}|controls.DEDICATED_SETTINGS.keys())
         self.assertFalse(option_keys & controls.DEDICATED_OPTIONS.keys())
+        self.assertFalse(config_keys & controls.DEDICATED_SETTINGS.keys())
 
     def test_agent_visibility_and_native_shortcuts(self):
         for agent in ('pi','codex','claude','agy'):

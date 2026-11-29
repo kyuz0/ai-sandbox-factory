@@ -331,7 +331,21 @@ class Service:
                    'connector_ids', 'connector_operations'}
         if not isinstance(changes, dict):
             raise ValueError('Settings must be a JSON object.')
-        unknown = set(changes) - (sandbox.EDITABLE_SETTINGS | special)
+        expected_aws_effect = None
+        if changes.keys() & {'expected_aws_access', 'expected_aws_installation'}:
+            if set(changes) not in ({'aws_access', 'expected_aws_access'},
+                                    {'aws_access', 'expected_aws_access', 'expected_aws_installation'}):
+                raise ValueError('An AWS profile update can only change AWS access.')
+            saved = config.get('aws_access', {})
+            if changes['aws_access'] != saved and changes['expected_aws_access'] != saved:
+                raise ValueError('AWS access changed since this sandbox was selected. Reopen the profile to review it.')
+            expected_aws_effect = changes.get('expected_aws_installation', 'ready')
+            changes = {'aws_access': changes['aws_access']}
+        allowed = sandbox.EDITABLE_SETTINGS | special
+        if {'connector_ids', 'connector_operations'} & changes.keys():
+            allowed |= {'expected_connector_ids', 'expected_connector_operations',
+                        'expected_connector_routes', 'expected_connector_instructions'}
+        unknown = set(changes) - allowed
         if unknown:
             raise ValueError('Unknown editable sandbox settings: ' + ', '.join(sorted(unknown)))
         if 'image_source' in changes:
@@ -395,7 +409,23 @@ class Service:
             effect, notes = 'none', ['No AWS access settings changed.']
         elif set(changes) == {'aws_access'}:
             effect = sandbox.aws_installation(config, self.state / name, candidate['aws_access'])[0] if candidate['aws_access'] else 'ready'
-            notes = (['Updates AWS access without replacing the main agent sandbox.'] if effect not in ('restart','replace','prepare') else notes)
+            if expected_aws_effect is not None and effect != expected_aws_effect:
+                raise ValueError('The sandbox changed while AWS access was open. Open AWS access to review the change again.')
+            changes = {'aws_access':candidate['aws_access'], 'expected_aws_access':config.get('aws_access', {}),
+                       'expected_aws_installation':effect}
+            if effect == 'ready':
+                notes = ['Updates AWS access without replacing the main agent sandbox.']
+            elif effect == 'gateway':
+                notes = ['The sandbox keeps running. Restarting its network gateway interrupts active network connections.']
+            elif effect == 'prepare':
+                notes = ['Builds AWS tools for the next time you start this sandbox.']
+            else:
+                notes = ([f'Running terminals, development servers and active agent work in {name} will stop.']
+                         if effect == 'restart' else [f'{name} will stay stopped. AWS access will be available on its next start.'])
+                if effect == 'restart' and sandbox.network_mode(config) == 'allowlist':
+                    notes.append('Active network connections will close when the gateway restarts.')
+                notes.extend(['Files stored only in the old container, including manually installed system packages, will be removed.',
+                              'Project files, the sandbox home folder and saved chats are kept.'])
         elif {'connector_ids', 'connector_operations'} & changes.keys():
             if connector_settings.preview(config, self.state / name, changes):
                 effect, notes = 'connectors', ['Updates connector services and grants. Required mounts are checked before applying.']
@@ -429,6 +459,9 @@ class Service:
                             else 'Starting directory saved for the next client or terminal launch.'),
             'next-turn': 'Approval model saved for the next agent turn.',
         }.get(effect)
+        if 'expected_aws_installation' in changes:
+            completion = ('AWS access saved for the next start.' if effect in ('replace', 'prepare')
+                          else 'AWS access saved.')
         return {'name': name, 'changes': changes, 'runtime_effect': effect, 'notes': notes,
                 **({'completion':completion} if completion else {}),
                 'validation': 'Settings format checked. Builds, credentials and live prerequisites are checked when applying.'}

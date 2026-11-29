@@ -201,13 +201,15 @@ def start_job(state, plan):
         except BlockingIOError:
             raise ValueError('An update is already running for this sandbox. Wait for its result.') from None
         identifier = secrets.token_hex(16)
+        changes = plan.get('changes', {})
+        replaces_editor = isinstance(changes, dict) and changes.get('expected_aws_installation') == 'restart'
         if plan.get('operation', 'update') == 'update':
             write_json(path / 'changes.json', plan.get('changes', {}))
         write_json(path / 'request.json', {key:plan[key] for key in ('operation','packages','destination','profile_revision') if key in plan})
         write_json(path / 'job.json', {'id': identifier, 'status': 'running',
             'network_before': json.loads((Path(state) / 'config.json').read_text()).get('network', 'allowlist'),
             'controls_before': settings_controls.describe(json.loads((Path(state) / 'config.json').read_text()),state),
-            'title': plan.get('title','Settings'), 'effect': plan['runtime_effect'],
+            'title': plan.get('title','Settings'), 'effect': 'replace' if replaces_editor else plan['runtime_effect'],
             'completion': plan.get('completion','Settings updated.')})
         try:
             with (path / 'job.log').open('w') as log:
@@ -353,7 +355,7 @@ class Shell:
             if self.plan is not owner:
                 raise ValueError('A newer review replaced this one. Review the selected settings again.')
             self.plan = plan
-            public = ('id','title','operation','notes','runtime_effect','summary','packages')
+            public = ('id','title','operation','notes','runtime_effect','summary','packages','instructions')
             if plan.get('operation') == 'profile-apply':
                 public += ('changes','diff','added_services','removed_services','replaced_services','retained_volumes','shared_with')
             return {key:plan[key] for key in public if key in plan}

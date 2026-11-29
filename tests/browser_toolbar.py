@@ -19,7 +19,7 @@ from ai_sandbox_factory import browser_editor, browser_shell, editor_settings, s
 from browser_editor_lifecycle import request
 
 
-def exercise(state, output, *, headed=False):
+def exercise(state, output, *, headed=False, connectors_only=False):
     config = json.loads((state / 'config.json').read_text())
     editor = browser_editor.runtime(state)['url']
     origin = browser_shell.origin(state)
@@ -105,6 +105,7 @@ def exercise(state, output, *, headed=False):
             frame.locator('.monaco-editor').first.wait_for()
             page.screenshot(path=str(output/'editor-closed.png'))
             centre = frame.locator('.command-center-center')
+            expect(centre).to_be_visible(timeout=120000)
             grip = page.locator('#handle').bounding_box()
             assert grip['y'] + grip['height'] <= centre.bounding_box()['y']
             centre.click(position={'x':12,'y':14})
@@ -138,6 +139,34 @@ def exercise(state, output, *, headed=False):
             popup.close()
             assert untrusted.evaluate("async () => {try{await document.documentElement.requestFullscreen();return 'allowed'}catch{return 'blocked'}}") == 'blocked'
             passed('editor cannot read authority, call controls, inherit an authorized popup or enter fullscreen')
+
+            if connectors_only:
+                section('connectors')
+                page.screenshot(path=str(output/'live-connectors.png'))
+                page.locator('[data-connector="connector:ssh"]').click()
+                page.screenshot(path=str(output/'live-ssh.png'))
+                page.locator('#git_enabled').check()
+                page.locator('#git_name').fill('Factory Test')
+                page.locator('#git_email').fill('factory-test@example.test')
+                replacing = True
+                apply('SSH & Git updated.')
+                saved = json.loads((state/'config.json').read_text())
+                assert saved['options']['git_identity'] == {'name':'Factory Test','email':'factory-test@example.test'}
+                assert browser_editor.runtime(state)['url'] == editor
+                assert request(editor,headers={'Cookie':cookie})[0] == 200
+                page.locator('#close').click(); chat(); replacing = False
+                actual = subprocess.check_output(['podman','exec','--user','node','--env','HOME=/home/node',
+                    sandbox.names(saved)[0], 'git','config','user.email'],text=True).strip()
+                assert actual == 'factory-test@example.test', actual
+                passed('browser Git author update uses real worker; saved and runtime identity match; original editor and FrostPi recover')
+                section('connectors'); page.locator('[data-connector="connector:aws"]').click()
+                page.screenshot(path=str(output/'live-aws.png'))
+                page.locator('#access_profile').select_option('custom')
+                page.screenshot(path=str(output/'live-aws-configure.png'))
+                page.set_viewport_size({'width':390,'height':844})
+                page.screenshot(path=str(output/'live-aws-narrow.png'))
+                assert not errors, errors
+                return results
 
             page.locator('#handle').click()
             page.locator('#fullscreen').click()
@@ -394,7 +423,7 @@ def exercise_native(state,output,*,headed=False):
             browser.close()
 
 
-def run(output, headed=False,agent='pi'):
+def run(output, headed=False,agent='pi',connectors_only=False):
     output.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='factory-toolbar-test-') as temporary:
         root=Path(temporary)
@@ -419,7 +448,8 @@ def run(output, headed=False,agent='pi'):
             while not browser_editor.runtime(state) and launcher.poll() is None and time.monotonic()<deadline:
                 time.sleep(.1)
             assert browser_editor.runtime(state), (output/'launcher.log').read_text()
-            results=(exercise if agent=='pi' else exercise_native)(state,output,headed=headed)
+            results=(exercise(state,output,headed=headed,connectors_only=connectors_only) if agent=='pi'
+                     else exercise_native(state,output,headed=headed))
             assert launcher.poll() is None,'Foreground launcher exited during a settings replacement'
             (output/'results.json').write_text(json.dumps(results,indent=2)+'\n')
             if agent!='pi': print('PASS '+results[0],flush=True)
@@ -442,5 +472,6 @@ if __name__=='__main__':
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--headed',action='store_true')
     parser.add_argument('--agent',choices=('pi','codex','claude','agy'),default='pi')
+    parser.add_argument('--connectors-only',action='store_true',help='Check connector forms and a real Git identity update with FrostPi.')
     args=parser.parse_args()
-    run(args.output,args.headed,args.agent)
+    run(args.output,args.headed,args.agent,args.connectors_only)

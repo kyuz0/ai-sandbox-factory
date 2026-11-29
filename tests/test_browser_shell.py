@@ -237,6 +237,19 @@ class ShellCase(unittest.IsolatedAsyncioTestCase):
 
 
 class JobReceipt(unittest.TestCase):
+    def test_aws_workspace_replacement_reconnects_but_client_restart_does_not(self):
+        for changes, effect in (({'expected_aws_installation':'restart'}, 'replace'),
+                                ({'native_approval':'manual'}, 'restart')):
+            with self.subTest(changes=changes), tempfile.TemporaryDirectory() as temporary:
+                state = Path(temporary) / 'example'; state.mkdir()
+                write_json(state / 'config.json', {'network':'unrestricted'})
+                (state / 'allowlist.txt').touch()
+                plan = {'operation':'update', 'revision':'fixture', 'runtime_effect':'restart', 'changes':changes}
+                with patch.object(browser_shell.subprocess, 'Popen'):
+                    browser_shell.start_job(state, plan)
+                job = json.loads((browser_shell.directory(state) / 'job.json').read_text())
+                self.assertEqual(job['effect'], effect)
+
     def test_profile_jobs_use_reviewed_cli_arguments_and_keep_review_contents_out_of_receipt(self):
         for operation, inputs, flags in (
                 ('profile-fork', {'destination': '/tmp/profile copy'}, ['--directory', '/tmp/profile copy']),

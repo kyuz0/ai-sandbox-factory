@@ -1856,6 +1856,17 @@ or restarts an existing sandbox.
 
 ## Service connectors
 
+Run `PYTHONPATH=.:tests .venv/bin/python -m unittest test_connector_controls test_builtin_connector_controls test_cli_connector_preview`
+for browser descriptors, exact request grants, saved manifests, stale reviews,
+SSH host-key preservation and AWS profile snapshots. Then run
+`PYTHONPATH=. .venv/bin/python tests/browser_connector_controls.py --output /tmp/factory-connector-screens`
+for Chromium discovery, nested navigation, draft preservation, missing-token retry,
+review/apply and responsive field rendering. Inspect the resulting list, SSH, AWS,
+external-service and review screenshots. These fixtures use synthetic credentials.
+`tests/browser_toolbar.py --connectors-only --output /tmp/factory-connector-live`
+checks a real Git author update with FrostPi open, verifies the original editor
+address and authentication, and removes its disposable sandbox.
+
 Run `PYTHONPATH=tests .venv/bin/python -m unittest test_connectors test_connector_context test_connector_settings test_primary_agents_ui test_aws_profiles` for plugin discovery, saved permissions and the creation form. `test_tui` also checks editing a saved sandbox. The connector fixtures in `tests/render_tui.py` cover creation, saved settings, SSH, AWS and installed HTTPS connectors.
 
 With local rootless Podman, run `PYTHONPATH=. .venv/bin/python tests/connector_live_settings.py`. The fixture uses a temporary workspace, a synthetic keyring token and the shipped connector container. It checks that permissions change while the workspace and connector keep running, disconnect revokes access and a stopped sandbox stays stopped.

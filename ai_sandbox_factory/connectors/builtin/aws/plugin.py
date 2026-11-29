@@ -1,10 +1,21 @@
 """Configure the AWS profile that supplies a sandbox's restricted role session."""
 
 saved_action = 'aws-access'
+browser_settings = ('aws_access',)
+
+
+def browser_describe(config, state):
+    from .browser import describe
+    return describe(config, state)
+
+
+def browser_prepare(config, state, values, *, expected_revision=None):
+    from .browser import prepare
+    return prepare(config, state, values, expected_revision=expected_revision)
 
 
 def status(config):
-    from ....aws_ui import profile_label
+    from ....aws_profiles import profile_label
     grant = config.get('aws_access', {})
     return 'Profile · ' + profile_label(grant) if grant else 'Off'
 

@@ -85,7 +85,10 @@ class ConnectorPreview(CliCase):
         self.config_file.write_text(json.dumps(config))
         for changes, reason in (({'allowlist': ''}, 'example.com:443'),
                                 ({'local_model_ports': '8000'}, 'local-model.internal:8000'),
-                                ({'network': 'unrestricted'}, 'Unrestricted networking')):
+                                ({'network': 'unrestricted', 'allowlist': 'example.com:443'}, 'Unrestricted networking')):
             with self.subTest(changes=changes):
                 error = self.fails('update', 'demo', '--preview', '--settings-file', '-', stdin=json.dumps(changes))
                 self.assertIn(reason, error)
+        mode_only, _ = self.json_ok('update', 'demo', '--preview', '--settings-file', '-',
+                                    stdin=json.dumps({'network':'unrestricted'}))
+        self.assertEqual(mode_only['changes'], {'network':'unrestricted', 'allowlist':''})

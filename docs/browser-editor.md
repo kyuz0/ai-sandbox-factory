@@ -59,6 +59,7 @@ Settings shows the choices relevant to this sandbox:
 | Starting directory | The folder used by the next client or terminal launch |
 | Install system packages | Debian packages installed in the running container |
 | Profile and services | Make the profile editable, review file changes and apply them |
+| Connectors | SSH destinations and Git author, AWS access, and requests granted to installed connectors |
 
 Choose a setting, make your changes, then select **Review changes**. The review
 explains whether applying will interrupt work or take effect on a later launch.
@@ -72,7 +73,14 @@ separate copy outside your project. Your agent can edit it at
 `/opt/sandbox/profile`. Then choose **Review profile changes** to inspect the
 files and affected services before applying. [Editable profiles](profiles.md#write-a-profile)
 
-Model connections, sign-ins, connectors and additional host folders keep
+**Connectors** lists the services installed on the computer running Factory,
+including connectors you add. Choose a service, select its access, then review
+and apply. SSH destinations can be entered individually or imported from your
+host SSH aliases. AWS can use a saved access profile or settings for this sandbox.
+Private-key setup and service sign-in stay on the host; **More information**
+shows the setup instructions. [Connector setup](connectors.md)
+
+Model connections, sign-ins and additional host folders keep
 their existing Factory forms. Open **More information** in a section for details
 about its settings.
 

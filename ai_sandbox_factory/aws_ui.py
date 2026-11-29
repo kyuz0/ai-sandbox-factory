@@ -294,4 +294,4 @@ class AWSProfilePicker(EntryDialog):
 
 
 def profile_label(current):
-    return current.get('profile_name') or current.get('profile', 'Off')
+    return aws_profiles.profile_label(current)

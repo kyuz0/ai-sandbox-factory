@@ -223,3 +223,10 @@ execution logic. Credentials and additional host mounts retain their dedicated f
 The shared browser renderer handles field layout, help, drafts and review; add
 a navigation icon in `panel.js` for a new group. Keep profile consequences in
 `profile_edit.py` so the CLI-backed browser and TUI use the same explanation.
+
+Connectors are a catalogue-driven group: `connector_controls.py` discovers installed
+manifests and dispatches built-ins through `connectors.ADAPTERS`. External HTTPS
+connectors share one request-selection form. Built-in adapters describe fields,
+optional conditional fields and editable rows; the browser contains no service list.
+Previews bind the displayed manifest and grants, then use the existing CLI update
+plan. A newer installed manifest cannot silently change an existing sandbox's grants.
