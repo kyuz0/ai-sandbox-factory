@@ -165,11 +165,9 @@ def candidate_index(directory, matrix, recipes):
 
 def promoted_index():
     path = 'ai_sandbox_factory/images.lock.json'
-    # Maintenance branches name their in-flight run and development branches
-    # may contain a candidate index. Find the index promoted on main.
-    ancestor = subprocess.check_output(['git', 'merge-base', 'HEAD', 'origin/main'], text=True).strip()
-    baseline = subprocess.check_output(['git', 'log', '--first-parent', '-1', '--format=%H',
-                                        ancestor, '--', path], text=True).strip()
+    # A fresh verification can update the promoted report while keeping the
+    # same digests. Read both from the candidate's shared revision with main.
+    baseline = subprocess.check_output(['git', 'merge-base', 'HEAD', 'origin/main'], text=True).strip()
     if not re.fullmatch('[a-f0-9]{40}', baseline):
         raise ValueError(f'Could not find the promoted revision for {path}. Fetch the checkout history and retry.')
     snapshot = json.loads(subprocess.check_output(['git', 'show', baseline + ':' + path]))

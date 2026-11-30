@@ -184,6 +184,40 @@ class ReleaseImageEvidence(unittest.TestCase):
         self.assertEqual(self.archive_downloads, [version])
         self.assertEqual(self.downloads, ['42'])
 
+    def test_corrupt_retained_maintenance_report_falls_back_to_the_promoted_run(self):
+        version = 'v2026.11.27.1'
+        release.evidence(version, run=self.run_command)
+
+        def corrupt_report(tag, directory, run):
+            evidence.download_release(tag, directory, run)
+            (directory / 'maintenance.json').write_text('{')
+
+        with patch.object(release, 'download_release', side_effect=corrupt_report):
+            release.evidence('v2026.11.27.2', run=self.run_command)
+        self.assertEqual(self.archive_downloads, [version])
+        self.assertEqual(self.downloads, ['42', '42'])
+        self.assertEqual(self.uploads[-1], 'v2026.11.27.2')
+
+    def test_complementary_matching_release_archives_cover_the_set_after_artifact_expiry(self):
+        first, second = 'v2026.11.27.1', 'v2026.11.27.2'
+        for version in (first, second):
+            release.evidence(version, run=self.run_command)
+        self.candidate = None
+
+        def partial_archive(tag, directory, run):
+            evidence.download_release(tag, directory, run)
+            absent = 'editor' if tag == first else 'gateway'
+            (directory / 'images' / ('image-' + absent) / (absent + '-inventory.json')).unlink()
+
+        with patch.object(release, 'download_release', side_effect=partial_archive):
+            release.evidence('v2026.11.27.3', run=self.run_command)
+        self.assertEqual(self.archive_downloads[-2:], [first, second])
+        self.assertEqual(self.downloads, ['42'])
+        with tarfile.open(fileobj=io.BytesIO(self.archives['v2026.11.27.3'])) as archive:
+            for role, ref in self.refs.items():
+                inventory = json.load(archive.extractfile(f'images/image-{role}/{role}-inventory.json'))
+                self.assertEqual(inventory['images'][role]['reference'], ref)
+
     def test_changed_digest_requires_fresh_candidate_despite_matching_role(self):
         release.evidence('v2026.11.27.1', run=self.run_command)
         old = self.refs['editor']
@@ -337,7 +371,9 @@ class ReleaseImageEvidence(unittest.TestCase):
         self.assertEqual(self.downloads, ['42'])
 
     def test_expired_runs_allow_rebuild_and_registry_or_api_errors_stay_visible(self):
-        messages = [('no valid artifacts found to download', True), ('HTTP 403: permission denied', False)]
+        messages = [('no valid artifacts found to download', True),
+                    ('no artifact matches any of the names or patterns provided', True),
+                    ('HTTP 403: permission denied', False)]
         for diagnostic, missing in messages:
             with self.subTest(diagnostic=diagnostic):
                 result = subprocess.CompletedProcess([], 1, '', diagnostic)

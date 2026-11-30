@@ -59,7 +59,7 @@ def evidence(version, *, run=subprocess.run):
     with tempfile.TemporaryDirectory(prefix='factory-release-evidence-') as temporary:
         folder = Path(temporary)
         staged = folder / 'roles'
-        proven = {}
+        remaining = dict(expected)
         for count, tag in enumerate(release_tags(run)):
             if release_matches(tag, expected, run) != expected:
                 continue
@@ -72,19 +72,27 @@ def evidence(version, *, run=subprocess.run):
                 print(f'Cannot read image evidence for release {tag}: {error}', flush=True)
                 continue
             previous_report = previous / 'maintenance.json'
-            if run_id and (not previous_report.is_file() or str(read_object(previous_report).get('candidate_run')) != run_id):
+            if run_id:
                 # A different candidate run may have produced fresh scans even
                 # when it selected the same digests. Attach the promoted run's reviews.
-                continue
-            proven = collect_roles(previous, expected, staged, include_reviews=True)
-            if set(proven) == set(expected):
+                try:
+                    previous_run = read_object(previous_report).get('candidate_run')
+                except ValueError as error:
+                    print(f'Skipping image evidence for release {tag}: {error}', flush=True)
+                    continue
+                if str(previous_run) != run_id:
+                    continue
+            for role in collect_roles(previous, remaining, staged, include_reviews=True):
+                del remaining[role]
+            if not remaining:
                 break
-        if set(proven) != set(expected) and run_id:
+        if remaining and run_id:
             candidate = folder / 'candidate'
-            if download_run(run_id, candidate, expected, run):
-                proven.update(collect_roles(candidate, expected, staged, include_reviews=True))
-        if set(proven) != set(expected):
-            missing = ', '.join(f'{role} ({reference})' for role, (_, reference) in expected.items() if role not in proven)
+            if download_run(run_id, candidate, remaining, run):
+                for role in collect_roles(candidate, remaining, staged, include_reviews=True):
+                    del remaining[role]
+        if remaining:
+            missing = ', '.join(f'{role} ({reference})' for role, (_, reference) in remaining.items())
             raise ValueError(f'No retained evidence covers every promoted image digest. Missing valid build, SBOM, scan or review for {missing}. Rebuild and verify those roles.')
         archive = folder / ARCHIVE
         with tarfile.open(archive, 'w:gz') as package:

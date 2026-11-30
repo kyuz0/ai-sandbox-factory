@@ -140,7 +140,9 @@ def download_run(run_id, directory, roles, run):
                     '--dir', str(directory)], check=False, capture_output=True, text=True)
     if response.returncode:
         diagnostic = (response.stderr or response.stdout).strip()
-        if any(marker in diagnostic.lower() for marker in ('no artifacts found', 'no valid artifacts', 'artifact has expired', 'http 410')):
+        missing = ('no artifacts found', 'no valid artifacts', 'no artifact matches any of the names or patterns provided',
+                   'artifact has expired', 'http 410')
+        if any(marker in diagnostic.lower() for marker in missing):
             print(f'Image evidence from Actions run {run_id} is unavailable: {diagnostic}', flush=True)
             return False
         raise ValueError(f'Cannot download image evidence from Actions run {run_id} (exit {response.returncode}): {diagnostic}')

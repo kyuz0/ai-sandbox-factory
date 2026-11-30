@@ -14,6 +14,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import build_factory_images as publisher
+from factory_image_evidence import recorded_run
 import plan_factory_images as planner
 
 
@@ -154,14 +155,22 @@ class PromotionBaseline(unittest.TestCase):
             path.parent.mkdir()
             stable = {'version': 1, 'images': {}}
             path.write_text(json.dumps(stable))
-            git('add', str(path))
+            report = Path('.github/image-maintenance.json')
+            report.parent.mkdir()
+            report.write_text(json.dumps({'candidate_run': '101'}))
+            git('add', str(path), str(report))
             git('commit', '-m', 'Promoted fixture')
+            report.write_text(json.dumps({'candidate_run': '102'}))
+            git('commit', '-am', 'Record fresh verification of the same digests')
             baseline = git('rev-parse', 'HEAD')
             git('update-ref', 'refs/remotes/origin/main', baseline)
             git('switch', '-c', 'candidate')
             path.write_text(json.dumps({'version': 1, 'images': {'unmerged': {}}}))
+            report.write_text(json.dumps({'candidate_run': '103'}))
             git('commit', '-am', 'Unpublished candidate')
-            self.assertEqual(planner.promoted_index(), (baseline, stable))
+            source, index = planner.promoted_index()
+            self.assertEqual((source, index), (baseline, stable))
+            self.assertEqual(recorded_run(source, subprocess.run), '102')
 
 
 class ReusedSecurityChecks(unittest.TestCase):
