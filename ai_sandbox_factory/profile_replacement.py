@@ -137,6 +137,9 @@ def recover_preparation(config, state, *, credentials=None):
                         sandbox.run([engine, 'start', previous['Id']])
                         if restore_target:
                             profile_services.ensure_ssh(original, restore_target, previous['Id'])
+                            workspace = sandbox.inspect(original, sandbox.names(original)[0])
+                            profile_services.ready(original, state, service=restore_target,
+                                                   check_ssh=bool(workspace and workspace['State']['Running']))
                     restore('running state ' + name, resume)
         for name, previous in {**saved['runtime'], **saved['services']}.items():
             if previous and not previous['State']['Running']:

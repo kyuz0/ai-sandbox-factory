@@ -46,8 +46,34 @@ def main(root):
     def engine(*args):
         return sandbox.run(['podman', *args], capture=True).stdout.strip()
 
+    def ssh_diagnostics(target):
+        config = service.config(name)
+        workspace_container = sandbox.names(config)[0]
+        peer = 'database' if target == 'files' else 'files'
+        commands = [['exec', workspace_container, 'cat', '/etc/resolv.conf']]
+        for host in (target, peer):
+            commands.append(['exec', workspace_container, 'getent', 'ahosts', profile_services.hostname(host)])
+        endpoints = ('{{range $name, $net := .NetworkSettings.Networks}}'
+                     '{{$name}} NetworkID={{$net.NetworkID}} IPv4={{$net.IPAddress}} '
+                     'IPv6={{$net.GlobalIPv6Address}} aliases={{json $net.Aliases}}{{println}}{{end}}')
+        for container in (workspace_container, profile_services.container(config, target), profile_services.container(config, peer)):
+            commands.append(['inspect', '--format', endpoints, container])
+        for command in commands:
+            try:
+                result = subprocess.run(['podman', *command], capture_output=True, text=True)
+            except OSError as error:
+                log(f'Could not collect SSH failure diagnostics: {error}')
+                return
+            output = (result.stdout or result.stderr).strip()
+            log(f'After SSH failure: podman {" ".join(command)} (exit {result.returncode}): {output}')
+
     def restore(saved, target):
-        run('service-data-restore', '--saved', saved['id'], '--service', target)
+        try:
+            run('service-data-restore', '--saved', saved['id'], '--service', target)
+        except ValueError as error:
+            if 'Could not authenticate SSH from the main agent sandbox' in str(error):
+                ssh_diagnostics(target)
+            raise
 
     def export(saved, key, path, member):
         run('service-data-export', '--saved', saved['id'], '--volume', key, '--output', str(path))
@@ -79,8 +105,14 @@ def main(root):
 
     def ssh_pair():
         workspace_container = sandbox.names(service.config(name))[0]
-        value = engine('exec', workspace_container, 'ssh', '-F', profile_services.CLIENT + '/config',
-                       '-T', profile_services.hostname('files'), 'cat /second/value')
+        started = time.monotonic()
+        try:
+            value = engine('exec', workspace_container, 'ssh', '-F', profile_services.CLIENT + '/config',
+                           '-T', profile_services.hostname('files'), 'cat /second/value')
+        except subprocess.CalledProcessError:
+            log(f'Workspace SSH to files failed after {time.monotonic() - started:.1f}s.')
+            ssh_diagnostics('files')
+            raise
         assert value == 'current-b', value
 
     def read_pair(value):
@@ -94,7 +126,10 @@ def main(root):
         database = profile_services.container(config, 'database')
         files = profile_services.container(config, 'files')
         profile = json.loads(manifest.read_text())
-        health = ('if test -f /run/profile-service/reject; then echo candidate-write > /var/lib/postgresql/data/value; '
+        # Fault only the candidate's restored volumes. The resumed backup keeps
+        # its current-b data and must pass the same health check during rollback.
+        health = ('if test "$(cat /second/value 2>/dev/null)" != saved-b; then exit 0; fi; '
+                  'if test -f /run/profile-service/reject; then echo candidate-write > /var/lib/postgresql/data/value; '
                   'echo fixture-health-rejected >&2; exit 127; fi; '
                   'if test -f /run/profile-service/wait; then echo fixture-waiting-for-cancel >&2; exit 1; fi')
         profile['services']['files'] = {
@@ -156,7 +191,10 @@ def main(root):
         before = catalog()
         ssh_pair()
         (private / 'reject').touch()
+        started = time.monotonic()
         failure = service.capture('service-data-restore', name, '--saved', files_saved['id'], '--service', 'files')
+        log(f'Injected restore failure and rollback finished in {time.monotonic() - started:.1f}s '
+            f'(exit {failure.returncode}).\n{failure.stdout}\n{failure.stderr}')
         assert failure.returncode and 'fixture-health-rejected' in failure.stdout + failure.stderr, failure
         (private / 'reject').unlink()
         assert target_info(files)['Id'] == original
