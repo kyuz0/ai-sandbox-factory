@@ -38,12 +38,23 @@ class PublishedStockToolWiring(unittest.TestCase):
                 if enabled:args.append('--stock-tools')
                 with patch.object(sys,'argv',args),redirect_stdout(io.StringIO()):fresh.main()
                 self.assertEqual((Path(temporary) / 'image-reference.txt').read_text(), 'exact-stock-digest\n')
-                calls=module.check.call_args_list
-                self.assertEqual(len(calls),4 if enabled else 2)
-                self.assertTrue(all(call.args[0]=='exact-stock-digest' for call in calls))
+                calls = module.check.call_args_list
+                expected = [
+                    ('automatic-startup', {'full_width': True}, False),
+                    ('project-and-folders', {'folder_access': True}, False),
+                    ('file-references', {'file_references_check': True}, False),
+                    ('session-controls', {'session_controls': True}, False),
+                ]
                 if enabled:
-                    self.assertEqual(calls[2].kwargs['local_knowledge'],'endpoint')
-                    self.assertTrue(calls[3].args[7])
+                    expected.extend([
+                        ('local-knowledge', {'local_knowledge': 'endpoint'}, False),
+                        ('browser-tool', {}, True),
+                    ])
+                self.assertCountEqual(
+                    [(call.args[2].relative_to(temporary).as_posix(), call.kwargs, call.args[7]) for call in calls],
+                    expected,
+                )
+                self.assertTrue(all(call.args[0] == 'exact-stock-digest' for call in calls))
 
     def test_candidate_index_matches_the_published_stock_recipe(self):
         from ai_sandbox_factory import image_sources, sandbox
@@ -68,12 +79,15 @@ class PublishedStockToolWiring(unittest.TestCase):
                 fresh.main()
             self.assertEqual((root / 'image-reference.txt').read_text(), reference + '\n')
             archive.assert_not_called()
-            self.assertTrue(all(call.args[1] is None for call in editor.check.call_args_list))
             ensure.assert_called_once()
             config, role, fallback = ensure.call_args.args
             self.assertEqual((role, fallback), ('pi-stock', None))
             self.assertEqual(config['profile']['digest'], sandbox.tree_digest(Path(stock['profile']['path'])))
-            self.assertEqual([call.args[0] for call in editor.check.call_args_list], [reference, reference])
+            self.assertCountEqual(
+                [(call.args[2], call.args[0], call.args[1]) for call in editor.check.call_args_list],
+                [(root / name, reference, None) for name in
+                 ('automatic-startup', 'project-and-folders', 'file-references', 'session-controls')],
+            )
 
             alternate_output = root / 'missing-platform'
             args[-1] = str(alternate_output)
