@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import DEFAULT, patch
 
 from ai_sandbox_factory import browser_editor, job_progress, profile_replacement, profile_services, sandbox, service_data, updating
 
@@ -48,7 +48,7 @@ class ServiceDataTests(unittest.TestCase):
         self.stack.enter_context(patch.object(sandbox, 'run', side_effect=self.run_engine))
         self.stack.enter_context(patch.object(sandbox, 'image_names', return_value=('dev', 'helper')))
         self.stack.enter_context(patch.object(profile_services, 'start_service', side_effect=self.start_target))
-        self.ready = self.stack.enter_context(patch.object(profile_services, 'ready'))
+        self.ready = self.stack.enter_context(patch.object(profile_services, 'ready', wraps=profile_services.ready))
         self.storage_error = False
         self.foreign = None
 
@@ -141,6 +141,67 @@ class ServiceDataTests(unittest.TestCase):
             self.assertEqual(self.volumes[name], value)
         self.ready.assert_called_once()
         self.assertEqual(self.ready.call_args.kwargs['service'], 'target')
+        self.assertFalse(self.ready.call_args.kwargs['check_ssh'])
+
+    def test_stopped_workspace_is_preserved_while_service_health_is_checked(self):
+        workspace = sandbox.names(self.config)[0]
+        self.containers[workspace] = {'Id': 'workspace', 'Name': workspace, 'State': {'Running': False}}
+        self.restore()
+        self.ready.assert_called_once()
+        self.assertFalse(self.ready.call_args.kwargs['check_ssh'])
+        self.assertFalse(self.inspect(None, workspace)['State']['Running'])
+        self.assertIn(['podman', 'exec', profile_services.container(self.config, 'target'), 'true'], self.calls)
+
+    def test_running_workspace_ssh_failure_rolls_back_target_and_catalog(self):
+        workspace = sandbox.names(self.config)[0]
+        self.containers[workspace] = {'Id': 'workspace', 'Name': workspace, 'State': {'Running': True}}
+        containers, volumes = copy.deepcopy(self.containers), copy.deepcopy(self.volumes)
+        command = ['podman', 'exec', workspace, 'ssh', '-F', profile_services.CLIENT + '/config',
+                   '-T', profile_services.hostname('target'), 'true']
+
+        def fail_workspace_ssh(argv, **kwargs):
+            if argv == command and self.inspect(None, profile_services.container(self.config, 'target'))['Id'] == 'candidate':
+                return subprocess.CompletedProcess(argv, 255, '', 'Could not resolve hostname target.profile.internal')
+            return self.run_engine(argv, **kwargs)
+
+        with patch.object(sandbox, 'run', side_effect=fail_workspace_ssh) as engine:
+            with self.assertRaisesRegex(ValueError, 'exit 255.*Could not resolve hostname target.profile.internal'):
+                self.restore()
+            self.assertEqual(sum(call.args[0] == command for call in engine.call_args_list), 2)
+        self.assertEqual(self.containers, containers)
+        self.assertEqual(self.volumes, volumes)
+        self.assertEqual(json.loads((self.state / 'config.json').read_text()), self.old)
+        self.assertFalse((self.state / 'profile-preparation').exists())
+
+    def test_rollback_ssh_failure_keeps_original_data_and_journal_until_recovery(self):
+        workspace = sandbox.names(self.config)[0]
+        self.containers[workspace] = {'Id': 'workspace', 'Name': workspace, 'State': {'Running': True}}
+        containers, volumes = copy.deepcopy(self.containers), copy.deepcopy(self.volumes)
+        target = profile_services.container(self.config, 'target')
+        journal = self.state / 'profile-preparation' / 'record.json'
+
+        def fail_checks(argv, **kwargs):
+            if argv == ['podman', 'exec', target, 'true'] and self.inspect(None, target)['Id'] == 'candidate':
+                return subprocess.CompletedProcess(argv, 127, '', 'candidate healthcheck rejected')
+            if argv[1:4] == ['exec', workspace, 'ssh']:
+                self.assertEqual(self.inspect(None, target)['Id'], 'target')
+                return subprocess.CompletedProcess(argv, 255, '', 'Could not resolve hostname target.profile.internal')
+            return self.run_engine(argv, **kwargs)
+
+        with patch.object(sandbox, 'run', side_effect=fail_checks):
+            with self.assertRaises(ValueError) as caught:
+                self.restore()
+        for detail in ('candidate healthcheck rejected', 'exit 255', 'Could not resolve hostname',
+                       'Saved recovery information and private volumes were retained'):
+            self.assertIn(detail, str(caught.exception))
+        self.assertTrue(journal.is_file())
+        self.assertEqual(self.containers, containers)
+        self.assertEqual(self.volumes, volumes)
+        self.assertEqual(json.loads((self.state / 'config.json').read_text()), self.old)
+        self.assertEqual(sandbox.recover_profile(self.old, self.state), self.old)
+        self.assertFalse(journal.exists())
+        self.assertEqual(self.containers, containers)
+        self.assertEqual(self.volumes, volumes)
 
     def test_service_only_restore_does_not_stop_or_reopen_workspace_editor(self):
         with patch.object(browser_editor,'replacement_connection') as capture, \
@@ -151,17 +212,26 @@ class ServiceDataTests(unittest.TestCase):
             resume.assert_not_called()
 
     def test_failed_restore_rolls_back_running_target_data_and_catalog(self):
-        self.ready.side_effect = ValueError('healthcheck could not run')
-        containers, volumes = copy.deepcopy(self.containers), copy.deepcopy(self.volumes)
-        with self.assertRaisesRegex(ValueError, 'healthcheck could not run') as failure:
-            self.restore()
-        self.assertIn('target image', str(failure.exception))
-        self.assertIn('saved image', str(failure.exception))
-        self.assertTrue(any(argv[1:5] == ['exec', '--user', '0', 'target'] for argv in self.calls))
-        self.assertEqual(self.containers, containers)
-        self.assertEqual(self.volumes, volumes)
-        self.assertEqual(json.loads((self.state / 'config.json').read_text()), self.old)
-        self.assertFalse((self.state / 'profile-preparation').exists())
+        workspace = sandbox.names(self.config)[0]
+        for workspace_exists in (False, True):
+            with self.subTest(workspace_exists=workspace_exists):
+                if workspace_exists:
+                    self.containers[workspace] = {'Id': 'workspace', 'Name': workspace, 'State': {'Running': False}}
+                self.ready.reset_mock()
+                self.calls.clear()
+                self.ready.side_effect = [ValueError('healthcheck could not run'), DEFAULT]
+                containers, volumes = copy.deepcopy(self.containers), copy.deepcopy(self.volumes)
+                with self.assertRaisesRegex(ValueError, 'healthcheck could not run') as failure:
+                    self.restore()
+                self.assertIn('target image', str(failure.exception))
+                self.assertIn('saved image', str(failure.exception))
+                self.assertEqual([call.kwargs['check_ssh'] for call in self.ready.call_args_list], [False, False])
+                self.assertTrue(any(argv[1:5] == ['exec', '--user', '0', 'target'] for argv in self.calls))
+                self.assertIn(['podman', 'exec', profile_services.container(self.config, 'target'), 'true'], self.calls)
+                self.assertEqual(self.containers, containers)
+                self.assertEqual(self.volumes, volumes)
+                self.assertEqual(json.loads((self.state / 'config.json').read_text()), self.old)
+                self.assertFalse((self.state / 'profile-preparation').exists())
 
     def test_interrupted_restore_recovery_leaves_unrelated_private_settings_untouched(self):
         containers, volumes = copy.deepcopy(self.containers), copy.deepcopy(self.volumes)
@@ -191,6 +261,8 @@ class ServiceDataTests(unittest.TestCase):
         gate = self.state / 'cancelled'
 
         def cancel_after_check(updated, state, **kwargs):
+            if updated == self.config:
+                return DEFAULT  # The resumed original still needs its normal health check.
             copy_name = profile_services.data_volume(updated, 'target', 'extra')
             self.assertNotEqual(volume, copy_name)
             self.assertEqual(self.volumes[copy_name], 'additional data')

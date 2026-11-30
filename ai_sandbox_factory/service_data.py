@@ -122,7 +122,9 @@ def restore(config, state, set_id, target_service, gate=None):
         with progress.stage('Check restored service'):
             try:
                 profile_services.start_service(updated, state, target_service)
-                profile_services.ready(updated, state, service=target_service, check_ssh=False, cancelled=cancelled)
+                workspace = sandbox.inspect(updated, sandbox.names(updated)[0])
+                profile_services.ready(updated, state, service=target_service,
+                                       check_ssh=bool(workspace and workspace['State']['Running']), cancelled=cancelled)
             except (ValueError, OSError, subprocess.CalledProcessError) as error:
                 target_image = profile_services.image(config, target_service, spec)
                 raise ValueError(f'Cannot restore data to service {target_service!r}: {error}. '
