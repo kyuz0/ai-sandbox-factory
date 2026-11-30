@@ -632,6 +632,7 @@ releases require this job to pass alongside the Python and package checks.
 It also maximizes FrostPi's secondary sidebar in VS Code, checks that the composer
 fills the available width, then restores the panel. The screenshot and measured
 widths are saved under `automatic-startup/maximized-frostpi.*`.
+The same gate runs the file-reference, clipboard, model-inheritance and queued-message checks below.
 
 Build the Factory image from the current checkout in a disposable sandbox.
 Use the code-server archive pinned in `ai_sandbox_factory/browser_editor.py`.
