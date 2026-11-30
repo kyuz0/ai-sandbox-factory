@@ -148,21 +148,24 @@ class DependencyUpdates(unittest.TestCase):
                 return [{'name': '2.99.0'}]
             return {'tag_name': 'v10.5.2'}
         with patch.object(updates, 'bundled_installers',return_value=[]), patch.object(updates, 'request', side_effect=request), patch.object(
-                updates.subprocess, 'check_output', side_effect=[raw, subprocess.CalledProcessError(1, ['skopeo'], stderr=b'registry unavailable')]):
+                updates.subprocess, 'check_output', side_effect=[raw, subprocess.CalledProcessError(1, ['skopeo'], stderr=b'registry unavailable')]) as inspect:
             result = updates.update(self.root, apply=True, components=['tools', 'bases'])
         self.assertEqual(result['tools']['status'], 'updated')
         self.assertEqual(result['bases']['status'], 'failed')
-        self.assertIn('aws-cli:2.99.0@sha256:' + hashlib.sha256(raw).hexdigest(), (self.root / name).read_text())
+        self.assertIn('FROM docker.io/amazon/aws-cli:2.99.0@sha256:' + hashlib.sha256(raw).hexdigest(), (self.root / name).read_text())
+        self.assertEqual(inspect.call_args_list[0].args[0], ['skopeo', 'inspect', '--raw', 'docker://docker.io/amazon/aws-cli:2.99.0'])
+        self.assertNotIn('public.ecr.aws', (self.root / name).read_text())
 
     def test_failed_aws_digest_resolution_keeps_the_old_tag_and_digest(self):
         path = self.root / 'ai_sandbox_factory/containers/aws-access/client/Dockerfile'
         original = path.read_bytes()
         with patch.object(updates, 'request', side_effect=[{'info': {'version':'12.3.1'}}, [{'name':'2.99.0'}]]), patch.object(
-                updates.subprocess, 'check_output', side_effect=subprocess.CalledProcessError(1, ['skopeo'], stderr=b'HTTP 503')):
+                updates.subprocess, 'check_output', side_effect=subprocess.CalledProcessError(1, ['skopeo'], stderr=b'HTTP 503')) as inspect:
             result = updates.update(self.root, apply=True, components=['tools'])
         self.assertEqual(result['tools']['status'], 'failed')
         self.assertIn('HTTP 503', result['tools']['error'])
         self.assertEqual(path.read_bytes(), original)
+        inspect.assert_called_once_with(['skopeo', 'inspect', '--raw', 'docker://docker.io/amazon/aws-cli:2.99.0'], stderr=subprocess.PIPE)
 
     def test_weekly_npm_refresh_updates_transitive_lock_with_unchanged_direct_version(self):
         folder = self.root / 'ai_sandbox_factory/containers/test-tool'

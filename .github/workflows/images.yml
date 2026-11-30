@@ -82,12 +82,15 @@ jobs:
           sudo apt-get install -y skopeo
           python -m pip install -e .
       - name: Sign in to inspect published candidate manifests
-        if: env.PUBLISH == 'true'
+        if: >-
+          env.PUBLISH == 'true' || (github.repository == 'kyuz0/ai-sandbox-factory' &&
+          github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           printf '%s' "$DOCKERHUB_TOKEN" | skopeo login --authfile "$RUNNER_TEMP/candidate-auth.json" --username "$DOCKERHUB_USERNAME" --password-stdin docker.io
+          echo "REGISTRY_AUTH_FILE=$RUNNER_TEMP/candidate-auth.json" >> "$GITHUB_ENV"
       - name: Verify promoted records and select changed images
         id: plan
         env:
@@ -95,7 +98,7 @@ jobs:
         run: |
           args=()
           if [[ -n "$REUSE_FROM" ]]; then args+=(--reuse-from "$REUSE_FROM"); fi
-          if [[ "$PUBLISH" == true ]]; then args+=(--authfile "$RUNNER_TEMP/candidate-auth.json"); fi
+          if [[ -n "${REGISTRY_AUTH_FILE:-}" ]]; then args+=(--authfile "$REGISTRY_AUTH_FILE"); fi
           echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
           python scripts/plan_factory_images.py plan --directory "$RUNNER_TEMP/reused" "${args[@]}"
       - uses: actions/upload-artifact@v4
@@ -161,17 +164,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y podman
           python -m pip install -e .
-      - name: Sign in for candidate publication
-        if: env.PUBLISH == 'true'
+      - name: Sign in to pull base images and publish candidates
+        if: >-
+          env.PUBLISH == 'true' || (github.repository == 'kyuz0/ai-sandbox-factory' &&
+          github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           printf '%s' "$DOCKERHUB_TOKEN" | podman login --authfile "$RUNNER_TEMP/candidate-auth.json" --username "$DOCKERHUB_USERNAME" --password-stdin docker.io
+          echo "REGISTRY_AUTH_FILE=$RUNNER_TEMP/candidate-auth.json" >> "$GITHUB_ENV"
       - name: Build and test the selected image roles
         run: |
           args=()
-          if [[ "$PUBLISH" == true ]]; then args+=(--publish --authfile "$RUNNER_TEMP/candidate-auth.json"); fi
+          if [[ "$PUBLISH" == true ]]; then args+=(--publish --authfile "$REGISTRY_AUTH_FILE"); fi
           read -ra roles <<< "$ROLES"
           export FACTORY_SOURCE_SHA="$(git rev-parse HEAD)"
           python scripts/plan_factory_images.py build --roles "${roles[@]}" --directory "$RUNNER_TEMP/image-result" "${args[@]}"

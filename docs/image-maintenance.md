@@ -24,6 +24,11 @@ package inventories are rescanned with the current vulnerability database. Chang
 inputs, a missing image or missing verification records trigger a rebuild of that
 image. A failed registry or scanner request stops the run with its diagnostic.
 
+The AWS CLI build stage uses AWS's official `docker.io/amazon/aws-cli` image,
+pinned by version and digest. Trusted CI builds and update checks use the configured
+Docker Hub credentials for base-image pulls. Pull-request checks do not receive
+those credentials. Published Factory images are still verified with anonymous pulls.
+
 The Pi stock build uses the verified common Pi base. Updating FrostPi rebuilds
 the two Pi images. Weekly OS-package refreshes can change every image’s inputs
 and require a complete rebuild.

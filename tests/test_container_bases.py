@@ -36,7 +36,7 @@ class ContainerBaseTests(unittest.TestCase):
                     self.assertIn('COPY --from=native-codex /usr/local/bin/factory-agent /usr/local/bin/factory-codex',
                                   dockerfile.read_text())
                     continue
-                if image.startswith('public.ecr.aws/aws-cli/aws-cli:'):
+                if image.startswith('docker.io/amazon/aws-cli:'):
                     # Vendor tooling is copied into our own Debian runtime.
                     self.assertIn(' AS awscli', line)
                     continue
@@ -49,6 +49,17 @@ class ContainerBaseTests(unittest.TestCase):
         for name in ('containers/inference/Dockerfile', 'connectors/companion/Dockerfile'):
             first = (ROOT / name).read_text().splitlines()[0]
             self.assertRegex(first, r'trixie[^@\s]*@sha256:[0-9a-f]{64}$', name)
+
+    def test_aws_cli_uses_only_the_official_pinned_dockerhub_image(self):
+        dockerfile = ROOT / 'containers/aws-access/client/Dockerfile'
+        source = dockerfile.read_text()
+        self.assertRegex(source, r'(?m)^FROM docker\.io/amazon/aws-cli:2\.\d+\.\d+@sha256:[0-9a-f]{64} AS awscli$')
+        self.assertIn('COPY --from=awscli /usr/local/aws-cli /usr/local/aws-cli', source)
+        # An ECR fallback would put fresh builds back on the quota that caused
+        # the failures even while published Factory images stayed on Docker Hub.
+        for folder in ('containers', 'profiles'):
+            for path in (ROOT / folder).rglob('Dockerfile*'):
+                self.assertNotIn('public.ecr.aws/aws-cli/aws-cli', path.read_text(), str(path.relative_to(ROOT)))
 
 
 if __name__ == '__main__':

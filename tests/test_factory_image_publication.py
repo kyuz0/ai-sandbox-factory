@@ -408,12 +408,55 @@ class FactoryImagePublication(unittest.TestCase):
             protected = [step for step in task['steps'] if 'secrets.' in str(step)]
             if task in (plan, build):
                 self.assertEqual(len(protected), 1)
-                self.assertEqual(protected[0]['if'], "env.PUBLISH == 'true'")
+                self.assertEqual(protected[0]['if'],
+                                 "env.PUBLISH == 'true' || (github.repository == 'kyuz0/ai-sandbox-factory' && "
+                                 "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')")
                 self.assertEqual(set(protected[0]['env']), {'DOCKERHUB_USERNAME', 'DOCKERHUB_TOKEN'})
             else:
                 self.assertFalse(protected)
         self.assertEqual(plan['permissions'], {'contents': 'read', 'actions': 'read'})
         self.assertEqual(workflow['permissions'], {'contents': 'read'})
+
+    def test_docker_hub_login_reaches_ci_builders_and_resolvers(self):
+        workflows = {name: yaml.load((CHECKOUT / f'.github/workflows/{name}.yml').read_text(), Loader=yaml.BaseLoader)
+                     for name in ('checks', 'images', 'maintenance')}
+        secrets = {key: '${{ secrets.' + key + ' }}' for key in ('DOCKERHUB_USERNAME', 'DOCKERHUB_TOKEN')}
+        self.assertEqual(workflows['maintenance']['jobs']['verify']['secrets'], secrets)
+        self.assertEqual(set(workflows['checks']['on']['workflow_call']['secrets']), set(secrets))
+        for workflow, job, tool, target in (
+                ('checks', 'fresh-sandbox', 'podman', 'python tests/fresh_sandbox.py'),
+                ('checks', 'prebuilt-images', 'podman', 'python tests/prebuilt_images_integration.py'),
+                ('images', 'plan', 'skopeo', 'plan_factory_images.py plan'),
+                ('images', 'candidate', 'podman', 'plan_factory_images.py build'),
+                ('maintenance', 'daily-check', 'skopeo', 'update_image_dependencies.py'),
+                ('maintenance', 'prepare', 'skopeo', 'update_image_dependencies.py --apply')):
+            with self.subTest(workflow=workflow, job=job):
+                steps = workflows[workflow]['jobs'][job]['steps']
+                login = next(step for step in steps if f'{tool} login' in step.get('run', ''))
+                consumer = next(step for step in steps if target in step.get('run', ''))
+                self.assertLess(steps.index(login), steps.index(consumer))
+                self.assertEqual(login['env'], secrets)
+                if workflow == 'checks':
+                    self.assertEqual(login['if'],
+                                     "github.repository == 'kyuz0/ai-sandbox-factory' && "
+                                     "(github.event_name == 'push' || github.event_name == 'schedule' || "
+                                     "github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || "
+                                     "startsWith(github.ref, 'refs/tags/image-maintenance-test-'))")
+                with tempfile.TemporaryDirectory() as temporary:
+                    root = Path(temporary)
+                    environment = root / 'github-env'
+                    shell = f'{tool}() {{ printf "%s\\n" "$@" > "$RUNNER_TEMP/args"; cat > "$RUNNER_TEMP/stdin"; }}'
+                    test_env = {**os.environ, 'DOCKERHUB_USERNAME': 'fixture', 'DOCKERHUB_TOKEN': 'fixture-password',
+                                'RUNNER_TEMP': temporary, 'GITHUB_ENV': str(environment)}
+                    result = subprocess.run(['bash', '-euo', 'pipefail', '-c', shell + '\n' + login['run']],
+                                            env=test_env, capture_output=True, text=True, check=True)
+                    variable, path = environment.read_text().strip().split('=', 1)
+                    self.assertEqual(variable, 'REGISTRY_AUTH_FILE')
+                    self.assertEqual(Path(path).parent, root)
+                    self.assertEqual((root / 'args').read_text().splitlines(),
+                                     ['login', '--authfile', path, '--username', 'fixture', '--password-stdin', 'docker.io'])
+                    self.assertEqual((root / 'stdin').read_text(), 'fixture-password')
+                    self.assertNotIn('fixture-password', result.stdout + result.stderr + environment.read_text())
 
     def test_prebuilt_lifecycle_has_a_separate_runner_and_is_required(self):
         workflow = yaml.load((CHECKOUT / '.github/workflows/checks.yml').read_text(), Loader=yaml.BaseLoader)

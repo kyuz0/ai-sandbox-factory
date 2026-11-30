@@ -296,10 +296,10 @@ def tools(edits):
     if latest.split('.')[0] != '2':
         raise ValueError(f'AWS CLI {latest} needs a reviewed major-version change; Factory currently supports v2')
     if newer(latest, old):
-        reference = 'public.ecr.aws/aws-cli/aws-cli:' + latest
+        reference = 'docker.io/amazon/aws-cli:' + latest
         raw = subprocess.check_output(['skopeo', 'inspect', '--raw', 'docker://' + reference], stderr=subprocess.PIPE)
         digest = hashlib.sha256(raw).hexdigest()
-        edits.replace(name, r'^(FROM )public\.ecr\.aws/aws-cli/aws-cli:\S+',
+        edits.replace(name, r'^(FROM )docker\.io/amazon/aws-cli:\S+',
                       r'\g<1>' + reference + '@sha256:' + digest)
         changes.append(f'AWS CLI: {old} → {latest}')
     name = 'ai_sandbox_factory/containers/dev/Dockerfile'

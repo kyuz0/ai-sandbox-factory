@@ -531,6 +531,10 @@ Image integration fixtures must work with both local tags and published digests.
 Pass the tested image explicitly between steps; do not assume a preceding check
 left a locally built tag in the engine. Candidate browser checks use the editor
 bundled in that image.
+When moving an upstream image, update its Dockerfile and automated pin resolver
+together. CI registry authentication must reach base-image pulls and metadata
+resolution, not just pushes. Test authenticated builds and anonymous access to
+published images separately.
 Async, thread-pool, browser and proxy checks require local socket IPC. A restricted
 shell can allow creating a socket pair but block writes, leaving Python waiting
 at thread-pool shutdown. Use execution permissions that allow local sockets;
