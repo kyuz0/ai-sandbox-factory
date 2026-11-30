@@ -266,7 +266,7 @@ class ExternalConnectorDialog(ModalScreen):
                 self.dismiss([])
 
         self.app.push_screen(Confirm(DISCONNECT_EFFECT, 'Disconnect', confirm_by_default=False,
-                                     title='Disconnect ' + self.connector.title + '?'), confirmed)
+                                     title='Disconnect ' + self.connector.title + '?', on_choice=confirmed))
 
     @on(Button.Pressed, '#connector-setup')
     def instructions(self):
@@ -307,7 +307,7 @@ class ConnectorSettings(ModalScreen):
         self.query_one('ConnectorFields Button', Button).focus()
 
     async def on_screen_resume(self):
-        if self.is_mounted:
+        if self.is_mounted and live_ui_owner(self) and self.is_active:
             try:
                 config = self.app.service.config(self.sandbox_name)
             except (OSError, ValueError) as exc:
@@ -320,6 +320,8 @@ class ConnectorSettings(ModalScreen):
                 button_id = getattr(self.focused, 'id', None)
                 fields.config = config
                 await fields.recompose()
+                if not live_ui_owner(fields) or not self.is_active:
+                    return
                 target = self.query('#' + button_id) if button_id else []
                 (target[0] if target else fields.query_one(Button)).focus()
 
@@ -366,4 +368,5 @@ class ConnectorSettings(ModalScreen):
 
     @on(Button.Pressed, '#connector-settings-back')
     def action_back(self):
-        self.dismiss(None)
+        if live_ui_owner(self) and self.is_active:
+            self.dismiss(None)

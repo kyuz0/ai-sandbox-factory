@@ -286,8 +286,8 @@ class AWSProfilePicker(EntryDialog):
 
         self.app.push_screen(Confirm(
             'This sandbox will lose AWS access. You can use the saved profile again.',
-            'Disconnect', title='Disconnect AWS from ' + self.sandbox_name + '?', confirm_by_default=False),
-            disconnect_if_confirmed)
+            'Disconnect', title='Disconnect AWS from ' + self.sandbox_name + '?', confirm_by_default=False,
+            on_choice=disconnect_if_confirmed))
 
     def on_screen_resume(self):
         if self.sandbox_name and self.is_mounted and self.query('#aws-assigned'):

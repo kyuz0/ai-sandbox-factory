@@ -161,6 +161,9 @@ Do not solve VM mount failures with recursive ownership changes or wider host mo
   Check request identity on success and failure so an older result cannot
   overwrite a newer one. When a list has changed, verify the option itself
   before using a queued event’s index.
+  Handle queued menu, Back and Cancel input only while its screen is active.
+  Hand accepted choices to their caller before another screen can open, and
+  give nested confirmation results a caller that survives the menu's dismissal.
 - Every async UI failure requires a root-cause and pattern review. Audit the
   other callbacks with the same ownership or ordering pattern, fix confirmed
   cases and add forced-order regressions. Do not close the incident with a

@@ -266,7 +266,7 @@ class RestoreServiceData(Screen):
         if target != self.saved['service']:
             notes.append('Passwords stored in the saved data may differ from this service’s connection settings.')
         app.push_screen(Confirm(f'Restore the {self.saved["service"]} data saved at {saved_time(self.saved)} '
-                               f'into {target} in {name}?', 'Restore data', confirm_by_default=True, notes=notes), confirmed)
+                               f'into {target} in {name}?', 'Restore data', confirm_by_default=True, notes=notes, on_choice=confirmed))
 
     @on(Button.Pressed, '#service-restore-back')
     def action_back(self):

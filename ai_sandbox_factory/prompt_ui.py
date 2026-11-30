@@ -139,7 +139,7 @@ class PromptLibrary(Vertical):
                     self.refresh_after(True)
 
         self.app.push_screen(Confirm(f'Remove “{name}” from the library? Existing sandboxes keep their saved copies.',
-                                     'Remove', confirm_by_default=False, title='Remove add-on'), remove)
+                                     'Remove', confirm_by_default=False, title='Remove add-on', on_choice=remove))
 
 
 class PromptChoice(Vertical):

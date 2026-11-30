@@ -120,8 +120,8 @@ class CLICommands(ModalScreen):
         if path.exists():
             from .sandbox_tui import Confirm
             self.app.push_screen(Confirm(f'Replace the script at {path}?', 'Replace script',
-                                         confirm_by_default=False),
-                                 lambda yes: self.save_script(path) if yes and self.is_attached else None)
+                                         confirm_by_default=False,
+                                         on_choice=lambda yes: self.save_script(path) if yes and self.is_attached else None))
         else:
             self.save_script(path)
 

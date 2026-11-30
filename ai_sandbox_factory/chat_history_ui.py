@@ -10,7 +10,7 @@ from textual.widgets import Button, Input, Label, Static
 
 from . import chat_history, primary_workspace, profile_services
 from .file_browser import PathField
-from .tui_widgets import Command, Feedback, WrappingCollapsible
+from .tui_widgets import ChoiceDialog, Command, Feedback, WrappingCollapsible, live_ui_owner
 
 
 EXPORT = 'Export chat history'
@@ -41,8 +41,9 @@ def delete_confirmation(app, name, agent, message=None):
     record = next((row for row in getattr(app, 'records', []) if row.get('name') == name), {})
     services = (record.get('config', {}).get('profile') or {}).get('services', {})
     screen = DeleteSandbox(name, has_config=True, agent=agent, backup=message, services=list(services),
-                           retained_volumes=record.get('config', {}).get('profile_service_retained_volumes', []))
-    app.push_screen(screen, lambda yes: app.operation('Deleting ' + name, ['delete', name]) if yes else None)
+                           retained_volumes=record.get('config', {}).get('profile_service_retained_volumes', []),
+                           on_choice=lambda yes: app.operation('Deleting ' + name, ['delete', name]) if yes else None)
+    app.push_screen(screen)
 
 
 class ChatTransfer(ModalScreen):
@@ -235,15 +236,15 @@ class ChatTransfer(ModalScreen):
         done.focus()
 
 
-class DeleteSandbox(ModalScreen[bool]):
+class DeleteSandbox(ChoiceDialog[bool]):
     BINDINGS = [('escape', 'cancel', 'Cancel')]
     DEFAULT_CSS = """
     DeleteSandbox .chat-note, DeleteSandbox .chat-result { margin: 1 0 0 0; }
     DeleteSandbox #delete-sandbox-content { height: auto; max-height: 55vh; scrollbar-size-vertical: 1; }
     """
 
-    def __init__(self, name, *, has_config, agent='pi', backup=None, services=(), retained_volumes=()):
-        super().__init__()
+    def __init__(self, name, *, has_config, agent='pi', backup=None, services=(), retained_volumes=(), on_choice=None):
+        super().__init__(on_choice=on_choice)
         self.sandbox_name = name
         self.has_config = has_config
         self.agent = agent
@@ -309,11 +310,13 @@ class DeleteSandbox(ModalScreen[bool]):
     @on(Button.Pressed, '#delete-export-chats')
     def export_pressed(self, event):
         event.stop()
-        if not self.can_export:
+        if not self.can_export or not live_ui_owner(self) or not self.is_active:
             return
         self.app.push_screen(ChatTransfer(self.sandbox_name, return_to_delete=True, agent=self.agent), self.show_backup)
 
     def show_backup(self, message):
+        if not live_ui_owner(self):
+            return
         if message:
             status = self.query_one('#chat-backup-status', Static)
             status.update(message)
@@ -321,4 +324,5 @@ class DeleteSandbox(ModalScreen[bool]):
             backup = self.query_one('#delete-export-chats', Button)
             backup.label = 'Export again…'
             backup.variant = 'default'
-        self.query_one('#cancel', Button).focus()
+        if self.is_active:
+            self.query_one('#cancel', Button).focus()

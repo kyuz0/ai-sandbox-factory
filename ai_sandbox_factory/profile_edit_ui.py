@@ -91,7 +91,7 @@ class EditProfile(Screen):
                 app.start_settings_job(name, 'Create editable software · ' + name,
                     lambda log, update: app.service.run_update(['profile-fork', name, '--directory', destination], log, update),
                     cooperative=True, success_message='Editable software ready.')
-        app.push_screen(Confirm(message, 'Create editable copy', confirm_by_default=True, notes=consequences(record)), confirmed)
+        app.push_screen(Confirm(message, 'Create editable copy', confirm_by_default=True, notes=consequences(record), on_choice=confirmed))
 
 
 class ReviewProfile(Screen):
@@ -178,4 +178,4 @@ class ReviewProfile(Screen):
         target=name+' only' if self.review.get('shared_with') else name
         app.push_screen(Confirm(f'Apply the reviewed software changes to {target}? Factory builds images first, then prepares services before replacing the main agent sandbox.',
                                 'Apply software changes',confirm_by_default=not bool(self.review.get('removed_services')),
-                                notes=consequences(self.record, self.review)),confirmed)
+                                notes=consequences(self.record, self.review), on_choice=confirmed))

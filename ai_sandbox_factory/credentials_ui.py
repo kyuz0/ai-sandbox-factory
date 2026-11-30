@@ -153,8 +153,8 @@ class CredentialFields(Vertical):
         if ref in self.saved:
             from .sandbox_tui import Confirm
             label = self.saved[ref]['label']
-            self.app.push_screen(Confirm(f'Forget {label} on this computer?\nExisting sandbox connections keep their keys.', 'Forget', confirm_by_default=False),
-                                 lambda yes: self.forget(ref) if yes else None)
+            self.app.push_screen(Confirm(f'Forget {label} on this computer?\nExisting sandbox connections keep their keys.', 'Forget', confirm_by_default=False,
+                                 on_choice=lambda yes: self.forget(ref) if yes else None))
 
     def forget(self, ref):
         app = self.app
@@ -222,8 +222,8 @@ class CredentialDialog(EntryDialog):
                 self.query_one('#credential-dialog-error', Feedback).update(str(error))
         elif event.button.id == 'disconnect-key':
             from .sandbox_tui import Confirm
-            self.app.push_screen(Confirm(f'Disconnect {self.provider} from this sandbox?', 'Disconnect', confirm_by_default=False),
-                                 lambda yes: self.dismiss({'disconnect': True}) if yes else None)
+            self.app.push_screen(Confirm(f'Disconnect {self.provider} from this sandbox?', 'Disconnect', confirm_by_default=False,
+                                 on_choice=lambda yes: self.dismiss({'disconnect': True}) if yes else None))
 
 
 LOCAL_KEYS_LABEL = 'Local server keys…'
@@ -319,8 +319,8 @@ class LocalKeysDialog(ModalScreen):
         elif event.button.id == 'local-key-clear':
             if self.editing:
                 from .sandbox_tui import Confirm
-                self.app.push_screen(Confirm(f'Disconnect the API key for port {port}?', 'Disconnect', confirm_by_default=False),
-                                     lambda yes: self.selected(port, {'disconnect': True}) if yes else None)
+                self.app.push_screen(Confirm(f'Disconnect the API key for port {port}?', 'Disconnect', confirm_by_default=False,
+                                     on_choice=lambda yes: self.selected(port, {'disconnect': True}) if yes else None))
             else:
                 self.selected(port, {'disconnect': True})
         else:

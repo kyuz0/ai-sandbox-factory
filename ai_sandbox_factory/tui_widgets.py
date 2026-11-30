@@ -1,4 +1,8 @@
 """Shared terminal controls."""
+from contextvars import copy_context
+from typing import TypeVar
+
+from textual.await_complete import AwaitComplete
 from textual.content import Content
 from textual.containers import Horizontal
 from textual.screen import ModalScreen
@@ -11,6 +15,35 @@ from textual.widgets import Checkbox as TextualCheckbox, Input, Select, Static, 
 def live_ui_owner(owner):
     """A queued update may run while a popped screen still has attached children."""
     return owner.is_attached and owner.is_running and owner.app.is_running and owner.screen in owner.app.screen_stack
+
+
+Choice = TypeVar('Choice')
+
+
+class ChoiceDialog(ModalScreen[Choice]):
+    """Hand a synchronous decision to its caller before another screen can open."""
+
+    def __init__(self, *, on_choice=None, **kwargs):
+        super().__init__(**kwargs)
+        self.on_choice = on_choice
+        # Textual assigns a newly opened dialog's result to the current message
+        # pump. Keep the caller as its owner after this dialog has been popped.
+        self._caller_context = copy_context()
+
+    def dismiss(self, result=None):
+        if not live_ui_owner(self) or not self.is_active:
+            return AwaitComplete.nothing()
+        popped = super().dismiss(result)
+        if self.on_choice is not None and result is not None:
+            self._caller_context.run(self.on_choice, result)
+        return popped
+
+
+class ChoiceMenu(ChoiceDialog[Choice]):
+    def current_option(self, event):
+        choices, index = event.option_list, event.option_index
+        return (live_ui_owner(self) and self.is_active and choices.is_attached and choices.screen is self
+                and 0 <= index < choices.option_count and choices.get_option_at_index(index) is event.option)
 
 
 class EntryDialog(ModalScreen):

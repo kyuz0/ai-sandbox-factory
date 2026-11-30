@@ -46,7 +46,7 @@ and after newer requests. They also check that live views still update, accepted
 jobs retain their results and abandoned staging is closed:
 
 ```sh
-PYTHONPATH=.:tests .venv/bin/python -m unittest test_cockpit_lifetimes test_queued_ui_lifetimes test_model_worker_lifetimes test_settings_worker_lifetimes
+PYTHONPATH=.:tests .venv/bin/python -m unittest test_cockpit_lifetimes test_queued_ui_lifetimes test_model_worker_lifetimes test_settings_worker_lifetimes test_sandbox_settings_lifetimes
 ```
 
 The browser toolbar and remote-desktop fixtures also reverse HTTP/clipboard

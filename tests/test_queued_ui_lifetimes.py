@@ -9,22 +9,263 @@ from unittest.mock import Mock, patch
 from textual.app import App
 from textual.screen import Screen
 from textual.widget import Widget
-from textual.widgets import OptionList, RichLog, Static
+from textual.widgets import Button, Input, OptionList, RichLog, Select, Static, TextArea
 
 from ai_sandbox_factory import sandbox, settings_archive, skills_ui
 from ai_sandbox_factory.document_search_ui import DocumentSearchHelp, fit_dialog_fields
 from ai_sandbox_factory.models_ui import HostedProviders
 from ai_sandbox_factory.sandbox_jobs import Job
 from ai_sandbox_factory.sandbox_jobs_ui import JobDetails, JobsMenu
-from ai_sandbox_factory.sandbox_tui import Cockpit, CreateFromSandbox, CreationRequest, NewSandbox, PackageRow, PackagesScreen
+from ai_sandbox_factory.sandbox_tui import (ApplySettingsReview, Cockpit, Confirm, CreateFromSandbox, CreationRequest, ModelsScreen,
+                                            NewSandbox, PackageRow, PackagesScreen, SettingsMenu)
 from ai_sandbox_factory.session_transfer_ui import ContinueChat
 from ai_sandbox_factory.skills_ui import SkillLibrary, SkillSelection
 from ai_sandbox_factory.settings_transfer_ui import imported_draft
 from test_settings_transfer_ui import fixture
+from test_sandbox_jobs import records, wait_for
 from test_tui import FakeService
 
 
 class QueuedScreenUpdates(unittest.IsolatedAsyncioTestCase):
+    async def accept_then_cover(self, app, pilot, requester, button):
+        """Hold the original caller until the actual dialog button has closed its screen."""
+        dialog = app.screen
+        blocked, release, dismissed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def preceding_event():
+            blocked.set()
+            await release.wait()
+
+        pop_screen = app.pop_screen
+        def observe_pop():
+            popped = pop_screen()
+            if dialog not in app.screen_stack:
+                dismissed.set()
+            return popped
+
+        requester.call_later(preceding_event)
+        cover = Screen()
+        try:
+            await asyncio.wait_for(blocked.wait(), 10)
+            with patch.object(app, 'pop_screen', observe_pop):
+                dialog.query_one(button, Button).press()
+                await asyncio.wait_for(dismissed.wait(), 10)
+            app.push_screen(cover)
+        finally:
+            release.set()
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        self.assertIs(app.screen, cover)
+        self.assertIsInstance(app.screen_stack[-2], JobDetails)
+        self.assertEqual([job.result for job in app.jobs], ['Complete'])
+
+    async def test_accepted_sandbox_jobs_keep_newer_screen_and_run_once(self):
+        cases = [('rebuild', '#yes', ['recreate', 'alpha', '--profile', 'base']),
+                 ('delete', '#yes', ['delete', 'alpha']),
+                 ('install-system-packages', '#system-packages-install', ['install-system-packages', 'alpha', 'jq'])]
+        for action, button, expected in cases:
+            with self.subTest(action=action), tempfile.TemporaryDirectory() as tmp, patch(
+                    'ai_sandbox_factory.updates.available_update', return_value=None):
+                service = FakeService(records())
+                service.run_update = lambda args, log, update: service.calls.append(args)
+                app = Cockpit(Path(tmp), service)
+                async with app.run_test() as pilot:
+                    await wait_for(pilot, lambda: bool(app.records))
+                    app.perform(action, record=app.records[0])
+                    await pilot.pause()
+                    if action == 'install-system-packages':
+                        app.screen.query_one(Input).value = 'jq'
+                    await self.accept_then_cover(app, pilot, app, button)
+                    self.assertEqual(service.calls, [expected])
+
+    async def test_accepted_settings_review_submits_before_a_newer_screen_opens(self):
+        with tempfile.TemporaryDirectory() as tmp, patch('ai_sandbox_factory.updates.available_update', return_value=None):
+            root = Path(tmp)
+            items = records()
+            items[0]['config'].update(name='alpha', profile=sandbox.load_profile('base'), network='unrestricted',
+                                      memory='8g', local_model_ports=None)
+            (root / 'alpha').mkdir()
+            (root / 'alpha' / 'allowlist.txt').write_text('')
+            app = Cockpit(root, FakeService(items))
+            async with app.run_test() as pilot:
+                await wait_for(pilot, lambda: bool(app.records))
+                app.perform('network-settings', record=app.records[0])
+                await pilot.pause()
+                form = app.screen
+                form.query_one('#network', Select).value = 'allowlist'
+                await pilot.pause()
+                form.query_one('#allowlist', TextArea).load_text('example.test:443')
+                form.query_one('#apply', Button).press()
+                await pilot.pause()
+                self.assertIsInstance(app.screen, ApplySettingsReview)
+                await self.accept_then_cover(app, pilot, form, '#yes')
+                self.assertEqual(len(app.service.calls), 1)
+                operation, name, saved = app.service.calls[0]
+                self.assertEqual((operation, name, saved['network']), ('update', 'alpha', 'allowlist'))
+                self.assertEqual(saved['allowlist'], 'example.test:443')
+
+    async def test_connector_menu_error_belongs_to_its_current_screen(self):
+        with tempfile.TemporaryDirectory() as tmp, patch('ai_sandbox_factory.updates.available_update', return_value=None):
+            app = Cockpit(Path(tmp), FakeService(records()))
+            async with app.run_test() as pilot:
+                await wait_for(pilot, lambda: bool(app.records))
+                app.perform('settings', record=app.records[0])
+                await pilot.pause()
+                menu = app.screen
+                choices = menu.query_one(OptionList)
+                for covered in (True, False):
+                    choices.highlighted = next(i for i, (_, action) in enumerate(menu.actions) if action == 'connectors')
+                    choices.focus()
+                    await pilot.press('enter')
+                    with patch.object(menu, 'notify') as notify, patch.object(
+                            app.service, 'config', side_effect=OSError('Cannot read connector settings')):
+                        app.screen.dismiss()
+                        if covered:
+                            cover = Screen()
+                            app.push_screen(cover)
+                        await pilot.pause()
+                        if covered:
+                            self.assertIs(app.screen, cover)
+                            notify.assert_not_called()
+                            await app.pop_screen()
+                        else:
+                            notify.assert_called_once_with('Cannot read connector settings', severity='error')
+
+    async def test_dashboard_menu_returns_before_a_newer_dialog_and_starts_an_accepted_job_once(self):
+        with tempfile.TemporaryDirectory() as tmp, patch('ai_sandbox_factory.updates.available_update', return_value=None):
+            items = records()
+            items[0]['dev'] = 'stopped'
+            app = Cockpit(Path(tmp), FakeService(items))
+            async with app.run_test() as pilot:
+                await wait_for(pilot, lambda: bool(app.records))
+                for action, choice, destination in [('more', 'settings', SettingsMenu), ('settings', 'models', ModelsScreen),
+                                                     ('more', 'start', JobDetails), ('jobs', None, JobDetails)]:
+                    with self.subTest(action=action, choice=choice):
+                        app.perform(action, record=app.records[0])
+                        await pilot.pause()
+                        menu = app.screen
+                        menu.dismiss(app.jobs[0] if action == 'jobs' else choice)
+                        self.assertIsInstance(app.screen, destination)
+                        newer = Confirm('Newer choice', 'Continue', confirm_by_default=False)
+                        app.push_screen(newer)
+                        await pilot.pause()
+                        self.assertIs(app.screen, newer)
+                        self.assertNotIn(menu, app.screen_stack)
+                        await app.pop_screen()
+                        await app.pop_screen()
+                await app.workers.wait_for_complete()
+                self.assertEqual(app.service.calls, [['start', 'alpha']])
+
+    async def test_covered_menu_and_confirmation_ignore_queued_input(self):
+        with tempfile.TemporaryDirectory() as tmp, patch('ai_sandbox_factory.updates.available_update', return_value=None):
+            app = Cockpit(Path(tmp), FakeService(records()))
+            async with app.run_test() as pilot:
+                await wait_for(pilot, lambda: bool(app.records))
+                app.show_sandbox_actions('alpha')
+                await pilot.pause()
+                menu = app.screen
+                choices = menu.query_one(OptionList)
+                index = next(i for i, (_, action) in enumerate(menu.actions) if action == 'settings')
+                menu.post_message(OptionList.OptionSelected(choices, choices.get_option_at_index(index), index))
+                confirmation = Confirm('Original confirmation', 'Accept', confirm_by_default=False)
+                accepted = []
+                app.push_screen(confirmation, accepted.append)
+                await pilot.pause()
+                self.assertIs(app.screen, confirmation)
+                self.assertIs(app.screen_stack[-2], menu)
+                confirmation.query_one('#yes', Button).press()
+                newer = Confirm('Newer choice', 'Continue', confirm_by_default=False)
+                app.push_screen(newer)
+                await pilot.pause()
+                self.assertIs(app.screen, newer)
+                self.assertEqual(accepted, [])
+                await app.pop_screen()
+                confirmation.query_one('#yes', Button).press()
+                await pilot.pause()
+                self.assertIs(app.screen, menu)
+                self.assertEqual(accepted, [True])
+                decision = Confirm('Keep current settings?', 'Accept', confirm_by_default=False, on_choice=accepted.append)
+                await app.push_screen(decision)
+                await pilot.press('escape')
+                self.assertIs(app.screen, menu)
+                self.assertEqual(accepted, [True, False])
+
+    async def test_alert_selection_uses_its_current_menu_and_standalone_result_callbacks_work(self):
+        with tempfile.TemporaryDirectory() as tmp, patch('ai_sandbox_factory.updates.available_update', return_value=None):
+            app = Cockpit(Path(tmp), FakeService(records()))
+            async with app.run_test() as pilot:
+                await wait_for(pilot, lambda: bool(app.records))
+                row = dict(app.records[0], creation='running')
+                app.perform('alerts', record=row)
+                await pilot.pause()
+                alerts = app.screen
+                with patch.object(app, 'action_refresh_inventory') as refresh:
+                    alerts.query_one('.sandbox-alert-action', Button).press()
+                    cover = Confirm('Newer choice', 'Continue', confirm_by_default=False)
+                    app.push_screen(cover)
+                    await pilot.pause()
+                    self.assertIs(app.screen, cover)
+                    refresh.assert_not_called()
+                    await app.pop_screen()
+                    alerts.dismiss('refresh-creation')
+                    refresh.assert_called_once()
+                standalone = JobsMenu([])
+                delivered = []
+                await app.push_screen(standalone, delivered.append)
+                standalone.dismiss(None)
+                await pilot.pause()
+                self.assertEqual(delivered, [None])
+
+    async def test_open_with_ignores_a_covered_selection_and_keeps_an_accepted_editor_job(self):
+        with tempfile.TemporaryDirectory() as tmp, patch('ai_sandbox_factory.updates.available_update', return_value=None):
+            app = Cockpit(Path(tmp), FakeService(records()))
+            async with app.run_test() as pilot:
+                await wait_for(pilot, lambda: bool(app.records))
+                app.perform('launch-with', record=app.records[0])
+                await pilot.pause()
+                menu = app.screen
+                choices = menu.query_one(OptionList)
+                index = list(menu.modes).index('browser')
+                menu.post_message(OptionList.OptionSelected(choices, choices.get_option_at_index(index), index))
+                cover = Confirm('Newer choice', 'Continue', confirm_by_default=False)
+                app.push_screen(cover)
+                await pilot.pause()
+                self.assertIs(app.screen, cover)
+                self.assertEqual(app.jobs, [])
+                await app.pop_screen()
+                with patch.object(app, 'open_ready') as open_ready:
+                    menu.dismiss('browser')
+                    self.assertIsInstance(app.screen, JobDetails)
+                    newer = Confirm('Another choice', 'Continue', confirm_by_default=False)
+                    app.push_screen(newer)
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    self.assertIs(app.screen, newer)
+                    open_ready.assert_called_once()
+                    name, _, mode = open_ready.call_args.args
+                    self.assertEqual((name, mode), ('alpha', 'browser'))
+
+    async def test_confirmation_opened_by_a_menu_delivers_to_the_surviving_caller(self):
+        with tempfile.TemporaryDirectory() as tmp, patch('ai_sandbox_factory.updates.available_update', return_value=None):
+            app = Cockpit(Path(tmp), FakeService(records()))
+            async with app.run_test() as pilot:
+                await wait_for(pilot, lambda: bool(app.records))
+                app.show_sandbox_actions('alpha')
+                await pilot.pause()
+                actions = app.screen
+                choices = actions.query_one(OptionList)
+                choices.highlighted = next(i for i, (_, action) in enumerate(actions.actions) if action == 'rebuild')
+                choices.focus()
+                await pilot.press('enter')
+                self.assertIsInstance(app.screen, Confirm)
+                self.assertNotIn(actions, app.screen_stack)
+                with patch.object(app, 'start_rebuild') as rebuild:
+                    app.screen.query_one('#yes', Button).press()
+                    await pilot.pause()
+                    rebuild.assert_called_once()
+                    self.assertEqual(rebuild.call_args.args[0], 'alpha')
+
     async def test_job_timers_update_suspended_screens_and_ignore_partial_shutdown(self):
         app = App()
         job = Job('demo', 'Copy fixture', 'Copying')

@@ -3,13 +3,13 @@ import secrets
 
 from textual import on
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.screen import ModalScreen, Screen
+from textual.screen import Screen
 from textual.widgets import Button, Collapsible, Footer, Header, Input, Label, OptionList, Select, Static
 
 from . import editor_settings
 from .file_browser import PathField
 from .settings_catalog import CATEGORIES
-from .tui_widgets import Checkbox, Feedback
+from .tui_widgets import Checkbox, ChoiceMenu, Feedback
 
 
 class EditorFieldError(ValueError):
@@ -252,7 +252,7 @@ class EditorScreen(Screen):
         self.app.pop_screen()
 
 
-class OpenWith(ModalScreen):
+class OpenWith(ChoiceMenu[str]):
     BINDINGS = [('escape', 'back', 'Back')]
     DEFAULT_CSS = '''
     OpenWith { align: center middle; background: #000000 70%; }
@@ -260,8 +260,8 @@ class OpenWith(ModalScreen):
     OpenWith #editor-choices > .option-list--option { padding: 0; }
     '''
 
-    def __init__(self, *, agent='pi'):
-        super().__init__()
+    def __init__(self, *, agent='pi', on_choice=None):
+        super().__init__(on_choice=on_choice)
         self.modes = editor_settings.modes(agent)
 
     def compose(self):
@@ -273,7 +273,9 @@ class OpenWith(ModalScreen):
 
     @on(OptionList.OptionSelected)
     def selected(self, event):
-        self.dismiss(list(self.modes)[event.option_index])
+        event.stop()
+        if self.current_option(event):
+            self.dismiss(list(self.modes)[event.option_index])
 
     @on(Button.Pressed)
     def cancel(self, event):
