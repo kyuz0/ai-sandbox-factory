@@ -156,12 +156,12 @@ class ServiceDataTests(unittest.TestCase):
         workspace = sandbox.names(self.config)[0]
         self.containers[workspace] = {'Id': 'workspace', 'Name': workspace, 'State': {'Running': True}}
         containers, volumes = copy.deepcopy(self.containers), copy.deepcopy(self.volumes)
-        command = ['podman', 'exec', workspace, 'ssh', '-F', profile_services.CLIENT + '/config',
+        command = ['podman', 'exec', '--env', 'LC_ALL=C', workspace, 'ssh', '-F', profile_services.CLIENT + '/config',
                    '-T', profile_services.hostname('target'), 'true']
 
         def fail_workspace_ssh(argv, **kwargs):
             if argv == command and self.inspect(None, profile_services.container(self.config, 'target'))['Id'] == 'candidate':
-                return subprocess.CompletedProcess(argv, 255, '', 'Could not resolve hostname target.profile.internal')
+                return subprocess.CompletedProcess(argv, 255, '', 'ssh: Could not resolve hostname target.profile.internal: Name or service not known')
             return self.run_engine(argv, **kwargs)
 
         with patch.object(sandbox, 'run', side_effect=fail_workspace_ssh) as engine:
@@ -183,9 +183,9 @@ class ServiceDataTests(unittest.TestCase):
         def fail_checks(argv, **kwargs):
             if argv == ['podman', 'exec', target, 'true'] and self.inspect(None, target)['Id'] == 'candidate':
                 return subprocess.CompletedProcess(argv, 127, '', 'candidate healthcheck rejected')
-            if argv[1:4] == ['exec', workspace, 'ssh']:
+            if argv[1:6] == ['exec', '--env', 'LC_ALL=C', workspace, 'ssh']:
                 self.assertEqual(self.inspect(None, target)['Id'], 'target')
-                return subprocess.CompletedProcess(argv, 255, '', 'Could not resolve hostname target.profile.internal')
+                return subprocess.CompletedProcess(argv, 255, '', 'ssh: Could not resolve hostname target.profile.internal: Name or service not known')
             return self.run_engine(argv, **kwargs)
 
         with patch.object(sandbox, 'run', side_effect=fail_checks):

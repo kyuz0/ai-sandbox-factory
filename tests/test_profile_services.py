@@ -9,7 +9,7 @@ import unittest
 from urllib.request import proxy_bypass_environment
 from unittest.mock import patch
 
-from ai_sandbox_factory import profile_runtime, profile_services as services, profile_spec, sandbox
+from ai_sandbox_factory import profile_runtime, profile_services as services, profile_spec, sandbox, updating
 from ai_sandbox_factory.sandbox_options import options
 
 
@@ -172,6 +172,45 @@ class ProfileServicesTests(unittest.TestCase):
                 patch.object(services.time, 'sleep') as sleep:
             services.ready(self.config, Path('/unused'))
         sleep.assert_called_once_with(0.5)
+
+    def test_workspace_ssh_retries_temporary_dns_with_the_same_pinned_host_then_authenticates(self):
+        host = services.hostname('database')
+        ready = subprocess.CompletedProcess([], 0, '', '')
+        temporary = subprocess.CompletedProcess([], 255, '', f'ssh: Could not resolve hostname {host}: Temporary failure in name resolution')
+        with patch.object(sandbox, 'inspect', return_value={'State': {'Running': True}}) as inspect, \
+                patch.object(services, '_run', side_effect=[ready, temporary, ready, ready]) as run, \
+                patch.object(services.time, 'sleep') as sleep, patch('builtins.print') as progress:
+            services.ready(self.config, Path('/unused'))
+        self.assertEqual(inspect.call_count, 2)
+        check = (self.config, 'exec', '--env', 'LC_ALL=C', sandbox.names(self.config)[0], 'ssh', '-F',
+                 services.CLIENT + '/config', '-T', host, 'true')
+        probes = [call.args for call in run.call_args_list if 'ssh' in call.args]
+        self.assertEqual(probes, [check, check])
+        sleep.assert_called_once_with(0.5)
+        self.assertIn(temporary.stderr, progress.call_args.args[0])
+
+    def test_workspace_ssh_wait_observes_cancellation_and_keeps_permanent_errors_actionable(self):
+        host = services.hostname('database')
+        ready = subprocess.CompletedProcess([], 0, '', '')
+        temporary = subprocess.CompletedProcess([], 255, '', f'ssh: Could not resolve hostname {host}: Temporary failure in name resolution')
+        with patch.object(sandbox, 'inspect', return_value={'State': {'Running': True}}), \
+                patch.object(services, '_run', side_effect=[ready, temporary]) as run, \
+                patch.object(services.time, 'sleep'):
+            checks = iter([False, True])
+            with self.assertRaises(updating.UpdateCancelled):
+                services.ready(self.config, Path('/unused'), cancelled=lambda: next(checks))
+            self.assertEqual(run.call_count, 2)
+        for code, error in [(255, 'Host key verification failed.'), (255, 'Permission denied (publickey).'),
+                            (255, f'ssh: Could not resolve hostname {host}: Name or service not known'),
+                            (125, 'container is not running')]:
+            with self.subTest(error=error), patch.object(sandbox, 'inspect', return_value={'State': {'Running': True}}), \
+                    patch.object(services, '_run', side_effect=[ready, subprocess.CompletedProcess([], code, '', error)]), \
+                    patch.object(services.time, 'sleep') as sleep:
+                with self.assertRaises(ValueError) as caught:
+                    services.ready(self.config, Path('/unused'))
+                self.assertIn(f'exit {code}', str(caught.exception))
+                self.assertIn(error, str(caught.exception))
+                sleep.assert_not_called()
 
     def test_stopped_service_retains_startup_diagnostic(self):
         with patch.object(sandbox, 'inspect', return_value={'State': {'Running': False}}), \
