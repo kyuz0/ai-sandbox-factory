@@ -65,14 +65,14 @@ def published_components(report, run_id):
 def prepare(report, test=False):
     repo()
     git_author()
+    base = command('git', 'rev-parse', 'HEAD')
     branch = BRANCH + ('-test-' if test else '-staging-') + os.environ['GITHUB_RUN_ID'] + '-' + os.environ.get('GITHUB_RUN_ATTEMPT', '1')
     old = command('git', 'ls-remote', 'origin', 'refs/heads/' + BRANCH).split() if not test else []
     if old:
         command('git', 'fetch', 'origin', BRANCH)
-        author = command('git', 'log', '-1', '--format=%ae', 'FETCH_HEAD')
-        if author != '41898282+github-actions[bot]@users.noreply.github.com':
+        authors = command('git', 'log', '--format=%ae', base + '..FETCH_HEAD').splitlines()
+        if any(author != '41898282+github-actions[bot]@users.noreply.github.com' for author in authors):
             raise ValueError(f'{BRANCH} contains a maintainer commit. Preserve it and review the pending maintenance PR before retrying.')
-    base = command('git', 'rev-parse', 'HEAD')
     command('git', 'checkout', '-B', branch)
     # Only component pins/locks changed by the updater are staged. The report
     # records version outcomes, never model conversations, credentials or logs.
@@ -394,7 +394,7 @@ def main():
     elif args.operation == 'index':
         index_commit(args.index, args.branch)
     elif args.operation == 'pr':
-        pull_request(args.sha, args.branch, os.environ['GITHUB_SERVER_URL'] + '/' + repo() + '/actions/runs/' + os.environ['GITHUB_RUN_ID'] + '-' + os.environ.get('GITHUB_RUN_ATTEMPT', '1'))
+        pull_request(args.sha, args.branch, os.environ['GITHUB_SERVER_URL'] + '/' + repo() + '/actions/runs/' + os.environ['GITHUB_RUN_ID'] + '/attempts/' + os.environ.get('GITHUB_RUN_ATTEMPT', '1'))
     elif args.operation == 'scan-set':
         image_sets()
     elif args.operation == 'scan-summary':

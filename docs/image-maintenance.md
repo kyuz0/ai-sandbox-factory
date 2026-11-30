@@ -67,6 +67,17 @@ The automatic PR links to its verification run. For a manual PR, use
 and image-scan reports before merging. A candidate's code, pins and image list
 must match what was tested. If they change during review, rebuild and retest.
 
+To repair a prepared candidate without rebuilding unaffected images, run
+**Factory image candidates** on its `codex/image-maintenance-staging-…` branch.
+Enable publication and set `reuse_from` to the full commit SHA that
+recorded its previous candidate index. Factory requires that commit in the branch's
+history and checks its index against the original run artifact before reusing any
+image. Changed recipes are rebuilt; reused images are rescanned. Test the resulting
+complete image set and current code before updating the PR.
+After recording that index in the branch, run **Checks and release** there with
+**Test the published candidate index committed on the selected branch** enabled.
+This uses the same candidate-image checks as the automatic maintenance run.
+
 Checks cover actual installed versions, anonymous digest pulls, first-launch Pi
 and FrostPi, provider creation and failure/retry, restricted networking,
 credential isolation, custom profiles and editor continuity. Native-agent checks

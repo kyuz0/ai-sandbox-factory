@@ -24,6 +24,46 @@ STAGING=maintenance.BRANCH+'-staging-123-1'
 RUN='https://github.com/kyuz0/ai-sandbox-factory/actions/runs/123'
 
 
+class MaintenanceCLI(unittest.TestCase):
+    def test_verification_link_names_the_actual_run_attempt(self):
+        environment = {'GITHUB_SERVER_URL': 'https://github.com',
+                       'GITHUB_REPOSITORY': maintenance.REPOSITORY, 'GITHUB_RUN_ID': '123'}
+        for attempt in ('1', '2'):
+            with self.subTest(attempt=attempt), patch.dict(os.environ, dict(environment, GITHUB_RUN_ATTEMPT=attempt)), \
+                    patch.object(sys, 'argv', ['image_maintenance.py', 'pr', '--sha', SHA, '--branch', STAGING]), \
+                    patch.object(maintenance, 'pull_request') as publish:
+                maintenance.main()
+                publish.assert_called_once_with(SHA, STAGING, RUN + '/attempts/' + attempt)
+
+    def test_review_branch_preserves_unmerged_manual_work_and_accepts_merged_work(self):
+        bot = '41898282+github-actions[bot]@users.noreply.github.com'
+        for authors, accepted in [('', True), (bot, True), ('maintainer@example.invalid', False),
+                                   (bot + '\nmaintainer@example.invalid', False)]:
+            with self.subTest(authors=authors), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / '.github').mkdir()
+                report = root / 'updates.json'
+                report.write_text('{}')
+                def git(*args, **kwargs):
+                    if args[:2] == ('git', 'rev-parse'):
+                        return SHA
+                    if args[:2] == ('git', 'ls-remote'):
+                        return OLD + '\trefs/heads/' + maintenance.BRANCH
+                    if args[:2] == ('git', 'log'):
+                        self.assertEqual(args[-1], SHA + '..FETCH_HEAD')
+                        return authors
+                    return ''
+                with patch.object(maintenance, 'ROOT', root), patch.object(maintenance, 'command', side_effect=git), \
+                        patch.object(maintenance, 'git_author'), patch.dict(os.environ, {'GITHUB_RUN_ID': '123'}):
+                    if accepted:
+                        maintenance.prepare(report)
+                        saved = json.loads((root / maintenance.REPORT).read_text())
+                        self.assertEqual(saved['review_head'], OLD)
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'maintainer commit'):
+                            maintenance.prepare(report)
+
+
 class Promotion(unittest.TestCase):
     def setUp(self):
         self.root=Path(self.enterContext(tempfile.TemporaryDirectory()))
