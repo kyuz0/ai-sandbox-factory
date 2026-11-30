@@ -6,7 +6,6 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from textual.app import App
 from textual.screen import Screen
 from textual.widget import Widget
 from textual.widgets import Button, Input, OptionList, RichLog, Select, Static, TextArea
@@ -24,6 +23,7 @@ from ai_sandbox_factory.settings_transfer_ui import imported_draft
 from test_settings_transfer_ui import fixture
 from test_sandbox_jobs import records, wait_for
 from test_tui import FakeService
+from tui_geometry import StyledApp
 
 
 class QueuedScreenUpdates(unittest.IsolatedAsyncioTestCase):
@@ -267,7 +267,7 @@ class QueuedScreenUpdates(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(rebuild.call_args.args[0], 'alpha')
 
     async def test_job_timers_update_suspended_screens_and_ignore_partial_shutdown(self):
-        app = App()
+        app = StyledApp()
         job = Job('demo', 'Copy fixture', 'Copying')
         self.addCleanup(job.close)
         details, menu = JobDetails(job), JobsMenu([job])
@@ -304,7 +304,7 @@ class QueuedScreenUpdates(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Complete', menu.labels[0])
 
     async def test_chat_load_waits_for_its_own_screen_and_cannot_start_after_dismissal(self):
-        app = App()
+        app = StyledApp()
         app.records, app.service = [], Mock()
         app.active_job = Mock(return_value=None)
         app.start_task = Mock()
@@ -334,7 +334,7 @@ class QueuedScreenUpdates(unittest.IsolatedAsyncioTestCase):
             app.start_task.assert_called_once()
 
     async def test_prepared_sandbox_copy_returns_only_when_its_dialog_is_active(self):
-        app = App()
+        app = StyledApp()
         record = {'name': 'source', 'dev': 'stopped', 'config': {'profile': sandbox.load_profile('base')}}
         dialog = CreateFromSandbox([record])
         delivered = []
@@ -357,9 +357,6 @@ class QueuedScreenUpdates(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(delivered, [result])
 
     async def test_late_layout_and_search_callbacks_leave_the_replacement_untouched(self):
-        class StyledApp(App):
-            CSS = Cockpit.CSS
-
         app = StyledApp()
         help_screen = DocumentSearchHelp()
         search = skills_ui.ImportSkills()
@@ -381,7 +378,7 @@ class QueuedScreenUpdates(unittest.IsolatedAsyncioTestCase):
                                            (SkillLibrary(), '#library-list', 'refresh_library'),
                                            (SkillSelection({}), '#skill-choices', 'refresh_choices')):
             with self.subTest(widget=type(widget).__name__):
-                app = App()
+                app = StyledApp()
                 async with app.run_test() as pilot:
                     await app.screen.mount(widget)
                     await pilot.pause()
@@ -402,7 +399,7 @@ class QueuedScreenUpdates(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(str(app.screen.query_one('#replacement').render()), 'Replacement')
 
     async def test_older_skill_results_cannot_replace_a_newer_failure(self):
-        app = App()
+        app = StyledApp()
         screen = skills_ui.ImportSkills()
         async with app.run_test() as pilot:
             await app.push_screen(screen)
@@ -459,7 +456,7 @@ class QueuedScreenUpdates(unittest.IsolatedAsyncioTestCase):
                     choices.assert_called_once_with('profile')
 
     async def test_opening_skill_review_releases_source_if_the_review_is_closed_during_mount(self):
-        app = App()
+        app = StyledApp()
         app.start_task = Mock()
         origin = skills_ui.ImportSkills()
         async with app.run_test() as pilot:

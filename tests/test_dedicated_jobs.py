@@ -143,10 +143,10 @@ class DedicatedJobTests(unittest.TestCase):
 
 class DedicatedJobUITests(unittest.IsolatedAsyncioTestCase):
     async def test_reviewer_save_preserves_selection_until_followup(self):
-        from textual.app import App
+        from tui_geometry import StyledApp
         from ai_sandbox_factory.reviewer_ui import ReviewerFields
 
-        app = App()
+        app = StyledApp()
         app.service = Mock()
         app.start_task = Mock(return_value=object())
         async with app.run_test():

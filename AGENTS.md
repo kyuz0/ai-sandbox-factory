@@ -434,6 +434,8 @@ For TUI changes, capture and visually inspect the affected screens and states
 at the sizes above. Check alignment, padding, label/control/help grouping,
 scrolling and visible actions. Fix layout problems before committing and record
 the findings. Passing automated tests alone does not complete visual review.
+Run affected rendered tests through `tests/check_button_heights.py`. Fixtures
+representing shipped screens must load the application's styles.
 Prefer shared layout rules over per-screen spacing overrides. Contextual buttons need
 two columns of inner padding and separation from surrounding prose; modal actions use
 the same responsive height as page actions. Indentation must express a parent/child

@@ -1,6 +1,13 @@
 """Layout checks for the controls in rendered Factory screens."""
+from textual.app import App
 from textual.containers import Horizontal
 from textual.widgets import Button, DataTable, Input, Label, Select
+
+from ai_sandbox_factory.sandbox_tui import Cockpit
+
+
+class StyledApp(App):
+    CSS = Cockpit.CSS
 
 
 def check_table_layout(screen):
