@@ -20,6 +20,59 @@ spec.loader.exec_module(release)
 
 
 class ReleaseImageRetention(unittest.TestCase):
+    def candidate_run(self, index, *, workflow='.github/workflows/maintenance.yml', event='workflow_dispatch',
+                      repository=evidence.REPOSITORY, job='candidates / candidate-index', conclusion='success',
+                      download_error=None):
+        def respond(args, **kwargs):
+            if args[:2] == ['gh', 'api']:
+                path = args[2]
+                endpoint = f'repos/{evidence.REPOSITORY}/actions/runs/42'
+                if path == endpoint:
+                    value = {'path': workflow, 'event': event, 'head_repository': {'full_name': repository},
+                             'conclusion': 'failure'}  # The later host UI job failed.
+                else:
+                    self.assertEqual(path, endpoint + '/jobs?per_page=100')
+                    self.assertIn('--paginate', args)
+                    self.assertIn('--slurp', args)
+                    value = [{'jobs': [{'name': 'prepare', 'conclusion': 'success'}]},
+                             {'jobs': [{'name': job, 'conclusion': conclusion}]}]
+                return subprocess.CompletedProcess(args, 0, json.dumps(value), '')
+            self.assertEqual(args[:4], ['gh', 'run', 'download', '42'])
+            self.assertEqual(args[args.index('--repo') + 1], evidence.REPOSITORY)
+            self.assertEqual(args[args.index('--name') + 1], 'candidate-image-index')
+            if download_error:
+                return subprocess.CompletedProcess(args, 1, '', download_error)
+            target = Path(args[args.index('--dir') + 1])
+            (target / 'images.lock.json').write_text(json.dumps(index))
+            return subprocess.CompletedProcess(args, 0, '', '')
+        return Mock(side_effect=respond)
+
+    def test_candidate_reuse_requires_the_run_artifact_to_match_its_selected_index(self):
+        expected = {'version': 1, 'images': {'recipe': {'linux/amd64': self.reference}}}
+        for source in ({}, {'workflow': '.github/workflows/images.yml', 'event': 'push', 'job': 'candidate-index'}):
+            with self.subTest(source=source):
+                evidence.verify_candidate_index('42', expected, run=self.candidate_run(expected, **source))
+        with self.assertRaisesRegex(ValueError, 'differs from verified run 42'):
+            evidence.verify_candidate_index('42', expected, run=self.candidate_run({'version': 1, 'images': {}}))
+        for diagnostic in ('no artifact matches any of the names or patterns provided', 'HTTP 403: permission denied'):
+            with self.assertRaisesRegex(ValueError, diagnostic):
+                evidence.verify_candidate_index('42', expected, run=self.candidate_run(expected, download_error=diagnostic))
+        with self.assertRaisesRegex(ValueError, 'no valid image verification run'):
+            evidence.verify_candidate_index(None, expected)
+
+    def test_untrusted_workflow_run_and_missing_image_gates_reject_artifacts_before_download(self):
+        expected = {'version': 1, 'images': {'recipe': {'linux/amd64': self.reference}}}
+        cases = [({'repository': 'example/fork'}, 'example/fork'), ({'workflow': '.github/workflows/other.yml'}, 'other.yml'),
+                 ({'event': 'pull_request'}, 'pull_request'), ({'event': 'pull_request_target'}, 'pull_request_target'),
+                 ({'job': 'index'}, 'did not succeed'), ({'conclusion': 'failure'}, 'did not succeed'),
+                 ({'conclusion': 'skipped'}, 'did not succeed')]
+        for provenance, reason in cases:
+            with self.subTest(provenance=provenance):
+                run = self.candidate_run(expected, **provenance)
+                with self.assertRaisesRegex(ValueError, reason):
+                    evidence.verify_candidate_index('42', expected, run=run)
+                self.assertTrue(all(call.args[0][:2] == ['gh', 'api'] for call in run.call_args_list))
+
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(release, 'ROOT', self.root))

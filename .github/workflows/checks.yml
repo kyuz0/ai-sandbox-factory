@@ -8,6 +8,11 @@ on:
       - 'MANIFEST.in'
   pull_request:
   workflow_dispatch:
+    inputs:
+      published_candidates:
+        description: Test the published candidate index committed on the selected branch
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       ref:
@@ -97,6 +102,8 @@ jobs:
     # Ubuntu 26.04's pasta profile can block rootless Podman network cleanup.
     # https://github.com/actions/runner-images/issues/15182
     runs-on: ubuntu-24.04
+    env:
+      CANDIDATE_INDEX_FILE: ${{ inputs.candidate_index != '' && '/tmp/factory-published-candidate/images.lock.json' || inputs.published_candidates && 'ai_sandbox_factory/images.lock.json' || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -121,14 +128,12 @@ jobs:
         id: fresh
         run: |
           args=()
-          if [[ -n "$CANDIDATE_INDEX" ]]; then
-            args+=(--candidate-index /tmp/factory-published-candidate/images.lock.json --stock-tools)
+          if [[ -n "$CANDIDATE_INDEX_FILE" ]]; then
+            args+=(--candidate-index "$CANDIDATE_INDEX_FILE" --stock-tools)
           elif python3 -c 'import json,sys; sys.exit(not bool(json.load(open("ai_sandbox_factory/images.lock.json"))["images"]))'; then
             args+=(--candidate-index ai_sandbox_factory/images.lock.json --stock-tools)
           fi
           python tests/fresh_sandbox.py --output /tmp/factory-fresh-sandbox "${args[@]}"
-        env:
-          CANDIDATE_INDEX: ${{ inputs.candidate_index }}
       - name: Require fresh creation with a model provider and verify lifecycle locks
         if: ${{ !cancelled() && steps.fresh.outcome == 'success' }}
         shell: bash
@@ -165,23 +170,19 @@ jobs:
         shell: bash
         run: |
           args=(--image "$(cat /tmp/factory-fresh-sandbox/image-reference.txt)")
-          if [[ -n "$CANDIDATE_INDEX" ]]; then
-            args+=(--candidate-index /tmp/factory-published-candidate/images.lock.json)
+          if [[ -n "$CANDIDATE_INDEX_FILE" ]]; then
+            args+=(--candidate-index "$CANDIDATE_INDEX_FILE")
           fi
           python tests/container_updates_lifecycle.py "${args[@]}" 2>&1 | tee /tmp/factory-fresh-sandbox/container-updates.log
-        env:
-          CANDIDATE_INDEX: ${{ inputs.candidate_index }}
       - name: Check native container updates and database data recovery
         if: ${{ !cancelled() && steps.fresh.outcome == 'success' }}
         shell: bash
         run: |
           args=()
-          if [[ -n "$CANDIDATE_INDEX" ]]; then
-            args+=(--candidate-index /tmp/factory-published-candidate/images.lock.json)
+          if [[ -n "$CANDIDATE_INDEX_FILE" ]]; then
+            args+=(--candidate-index "$CANDIDATE_INDEX_FILE")
           fi
           python tests/container_updates_native.py "${args[@]}" 2>&1 | tee /tmp/factory-fresh-sandbox/native-container-updates.log
-        env:
-          CANDIDATE_INDEX: ${{ inputs.candidate_index }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -191,6 +192,8 @@ jobs:
     name: Prebuilt images and profile lifecycle
     # Keep stock images and registry exports off the fresh-client runner's disk.
     runs-on: ubuntu-24.04
+    env:
+      CANDIDATE_INDEX_FILE: ${{ inputs.candidate_index != '' && '/tmp/factory-published-candidate/images.lock.json' || inputs.published_candidates && 'ai_sandbox_factory/images.lock.json' || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -217,11 +220,9 @@ jobs:
           df -i "$factory_graphroot" /tmp
       - name: Require prebuilt acquisition, pull cancellation, and profile recovery
         shell: bash
-        env:
-          CANDIDATE_INDEX: ${{ inputs.candidate_index }}
         run: |
           args=(--recovery)
-          if [[ -n "$CANDIDATE_INDEX" ]]; then args=(--candidate-index /tmp/factory-published-candidate/images.lock.json); fi
+          if [[ -n "$CANDIDATE_INDEX_FILE" ]]; then args=(--candidate-index "$CANDIDATE_INDEX_FILE"); fi
           PYTHONPATH=tests:. python tests/prebuilt_images_integration.py --output /tmp/factory-prebuilt-check --profiles --interfaces --recipes "${args[@]}" 2>&1 | tee /tmp/factory-prebuilt-check.log
       - name: Record runner storage
         if: always()

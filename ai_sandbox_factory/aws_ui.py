@@ -5,7 +5,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, Input, Label, Select, Static, TextArea
 
 from . import aws_access, aws_profiles
-from .tui_widgets import Checkbox, EntryDialog, Feedback
+from .tui_widgets import Checkbox, EntryDialog, Feedback, live_ui_owner
 
 
 class AWSAccessDialog(EntryDialog):
@@ -233,7 +233,7 @@ class AWSProfileChoices(Vertical):
                     aws_profiles.apply_selected(service, profile, selected, log)
                     log('Selected sandboxes updated.')
                 def refreshed(_):
-                    if self.is_mounted:
+                    if live_ui_owner(self):
                         self.show_profile()
                 self.app.start_task('AWS access profiles', 'Update AWS access', apply,
                                     working='Updating AWS access', targets=set(selected),
@@ -286,8 +286,8 @@ class AWSProfilePicker(EntryDialog):
 
         self.app.push_screen(Confirm(
             'This sandbox will lose AWS access. You can use the saved profile again.',
-            'Disconnect', title='Disconnect AWS from ' + self.sandbox_name + '?', confirm_by_default=False),
-            disconnect_if_confirmed)
+            'Disconnect', title='Disconnect AWS from ' + self.sandbox_name + '?', confirm_by_default=False,
+            on_choice=disconnect_if_confirmed))
 
     def on_screen_resume(self):
         if self.sandbox_name and self.is_mounted and self.query('#aws-assigned'):

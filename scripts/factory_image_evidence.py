@@ -118,6 +118,46 @@ def recorded_run(commit, run):
     return run_id
 
 
+def verify_candidate_index(run_id, expected, *, run=subprocess.run):
+    """Require the complete index emitted after that run's image gates passed."""
+    if not run_id or not str(run_id).isdecimal():
+        raise ValueError(f'The candidate has no valid image verification run: {run_id!r}. Select its indexed commit.')
+    endpoint = f'repos/{REPOSITORY}/actions/runs/{run_id}'
+
+    def api(path, *flags):
+        response = run(['gh', 'api', path, *flags], check=False, capture_output=True, text=True)
+        if response.returncode:
+            raise ValueError(f'Cannot verify {path} (exit {response.returncode}): '
+                             f'{(response.stderr or response.stdout).strip()}. Check access to the candidate run.')
+        return json.loads(response.stdout)
+
+    metadata = api(endpoint)
+    workflow, event = metadata.get('path'), metadata.get('event')
+    repository = (metadata.get('head_repository') or {}).get('full_name')
+    index_jobs = {'.github/workflows/images.yml': 'candidate-index',
+                  '.github/workflows/maintenance.yml': 'candidates / candidate-index'}
+    if repository != REPOSITORY or workflow not in index_jobs or event not in ('push', 'schedule', 'workflow_dispatch'):
+        raise ValueError(f'Cannot reuse run {run_id} from {repository!r}, workflow {workflow!r}, event {event!r}. '
+                         f'Select a published Factory image or maintenance run from {REPOSITORY}.')
+    # A later host test may fail after the reusable image workflow has passed.
+    job_name = index_jobs[workflow]
+    pages = api(endpoint + '/jobs?per_page=100', '--paginate', '--slurp')
+    if not any(job['name'] == job_name and job['conclusion'] == 'success' for page in pages for job in page['jobs']):
+        raise ValueError(f'Image verification job {job_name!r} did not succeed in run {run_id}. '
+                         'Select the run that completed the candidate image index.')
+    with tempfile.TemporaryDirectory(prefix='factory-candidate-index-') as temporary:
+        response = run(['gh', 'run', 'download', str(run_id), '--repo', REPOSITORY,
+                        '--name', 'candidate-image-index', '--dir', temporary],
+                       check=False, capture_output=True, text=True)
+        if response.returncode:
+            raise ValueError(f'Cannot verify the candidate index from run {run_id} (exit {response.returncode}): '
+                             f'{(response.stderr or response.stdout).strip()}. Select a run with completed image gates.')
+        actual = read_object(Path(temporary) / 'images.lock.json')
+        if actual != expected:
+            raise ValueError(f'The selected commit image index differs from verified run {run_id}. '
+                             'Select the indexed commit from that run.')
+
+
 def download_release(tag, directory, run):
     directory.mkdir()
     run(['gh', 'release', 'download', tag, '--repo', REPOSITORY, '--pattern', ARCHIVE,

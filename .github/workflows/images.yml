@@ -11,6 +11,9 @@ on:
       publish:
         type: boolean
         default: false
+      reuse_from:
+        type: string
+        default: ''
     secrets:
       DOCKERHUB_USERNAME:
         required: true
@@ -19,10 +22,14 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Push tested candidate images to Docker Hub from main
+        description: Push tested candidate images to Docker Hub
         type: boolean
         required: true
         default: false
+      reuse_from:
+        description: Reuse verified images from this candidate commit (optional full SHA)
+        type: string
+        default: ''
       notification_run_attempt:
         description: Attempt number for the notification delivery check
         type: string
@@ -43,7 +50,8 @@ jobs:
       contents: read
       actions: read
     env:
-      PUBLISH: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/image-candidate-')) || ((github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/image-maintenance-test-')) && inputs.publish) }}
+      PUBLISH: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/image-candidate-')) || ((github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/image-maintenance-test-') || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/codex/image-maintenance-staging-') && inputs.reuse_from != '')) && inputs.publish) }}
+      REUSE_FROM: ${{ inputs.reuse_from }}
     outputs:
       publish: ${{ steps.plan.outputs.publish }}
       source_commit: ${{ steps.plan.outputs.source_commit }}
@@ -53,11 +61,13 @@ jobs:
       reuse_count: ${{ steps.plan.outputs.reuse_count }}
       common_parent: ${{ steps.plan.outputs.common_parent }}
     steps:
-      - name: Require main for publication
+      - name: Require main or an indexed maintenance candidate for publication
         if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref != 'refs/heads/main'
         run: |
-          echo 'Select main to publish Factory image candidates.' >&2
-          exit 1
+          if [[ ! "$GITHUB_REF" =~ ^refs/heads/codex/image-maintenance-staging-[0-9]+-[0-9]+$ || ! "$REUSE_FROM" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'Select main, or a prepared maintenance branch with the full verified candidate commit SHA.' >&2
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.sha }}
@@ -84,6 +94,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           args=()
+          if [[ -n "$REUSE_FROM" ]]; then args+=(--reuse-from "$REUSE_FROM"); fi
           if [[ "$PUBLISH" == true ]]; then args+=(--authfile "$RUNNER_TEMP/candidate-auth.json"); fi
           echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
           python scripts/plan_factory_images.py plan --directory "$RUNNER_TEMP/reused" "${args[@]}"

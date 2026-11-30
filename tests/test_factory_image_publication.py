@@ -362,7 +362,7 @@ class FactoryImagePublication(unittest.TestCase):
                     self.execute('--roles', 'gateway', '--merge-fragments', folder)
                 self.assertEqual(json.loads(self.output.read_text()), merged)
 
-    def test_only_candidate_tags_and_explicit_main_dispatch_publish(self):
+    def test_publication_requires_trusted_ref_and_explicit_candidate_proof(self):
         path = CHECKOUT / '.github/workflows/images.yml'
         workflow = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
         self.assertEqual(set(workflow['on']), {'push', 'workflow_call', 'workflow_dispatch'})
@@ -374,8 +374,22 @@ class FactoryImagePublication(unittest.TestCase):
         index = workflow['jobs']['candidate-index']
         self.assertEqual(plan['if'], "github.event.deleted != true && inputs.notification_run_id == ''")
         gate = ("(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/image-candidate-')) || "
-                "((github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/image-maintenance-test-')) && inputs.publish)")
+                "((github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/image-maintenance-test-') || "
+                "(github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/codex/image-maintenance-staging-') && inputs.reuse_from != '')) && inputs.publish)")
         self.assertEqual(plan['env']['PUBLISH'], '${{ ' + gate + ' }}')
+        guard = plan['steps'][0]
+        self.assertIn("github.ref != 'refs/heads/main'", guard['if'])
+        for ref, proof, accepted in [
+            ('refs/heads/codex/image-maintenance-staging-123-1', 'a' * 40, True),
+            ('refs/heads/arbitrary', 'a' * 40, False),
+            ('refs/heads/codex/image-maintenance-staging-123-1', '', False),
+            ('refs/heads/codex/image-maintenance-staging-123-1', 'main', False),
+            ('refs/heads/codex/image-maintenance-staging-unverified', 'a' * 40, False),
+        ]:
+            with self.subTest(ref=ref, proof=proof):
+                checked = subprocess.run(['bash', '-c', guard['run']],
+                    env={**os.environ, 'GITHUB_REF': ref, 'REUSE_FROM': proof}, capture_output=True, text=True)
+                self.assertEqual(checked.returncode == 0, accepted, checked.stderr)
         self.assertEqual(build['env']['PUBLISH'], '${{ needs.plan.outputs.publish }}')
         self.assertEqual(build['if'], "needs.plan.outputs.build_count != '0'")
         self.assertEqual(build['strategy']['matrix'], '${{ fromJSON(needs.plan.outputs.matrix) }}')
@@ -410,6 +424,14 @@ class FactoryImagePublication(unittest.TestCase):
         self.assertEqual(len(lifecycle), 1)
         for flag in ('--profiles', '--recovery', '--interfaces'):
             self.assertIn(flag, lifecycle[0])
+        self.assertEqual(workflow['on']['workflow_dispatch']['inputs']['published_candidates']['default'], 'false')
+        self.assertEqual(prebuilt['env']['CANDIDATE_INDEX_FILE'], jobs['fresh-sandbox']['env']['CANDIDATE_INDEX_FILE'])
+        prefix = lifecycle[0].split('PYTHONPATH=tests:. python')[0]
+        for source, expected in [('', ['--recovery']), ('fixture-candidates.json', ['--candidate-index', 'fixture-candidates.json'])]:
+            with self.subTest(source=source):
+                result = subprocess.run(['bash', '-c', prefix + '\nprintf "%s\\n" "${args[@]}"'],
+                    env={**os.environ, 'CANDIDATE_INDEX_FILE': source}, capture_output=True, text=True, check=True)
+                self.assertEqual(result.stdout.splitlines(), expected)
         self.assertFalse(any('tests/prebuilt_images_integration.py' in step.get('run', '')
                              for step in jobs['fresh-sandbox']['steps']))
         self.assertIn('prebuilt-images', jobs['test']['needs'])

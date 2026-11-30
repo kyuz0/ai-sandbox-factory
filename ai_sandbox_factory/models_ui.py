@@ -11,7 +11,7 @@ from .reviewer_ui import ReviewerFields
 from . import hosted_models, settings_effects, editor_settings
 from .credentials_ui import CredentialFields, choice_key_caption, key_caption
 from .settings_catalog import HOSTED_PROVIDERS_LABEL, LOCAL_MODELS_LABEL
-from .tui_widgets import EntryDialog, Feedback
+from .tui_widgets import EntryDialog, Feedback, live_ui_owner
 
 
 def local_models_title(enabled):
@@ -156,6 +156,8 @@ class HostedProviders(Vertical):
         self.sandbox_name = name
         self.changes = dict(changes or {})
         self.saved = {}
+        self.connection_revision = 0
+        self.applied_revisions = {}
         self.busy = False
 
     def compose(self):
@@ -178,10 +180,16 @@ class HostedProviders(Vertical):
     async def load(self):
         try:
             reply = await asyncio.to_thread(self.app.service.hosted_request, self.sandbox_name, 'status')
-            self.saved = {r['provider']: r for r in reply['providers'] if r['configured']}
-            await self.render_rows()
         except (ValueError, OSError, subprocess.SubprocessError) as error:
-            self.show_message(str(error))
+            if live_ui_owner(self) and not self.applied_revisions:
+                self.show_message(str(error))
+            return
+        if not live_ui_owner(self):
+            return
+        # A connection job can finish before this initial status read returns.
+        self.saved.update({row['provider']: row for row in reply['providers']
+                           if row['configured'] and row['provider'] not in self.applied_revisions})
+        await self.render_rows()
 
     def show_message(self, text):
         message = self.query_one('#hosted-message', Static)
@@ -189,26 +197,33 @@ class HostedProviders(Vertical):
         message.display = bool(text)
 
     async def render_rows(self):
-        target = self.query_one('#hosted-list',Vertical)
+        if not live_ui_owner(self):
+            return
+        target = self.query_one('#hosted-list', Vertical)
+        request = self._row_refresh = object()
         await target.remove_children()
+        if self._row_refresh is not request or not live_ui_owner(target):
+            return
         connected = {**self.saved, **self.changes}
+        rows = []
         for provider in hosted_models.PROVIDERS:
             if provider not in connected:
                 continue
             value = connected[provider]
-            row = Vertical(classes='hosted-row')
-            await target.mount(row)
-            assignment = value.get('assignment')
-            await row.mount(Static(hosted_models.PROVIDERS[provider], markup=False))
-            if assignment:
-                await row.mount(Static(key_caption(assignment['label']), markup=False))
+            labels = [Static(hosted_models.PROVIDERS[provider], markup=False)]
+            if assignment := value.get('assignment'):
+                labels.append(Static(key_caption(assignment['label']), markup=False))
             elif choice := value.get('credential'):
-                await row.mount(Static(choice_key_caption(hosted_models.credential_scope(value), choice), markup=False))
-            buttons = Horizontal(classes='buttons')
-            await row.mount(buttons)
+                labels.append(Static(choice_key_caption(hosted_models.credential_scope(value), choice), markup=False))
             edit_label = 'Change key…' if self.sandbox_name and provider in hosted_models.ENDPOINTS else 'Connection…'
-            await buttons.mount(Button(edit_label,name='edit:'+provider), Button('Remove',name='remove:'+provider))
-            if self.sandbox_name: await buttons.mount(Button('Choose model…',name='model:'+provider))
+            buttons = [Button(edit_label, name='edit:'+provider), Button('Remove', name='remove:'+provider)]
+            if self.sandbox_name:
+                buttons.append(Button('Choose model…', name='model:'+provider))
+            rows.append(Vertical(*labels, Horizontal(*buttons, classes='buttons'), classes='hosted-row'))
+        if rows:
+            await target.mount(*rows)
+            if self._row_refresh is not request or not live_ui_owner(target):
+                return
         available = self.query_one('#hosted-available', Static)
         names = hosted_provider_names(connected)
         available.update('Available to connect · ' + names if connected and names else names)
@@ -235,7 +250,7 @@ class HostedProviders(Vertical):
             provider = action.split(':')[1]
             if self.sandbox_name:
                 from .sandbox_tui import Confirm
-                self.app.push_screen(Confirm('Remove '+hosted_models.PROVIDERS[provider]+' credentials and its provider network rules?', 'Remove', confirm_by_default=False), lambda yes: self.remove(provider) if yes else None)
+                self.app.push_screen(Confirm('Remove '+hosted_models.PROVIDERS[provider]+' credentials and its provider network rules?', 'Remove', confirm_by_default=False, on_choice=lambda yes: self.remove(provider) if yes else None))
             else:
                 self.changes.pop(provider,None); self.call_later(self.render_rows)
         elif action.startswith('model:'):
@@ -250,7 +265,10 @@ class HostedProviders(Vertical):
 
     def save(self,value):
         app, name = self.app, self.sandbox_name
-        before = self.saved.get(value['provider'])
+        provider = value['provider']
+        self.connection_revision += 1
+        revision = self.connection_revision
+        before = self.saved.get(provider)
         routing = hosted_models.connection(value)
         credentials_only = before is not None and all(before.get(key) == val for key, val in routing.items())
         def save(log):
@@ -262,18 +280,24 @@ class HostedProviders(Vertical):
             return reply, message
         async def saved(result):
             reply, message = result
-            if self.is_mounted:
-                self.saved[value['provider']] = reply
+            if not app.is_running or revision < self.applied_revisions.get(provider, 0):
+                return
+            context = app.screen
+            self.applied_revisions[provider] = revision
+            if live_ui_owner(self):
+                self.saved[provider] = reply
                 self.show_message(message)
                 await self.render_rows()
-            if not credentials_only:
-                app.push_screen(ModelDialog(name, value['provider']))
+            if not credentials_only and app.is_running and app.screen is context:
+                app.push_screen(ModelDialog(name, provider))
         app.start_task(name, 'Save ' + hosted_models.PROVIDERS[value['provider']] + ' connection', save,
                        working='Saving connection', on_success=saved,
                        followup_label='Choose a chat model' if not credentials_only else 'Return to connections')
 
     def remove(self,provider):
         app, name = self.app, self.sandbox_name
+        self.connection_revision += 1
+        revision = self.connection_revision
         def remove(log):
             app.service.hosted_remove(name, provider)
             mode = editor_settings.load(app.state_root / name)['mode']
@@ -281,7 +305,10 @@ class HostedProviders(Vertical):
             log(message)
             return message
         async def removed(message):
-            if self.is_mounted:
+            if revision < self.applied_revisions.get(provider, 0):
+                return
+            self.applied_revisions[provider] = revision
+            if live_ui_owner(self):
                 self.saved.pop(provider, None)
                 self.show_message(message)
                 await self.render_rows()
@@ -309,6 +336,7 @@ class ModelDialog(EntryDialog):
         self.sandbox_name, self.provider = name,provider
         self.plugin_label, self.optional = plugin_label, optional
         self.offer_later = offer_later
+        self.catalogue_request = None
         self.approval_model = approval_model
         self.models = []; self.filtered = []; self.busy = False
 
@@ -354,7 +382,8 @@ class ModelDialog(EntryDialog):
                 yield Button('Use as default',id='model-save',variant='primary',disabled=True)
 
     def on_mount(self):
-        self.load(not self.plugin_label)
+        self.catalogue_request = object()
+        self.load(self.catalogue_request, not self.plugin_label)
         if self.approval_model is not None:
             self.query_one(ReviewerFields).load()
     def action_cancel(self):
@@ -364,6 +393,7 @@ class ModelDialog(EntryDialog):
     def refresh_catalogue(self):
         app, name, provider = self.app, self.sandbox_name, self.provider
         plugin = self.plugin_label
+        generation = object()
         request = app.service.plugin_model if plugin else app.service.hosted_request
         def refresh(log):
             reply = request(name, 'catalogue', provider=provider, refresh=True)
@@ -374,31 +404,42 @@ class ModelDialog(EntryDialog):
                 log(reply['warning'])
             return reply
         def refreshed(reply):
-            if self.is_mounted and app.screen is self:
-                self.models = reply['models']
-                self.filter_models()
-                status = self.query_one('#model-error', Static)
-                status.remove_class('error')
-                status.update(reply.get('warning', ''))
+            if not app.is_running or self.catalogue_request is not generation:
+                return
+            if live_ui_owner(self) and self.is_active:
+                self.show_catalogue(reply)
             else:
                 app.push_screen(ModelDialog(name, provider, plugin_label=plugin))
-        app.start_task(name, 'Refresh model catalogue', refresh, working='Refreshing catalogue',
-                       on_success=refreshed, followup_label='Review model catalogue')
+        if app.start_task(name, 'Refresh model catalogue', refresh, working='Refreshing catalogue',
+                          on_success=refreshed, followup_label='Review model catalogue') is not None:
+            self.catalogue_request = generation
+            # The job displays refresh progress and any failure.
+            self.query_one('#model-error', Static).update('')
+
+    def show_catalogue(self, reply):
+        self.models = reply['models']
+        self.filter_models()
+        status = self.query_one('#model-error', Static)
+        status.remove_class('error')
+        status.update(reply.get('warning', ''))
 
     @work(exclusive=True,group='catalogue')
-    async def load(self,refresh=False):
+    async def load(self, generation, refresh=False):
+        if not live_ui_owner(self) or generation is not self.catalogue_request:
+            return
         status = self.query_one('#model-error', Static)
         status.remove_class('error')
         status.update('Refreshing catalogue…' if refresh else 'Loading catalogue…')
         try:
             request = self.app.service.plugin_model if self.plugin_label else self.app.service.hosted_request
             reply = await asyncio.to_thread(request, self.sandbox_name, 'catalogue', provider=self.provider, refresh=refresh)
-            self.models = reply['models']
-            self.filter_models()
-            status.update(reply.get('warning', ''))
         except (ValueError, OSError, subprocess.SubprocessError) as error:
-            status.add_class('error')
-            status.update(str(error))
+            if live_ui_owner(self) and generation is self.catalogue_request:
+                status.add_class('error')
+                status.update(str(error))
+            return
+        if live_ui_owner(self) and generation is self.catalogue_request:
+            self.show_catalogue(reply)
 
     @on(Input.Changed,'#model-search')
     def filter_models(self):

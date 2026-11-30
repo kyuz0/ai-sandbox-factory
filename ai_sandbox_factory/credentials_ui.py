@@ -6,7 +6,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Label, Select, Static
 
 from . import inference, provider_credentials
-from .tui_widgets import EntryDialog, Checkbox, Feedback
+from .tui_widgets import EntryDialog, Checkbox, Feedback, live_ui_owner
 
 
 def key_caption(label=None):
@@ -153,8 +153,8 @@ class CredentialFields(Vertical):
         if ref in self.saved:
             from .sandbox_tui import Confirm
             label = self.saved[ref]['label']
-            self.app.push_screen(Confirm(f'Forget {label} on this computer?\nExisting sandbox connections keep their keys.', 'Forget', confirm_by_default=False),
-                                 lambda yes: self.forget(ref) if yes else None)
+            self.app.push_screen(Confirm(f'Forget {label} on this computer?\nExisting sandbox connections keep their keys.', 'Forget', confirm_by_default=False,
+                                 on_choice=lambda yes: self.forget(ref) if yes else None))
 
     def forget(self, ref):
         app = self.app
@@ -163,7 +163,7 @@ class CredentialFields(Vertical):
             provider_credentials.forget(ref)
             log('Forgot saved key “' + label + '”. Existing sandbox connections keep their keys.')
         def forgotten(_):
-            if self.is_mounted:
+            if live_ui_owner(self):
                 self.refresh_choices()
         app.start_task('Saved API keys', 'Forget saved key “' + label + '”', forget,
                        working='Forgetting saved key', on_success=forgotten,
@@ -222,8 +222,8 @@ class CredentialDialog(EntryDialog):
                 self.query_one('#credential-dialog-error', Feedback).update(str(error))
         elif event.button.id == 'disconnect-key':
             from .sandbox_tui import Confirm
-            self.app.push_screen(Confirm(f'Disconnect {self.provider} from this sandbox?', 'Disconnect', confirm_by_default=False),
-                                 lambda yes: self.dismiss({'disconnect': True}) if yes else None)
+            self.app.push_screen(Confirm(f'Disconnect {self.provider} from this sandbox?', 'Disconnect', confirm_by_default=False,
+                                 on_choice=lambda yes: self.dismiss({'disconnect': True}) if yes else None))
 
 
 LOCAL_KEYS_LABEL = 'Local server keys…'
@@ -319,8 +319,8 @@ class LocalKeysDialog(ModalScreen):
         elif event.button.id == 'local-key-clear':
             if self.editing:
                 from .sandbox_tui import Confirm
-                self.app.push_screen(Confirm(f'Disconnect the API key for port {port}?', 'Disconnect', confirm_by_default=False),
-                                     lambda yes: self.selected(port, {'disconnect': True}) if yes else None)
+                self.app.push_screen(Confirm(f'Disconnect the API key for port {port}?', 'Disconnect', confirm_by_default=False,
+                                     on_choice=lambda yes: self.selected(port, {'disconnect': True}) if yes else None))
             else:
                 self.selected(port, {'disconnect': True})
         else:

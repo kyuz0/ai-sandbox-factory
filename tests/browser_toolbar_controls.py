@@ -139,6 +139,7 @@ async def check(output):
                     await expect(page.locator('#status')).to_have_text('')
                 print('PASS preview failure/retry, accepted-job reload and actionable rollback diagnostics',flush=True)
                 await check_profile_and_job_interactions(page, shell, config, state, current)
+                await check_poll_and_apply(page, shell, config, state, current)
                 assert not errors,errors
             finally:
                 await browser.close()
@@ -254,6 +255,102 @@ async def check_profile_and_job_interactions(page, shell, config, state, current
     await expect(page.locator('[data-section=destinations]')).to_have_count(0)
     await expect(page.locator('#allowlist')).not_to_be_visible()
     print('PASS external changes refresh clean forms, remove unavailable controls and show all reviewed files and retained volumes', flush=True)
+
+
+async def check_poll_and_apply(page, shell, config, state, current):
+    # Hold the body of one real HTTP response after it reaches the browser.
+    # The marker runs after the request and its UI handler have consumed it.
+    await page.evaluate("""() => {
+        const fetch = window.fetch;
+        window.fetch = async (...args) => {
+            const response = await fetch(...args);
+            const read = response.text.bind(response);
+            response.text = async () => {
+                const body = await read();
+                const status = JSON.parse(body).job?.status || 'idle';
+                if (window.holdResponse === args[0]) {
+                    window.holdResponse = null;
+                    document.documentElement.dataset.held = args[0];
+                    await new Promise(resolve => {window.releaseResponse = resolve;});
+                }
+                if (args[0] === '/state' || args[0] === '/apply') setTimeout(() => {
+                    document.documentElement.setAttribute('data-' + args[0].slice(1) + '-' + status, 'true');
+                }, 0);
+                return body;
+            };
+            return response;
+        };
+    }""")
+    async def hold(path):
+        await page.evaluate("""path => {
+            delete document.documentElement.dataset.held;
+            document.documentElement.removeAttribute('data-apply-running');
+            for (const state of ['idle','running','succeeded'])
+                document.documentElement.removeAttribute('data-state-' + state);
+            window.holdResponse = path;
+        }""", path)
+    async def preview(body):
+        return {'id':'resources-review', 'title':'Resources', 'runtime_effect':'live', 'notes':[]}
+    original_route = shell.route
+    job = {'status':'running', 'title':'Resources', 'effect':'live'}
+    async def route(target, body):
+        if target == '/apply':
+            current['job'] = job.copy()
+            return {'job':current['job']}
+        return await original_route(target, body)
+    shell.preview, shell.route = preview, route
+    html, apply = page.locator('html'), page.locator('#apply')
+    try:
+        current['job'] = None
+        job['id'] = 'first-apply'
+        await page.locator('[data-section=resources]').click()
+        await page.locator('#memory').fill('6g')
+        await apply.click()
+        await expect(page.locator('#review')).to_be_visible()
+        await hold('/state')
+        await expect(html).to_have_attribute('data-held','/state')
+        await apply.click()
+        await expect(apply).to_have_text('Applying…')
+        await page.locator('#cancel').click()
+        await page.locator('#handle').click()
+        await page.locator('#settings').click()
+        await page.locator('[data-section=resources]').click()
+        await page.evaluate('window.releaseResponse()')
+        await expect(html).to_have_attribute('data-state-idle','true')
+        assert await apply.text_content() == 'Applying…'
+        assert await page.locator('#memory').is_disabled()
+        current['job'] = {**job, 'status':'failed', 'error':'Memory update failed. Retry.'}
+        await expect(page.locator('#status')).to_have_text('Memory update failed. Retry.')
+        await expect(page.locator('#memory')).to_have_value('6g')
+
+        job['id'] = 'retry-apply'
+        await apply.click()
+        await expect(page.locator('#review')).to_be_visible()
+        await hold('/apply')
+        await apply.click()
+        await expect(html).to_have_attribute('data-held','/apply')
+        await expect(html).to_have_attribute('data-state-running','true')
+        config['memory'] = '6g'
+        current['controls'] = settings_controls.describe(config, state)
+        current['job'] = {**job, 'status':'succeeded', 'completion':'Memory update completed.'}
+        await expect(html).to_have_attribute('data-state-succeeded','true')
+        await page.evaluate('window.releaseResponse()')
+        await expect(html).to_have_attribute('data-apply-running','true')
+        await expect(page.locator('#status')).to_have_text('Memory update completed.')
+        await expect(apply).to_have_text('Review changes')
+        await expect(apply).to_be_disabled()
+        assert await page.evaluate("['factory-job-owner','factory-watched-job'].map(k=>sessionStorage.getItem(k))") == [None,None]
+        await page.locator('#memory').fill('7g')
+        await page.locator('#cancel').click()
+        await page.locator('#handle').click()
+        await page.locator('#settings').click()
+        await page.locator('[data-section=resources]').click()
+        await expect(page.locator('#memory')).to_have_value('7g')
+        await expect(apply).to_be_enabled()
+    finally:
+        await page.evaluate('window.releaseResponse?.()')
+        shell.route = original_route
+    print('PASS an older poll cannot unlock an accepted job, and an early completion clears only its own draft', flush=True)
 
 
 if __name__=='__main__':

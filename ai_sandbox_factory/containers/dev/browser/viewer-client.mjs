@@ -9,6 +9,7 @@ const dialog=document.querySelector('#clipboard');
 const text=dialog.querySelector('textarea');
 const send=dialog.querySelector('#send');
 let rfb,timer,delay=500,failures=0,stopped=false,clipboard='';
+let clipboardRequest=0;
 
 function layout() {
   if(!rfb)return;
@@ -25,6 +26,7 @@ function controls() {
 function connect() {
   clearTimeout(timer);
   if(stopped)return;
+  ++clipboardRequest;
   screen.replaceChildren();
   status.textContent='Connecting';
   const url=new URL('vnc',location.href);
@@ -41,6 +43,7 @@ function connect() {
   });
   rfb.addEventListener('disconnect',()=>{
     if(connection!==rfb)return;
+    ++clipboardRequest;
     screen.dataset.connected='false';
     if(stopped)return;
     if(++failures>6){status.textContent='Disconnected — reconnect or request a fresh link.';return;}
@@ -53,6 +56,7 @@ function connect() {
   });
 }
 observe.addEventListener('change',()=>{
+  ++clipboardRequest;
   controls();status.textContent=observe.checked?'Observing':'Connected';
 });
 document.querySelector('#reconnect').addEventListener('click',()=>{
@@ -65,6 +69,7 @@ document.querySelector('#fullscreen').addEventListener('click',async()=>{
   } catch {status.textContent='Fullscreen unavailable';}
 });
 paste.addEventListener('click',()=>{
+  ++clipboardRequest;
   text.value='';text.readOnly=false;send.hidden=false;
   dialog.querySelector('h2').textContent='Paste into the browser';
   dialog.showModal();text.focus();
@@ -82,15 +87,20 @@ send.addEventListener('click',()=>{
   text.value='';
 });
 copy.addEventListener('click',async()=>{
-  try {await navigator.clipboard.writeText(clipboard);status.textContent='Copied';}
+  const owner=++clipboardRequest,value=clipboard;
+  try {
+    await navigator.clipboard.writeText(value);
+    if(owner===clipboardRequest && !stopped)status.textContent='Copied';
+  }
   catch {
-    text.value=clipboard;text.readOnly=true;send.hidden=true;
+    if(owner!==clipboardRequest || stopped)return;
+    text.value=value;text.readOnly=true;send.hidden=true;
     dialog.querySelector('h2').textContent='Copy from the browser';
     dialog.showModal();text.focus();text.select();
   }
 });
 dialog.querySelector('#cancel').addEventListener('click',()=>dialog.close());
-dialog.addEventListener('close',()=>{text.value='';});
+dialog.addEventListener('close',()=>{if(!dialog.open)text.value='';});
 new ResizeObserver(layout).observe(screen);
 window.addEventListener('pageshow',event=>{if(event.persisted){stopped=false;connect();}});
 window.addEventListener('pagehide',()=>{stopped=true;clearTimeout(timer);rfb?.disconnect();});

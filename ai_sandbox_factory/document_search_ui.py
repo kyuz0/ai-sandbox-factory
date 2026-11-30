@@ -11,7 +11,7 @@ from textual.widgets import Button, Input, Label, Select, Static
 from . import embedding_models
 from .sandbox_options import embedding_model, embedding_url
 from .settings_catalog import CATEGORIES
-from .tui_widgets import Feedback
+from .tui_widgets import Feedback, live_ui_owner
 
 DOCUMENT_SEARCH_MODES = {'off': 'Keyword search', 'endpoint': 'Semantic search', 'local': 'Existing offline model'}
 CUSTOM = '@custom'
@@ -21,6 +21,8 @@ SEMANTIC_HELP = 'Semantic search uses an embedding model to find related passage
 
 
 def fit_dialog_fields(dialog):
+    if not live_ui_owner(dialog):
+        return
     box = dialog.query_one('#confirm-box', Vertical)
     fields = box.query_one(VerticalScroll)
     available = int(box.styles.max_height.resolve(dialog.size, dialog.app.size))
@@ -241,15 +243,17 @@ class DocumentSearchDialog(ModalScreen[Optional[dict]]):
 
     @work(exclusive=True, group='embedding-catalogue')
     async def load_catalogue(self, provider):
+        if not live_ui_owner(self) or provider != self.active_provider:
+            return
         self.status('Loading embedding models…')
         try:
             models = await asyncio.to_thread(embedding_models.catalogue, self.config, provider,
                                             choice=self.credentials.get(provider), saved_config=self.saved_config)
         except (OSError, ValueError, subprocess.SubprocessError):
-            if self.is_mounted and provider == self.active_provider:
+            if live_ui_owner(self) and provider == self.active_provider:
                 self.status('Could not load models. Enter an embedding model ID or retry.', retry=True)
             return
-        if not self.is_mounted or provider != self.active_provider:
+        if not live_ui_owner(self) or provider != self.active_provider:
             return
         self.catalogues[provider] = models
         typed = self.model_id()
@@ -281,6 +285,8 @@ class DocumentSearchDialog(ModalScreen[Optional[dict]]):
             self.call_after_refresh(self.reveal_field, widget)
 
     def reveal_field(self, field):
+        if not live_ui_owner(self) or not field.is_attached or field.screen is not self:
+            return
         viewport = self.query_one('#document-search-fields', VerticalScroll)
         # The model is the final field. Anchor to its end so the validation
         # message remains visible when adding it changes the scroll range.

@@ -15,7 +15,7 @@ from build_factory_images import (
     DIGEST, PLATFORM, REPOSITORY, SMOKE, candidates, merge_fragments, public_config, write_result,
 )
 from check_image_scan import KEV, exploited_ids, review
-from factory_image_evidence import load_reusable_evidence, validate_candidate_evidence
+from factory_image_evidence import load_reusable_evidence, recorded_run, validate_candidate_evidence, verify_candidate_index
 
 
 def registry_image(reference, image_id, authfile):
@@ -163,14 +163,23 @@ def candidate_index(directory, matrix, recipes):
     return {'version': 1, 'images': images}
 
 
-def promoted_index():
+def promoted_index(reuse_from=None):
     path = 'ai_sandbox_factory/images.lock.json'
     # A fresh verification can update the promoted report while keeping the
     # same digests. Read both from the candidate's shared revision with main.
-    baseline = subprocess.check_output(['git', 'merge-base', 'HEAD', 'origin/main'], text=True).strip()
+    baseline = reuse_from or subprocess.check_output(['git', 'merge-base', 'HEAD', 'origin/main'], text=True).strip()
     if not re.fullmatch('[a-f0-9]{40}', baseline):
-        raise ValueError(f'Could not find the promoted revision for {path}. Fetch the checkout history and retry.')
+        raise ValueError(f'Expected a full 40-character Git commit SHA for the image baseline, got {baseline!r}. '
+                         'Select the indexed candidate commit, or fetch main and retry without --reuse-from.')
+    if reuse_from:
+        ancestor = subprocess.run(['git', 'merge-base', '--is-ancestor', baseline, 'HEAD'])
+        if ancestor.returncode == 1:
+            raise ValueError(f'Candidate {baseline} is not an ancestor of this checkout. '
+                             'Select its indexed commit before applying the fixes.')
+        ancestor.check_returncode()
     snapshot = json.loads(subprocess.check_output(['git', 'show', baseline + ':' + path]))
+    if reuse_from:
+        verify_candidate_index(recorded_run(baseline, subprocess.run), snapshot)
     return baseline, snapshot
 
 
@@ -180,6 +189,7 @@ def main():
     planning = operations.add_parser('plan')
     planning.add_argument('--authfile', type=Path)
     planning.add_argument('--directory', type=Path, required=True)
+    planning.add_argument('--reuse-from', help='Full ancestor commit whose candidate image gates passed; final checks remain required')
     build = operations.add_parser('build')
     build.add_argument('--roles', nargs='+', choices=SMOKE, required=True)
     build.add_argument('--directory', type=Path, required=True)
@@ -193,7 +203,7 @@ def main():
     finish.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     if args.operation == 'plan':
-        baseline, snapshot = promoted_index()
+        baseline, snapshot = promoted_index(args.reuse_from)
         result = plan(snapshot, baseline, args.directory, args.authfile)
         source = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
         if 'GITHUB_OUTPUT' in os.environ:

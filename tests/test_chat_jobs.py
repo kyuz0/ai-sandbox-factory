@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 from threading import Event
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -287,3 +288,43 @@ class ChatJobTests(unittest.IsolatedAsyncioTestCase):
                           str(app.screen.query_one('#copy-error').render()))
             self.assertEqual(app.screen.query_one('#copy-chat', Select).value, 'sessions/chat.jsonl')
             conflict.result = 'Complete'
+
+    async def test_queued_job_poll_during_shutdown_preserves_pending_jobs(self):
+        app = Cockpit(self.root, self.service)
+        close_all = app._close_all
+        delivered = asyncio.Event()
+        errors = []
+        pending = Job('target', 'Import chat history · target', 'Importing chats')
+
+        def late_poll():
+            callbacks = [app.poll_jobs, app.poll_ssh_status, app.resize_banner,
+                         app.update_sort, app.update_details,
+                         lambda: app.highlighted(SimpleNamespace(data_table=app.query_one('#sandboxes'))),
+                         lambda: app.finish_inventory(SimpleNamespace(is_cancelled=False), False, records=[]),
+                         lambda: app.show_update('9999.1.1.1')]
+            for callback in callbacks:
+                try:
+                    callback()
+                except Exception as error:
+                    errors.append(error)
+            delivered.set()
+
+        async def close_with_queued_poll():
+            self.assertFalse(app.is_running)
+            await app.query_one('#details').remove()
+            self.assertTrue(app.query_one('#sandboxes').is_attached)
+            app.jobs.append(pending)
+            app._dashboard_jobs = ()
+            asyncio.get_running_loop().call_soon(late_poll)
+            await delivered.wait()
+            await close_all()
+
+        with patch.object(app, '_close_all', close_with_queued_poll):
+            async with app.run_test(size=(80, 24)) as pilot:
+                await self.ready(app, pilot)
+        self.assertTrue(delivered.is_set())
+        self.assertEqual(errors, [])
+        self.assertIsNone(pending.result)
+        self.assertEqual(app._dashboard_jobs, ())
+        self.assertTrue(app.records)
+        self.assertIsNone(app.available_version)

@@ -78,6 +78,25 @@ class ShellCase(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(expected, head)
             self.assertNotIn(self.shell.bearer, body.decode())
 
+    async def test_completed_job_snapshot_includes_its_saved_settings(self):
+        entered, release = threading.Event(), threading.Event()
+        def editor_runtime(state):
+            entered.set()
+            release.wait()
+        with patch.object(browser_editor, 'runtime', editor_runtime):
+            reading = asyncio.create_task(self.shell.snapshot())
+            try:
+                self.assertTrue(await asyncio.to_thread(entered.wait, 10))
+                write_json(self.state / 'config.json', {**self.config, 'network':'unrestricted'})
+                write_json(browser_shell.directory(self.state) / 'job.json', {'id':'network', 'status':'succeeded'})
+            finally:
+                release.set()
+            snapshot = await reading
+        self.assertEqual(snapshot['job']['status'], 'succeeded')
+        self.assertEqual(snapshot['network'], 'unrestricted')
+        network = next(group for group in snapshot['controls'] if group['id'] == 'network')
+        self.assertEqual(network['fields'][0]['value'], 'unrestricted')
+
     async def test_settings_download_uses_saved_sandbox_and_existing_auth_boundary(self):
         from ai_sandbox_factory import sandbox, settings_archive, settings_transfer
         self.config.update(profile=sandbox.snapshot_profile(

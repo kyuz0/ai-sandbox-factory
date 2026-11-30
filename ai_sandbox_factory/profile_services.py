@@ -394,7 +394,7 @@ def ready(config, state, *, check_ssh=True, cancelled=None, service=None):
     for name in ([service] if service else selected(config)):
         spec = selected(config)[name]
         command = spec.get('healthcheck', ['true'])
-        announced = False
+        waiting_for = None
         while True:
             if cancelled and cancelled():
                 from .updating import UpdateCancelled
@@ -407,24 +407,31 @@ def ready(config, state, *, check_ssh=True, cancelled=None, service=None):
                                  f'{diagnostic(logs.stdout + (logs.stderr or ""))}. Inspect the service logs and image before retrying.')
             result = _run(config, 'exec', container(config, name), *command,
                           capture=True, check=False, stderr=subprocess.PIPE)
-            if result.returncode == 0:
-                break
             if result.returncode in (126, 127):
                 raise ValueError(f'Profile service {name!r} healthcheck {command!r} could not run '
                                  f'(exit {result.returncode}): {diagnostic((result.stderr or result.stdout).strip())}. '
                                  'Install the command in the service image or fix its healthcheck.')
-            if not announced:
+            reason = 'healthcheck'
+            if result.returncode == 0:
+                if not check_ssh:
+                    break
+                host = hostname(name)
+                result = _run(config, 'exec', '--env', 'LC_ALL=C', dev, 'ssh', '-F', CLIENT + '/config',
+                              '-T', host, 'true', capture=True, check=False, stderr=subprocess.PIPE)
+                if result.returncode == 0:
+                    break
+                error = (result.stderr or result.stdout).strip()
+                # The service can be running before the workspace's resolver can
+                # return its alias. Authentication and host-key failures are final.
+                if result.returncode != 255 or error != f'ssh: Could not resolve hostname {host}: Temporary failure in name resolution':
+                    raise ValueError(f'Could not authenticate SSH from the main agent sandbox to profile service {name!r} '
+                                     f'(exit {result.returncode}): {diagnostic(error)}. '
+                                     'Inspect the service SSH setup and retry Start.')
+                reason = 'name resolution'
+            if waiting_for != reason:
                 print(f'Waiting for profile service {name}: {diagnostic((result.stderr or result.stdout).strip())}', flush=True)
-                announced = True
+                waiting_for = reason
             time.sleep(0.5)
-        if not check_ssh:
-            continue
-        check = _run(config, 'exec', dev, 'ssh', '-F', CLIENT + '/config', '-T', hostname(name), 'true',
-                     capture=True, check=False, stderr=subprocess.PIPE)
-        if check.returncode:
-            raise ValueError(f'Could not authenticate SSH from the main agent sandbox to profile service {name!r} '
-                             f'(exit {check.returncode}): {(check.stderr or check.stdout).strip()}. '
-                             'Inspect the service SSH setup and retry Start.')
 
 
 def down(config, remove=False):

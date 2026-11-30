@@ -49,7 +49,7 @@ from .credentials_ui import (CredentialDialog, LocalKeysDialog, LOCAL_KEYS_LABEL
 from .repository_ui import SSHDestinationFields
 from .connector_fields import ConnectorFields, connector_summary
 from . import hosted_models, inference, provider_credentials
-from .tui_widgets import WrappingCollapsible, Bullet, Command, Details, EntryDialog, Checkbox, Feedback
+from .tui_widgets import WrappingCollapsible, Bullet, ChoiceDialog, ChoiceMenu, Command, Details, EntryDialog, Checkbox, Feedback, live_ui_owner
 from .aws_ui import AWSAccessDialog, AWSProfileChoices, AWSProfilePicker
 from .document_search_ui import CUSTOM, DocumentSearchDialog, DocumentSearchHelp, search_description, search_summary
 from . import embedding_models
@@ -237,22 +237,24 @@ class WebsiteGroups(Vertical):
 
     @work(exit_on_error=False)
     async def find_curlie_update(self):
+        if not live_ui_owner(self):
+            return
         button = self.query_one('#refresh-curlie', Button)
         try:
             update = await asyncio.to_thread(curlie_catalog.check)
-            if not self.is_attached:
+            if not live_ui_owner(self):
                 return
             if update and self.screen is self.app.screen:
                 size = update.get('size') or ''
                 self.confirm_curlie_download(f'about {int(size) / 1_000_000:.0f} MB' if size.isdecimal()
                                             else curlie_catalog.DOWNLOAD_SIZE)
-            elif not update:
+            elif not update and self.screen.is_active:
                 self.notify('You have the latest Curlie list.')
         except ValueError as error:
-            if self.is_attached:
+            if live_ui_owner(self):
                 self.query_one('#curlie-error', Feedback).update(str(error))
         finally:
-            if self.is_attached:
+            if live_ui_owner(self):
                 button.disabled = False
                 self.show_curlie_status()
 
@@ -265,14 +267,14 @@ class WebsiteGroups(Vertical):
         else:
             message += '\nNew sandboxes will use the saved list.'
         self.app.push_screen(Confirm(message, 'Download newer list' if latest else 'Download list',
-            confirm_by_default=True, cancel_label='Keep saved list' if latest else 'Cancel'),
-            lambda yes: self.download_curlie() if yes else None)
+            confirm_by_default=True, cancel_label='Keep saved list' if latest else 'Cancel',
+            on_choice=lambda yes: self.download_curlie() if yes else None))
 
     def download_curlie(self):
         app, owner = self.app, self.screen
 
         def loaded(version):
-            if app.screen is owner:
+            if live_ui_owner(self) and app.screen is owner:
                 self.available_list = version
                 self.query_one('#use-newer-curlie', Checkbox).value = False
                 self.show_curlie_status()
@@ -421,6 +423,8 @@ class CopyWebAccess(EntryDialog):
     def __init__(self, records):
         super().__init__()
         self.records = {record['name']: record for record in records}
+        self.copy_request = None
+        self.pending_copy = None
 
     def compose(self):
         with VerticalScroll(id='copy-web-dialog'):
@@ -454,33 +458,62 @@ class CopyWebAccess(EntryDialog):
             'Copies provider settings and selected keys into this form. The source sandbox is unchanged.')
 
     def action_cancel(self):
+        if not live_ui_owner(self) or not self.is_active:
+            return
+        self.copy_request = self.pending_copy = None
         self.dismiss(None)
 
+    def on_screen_resume(self):
+        self.finish_copy()
+
+    def on_unmount(self):
+        self.copy_request = self.pending_copy = None
+
+    def finish_copy(self):
+        if self.pending_copy is not None and live_ui_owner(self) and self.is_active:
+            result, self.pending_copy = self.pending_copy, None
+            self.dismiss(result)
+
     @on(Button.Pressed)
-    async def pressed(self, event):
+    def pressed(self, event):
         event.stop()
         if event.button.id == 'copy-web-cancel':
-            self.dismiss(None)
+            self.action_cancel()
             return
-        button = self.query_one('#copy-web-apply', Button)
-        button.disabled = True
+        if self.copy_request is not None or not live_ui_owner(self) or not self.is_active:
+            return
+        source = self.query_one('#copy-web-source', Select)
+        record = self.records[source.value]
+        choice = self.query_one('#copy-web-keys', Checkbox)
+        include_keys = choice.display and not choice.disabled and choice.value
+        self.copy_request = request = object()
+        source.disabled = choice.disabled = self.query_one('#copy-web-apply', Button).disabled = True
+        self.prepare_copy(request, record, include_keys)
+
+    @work
+    async def prepare_copy(self, request, record, include_keys):
         try:
-            record = self.records[self.query_one('#copy-web-source', Select).value]
             value = web_access.settings(options(record['config'].get('options'))['web_access'])
-            choice = self.query_one('#copy-web-keys', Checkbox)
-            include_keys = choice.display and not choice.disabled and choice.value
             keys = {}
             if include_keys:
                 stored = await asyncio.to_thread(self.app.service.search_keys, record['name'])
                 keys = web_access.matching_keys(stored, value)
-            for name, row in value['providers'].items():
-                row['has_key'] = bool(keys.get(name))
-                if name != 'searxng':
-                    keys.setdefault(name, '')  # Clear matching credentials in an edited target sandbox.
-            self.dismiss((value, keys if include_keys else None))
         except (OSError, ValueError) as error:
-            self.query_one('#copy-web-error', Static).update(str(error))
-            button.disabled = False
+            if live_ui_owner(self) and self.copy_request is request:
+                self.copy_request = None
+                self.query_one('#copy-web-error', Static).update(str(error))
+                self.query_one('#copy-web-source', Select).disabled = False
+                self.query_one('#copy-web-keys', Checkbox).disabled = record['dev'] != 'running'
+                self.query_one('#copy-web-apply', Button).disabled = False
+            return
+        if not live_ui_owner(self) or self.copy_request is not request:
+            return
+        for name, row in value['providers'].items():
+            row['has_key'] = bool(keys.get(name))
+            if name != 'searxng':
+                keys.setdefault(name, '')  # Clear matching credentials in an edited target sandbox.
+        self.pending_copy = (value, keys if include_keys else None)
+        self.finish_copy()
 
 
 class WebAccessForm(Vertical):
@@ -522,7 +555,7 @@ class WebAccessForm(Vertical):
                 and options(record['config'].get('options'))['web_access']['enabled']]
 
     async def copied(self, result):
-        if result is None:
+        if result is None or not live_ui_owner(self):
             return
         value, keys = result
         if keys is None:
@@ -555,7 +588,8 @@ class WebAccessForm(Vertical):
             for name, row in self.providers.items():
                 row['has_key'] = bool(self.keys.get(name))
         await self.refresh_providers()
-        self.sync_fields()
+        if not live_ui_owner(self):
+            return
         self.query_one('#web-copy', Button).disabled = not self.copy_sources()
         self.query_one('#web-defaults-setting').display = not self.defaults_mode
         if getattr(self.screen, 'editing', False) and hasattr(self.app.service, 'search_status'):
@@ -568,7 +602,7 @@ class WebAccessForm(Vertical):
             statuses = await asyncio.to_thread(self.app.service.search_status, name)
         except (OSError, ValueError):
             return
-        if statuses is None:
+        if statuses is None or not live_ui_owner(self):
             return
         for provider, row in self.providers.items():
             if row == original.get(provider) and provider not in self.keys:
@@ -576,14 +610,24 @@ class WebAccessForm(Vertical):
         await self.refresh_providers()
 
     async def refresh_providers(self):
+        if not live_ui_owner(self):
+            return
+        self._provider_refresh = request = object()
         listing = self.query_one('#web-provider-list', Vertical)
         await listing.remove_children()
+        if self._provider_refresh is not request or not live_ui_owner(listing):
+            return
+        rows = []
         mode = self.query_one('#web-mode', Select).value
         for name, row in self.providers.items():
             status = ('API key configured' if row['has_key'] else 'No API key required') if name == 'exa' else ('Server configured' if row['endpoint'] else 'Server URL missing · inactive') if name == 'searxng' else ('API key configured' if row['has_key'] else 'API key missing · inactive')
             if mode not in ('auto', name):
                 status += ' · saved, not used'
-            await listing.mount(Horizontal(Static(web_access.SERVICES[name][0] + '\n' + status, markup=False), Button('Edit', id='web-edit-' + name), classes='search-provider-row'))
+            rows.append(Horizontal(Static(web_access.SERVICES[name][0] + '\n' + status, markup=False), Button('Edit', id='web-edit-' + name), classes='search-provider-row'))
+        if rows:
+            await listing.mount(*rows)
+        if self._provider_refresh is not request or not live_ui_owner(listing):
+            return
         self.query_one('#web-add', Button).disabled = len(self.providers) == len(web_access.SERVICES)
         names = [web_access.SERVICES[n][0] for n, row in self.providers.items() if mode in ('auto', n) and web_access.ready(n, row)]
         self.query_one('#web-active', Static).update('Active providers: ' + (', '.join(names) or 'none'))
@@ -613,9 +657,11 @@ class WebAccessForm(Vertical):
             try:
                 value, keys = await self.defaults_selection()
                 self.app.defaults = save_web_defaults(value, keys)
-                self.notify(f'{WEB_SEARCH_LABEL} defaults saved, including API keys.')
+                if live_ui_owner(self) and self.screen.is_active:
+                    self.notify(f'{WEB_SEARCH_LABEL} defaults saved, including API keys.')
             except (OSError, ValueError) as error:
-                self.notify(str(error), severity='error')
+                if live_ui_owner(self) and self.screen.is_active:
+                    self.notify(str(error), severity='error')
             return
         if button != 'web-add' and not button.startswith('web-edit-'):
             return
@@ -625,7 +671,7 @@ class WebAccessForm(Vertical):
             self.query_one('#web-mode', Select).value), self.provider_saved)
 
     async def provider_saved(self, result):
-        if result is None:
+        if result is None or not live_ui_owner(self):
             return
         name, row, key = result
         old = self.providers.get(name)
@@ -745,14 +791,14 @@ class NetworkRulesFields(Vertical):
             feedback.scroll_visible(animate=False)
 
 
-class Confirm(ModalScreen[bool]):
+class Confirm(ChoiceDialog[bool]):
     BINDINGS = [('escape', 'cancel', 'Cancel')]
 
     def action_cancel(self):
         self.dismiss(False)
 
-    def __init__(self, message, action, *, confirm_by_default, cancel_label='Cancel', title=None, notes=()):
-        super().__init__(classes='titled-confirm' if title else None)
+    def __init__(self, message, action, *, confirm_by_default, cancel_label='Cancel', title=None, notes=(), on_choice=None):
+        super().__init__(classes='titled-confirm' if title else None, on_choice=on_choice)
         self.message, self.action = message, action
         self.cancel_label = cancel_label
         self.title_text = title
@@ -788,11 +834,11 @@ class Confirm(ModalScreen[bool]):
 
 
 class ConfirmWithoutModel(Confirm):
-    def __init__(self):
+    def __init__(self, *, on_choice=None):
         super().__init__(
             'Pi needs a model connection to reply. You can set one up now or start the sandbox and connect a model later.',
             'Create without a model', confirm_by_default=False, cancel_label='Open Model Providers',
-            title='No model providers enabled',
+            title='No model providers enabled', on_choice=on_choice,
         )
 
     def action_buttons(self):
@@ -808,13 +854,13 @@ class ConfirmCreationConflicts(Confirm):
     ConfirmCreationConflicts Static { height: auto; }
     '''
 
-    def __init__(self, sandbox_name, kind, resources, warning):
+    def __init__(self, sandbox_name, kind, resources, warning, *, on_choice=None):
         count = len(resources)
         resource = kind if count != 1 else kind[:-1]
         message = f'The name “{sandbox_name}” is already in use. Review {count} {resource}.\n\n{warning}'
         super().__init__(message + '\n\n' + '\n'.join(name for name, _ in resources),
                          'Delete ' + kind, confirm_by_default=False,
-                         title='Delete conflicting ' + kind + '?')
+                         title='Delete conflicting ' + kind + '?', on_choice=on_choice)
 
     def compose(self):
         with Vertical(id='confirm-box'):
@@ -824,11 +870,12 @@ class ConfirmCreationConflicts(Confirm):
             yield from self.action_buttons()
 
 
-class InstallSystemPackages(EntryDialog):
+class InstallSystemPackages(ChoiceDialog[list[str]]):
+    AUTO_FOCUS = '#system-package-names'
     BINDINGS = [('escape', 'cancel', 'Cancel')]
 
-    def __init__(self, name):
-        super().__init__()
+    def __init__(self, name, *, on_choice=None):
+        super().__init__(on_choice=on_choice)
         self.sandbox_name = name
 
     def compose(self):
@@ -849,6 +896,8 @@ class InstallSystemPackages(EntryDialog):
     @on(Input.Submitted, '#system-package-names')
     def install(self, event):
         event.stop()
+        if not live_ui_owner(self) or not self.is_active:
+            return
         field = self.query_one(Input)
         try:
             packages = system_packages.package_names(field.value.replace(',', ' ').split())
@@ -874,11 +923,11 @@ class InstallSystemPackages(EntryDialog):
         self.dismiss(None)
 
 
-def confirm_aws_installation(name, effect, *, restricted=False):
+def confirm_aws_installation(name, effect, *, restricted=False, on_choice=None):
     if effect == 'gateway':
         return Confirm('The sandbox will keep running. Active network connections may need to reconnect.',
                        'Restart gateway and connect', confirm_by_default=False,
-                       title=f'Restart the network gateway for {name}?')
+                       title=f'Restart the network gateway for {name}?', on_choice=on_choice)
     running = effect == 'restart'
     effects = [
         'Running terminals and development servers will stop. In-progress agent work may be interrupted.' if running else
@@ -890,7 +939,7 @@ def confirm_aws_installation(name, effect, *, restricted=False):
         effects.insert(1, 'Active network connections will close when the gateway restarts.')
     return Confirm('AWS tools need to be installed once.\n\n' + settings_effects.bullets(effects),
                    'Restart and connect' if running else 'Install AWS tools', confirm_by_default=False,
-                   title=f'Restart {name} to connect AWS?' if running else f'Install AWS tools in {name}?')
+                   title=f'Restart {name} to connect AWS?' if running else f'Install AWS tools in {name}?', on_choice=on_choice)
 
 
 class FactoryUpdateDetails(ModalScreen[None]):
@@ -926,10 +975,10 @@ class ApplySettingsReview(Confirm):
     ApplySettingsReview Static { height: auto; margin: 0 0 1 0; }
     '''
 
-    def __init__(self, original, draft, mode='browser'):
+    def __init__(self, original, draft, mode='browser', *, on_choice=None):
         changes = settings_effects.configuration_changes(original, draft)
         summary = 'Changes\n' + settings_effects.bullets(changes) if changes else 'No configuration values changed.'
-        super().__init__(summary + '\n\nWhen you apply\n' + settings_effects.bullets(settings_effects.configuration_notes(original, draft, mode)), 'Apply and recreate', confirm_by_default=True)
+        super().__init__(summary + '\n\nWhen you apply\n' + settings_effects.bullets(settings_effects.configuration_notes(original, draft, mode)), 'Apply and recreate', confirm_by_default=True, on_choice=on_choice)
 
     def compose(self):
         with Vertical(id='apply-review'):
@@ -1004,11 +1053,11 @@ class ProfileServicesHelp(ModalScreen[None]):
         self.dismiss()
 
 
-class MoreActions(ModalScreen[Optional[str]]):
+class MoreActions(ChoiceMenu[Optional[str]]):
     BINDINGS = [('escape', 'cancel', 'Back')]
 
-    def __init__(self, record, *, browser_running=False):
-        super().__init__()
+    def __init__(self, record, *, browser_running=False, on_choice=None):
+        super().__init__(on_choice=on_choice)
         running = record['dev'] == 'running'
         self.sandbox_name = record['name']
         if record.get('creation'):
@@ -1069,8 +1118,7 @@ class MoreActions(ModalScreen[Optional[str]]):
     def selected(self, event):
         event.stop()
         choices, index = event.option_list, event.option_index
-        if (not choices.is_attached or index >= choices.option_count
-                or choices.get_option_at_index(index) is not event.option):
+        if not self.current_option(event):
             return
         if self.page:
             self.dismiss(self.pages[self.page][1][index][1])
@@ -1093,6 +1141,8 @@ class MoreActions(ModalScreen[Optional[str]]):
         self.action_cancel()
 
     def action_cancel(self):
+        if not live_ui_owner(self) or not self.is_active:
+            return
         if self.page is None:
             self.dismiss(None)
             return
@@ -1211,13 +1261,13 @@ class AppliedProfile(Screen):
             self.load_status()
 
     def on_screen_resume(self):
-        if self.return_focus and self.app.screen is self:
+        if self.return_focus and live_ui_owner(self) and self.is_active:
             self.refresh_saved_config()
 
     @work(exit_on_error=False)
     async def refresh_saved_config(self):
         target = self.return_focus
-        if not target or self.app.screen is not self:
+        if not target or not live_ui_owner(self) or not self.is_active:
             return
         request = self.refresh_request = object()
         try:
@@ -1226,20 +1276,24 @@ class AppliedProfile(Screen):
         except (OSError, ValueError) as failure:
             config = self.record['config']
             error = f'Could not refresh the profile for {self.record["name"]}: {safe_text(failure)}. Check its saved configuration and reopen this page.'
-        if not self.is_attached or self.refresh_request is not request:
+        if not live_ui_owner(self) or self.refresh_request is not request:
             return
         if config != self.record['config']:
             self.record = {**self.record, 'config': config}
             await self.recompose()
-            if self.record['config']['profile'].get('services'):
+            if not live_ui_owner(self):
+                return
+            if self.record['config'] is config and config['profile'].get('services'):
                 self.load_status()
+            if self.refresh_request is not request:
+                return
         self.query_one('#profile-information-error', Feedback).update(error)
         if self.app.screen is self:
             self.return_focus = None
             self.call_after_refresh(self.restore_return_focus, target, request)
 
     def restore_return_focus(self, target, request):
-        if self.is_attached and self.app.screen is self and self.refresh_request is request:
+        if live_ui_owner(self) and self.app.screen is self and self.refresh_request is request:
             control = self.query_one_optional('#' + target, Button) or self.query_one('#profile-information-back', Button)
             control.focus()
             control.scroll_visible(animate=False)
@@ -1252,7 +1306,7 @@ class AppliedProfile(Screen):
             text = ''
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             text = 'Could not read profile service status: ' + safe_text(error) + '. Check the container engine and reopen this page.'
-        if self.is_attached and self.record['config'] is config:
+        if live_ui_owner(self) and self.record['config'] is config:
             message = self.query_one('#profile-service-status', Static)
             message.update(text)
             message.display = bool(text)
@@ -1291,16 +1345,17 @@ class AppliedProfile(Screen):
             self.return_focus = None
 
     def action_back(self):
-        self.app.pop_screen()
+        if live_ui_owner(self) and self.is_active:
+            self.app.pop_screen()
 
 
-class SettingsMenu(ModalScreen[Optional[str]]):
+class SettingsMenu(ChoiceMenu[Optional[str]]):
     BINDINGS = [('escape', 'cancel', 'Close')]
     ACTIONS = [(profile_edit.SOFTWARE_LABEL, 'profile-information'),
                *((category.label, action) for action, category in CATEGORIES.items())]
 
-    def __init__(self, name, config, editor_mode, system_prompt=None, *, state=None):
-        super().__init__()
+    def __init__(self, name, config, editor_mode, system_prompt=None, *, state=None, on_choice=None):
+        super().__init__(on_choice=on_choice)
         self.sandbox_name = name
         agent = coding_agent(config)
         self.actions = ([(profile_edit.SOFTWARE_LABEL, 'profile-information'),
@@ -1351,6 +1406,8 @@ class SettingsMenu(ModalScreen[Optional[str]]):
     @on(OptionList.OptionSelected)
     def selected(self, event):
         event.stop()
+        if not self.current_option(event):
+            return
         action = self.actions[event.option_index][1]
         if action == 'connectors':
             try:
@@ -1359,10 +1416,13 @@ class SettingsMenu(ModalScreen[Optional[str]]):
                 self.notify(safe_text(error), severity='error')
                 return
             def back(_):
+                if not live_ui_owner(self):
+                    return
                 try:
                     summary = connector_summary(self.app.service.config(self.sandbox_name), self.app.state_root / self.sandbox_name)
                 except (OSError, ValueError) as error:
-                    self.notify(safe_text(error), severity='error')
+                    if self.is_active:
+                        self.notify(safe_text(error), severity='error')
                     return
                 self.summaries[action] = summary
                 label = Text(CATEGORIES[action].label)
@@ -1448,7 +1508,7 @@ class FoldersScreen(Screen):
                     notes = ['This recreates the sandbox and interrupts running processes.',
                              *settings_effects.editor_migration(self.record['config'])]
                     self.app.push_screen(Confirm('Apply folder mounts?\n' + settings_effects.bullets(notes),
-                                                 'Apply and recreate', confirm_by_default=True), lambda yes: apply() if yes else None)
+                                                 'Apply and recreate', confirm_by_default=True, on_choice=lambda yes: apply() if yes else None))
                 else:
                     apply()
             except (ValueError, OSError) as error:
@@ -1506,11 +1566,11 @@ class SandboxTable(DataTable):
                 coordinate=coordinate, cell_key=self.coordinate_to_cell_key(coordinate)))
 
 
-class SandboxAlerts(ModalScreen[Optional[str]]):
+class SandboxAlerts(ChoiceMenu[Optional[str]]):
     BINDINGS = [('escape', 'close', 'Close')]
 
-    def __init__(self, record):
-        super().__init__()
+    def __init__(self, record, *, on_choice=None):
+        super().__init__(on_choice=on_choice)
         self.name_label = record['name']
         self.alerts = sandbox_alerts(record)
 
@@ -1644,7 +1704,7 @@ class SSHScreen(Screen):
                         lambda log, update: service.ssh_settings(name, settings, log, identity, update), success_message=message)
                 notes = ['Active sandbox processes restart.', 'Workspace and private key are preserved.',
                          *settings_effects.editor_migration(self.record['config'])]
-                self.app.push_screen(Confirm('Apply SSH & Git settings?\n' + settings_effects.bullets(notes), 'Apply', confirm_by_default=True), apply)
+                self.app.push_screen(Confirm('Apply SSH & Git settings?\n' + settings_effects.bullets(notes), 'Apply', confirm_by_default=True, on_choice=apply))
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             self.notify(safe_text(error), severity='error')
 
@@ -1790,7 +1850,7 @@ class AdvisorsScreen(Screen):
                      *settings_effects.editor_migration(self.record['config'])]
             if imports:
                 notes.append('Selected host sign-ins replace the saved advisor logins.')
-            self.app.push_screen(Confirm('Apply advisor settings?\n' + settings_effects.bullets(notes), 'Apply', confirm_by_default=True), apply)
+            self.app.push_screen(Confirm('Apply advisor settings?\n' + settings_effects.bullets(notes), 'Apply', confirm_by_default=True, on_choice=apply))
 
     def action_back(self):
         self.app.pop_screen()
@@ -1892,10 +1952,14 @@ class ModelsScreen(Screen):
     @work(exclusive=True)
     async def load_key_status(self):
         try:
-            self.key_status = await asyncio.to_thread(self.app.service.provider_key_status, self.record['name'])
-            self.show_key_status()
+            status = await asyncio.to_thread(self.app.service.provider_key_status, self.record['name'])
         except (ValueError, OSError, subprocess.SubprocessError):
-            self.query_one('#assigned-provider-key', Static).update('Start the sandbox to view its assigned key.')
+            if live_ui_owner(self):
+                self.query_one('#assigned-provider-key', Static).update('Start the sandbox to view its assigned key.')
+            return
+        if live_ui_owner(self):
+            self.key_status = status
+            self.show_key_status()
 
     def change_key(self, provider, choice, label=None):
         if choice is None:
@@ -1931,7 +1995,10 @@ class ModelsScreen(Screen):
         try:
             status = await asyncio.to_thread(self.app.service.provider_key_status, self.record['name'], local=True)
         except (ValueError, OSError, subprocess.SubprocessError) as error:
-            self.notify(str(error), severity='error')
+            if live_ui_owner(self) and self.is_active:
+                self.notify(str(error), severity='error')
+            return
+        if not live_ui_owner(self) or not self.is_active:
             return
         ports = sandbox.local_model_ports(self.record['config']['local_model_ports'])
         def selected(selection):
@@ -1944,6 +2011,8 @@ class ModelsScreen(Screen):
     def pressed(self,event):
         event.stop();action=event.button.id
         if action in ('model-sources','models-back'):
+            if not live_ui_owner(self) or not self.is_active:
+                return
             self.app.pop_screen()
             if action=='model-sources':self.app.perform('model-sources', record=self.record)
             elif self.finished:self.finished()
@@ -2110,10 +2179,11 @@ class PackagesScreen(Screen):
 
     async def on_mount(self):
         await self.show_packages()
-        self.query_one(Tabs).focus()
+        if live_ui_owner(self) and self.is_active:
+            self.query_one(Tabs).focus()
 
     async def on_screen_resume(self):
-        if self.is_mounted and self.kind != 'system-prompts':
+        if live_ui_owner(self) and self.is_mounted and self.kind != 'system-prompts':
             await self.show_packages()
 
     @on(TabbedContent.TabActivated, '#package-kind')
@@ -2121,6 +2191,9 @@ class PackagesScreen(Screen):
         await self.show_packages()
 
     async def show_packages(self):
+        if not live_ui_owner(self):
+            return
+        request = self._packages_refresh = object()
         kind = self.kind
         if not kind:
             return
@@ -2139,6 +2212,8 @@ class PackagesScreen(Screen):
         install.label = 'Install ' + kind + '…'
         listing = self.query_one(f'#{kind}-packages', Vertical)
         await listing.remove_children()
+        if self._packages_refresh is not request or not live_ui_owner(listing):
+            return
         installed = registry.installed(kind)
         summaries = registry.profile_summaries() if kind == 'profile' else {}
         await listing.mount(*(PackageRow(kind, name, description, installed.get(name), summaries.get(name, ''))
@@ -2178,13 +2253,14 @@ class PackagesScreen(Screen):
                 title = installed_profile_title(name) if row.record else row.description or name
                 self.app.push_screen(ProfileDetails(title, row.summary, prompt))
         elif action == 'remove':
-            self.app.push_screen(Confirm('Remove ' + kind + ' “' + name + '”? Existing sandboxes keep their saved copy.', 'Remove', confirm_by_default=False),
-                                 lambda yes: self.run_package_action(kind, action, name) if yes else None)
+            self.app.push_screen(Confirm('Remove ' + kind + ' “' + name + '”? Existing sandboxes keep their saved copy.', 'Remove', confirm_by_default=False,
+                                 on_choice=lambda yes: self.run_package_action(kind, action, name) if yes else None))
         elif action == 'update':
             self.run_package_action(kind, action, name)
 
     def action_back(self):
-        self.dismiss()
+        if live_ui_owner(self) and self.is_active:
+            self.dismiss()
 
 
 class InstallPackage(Screen):
@@ -2328,7 +2404,7 @@ class CopySandboxHelp(ModalScreen[None]):
         self.call_after_refresh(self.fit_dialog)
 
     def fit_dialog(self):
-        if not self.is_attached:
+        if not live_ui_owner(self):
             return
         dialog, body = self.query_one('#confirm-box'), self.query_one('#copy-help-body')
         if dialog.region.height and body.region.height:
@@ -2360,6 +2436,7 @@ class CreateFromSandbox(EntryDialog):
             raise ValueError('No completed sandbox is available to copy. Finish creating a sandbox, then try Create from existing again.')
         self.selected = selected if selected in self.records else next(iter(self.records))
         self._copy_request = None
+        self._ready_copy = None
 
     def compose(self):
         with Vertical(id='copy-sandbox-dialog'):
@@ -2395,7 +2472,7 @@ class CreateFromSandbox(EntryDialog):
         self.call_after_refresh(self.fit_dialog)
 
     def fit_dialog(self):
-        if not self.is_mounted:
+        if not live_ui_owner(self):
             return
         dialog = self.query_one('#copy-sandbox-dialog')
         fields = self.query_one('#copy-sandbox-fields')
@@ -2406,7 +2483,7 @@ class CreateFromSandbox(EntryDialog):
             self.call_after_refresh(self.reveal_copy_feedback)
 
     def reveal_copy_feedback(self):
-        if not self.is_mounted:
+        if not live_ui_owner(self):
             return
         error = self.query_one('#copy-error', Feedback)
         if error.display:
@@ -2421,7 +2498,7 @@ class CreateFromSandbox(EntryDialog):
 
     @on(Select.Changed, '#copy-source')
     def source_changed(self):
-        if self._copy_request is not None:
+        if not live_ui_owner(self) or self._copy_request is not None:
             return
         self.query_one('#copy-error', Static).update('')
         record = self.records[self.query_one('#copy-source', Select).value]
@@ -2444,16 +2521,20 @@ class CreateFromSandbox(EntryDialog):
         self.call_after_refresh(self.fit_dialog)
 
     def action_cancel(self):
+        if not live_ui_owner(self) or not self.is_active:
+            return
+        self._ready_copy = None
         self._copy_request = None
         self.dismiss(None)
 
     def on_unmount(self):
+        self._ready_copy = None
         self._copy_request = None
 
     @on(Button.Pressed)
     def pressed(self, event):
         event.stop()
-        if not self.is_mounted:
+        if not live_ui_owner(self):
             return
         if event.button.id == 'copy-cancel':
             self.action_cancel()
@@ -2484,30 +2565,31 @@ class CreateFromSandbox(EntryDialog):
 
     @work(exit_on_error=False)
     async def prepare_copy(self, request, record, shared, include_keys, disabled):
-        if self._copy_request is not request or not self.is_mounted:
+        if self._copy_request is not request or not live_ui_owner(self):
             return
         completed = False
         phase = 'reading saved settings'
         try:
             draft = await asyncio.to_thread(copy_draft, record, self.app.state_root)
-            if self._copy_request is not request or not self.is_mounted:
+            if self._copy_request is not request or not live_ui_owner(self):
                 return
             draft['share_editable_profile'] = shared
             keys = {}
             if include_keys:
                 phase = 'copying Web Search API keys'
                 stored = await asyncio.to_thread(self.app.service.search_keys, record['name'])
-                if self._copy_request is not request or not self.is_mounted:
+                if self._copy_request is not request or not live_ui_owner(self):
                     return
                 keys = web_access.matching_keys(stored, options(record['config'].get('options'))['web_access'])
             phase = 'preparing copied settings'
             for name, row in draft['options']['web_access']['providers'].items():
                 row['has_key'] = bool(keys.get(name))
-            if self._copy_request is request and self.is_mounted:
+            if self._copy_request is request and live_ui_owner(self):
                 completed = True
-                self.app.call_after_refresh(self.finish_copy, request, draft, keys)
+                self._ready_copy = (draft, keys)
+                self.call_after_refresh(self.finish_copy, request)
         except Exception as error:
-            if self._copy_request is request and self.is_mounted:
+            if self._copy_request is request and live_ui_owner(self):
                 advice = ('Try copying again, or leave Include Web Search API keys unchecked.'
                           if phase == 'copying Web Search API keys' else
                           'Check the source settings, then try Continue again.')
@@ -2524,7 +2606,7 @@ class CreateFromSandbox(EntryDialog):
         finally:
             if self._copy_request is request and not completed:
                 self._copy_request = None
-                if self.is_mounted:
+                if live_ui_owner(self):
                     button = self.query_one('#copy-continue', Button)
                     button.disabled = False
                     button.label = 'Continue'
@@ -2532,9 +2614,15 @@ class CreateFromSandbox(EntryDialog):
                         self.query_one(selector).disabled = previous
                     self.call_after_refresh(self.fit_dialog)
 
-    def finish_copy(self, request, draft, keys):
-        if self._copy_request is request and self.is_mounted:
-            self.dismiss((draft, keys))
+    def on_screen_resume(self):
+        if self._ready_copy is not None:
+            self.call_after_refresh(self.finish_copy, self._copy_request)
+
+    def finish_copy(self, request):
+        if self._copy_request is request and self._ready_copy is not None and live_ui_owner(self) and self.is_active:
+            result, self._ready_copy = self._ready_copy, None
+            self._copy_request = None
+            self.dismiss(result)
 
 
 class CreationRequest(NamedTuple):
@@ -2753,14 +2841,17 @@ class NewSandbox(Screen):
             self.connector_draft = values
 
     def start_creation(self, request):
+        if not live_ui_owner(self) or not self.is_active:
+            return
         app = self.app
         self.imported = None  # The request now owns the staged packages.
         self.dispose_review()
         self.dismiss()
-        app.call_later(app.start_creation, request)
+        app.start_creation(request)
 
     def action_back(self):
-        self.app.pop_screen()
+        if live_ui_owner(self) and self.is_active:
+            self.app.pop_screen()
 
     def dispose_review(self):
         if self.review_screen and self.review_screen not in self.app.screen_stack:
@@ -2813,9 +2904,9 @@ class PrimarySignIn(ModalScreen):
                     self.app.operation('Copying sign-in', ['primary-import', name],
                                        success_message='Sign-in copied. Choose Open to use it.')
             confirmation = Confirm('Replace the saved sign-in with the account signed in on this computer?',
-                                   'Copy sign-in', confirm_by_default=True)
+                                   'Copy sign-in', confirm_by_default=True, on_choice=replace)
             confirmation.add_class('sign-in-confirm')
-            self.app.push_screen(confirmation, replace)
+            self.app.push_screen(confirmation)
 
     def action_close(self):
         self.dismiss()
@@ -2831,7 +2922,7 @@ class SettingsForm(Screen):
         self.on_create = on_create
         self.imported = imported
         self.owns_import = owns_import
-        self._creation_check = None
+        self._creation_check = self._creation_result = None
         self.provider_key_choices = dict(draft.get('_provider_credential_choices', {}))
         self.local_key_choices = dict(draft.get('_local_model_keys', {}))
         self.setting = setting
@@ -3877,11 +3968,17 @@ class SettingsForm(Screen):
         recipe = self.quick_recipe(kind, value)
         if kind == 'web-search':
             async def failed(message):
+                if not app.screen_stack or not live_ui_owner(app.screen):
+                    return
                 form = self
                 if app.screen is not self:
                     form = SettingsForm(self.draft, editing=True, setting='network-settings')
                     await app.push_screen(form)
+                    if not live_ui_owner(form):
+                        return
                     form.query_one('#' + agent + '-web-search', Checkbox).value = value[WEB_SEARCH_OPTIONS[agent]]
+                if not live_ui_owner(form):
+                    return
                 form.query_one('#form-error', Feedback).update(message)
             app.start_task(name, 'Save web search setting · ' + name, lambda log:
                 app.service.update_settings(name, value, log), success_message=(
@@ -3974,8 +4071,8 @@ class SettingsForm(Screen):
                             (cli_recipes.key_changes(draft['name'], draft['_communication_keys'], communication=True),), str(app.state_root)))
                 elif self.editing:
                     mode = None if self.native else editor_settings.load(self.app.state_root / draft['name'])['mode']
-                    self.app.push_screen(ApplySettingsReview(self.draft, draft, mode),
-                        lambda yes: self.submit(draft, key) if yes else None)
+                    self.app.push_screen(ApplySettingsReview(self.draft, draft, mode,
+                        on_choice=lambda yes: self.submit(draft, key) if yes else None))
                 else:
                     self.review_creation(draft, key)
         except (OSError, ValueError) as error:
@@ -3993,7 +4090,7 @@ class SettingsForm(Screen):
                 feedback.scroll_visible(animate=False)
 
     def choose_provider_key(self, name, button, choice):
-        if choice is None:
+        if choice is None or not live_ui_owner(self) or not live_ui_owner(button) or button.screen is not self:
             return
         self.provider_key_choices[name] = choice
         button.label = 'Change key…'
@@ -4020,7 +4117,7 @@ class SettingsForm(Screen):
             section.query_one('#local-provider > CollapsibleTitle').focus(scroll_visible=False)
             self.call_after_refresh(section.scroll_visible, top=True, animate=False)
 
-        self.app.push_screen(ConfirmWithoutModel(), confirmed)
+        self.app.push_screen(ConfirmWithoutModel(on_choice=confirmed))
 
     def begin_creation_check(self, draft, key, approved=None):
         self._creation_check = request = object()
@@ -4036,7 +4133,9 @@ class SettingsForm(Screen):
     @work(exit_on_error=False)
     async def check_creation(self, draft, key, approved, request):
         app = self.app
-        error = None
+        error = conflicts = None
+        def current():
+            return request is self._creation_check and live_ui_owner(self)
         try:
             if self.imported:
                 from . import settings_transfer
@@ -4044,16 +4143,31 @@ class SettingsForm(Screen):
                     'extra_folders': draft.get('extra_folders', []),
                     'aws_access': draft.get('aws_access', {}),
                     'options': draft['options']})
+                if not current():
+                    return
                 await asyncio.to_thread(settings_transfer.check_start, draft, draft['_settings_archive']['path'])
+            if not current():
+                return
             conflicts = await asyncio.to_thread(app.service.check_creation, draft, approved)
         except (OSError, ValueError) as cause:
             error = str(cause)
-        finally:
-            if self.is_attached and request is self._creation_check:
-                self.query_one('#apply', Button).disabled = False
-                self.query_one('VerticalScroll.form').disabled = False
-        if not self.is_attached or app.screen is not self or request is not self._creation_check:
+        if current():
+            self._creation_result = (request, draft, key, conflicts, error)
+            self.finish_creation_check()
+
+    def on_screen_resume(self):
+        self.finish_creation_check()
+
+    def finish_creation_check(self):
+        if self._creation_result is None or not live_ui_owner(self) or not self.is_active:
             return
+        request, draft, key, conflicts, error = self._creation_result
+        self._creation_result = None
+        if request is not self._creation_check:
+            return
+        app = self.app
+        self.query_one('#apply', Button).disabled = False
+        self.query_one('VerticalScroll.form').disabled = False
         feedback = self.query_one('#form-error', Feedback)
         feedback.remove_class('checking-creation')
         feedback.update(error or '')
@@ -4065,21 +4179,21 @@ class SettingsForm(Screen):
             return
 
         def remove(yes):
-            if yes and app.screen is self:
+            if yes and live_ui_owner(self) and self.is_active and request is self._creation_check:
                 self.begin_creation_check(draft, key, conflicts)
 
         def confirm_networks(yes):
-            if not yes or app.screen is not self:
+            if not yes or not live_ui_owner(self) or not self.is_active or request is not self._creation_check:
                 return
             if conflicts.networks:
                 app.push_screen(ConfirmCreationConflicts(
                     draft['name'], 'networks', conflicts.networks,
-                    'The listed private networks will be deleted. Other networks stay in place.'), remove)
+                    'The listed private networks will be deleted. Other networks stay in place.', on_choice=remove))
             else:
                 remove(True)
 
         def confirm_volumes(yes):
-            if not yes or app.screen is not self:
+            if not yes or not live_ui_owner(self) or not self.is_active or request is not self._creation_check:
                 return
             if conflicts.volumes:
                 warning = [
@@ -4095,7 +4209,7 @@ class SettingsForm(Screen):
                 else:
                     backup += '\nSee the Docker guide on backing up volumes.'
                 app.push_screen(ConfirmCreationConflicts(
-                    draft['name'], 'volumes', conflicts.volumes, settings_effects.bullets(warning) + '\n\n' + backup), confirm_networks)
+                    draft['name'], 'volumes', conflicts.volumes, settings_effects.bullets(warning) + '\n\n' + backup, on_choice=confirm_networks))
             else:
                 confirm_networks(True)
 
@@ -4106,11 +4220,13 @@ class SettingsForm(Screen):
                     'Files stored only inside these containers will be deleted.',
                     'Files in your host project folder stay in place.',
                     'Deleting volumes requires separate confirmation.',
-                ]) + '\n\nCancel and go back to choose another name.'), confirm_volumes)
+                ]) + '\n\nCancel and go back to choose another name.', on_choice=confirm_volumes))
         else:
             confirm_volumes(True)
 
     def submit(self, draft, key):
+        if not live_ui_owner(self) or not self.is_active:
+            return
         app = self.app
         choices = list(draft.get('_provider_credential_choices', {}))
         provider_label = self.provider_forms.get(choices[0], {}).get('description') if len(choices) == 1 else None
@@ -4118,11 +4234,11 @@ class SettingsForm(Screen):
             imported = self.imported
             self.owns_import = False
             self.dismiss()
-            app.call_later(self.on_create or app.start_creation,
-                           CreationRequest(draft, key, provider_label, bool(self.guide), imported))
+            start = self.on_create or app.start_creation
+            start(CreationRequest(draft, key, provider_label, bool(self.guide), imported))
             return
         self.dismiss()
-        app.call_later(app.update_configuration, draft, key, provider_label)
+        app.update_configuration(draft, key, provider_label)
 
     def check_action(self, action, parameters):
         if action == 'back':
@@ -4135,7 +4251,9 @@ class SettingsForm(Screen):
         self.action_back()
 
     def action_back(self):
-        self._creation_check = None
+        if not live_ui_owner(self) or not self.is_active:
+            return
+        self._creation_check = self._creation_result = None
         self.query_one('#apply', Button).disabled = False
         self.query_one('VerticalScroll.form').disabled = False
         if self.has_class('settings-review'):
@@ -4148,7 +4266,7 @@ class SettingsForm(Screen):
             self.app.pop_screen()
 
     def on_unmount(self):
-        self._creation_check = None
+        self._creation_check = self._creation_result = None
         if self.owns_import and self.imported:
             self.imported.close()
             self.imported = None
@@ -4719,10 +4837,15 @@ class Cockpit(App):
         self.resize_banner()
 
     def on_resize(self):
-        if self.is_mounted:
+        if self.dashboard_live() and self.is_mounted:
             self.resize_banner()
 
+    def dashboard_live(self):
+        return bool(self.screen_stack) and live_ui_owner(self.screen_stack[0])
+
     def resize_banner(self):
+        if not self.dashboard_live():
+            return
         self.set_class(self.size.height >= 32, 'tall-terminal')
         self.set_class(self.size.height < 32, 'compact-terminal')
         self.set_class(self.size.width < 100, 'narrow-terminal')
@@ -4740,6 +4863,8 @@ class Cockpit(App):
             self.call_from_thread(self.show_update, latest)
 
     def show_update(self, latest):
+        if not self.dashboard_live():
+            return
         row = self.query_one_optional('#application-update')
         if row is None or not row.is_attached:
             return
@@ -4766,7 +4891,7 @@ class Cockpit(App):
         self.push_screen(Confirm(
             f'Upgrade AI Sandbox Factory to {self.available_version}?\n'
             'Runs pipx upgrade ai-sandbox-factory, then restarts this manager.\n'
-            'Running sandboxes keep their installed software.', 'Upgrade', confirm_by_default=True), self.upgrade)
+            'Running sandboxes keep their installed software.', 'Upgrade', confirm_by_default=True, on_choice=self.upgrade))
 
     def upgrade(self, confirmed):
         if confirmed and not self.jobs_active():
@@ -4778,6 +4903,8 @@ class Cockpit(App):
         return self.upgrade_job is not None and self.upgrade_job.result != 'Failed'
 
     def poll_ssh_status(self):
+        if not self.dashboard_live():
+            return
         if (self.screen is self.screen_stack[0] and any('ssh_key_state' in record for record in self.records)
                 and not any(worker.group == 'inventory' and worker.is_running for worker in self.workers)):
             self.refresh_inventory(only_if_changed=True)
@@ -4793,7 +4920,7 @@ class Cockpit(App):
             self.call_from_thread(self.finish_inventory, worker, only_if_changed, records=records)
 
     def finish_inventory(self, worker, only_if_changed, *, records=None, error=None):
-        if worker.is_cancelled:
+        if not self.dashboard_live() or worker.is_cancelled:
             return
         feedback = self.query_one_optional('#home-error', Feedback)
         if feedback is None or not feedback.is_attached:
@@ -4828,6 +4955,8 @@ class Cockpit(App):
         self.render_records()
 
     def render_records(self):
+        if not self.dashboard_live():
+            return
         table = self.query_one('#sandboxes', DataTable)
         selected = self.selected_name()
         table.clear()
@@ -4880,6 +5009,8 @@ class Cockpit(App):
         return sorted(known, key=value, reverse=self.sort_reverse) + sorted(unknown, key=lambda r: r['name'].casefold())
 
     def update_sort(self):
+        if not self.dashboard_live():
+            return
         dated = self.sort_field in activity.FIELDS
         self.query_one('#sort-direction', Button).label = (
             ('Newest first' if self.sort_reverse else 'Oldest first') if dated
@@ -4896,11 +5027,15 @@ class Cockpit(App):
     @on(Button.Pressed, '#sort-direction')
     def reverse_sort(self, event):
         event.stop()
+        if not self.dashboard_live() or self.screen is not self.screen_stack[0]:
+            return
         self.sort_reverse = not self.sort_reverse
         self.update_sort()
 
     @on(DataTable.HeaderSelected, '#sandboxes')
     def sort_header(self, event):
+        if not self.dashboard_live() or self.screen is not self.screen_stack[0]:
+            return
         key = str(event.column_key.value)
         if key not in (*activity.FIELDS, 'name', 'dev'):
             return
@@ -4929,11 +5064,13 @@ class Cockpit(App):
 
     @on(DataTable.CellHighlighted, '#sandboxes')
     def highlighted(self, event):
-        if event.data_table.is_attached:
+        if self.dashboard_live() and live_ui_owner(event.data_table):
             self.update_details()
 
     @on(DataTable.CellSelected, '#sandboxes')
     def select_sandbox_cell(self, event):
+        if not self.dashboard_live() or self.screen is not self.screen_stack[0]:
+            return
         action = event.cell_key.column_key.value
         if action in ('open', 'alerts', 'updates') and event.value:
             name = event.cell_key.row_key.value
@@ -4950,7 +5087,7 @@ class Cockpit(App):
     @on(SandboxTable.ActionsRequested)
     def right_click_actions(self, event):
         event.stop()
-        if self.screen is self.screen_stack[0]:
+        if self.dashboard_live() and self.screen is self.screen_stack[0]:
             self.show_sandbox_actions(event.name)
 
     def action_sandbox_actions(self):
@@ -4963,8 +5100,8 @@ class Cockpit(App):
             return
         record = next((row for row in self.records if row['name'] == name), None)
         if record is not None:
-            self.push_screen(MoreActions(record, browser_running=bool(runtime(self.state_root / name))),
-                             lambda choice: self.choose_sandbox_action(name, choice))
+            self.push_screen(MoreActions(record, browser_running=bool(runtime(self.state_root / name)),
+                                         on_choice=lambda choice: self.choose_sandbox_action(name, choice)))
 
     def choose_sandbox_action(self, name, choice):
         if choice is None:
@@ -4980,7 +5117,7 @@ class Cockpit(App):
         self.perform(choice, record=record)
 
     def action_jobs(self):
-        self.push_screen(JobsMenu(self.jobs), self.show_job)
+        self.push_screen(JobsMenu(self.jobs, on_choice=self.show_job))
 
     def show_job(self, job):
         if job is not None and not (isinstance(self.screen, JobDetails) and self.screen.job is job):
@@ -4990,7 +5127,7 @@ class Cockpit(App):
         return any(job.result is None for job in self.jobs)
 
     def update_jobs_badge(self):
-        if not self.screen_stack:
+        if not self.dashboard_live():
             return
         button = self.screen_stack[0].query_one_optional('#jobs', Button)
         if button is None or not button.is_attached:
@@ -5002,7 +5139,7 @@ class Cockpit(App):
             button.refresh(layout=True)
 
     def poll_jobs(self):
-        if not self.screen_stack:
+        if not self.dashboard_live():
             return
         table = self.screen_stack[0].query_one_optional(SandboxTable)
         if table is None or not table.is_attached:
@@ -5037,11 +5174,17 @@ class Cockpit(App):
         self.update_jobs_badge()
 
     def resume_job(self, job, *args):
+        if not self.screen_stack or not live_ui_owner(self.screen):
+            return
         if followup := job.followup:
             label, resume = followup
+            request = object()
+            job._followup_request = request
 
             def set_followup(value):
                 job.followup = value
+                if not self.dashboard_live():
+                    return
                 if isinstance(job, CreationJob) and label == CHOOSE_MODEL:
                     self.render_records()
                 self.update_jobs_badge()
@@ -5050,21 +5193,31 @@ class Cockpit(App):
                 self.pop_screen()
             context = self.screen
             async def dispatch():
-                if self.screen is not context or job.followup is not followup:
-                    return
-                set_followup(None)
                 try:
+                    if (not self.screen_stack or not live_ui_owner(context) or self.screen is not context
+                            or job._followup_request is not request or job.followup is not followup):
+                        return
+                    set_followup(None)
                     result = resume(*args)
                     if isawaitable(result):
                         await result
                 except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+                    if not self.dashboard_live() or job._followup_request is not request:
+                        return
                     job.notice = f'Could not continue with {label.lower()}: {error}'
                     job.write(job.notice)
                     set_followup(followup)
-                    self.show_job(job)
+                    if self.is_running and self.screen_stack and self.screen is context:
+                        self.show_job(job)
+                finally:
+                    if job._followup_request is request:
+                        job._followup_request = None
             self.call_later(dispatch)
 
     def start_job(self, job, task, completed=None):
+        if not self.dashboard_live():
+            job.close()
+            return None
         if self.upgrade_pending():
             job.close()
             self.notify('Finish upgrading and restart Factory before starting another job.')
@@ -5084,8 +5237,8 @@ class Cockpit(App):
             job.run(task)
             if self.is_running:
                 self.call_from_thread(self.poll_jobs)
-            elif isinstance(job, CreationJob):
-                job.close_import()
+            else:
+                job.close()
         self.run_worker(run, thread=True, exit_on_error=False)
         self.poll_jobs()
         return job
@@ -5286,6 +5439,8 @@ class Cockpit(App):
                 job.close()
 
     def update_details(self):
+        if not self.dashboard_live():
+            return
         record = self.selected()
         text = ('No matching sandboxes. Clear the search or use New sandbox (F2).'
                 if self.records else 'No sandboxes yet. Use New sandbox (F2) to create one.')
@@ -5304,7 +5459,8 @@ class Cockpit(App):
 
     @on(Button.Pressed)
     def pressed(self, event):
-        if self.screen_stack[0] not in event.button.ancestors:
+        if (not self.dashboard_live() or self.screen is not self.screen_stack[0]
+                or self.screen_stack[0] not in event.button.ancestors):
             return
         event.stop()
         self.perform(event.button.id)
@@ -5322,6 +5478,8 @@ class Cockpit(App):
         self.exit()
 
     def check_action(self, action, parameters):
+        if not self.dashboard_live():
+            return False
         if action in ('new', 'search', 'refresh_inventory', 'defaults', 'sandbox_actions', 'jobs'):
             return self.screen is self.screen_stack[0]
         return True
@@ -5413,8 +5571,7 @@ class Cockpit(App):
             self.action_refresh_inventory()
             return
         if record.get('creation') and action not in ('more', 'alerts', 'delete'):
-            self.push_screen(SandboxAlerts(record),
-                             lambda choice: self.perform(choice, record=record) if choice else None)
+            self.push_screen(SandboxAlerts(record, on_choice=lambda choice: self.perform(choice, record=record)))
             return
         native = coding_agent(config) != 'pi'
         if action in ('container-updates', 'updates'):
@@ -5427,7 +5584,7 @@ class Cockpit(App):
         elif action == 'primary-sign-in' and native:
             self.push_screen(PrimarySignIn(record))
         elif action == 'launch-with':
-            self.push_screen(OpenWith(agent=coding_agent(config)), lambda mode: self.launch_client(name, mode) if mode else None)
+            self.push_screen(OpenWith(agent=coding_agent(config), on_choice=lambda mode: self.launch_client(name, mode)))
         elif action == 'editor-settings':
             self.push_screen(EditorScreen(name))
         elif action == 'stop-editor':
@@ -5449,16 +5606,15 @@ class Cockpit(App):
             profile = sandbox.selected_profile(config)
             self.push_screen(ProfileGuide(profile.get('description') or profile['name'], registry.profile_guide(profile['path'])))
         elif action == 'alerts' and sandbox_alerts(record):
-            self.push_screen(SandboxAlerts(record),
-                             lambda choice: self.perform(choice, record=record) if choice else None)
+            self.push_screen(SandboxAlerts(record, on_choice=lambda choice: self.perform(choice, record=record)))
         elif action == 'settings':
             state = self.state_root / name
             try:
                 saved = self.service.config(name) if config.get('engine') else config
             except (OSError, ValueError):
                 saved = {}
-            self.push_screen(SettingsMenu(name, saved, editor_settings.load(state)['mode'], prompt_library.selection(state), state=state),
-                             lambda choice: self.perform(choice, record=record) if choice else None)
+            self.push_screen(SettingsMenu(name, saved, editor_settings.load(state)['mode'], prompt_library.selection(state),
+                                          state=state, on_choice=lambda choice: self.perform(choice, record=record)))
         elif action == 'aws-access':
             saved_access = self.service.config(name).get('aws_access') or {}
 
@@ -5486,7 +5642,7 @@ class Cockpit(App):
 
                 if effect in ('restart', 'replace', 'gateway'):
                     self.push_screen(confirm_aws_installation(name, effect,
-                                                               restricted=sandbox.network_mode(current) == 'allowlist'), apply)
+                                                               restricted=sandbox.network_mode(current) == 'allowlist', on_choice=apply))
                 else:
                     apply()
 
@@ -5522,8 +5678,8 @@ class Cockpit(App):
         elif action == 'delete':
             self.push_screen(DeleteSandbox(name, has_config=bool(config.get('engine')), agent=coding_agent(config),
                                            services=list(profile_services.selected(config)),
-                                           retained_volumes=config.get('profile_service_retained_volumes', [])),
-                             lambda yes: self.operation('Deleting ' + name, ['delete', name]) if yes else None)
+                                           retained_volumes=config.get('profile_service_retained_volumes', []),
+                                           on_choice=lambda yes: self.operation('Deleting ' + name, ['delete', name]) if yes else None))
         elif action == 'pi':
             self.launch_client(name, 'pi')
         elif action == 'shell':
@@ -5553,7 +5709,7 @@ class Cockpit(App):
                     self.start_job(job, lambda log: self.service.run_update(
                         ['install-system-packages', name, *packages], log, update))
 
-            self.push_screen(InstallSystemPackages(name), install_packages)
+            self.push_screen(InstallSystemPackages(name, on_choice=install_packages))
         elif action == 'edit-profile':
             self.push_screen(EditProfile(record))
         elif action == 'rebuild':
@@ -5575,8 +5731,8 @@ class Cockpit(App):
                           'If the sandbox is stopped, it stays stopped.']
             if profile.get('services'):
                 notes.append('Services and their application data are kept.')
-            self.push_screen(Confirm(question + '\n' + settings_effects.bullets(notes), action_label, confirm_by_default=True),
-                lambda yes: self.start_rebuild(name, args) if yes else None)
+            self.push_screen(Confirm(question + '\n' + settings_effects.bullets(notes), action_label, confirm_by_default=True,
+                on_choice=lambda yes: self.start_rebuild(name, args) if yes else None))
         elif action == 'start':
             self.start_task(name, 'Start sandbox · ' + name, lambda log: self.service.start(name, log), working='Starting sandbox')
         elif action == 'stop':

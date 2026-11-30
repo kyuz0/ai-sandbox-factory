@@ -9,7 +9,7 @@ from textual.widgets import Button, Input, Label, OptionList, Select, Static
 from textual.widgets.option_list import Option
 
 from .hosted_models import PROVIDERS
-from .tui_widgets import Checkbox, EntryDialog
+from .tui_widgets import Checkbox, EntryDialog, live_ui_owner
 
 
 class ReviewerPicker(EntryDialog):
@@ -112,6 +112,7 @@ class ReviewerFields(Vertical):
         self.save_on_choice = save_on_choice
         self.selected = selected
         self.original = selected
+        self.save_request = None
         self.models = []
         self.status = ''
 
@@ -147,13 +148,19 @@ class ReviewerFields(Vertical):
 
     @work(exclusive=True, group='review-models')
     async def load(self):
+        if not live_ui_owner(self):
+            return
+        save_request = self.save_request
         if not self.sandbox_name:
             self.status = 'Pi can list available models once the sandbox is running. You can also choose one later in Settings → Approvals & sandbox.'
         else:
             self.status = 'Loading available models…'
             self.update_controls()
             try:
-                self.models = await asyncio.to_thread(self.app.service.approval_models, self.sandbox_name)
+                models = await asyncio.to_thread(self.app.service.approval_models, self.sandbox_name)
+                if not live_ui_owner(self) or self.save_request is not save_request:
+                    return
+                self.models = models
                 refs = {m['provider'] + '/' + m['id'] for m in self.models}
                 if self.selected != 'current' and self.selected not in refs:
                     self.status = ('The selected model is unavailable. Choose another model or use the current model.'
@@ -163,6 +170,8 @@ class ReviewerFields(Vertical):
                 else:
                     self.status = ''
             except (ValueError, OSError, subprocess.SubprocessError) as error:
+                if not live_ui_owner(self) or self.save_request is not save_request:
+                    return
                 self.models = []
                 self.status = str(error)
         self.update_controls()
@@ -171,22 +180,25 @@ class ReviewerFields(Vertical):
         if self.save_on_choice and model is not None and model != self.selected:
             app, name = self.app, self.sandbox_name
             self.update_controls()
+            request = object()
             def save(log):
                 app.service.save_approval_model(name, model, log)
                 log('Approval model saved: ' + model)
                 return model
             def saved(value):
-                if self.is_mounted:
+                if live_ui_owner(self) and self.save_request is request:
                     self.selected = value
                     self.status = ''
                     self.update_controls()
             def failed(error):
-                if self.is_mounted:
+                if live_ui_owner(self) and self.save_request is request:
                     self.status = error
                     self.update_controls()
-            app.start_task(name, 'Save approval model', save, working='Saving approval model',
-                           on_success=saved, followup_label='Return to approval settings',
-                           on_failure=failed, failure_label='Review approval model error')
+            job = app.start_task(name, 'Save approval model', save, working='Saving approval model',
+                                 on_success=saved, followup_label='Return to approval settings',
+                                 on_failure=failed, failure_label='Review approval model error')
+            if job is not None:
+                self.save_request = request
             return
         if model is not None:
             self.selected = model

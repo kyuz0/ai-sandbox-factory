@@ -8,7 +8,7 @@ from textual.widgets import Button, Collapsible, Input, Label, Select, Static, T
 
 from . import host_platform, sandbox_ssh, git_settings
 from .file_browser import PathField
-from .tui_widgets import EntryDialog, Feedback, Checkbox
+from .tui_widgets import EntryDialog, Feedback, Checkbox, live_ui_owner
 
 
 class GitIdentityFields(Vertical):
@@ -411,12 +411,13 @@ class PublicKey(ModalScreen):
         try:
             public = app.service.ssh_key(self.sandbox_name, False)
         except Exception as error:
-            app.call_from_thread(self.loaded, '', str(error))
+            public, message = '', str(error)
         else:
-            app.call_from_thread(self.loaded, public, '')
+            message = ''
+        app.call_later(self.loaded, public, message)
 
     def loaded(self, public, error):
-        if not self.is_attached:
+        if not live_ui_owner(self):
             return
         self.busy = False
         self.public_key = public

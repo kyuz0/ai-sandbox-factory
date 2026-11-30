@@ -311,7 +311,7 @@ def exercise(state, output, *, headed=False, connectors_only=False):
             profile_folder = state.parent.parent / 'editable-profile'
             page.locator('#destination').fill(str(profile_folder))
             replacing = True
-            apply('Editable profile ready.')
+            apply('Editable software ready.')
             expect(page.locator('#apply')).to_have_text('Review software changes')
             assert browser_editor.runtime(state)['url'] == editor
             assert request(editor,headers={'Cookie':cookie})[0] == 200

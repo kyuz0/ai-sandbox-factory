@@ -154,14 +154,28 @@ Do not solve VM mount failures with recursive ownership changes or wider host mo
   in that reference, and test prompt size, readable access and credential exclusion.
 
 - Give every queued UI event, timer and worker result an owner. Resolve widgets
-  on the UI thread and check that the owner is still attached before rendering.
+  on the UI thread. Check that the app is running, the owning widget is running
+  and attached, and its screen is still on the stack before rendering. In Textual, shutdown
+  starts before children are removed; `is_mounted` can remain true after removal,
+  and one attached sibling does not prove the rest of a view exists.
   Check request identity on success and failure so an older result cannot
   overwrite a newer one. When a list has changed, verify the option itself
   before using a queued event’s index.
+  Handle queued menu, Back and Cancel input only while its screen is active.
+  Hand accepted choices to their caller before another screen can open, and
+  give nested confirmation results a caller that survives the menu's dismissal.
+- Every async UI failure requires a root-cause and pattern review. Audit the
+  other callbacks with the same ownership or ordering pattern, fix confirmed
+  cases and add forced-order regressions. Do not close the incident with a
+  passing retry or hide it with a blanket widget-query exception handler.
 - Test the affected workflow with work still in flight. Cover dismissal,
   replacement or application exit as applicable, plus failure and retry.
   Use a gate or event to force the ordering and assert which screen, data and
-  feedback remain after both callbacks finish.
+  feedback remain after both callbacks finish. Include delivery during partial
+  widget removal and old success/failure after a newer request. Preserve completed
+  jobs and saved results when their originating view closes; navigation and
+  toasts must still belong to the active interaction. Keep a permitted live-owner
+  case alongside each discarded-callback test.
 - Acknowledge accepted actions in their handler. Update buttons and status when
   the action changes their state. Deliver known worker results to any open
   details view. Polling can read ongoing progress. Tests for these transitions
@@ -420,6 +434,8 @@ For TUI changes, capture and visually inspect the affected screens and states
 at the sizes above. Check alignment, padding, label/control/help grouping,
 scrolling and visible actions. Fix layout problems before committing and record
 the findings. Passing automated tests alone does not complete visual review.
+Run affected rendered tests through `tests/check_button_heights.py`. Fixtures
+representing shipped screens must load the application's styles.
 Prefer shared layout rules over per-screen spacing overrides. Contextual buttons need
 two columns of inner padding and separation from surrounding prose; modal actions use
 the same responsive height as page actions. Indentation must express a parent/child

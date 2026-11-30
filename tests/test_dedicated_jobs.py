@@ -143,20 +143,29 @@ class DedicatedJobTests(unittest.TestCase):
 
 class DedicatedJobUITests(unittest.IsolatedAsyncioTestCase):
     async def test_reviewer_save_preserves_selection_until_followup(self):
+        from tui_geometry import StyledApp
         from ai_sandbox_factory.reviewer_ui import ReviewerFields
-        app = SimpleNamespace(service=Mock(), start_task=Mock(return_value=object()))
-        widget = SimpleNamespace(app=app, sandbox_name='alpha', save_on_choice=True,
-                                 selected='current', status='', is_mounted=True, update_controls=Mock())
-        await ReviewerFields.select_model(widget, 'openrouter/model')
-        self.assertEqual(widget.selected, 'current')
-        app.service.save_approval_model.assert_not_called()
-        task = app.start_task.call_args.args[2]
-        result = task(lambda line: None)
-        self.assertEqual(widget.selected, 'current')
-        app.start_task.call_args.kwargs['on_success'](result)
-        self.assertEqual(widget.selected, 'openrouter/model')
-        app.start_task.call_args.kwargs['on_failure']('Provider rejected model: HTTP 404')
-        self.assertEqual(widget.status, 'Provider rejected model: HTTP 404')
+
+        app = StyledApp()
+        app.service = Mock()
+        app.start_task = Mock(return_value=object())
+        async with app.run_test():
+            fields = ReviewerFields('alpha', 'current', save_on_choice=True)
+            await app.screen.mount(fields)
+            await fields.select_model('openrouter/model')
+            self.assertEqual(fields.selected, 'current')
+            app.service.save_approval_model.assert_not_called()
+            task = app.start_task.call_args.args[2]
+            result = task(lambda line: None)
+            app.service.save_approval_model.assert_called_once()
+            self.assertEqual(fields.selected, 'current')
+            app.start_task.call_args.kwargs['on_success'](result)
+            self.assertEqual(fields.selected, 'openrouter/model')
+
+            await fields.select_model('openrouter/another-model')
+            app.start_task.call_args.kwargs['on_failure']('Provider rejected model: HTTP 404')
+            self.assertEqual(fields.selected, 'openrouter/model')
+            self.assertIn('Provider rejected model: HTTP 404', str(fields.query_one('#review-status').render()))
 
     async def test_hidden_skill_discovery_waits_for_review_and_keeps_source(self):
         import asyncio

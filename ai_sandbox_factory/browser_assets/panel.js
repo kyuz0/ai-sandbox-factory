@@ -55,6 +55,7 @@
   const drafts = new Map();
   const view = name => { $('#drawer').dataset.view = name; $('#welcome').hidden = name !== 'categories'; };
   let state, section, plan, pending = false, applying = false, submitting = false, exporting = false, generation = 0, displayedJob, categoryKey;
+  let stateRequest = 0;
   const sections = () => (state?.controls || []).flatMap(group=>[group,...(group.children || [])]);
   const findSection = id => sections().find(group=>group.id === id);
   const parentSection = id => state?.controls.find(group=>group.children?.some(child=>child.id === id));
@@ -490,6 +491,16 @@
     $('#review').hidden = false; $('#section').hidden = true; view('review');
     $('#review h2').focus();
   }
+  async function pollState() {
+    // Apply must record which job owns the draft before a poll can deliver its result.
+    const owner = ++stateRequest;
+    try {
+      const next = await request('/state');
+      if (owner === stateRequest && !submitting) render(next);
+    } catch (error) {
+      if (owner === stateRequest && !submitting) $('#connection').textContent = error.message;
+    }
+  }
   $('#apply').onclick = async () => {
     const owner = ++generation;
     pending = true; submitting = plan ? owner : false; controls(); status(''); $('#job-output').hidden = true;
@@ -516,7 +527,14 @@
     } catch (error) {
       if (owner !== generation) return;
       dirty(); status(error.message,true);
-    } finally { if (submitting === owner) submitting = false; if (owner === generation) pending = false; controls(); }
+    } finally {
+      if (submitting === owner) {
+        submitting = false;
+        void pollState();
+      }
+      if (owner === generation) pending = false;
+      controls();
+    }
   };
   controls();
   try {
@@ -528,8 +546,7 @@
     }
     render(await request('/state'));
     async function poll() {
-      try { render(await request('/state')); }
-      catch (error) { $('#connection').textContent = error.message; }
+      await pollState();
       setTimeout(poll,1500);
     }
     setTimeout(poll,1500);

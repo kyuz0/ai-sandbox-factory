@@ -7,7 +7,7 @@ from textual.widgets import Button, Footer, Header, Input, Label, Select, Static
 
 from . import operation_locks, prompt_library
 from .settings_catalog import NO_SYSTEM_PROMPT_ADD_ON, SYSTEM_PROMPT_LABEL, SYSTEM_PROMPT_LIBRARY_LABEL
-from .tui_widgets import Feedback
+from .tui_widgets import Feedback, live_ui_owner
 
 
 class EditPrompt(ModalScreen[bool]):
@@ -82,8 +82,12 @@ class PromptLibrary(Vertical):
         yield Vertical(id='system-prompt-list', classes='package-list')
 
     async def refresh_library(self):
+        if not live_ui_owner(self):
+            return
         listing = self.query_one('#system-prompt-list', Vertical)
         await listing.remove_children()
+        if not live_ui_owner(listing):
+            return
         try:
             self.prompts = prompt_library.entries()
         except (OSError, ValueError) as error:
@@ -93,13 +97,15 @@ class PromptLibrary(Vertical):
         if not self.prompts:
             await listing.mount(Static('No add-ons saved.', classes='setting-help'))
             return
+        rows = []
         for key, value in sorted(self.prompts.items(), key=lambda item: item[1]['name'].casefold()):
-            await listing.mount(Vertical(
+            rows.append(Vertical(
                 Label(value['name'], classes='package-title', markup=False),
                 Horizontal(Button('Edit…', name=key, classes='edit-system-prompt'),
                            Button('Remove…', name=key, classes='remove-system-prompt'), classes='buttons package-actions'),
                 classes='package-row',
             ))
+        await listing.mount(*rows)
 
     def edit(self, key=None):
         initial = self.prompts.get(key)
@@ -133,7 +139,7 @@ class PromptLibrary(Vertical):
                     self.refresh_after(True)
 
         self.app.push_screen(Confirm(f'Remove “{name}” from the library? Existing sandboxes keep their saved copies.',
-                                     'Remove', confirm_by_default=False, title='Remove add-on'), remove)
+                                     'Remove', confirm_by_default=False, title='Remove add-on', on_choice=remove))
 
 
 class PromptChoice(Vertical):

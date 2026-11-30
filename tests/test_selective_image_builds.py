@@ -143,6 +143,49 @@ class ChangedImageRoles(unittest.TestCase):
 
 
 class PromotionBaseline(unittest.TestCase):
+    def test_explicit_reuse_requires_ancestor_and_the_original_successful_image_index(self):
+        with tempfile.TemporaryDirectory() as temporary, chdir(temporary):
+            def git(*args):
+                return subprocess.check_output(['git', *args], stderr=subprocess.PIPE, text=True).strip()
+
+            git('init', '-b', 'main')
+            git('config', 'user.name', 'Fixture')
+            git('config', 'user.email', 'fixture@example.invalid')
+            index = Path('ai_sandbox_factory/images.lock.json')
+            index.parent.mkdir()
+            value = {'version': 1, 'images': {}}
+            index.write_text(json.dumps(value))
+            report = Path('.github/image-maintenance.json')
+            report.parent.mkdir()
+            report.write_text(json.dumps({'candidate_run': '101'}))
+            git('add', '.')
+            git('commit', '-m', 'Promoted fixture')
+            main = git('rev-parse', 'HEAD')
+            git('update-ref', 'refs/remotes/origin/main', main)
+            git('switch', '-c', 'candidate')
+            report.write_text(json.dumps({'candidate_run': '202'}))
+            git('commit', '-am', 'Indexed candidate fixture')
+            candidate = git('rev-parse', 'HEAD')
+            Path('host-fix').write_text('synthetic host-only fix')
+            git('add', 'host-fix')
+            git('commit', '-m', 'Fix host callback')
+            fixed = git('rev-parse', 'HEAD')
+            with patch.object(planner, 'verify_candidate_index') as verify:
+                self.assertEqual(planner.promoted_index(), (main, value))
+                verify.assert_not_called()
+                self.assertEqual(planner.promoted_index(candidate), (candidate, value))
+                verify.assert_called_once_with('202', value)
+            git('switch', '-c', 'unrelated', main)
+            Path('unrelated').write_text('synthetic unrelated branch')
+            git('add', '.')
+            git('commit', '-m', 'Unrelated candidate')
+            unrelated = git('rev-parse', 'HEAD')
+            git('switch', '--detach', fixed)
+            with self.assertRaisesRegex(ValueError, 'not an ancestor'):
+                planner.promoted_index(unrelated)
+            with self.assertRaisesRegex(ValueError, 'full 40-character'):
+                planner.promoted_index('candidate')
+
     def test_unmerged_lock_and_in_flight_maintenance_report_do_not_replace_the_promoted_snapshot(self):
         with tempfile.TemporaryDirectory() as temporary, chdir(temporary):
             def git(*args):
