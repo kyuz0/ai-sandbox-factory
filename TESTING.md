@@ -2209,3 +2209,34 @@ All runtime fixtures remove their own containers, volumes and networks.
 
 New settings must pass the catalogue completeness check: expose an appropriate
 control or name its dedicated workflow. See [extending browser settings](docs/architecture.md#browser-settings-controls).
+
+## Repository connections
+
+```sh
+PYTHONPATH=.:tests .venv/bin/python -m unittest test_repositories test_repository_access test_repository_api test_repository_store test_repository_http test_repository_broker test_repository_client test_repositories_ui
+PYTHONPATH=.:tests .venv/bin/python tests/render_repositories.py /tmp/factory-repository-ui
+PYTHONPATH=.:tests .venv/bin/python tests/render_repositories.py /tmp/factory-repository-mono --monochrome
+PYTHONPATH=.:tests .venv/bin/python tests/browser_repositories.py --output /tmp/factory-repository-browser
+PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --connectors-only --output /tmp/factory-repository-live
+PYTHONPATH=. .venv/bin/python tests/repository_credentials_container.py --image TESTED_CONNECTOR_IMAGE
+```
+
+The transport fixtures use a synthetic TLS service and real `git-http-backend`.
+They exercise clone/fetch/push, chunked packs, host branch/tag rejection, read-only
+access, token binding, API grants, diagnostics, redaction and cancellation. No
+hosting account or private repository is accessed. Host permissions and token
+availability are documented from the hosting services; synthetic tests do not
+verify a user's branch rules.
+
+The live browser check creates a disposable sandbox, opens the shipped editor
+and FrostPi, applies repository access without reloading the editor, tests the
+installed helper and host-only token setup, removes access and checks cleanup.
+Review color and monochrome TUI captures at 80×24, 120×40 and 220×50, including
+help, invalid input, saved tokens and cancelled edits. Browser checks cover typed
+row values, optional groups, retained drafts, narrow layout and console errors.
+
+The credential-container fixture checks token persistence, explicit forgetting and
+stopped-sandbox inspection without enabling networking or publishing a workspace
+socket. It removes its own container and private volume. The native connector
+fixture also checks repository instructions in the actual client launch; pass
+`--agent codex --image codex=TESTED_WORKSPACE_IMAGE` to reuse a tested image.

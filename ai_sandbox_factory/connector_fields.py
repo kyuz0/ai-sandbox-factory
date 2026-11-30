@@ -21,7 +21,7 @@ def connector_choices(config, state=None):
 
 def connector_summary(config, state=None):
     selected = []
-    if config.get('ssh', {}).get('hosts'):
+    if config.get('ssh', {}).get('hosts') or config.get('repositories'):
         selected.append('SSH & Git')
     elif config.get('options', {}).get('git_identity'):
         selected.append('Git commit identity')

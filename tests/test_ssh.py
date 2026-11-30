@@ -203,7 +203,7 @@ class SSHTests(unittest.TestCase):
 class RepositorySetupTests(unittest.TestCase):
     def test_repository_urls_and_subgroups(self):
         value = ssh.repository_destination('https://github.com/owner/project.git')
-        self.assertEqual(value, {'line': 'repository git github.com 22',
+        self.assertEqual(value, {'url': 'https://github.com/owner/project', 'line': 'repository git github.com 22',
             'settings_url': 'https://github.com/owner/project/settings/keys',
             'clone': 'git clone git@repository:owner/project.git'})
         value = ssh.repository_destination('https://git.example.com/group/team/project/')

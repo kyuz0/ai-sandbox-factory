@@ -17,6 +17,18 @@ from ai_sandbox_factory import (editor_settings, operation_locks, sandbox, setti
 
 
 class SettingsTransferTests(unittest.TestCase):
+    def test_repository_choices_survive_export_without_the_private_token(self):
+        from ai_sandbox_factory import repositories
+        row, = repositories.settings([{'url':'https://github.com/example/project','mode':'read'}])
+        config = json.loads((self.state/'config.json').read_text())
+        config.update(repositories=[row],_repository_tokens={'synthetic-id':'synthetic-repository-secret'})
+        (self.state/'config.json').write_text(json.dumps(config))
+        path = self.root/'repositories.zip'
+        transfer.export(self.state,path)
+        with settings_archive.open_settings(path) as opened:
+            self.assertEqual(opened.document['settings']['repositories'],[row])
+            self.assertNotIn('synthetic-repository-secret',json.dumps(opened.document))
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

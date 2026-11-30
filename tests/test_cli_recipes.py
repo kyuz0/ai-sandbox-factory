@@ -82,6 +82,22 @@ class Recipes(CliCase):
         self.assertTrue(actual['editor']['password_hash'].startswith('$argon2'))
         self.assertNotIn('password_hash', json.loads(recipe.steps[0].stdin)['editor'])
 
+    def test_repository_tokens_are_prompted_privately_and_bound_before_creation_for_each_agent(self):
+        from ai_sandbox_factory import repositories
+        row, = repositories.settings([{'url':'https://github.com/example/project','mode':'read'}])
+        for agent in ('pi','codex','claude','agy'):
+            with self.subTest(agent=agent):
+                self.jobs.clear()
+                draft = self.draft(primary_agent=agent, repositories=[row],
+                                   _repository_tokens={repositories.identifier(row): SECRET})
+                recipe = cli_recipes.creation(draft,self.state)
+                self.assertNotIn(SECRET,recipe.render())
+                with patch.object(credential_inputs,'prompt_secret',return_value=SECRET) as prompt:
+                    actual, _ = self.replay(recipe)
+                self.assertEqual(actual['repositories'],[row])
+                self.assertEqual(actual['_repository_tokens'],{repositories.identifier(row):SECRET})
+                self.assertIn('github.com/example/project',prompt.call_args.args[0])
+
     def test_saved_hosted_and_local_refs_are_routed_before_creation(self):
         draft = self.draft(local_model_ports='8000', model_providers={'local': {}}, allowlist='local-model.internal:8000',
             _local_model_keys={'8000': {'ref': REF}},

@@ -449,3 +449,12 @@ These commands can be cancelled: `create --start`, `copy`, `update`, `recreate`,
 [Using the TUI](usage.md) · [Profiles](profiles.md) · [Model providers](providers.md)
 · [Hosted models](hosted-models.md) · [Browser editor](browser-editor.md)
 · [SSH and Git](ssh.md) · [Web access](web-access.md)
+
+## Git repository access
+
+Use `create NAME --repositories-file FILE --start` with a JSON list of project
+URLs and access choices, then `repository-login NAME URL` for its masked token
+prompt. Change the `repositories` array with `update --settings-file FILE`.
+`repository-tokens NAME` lists saved token bindings and dates; no token values
+are returned. These operations use the same grants as SSH & Git in the TUI and
+browser. See [repository setup and CLI examples](repository-access.md#use-the-cli).

@@ -4,7 +4,7 @@ import copy
 from .cli_support import prompt_secret
 
 SECRET_FIELDS = {'provider_keys', 'provider_credentials', 'local_model_keys', 'hosted',
-                 'communication_keys', 'web_keys', 'editor'}
+                 'communication_keys', 'web_keys', 'editor', 'repository_tokens'}
 
 
 def declarations(value):
@@ -20,7 +20,7 @@ def declarations(value):
             raise ValueError('A credential prompt path must contain the credential field and provider ID.')
         path = tuple(path)
         group = path[0]
-        valid = (len(path) == 2 and group in ('provider_keys', 'web_keys')
+        valid = (len(path) == 2 and group in ('provider_keys', 'web_keys', 'repository_tokens')
                  or len(path) == 2 and group == 'communication_keys' and path[1] in ('botToken', 'userToken')
                  or path == ('editor', 'password')
                  or len(path) == 3 and group in ('provider_credentials', 'local_model_keys') and path[2] == 'key'

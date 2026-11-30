@@ -74,8 +74,14 @@ def snapshot(config, state):
     values['HTTPS connector grants'] = _names(
         f'{name} ({_names(connectors[name]) if name in connectors else "all assigned operations"})'
         for name in config.get('connector_ids', []))
+    from . import repositories
+    values['Git repositories'] = _names(f'{row["url"]} ({dict((value, name) for name, value in repositories.ACCESS)[row["mode"]]}; branch prefix {row["branch_prefix"] or "none"}; issue changes {_switch(row["issues"])})'
+                                        for row in repositories.settings(config.get('repositories')))
     values['SSH destinations'] = _names(f'{row["alias"]} ({row["user"]}@{row["hostname"]}:{row["port"]})'
                                         for row in config.get('ssh', {}).get('hosts', []))
+    if config.get('ssh', {}).get('repositories'):
+        values['SSH repository references'] = _names(row['url'] + ' via ' + row['alias']
+                                                   for row in config['ssh']['repositories'])
     aws = config.get('aws_access')
     if aws:
         from .aws_access import session_policy

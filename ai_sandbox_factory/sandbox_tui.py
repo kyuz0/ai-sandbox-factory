@@ -1557,15 +1557,16 @@ class SSHScreen(Screen):
         yield Header()
         with VerticalScroll(classes='form spaced-form-fields'):
             yield Label(SSH_GIT_LABEL + ' · ' + self.record['name'], classes='title')
-            yield Static('Keys stay in a separate SSH container. The remote account or deploy key determines what the sandbox can do.', classes='section-intro')
-            yield Static('Applying changes to destinations or commit identity restarts the sandbox.', classes='section-intro')
-            yield SSHDestinationFields(self.record['config'].get('ssh'))
-            with Collapsible(title='SSH key · one per sandbox', collapsed=not (hosts or self.AUTO_FOCUS), id='ssh-key-section'):
+            from .repositories_ui import RepositoryFields
+            yield RepositoryFields(self.record['config'], state=self.app.state_root / self.record['name'])
+            with Collapsible(title='SSH destinations · ' + str(len(hosts)), collapsed=not bool(hosts)):
+                yield SSHDestinationFields(self.record['config'].get('ssh'))
+            with Collapsible(title='SSH key · ' + self.record.get('ssh_key_state', 'not set'), collapsed=not (hosts or self.AUTO_FOCUS), id='ssh-key-section'):
                 with Vertical(classes='setting'):
                     with Horizontal(classes='buttons'):
                         yield Button('Generate repository key', id='ssh-generate-key', disabled=not hosts)
                         yield Button('Show public key', id='ssh-public-key', disabled=not hosts)
-                    yield Static('Creates a new key inside the companion. An existing key is never replaced.', classes='setting-help')
+                    yield Static('One key per sandbox. Creates a new key inside the companion. An existing key is never replaced.', classes='setting-help')
                 with Vertical(classes='setting'):
                     yield Label('Or import a private key from this computer')
                     yield PathField('ssh-key-file', title='Choose SSH private key', mode='file',
@@ -1630,10 +1631,20 @@ class SSHScreen(Screen):
                 old = self.record['config'].get('ssh', {'hosts': []})
                 settings = self.query_one(SSHDestinationFields).collect()
                 identity_changed = identity != options(self.record['config'].get('options'))['git_identity']
-                if settings == old and not identity_changed:
+                from .repositories_ui import RepositoryFields
+                repositories = self.query_one(RepositoryFields).collect()
+                repository_changes = repositories != self.record['config'].get('repositories', [])
+                if settings == old and not identity_changed and not repository_changes:
                     self.notify('No SSH or Git settings changed.')
                     return
                 app, service = self.app, self.app.service
+                if settings['hosts'] == old['hosts'] and not identity_changed:
+                    changes = {'repositories': repositories, 'ssh': settings}
+                    app.pop_screen()
+                    app.start_settings_job(name, 'Repository access · ' + name,
+                        lambda log, update: service.update_settings(name, changes, log, update),
+                        success_message='Repository access saved.')
+                    return
                 def apply(yes):
                     if not yes: return
                     message = settings_effects.bullets(settings_effects.reconnect(settings_client(self.record['config'], app.state_root / name))
@@ -1641,7 +1652,8 @@ class SSHScreen(Screen):
                         + (['Identity applies to future commits; repository-local settings take precedence.'] if identity_changed else []))
                     app.pop_screen()
                     app.start_settings_job(name, 'SSH & Git settings · ' + name,
-                        lambda log, update: service.ssh_settings(name, settings, log, identity, update), success_message=message)
+                        lambda log, update: service.update_settings(name, {'ssh': settings, 'repositories': repositories,
+                            'options': options({**options(self.record['config'].get('options')), 'git_identity': identity})}, log, update), success_message=message)
                 notes = ['Active sandbox processes restart.', 'Workspace and private key are preserved.',
                          *settings_effects.editor_migration(self.record['config'])]
                 self.app.push_screen(Confirm('Apply SSH & Git settings?\n' + settings_effects.bullets(notes), 'Apply', confirm_by_default=True), apply)
@@ -4139,7 +4151,7 @@ class SettingsForm(Screen):
         self.query_one('#apply', Button).disabled = False
         self.query_one('VerticalScroll.form').disabled = False
         if self.has_class('settings-review'):
-            selections = {key: self.draft[key] for key in ('ssh', '_ssh_key', '_ssh_key_file', '_ssh_key_duration',
+            selections = {key: self.draft[key] for key in ('ssh', 'repositories', '_ssh_key', '_ssh_key_file', '_ssh_key_duration',
                                                            'aws_access', 'connector_ids', 'connector_operations',
                                                            '_connector_routes', '_connector_instructions') if key in self.draft}
             selections['git_identity'] = self.draft.get('options', {}).get('git_identity')
@@ -4488,6 +4500,14 @@ class Cockpit(App):
     #embedding-mode-setting { margin: 0; }
     .spaced-form-fields .setting > Select, .spaced-form-fields .setting > Input { margin: 1 0; }
     .spaced-form-fields .setting > .path-row { margin: 1 0; }
+    RepositoryDialog .spaced-form-fields .setting > Input,
+    RepositoryDialog .spaced-form-fields .setting > Select { margin: 1 0 0 0; }
+    RepositoryFields .repository-actions > Button { margin: 0 1 0 0; }
+    RepositoryFields #repository-list { margin: 1 0 0 0; }
+    RepositoryFields Button:focus, RepositoryDialog Button:focus {
+        background: #d4e0e7; color: #171a1d; text-style: bold underline;
+    }
+    RepositoryDialog Button.-primary:focus { background: #f2b544; color: #171a1d; text-style: bold underline; }
     .form .spaced-form-fields .setting > Select:last-child, .form .spaced-form-fields .setting > Input:last-child,
     .form .spaced-form-fields .setting > .path-row:last-child, .form.spaced-form-fields .setting > .path-row:last-child,
     .form.spaced-form-fields .setting > Select:last-child, .form.spaced-form-fields .setting > Input:last-child { margin: 1 0 0 0; }

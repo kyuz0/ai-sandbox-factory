@@ -73,13 +73,16 @@ class ResourceConflicts:
 
 def resource_conflicts(config):
     """Find exact names on the selected engine without changing those resources."""
-    from . import sandbox, sandbox_advisors, sandbox_ssh, inference, aws_access, primary_workspace, connectors, profile_services
+    from . import sandbox, sandbox_advisors, sandbox_ssh, inference, aws_access, primary_workspace, connectors, profile_services, repository_access
     dev, proxy, *volumes = sandbox.names(config)
     advisor, advisor_proxy, *advisor_volumes = sandbox_advisors.names(config)
     ssh, *ssh_volumes = sandbox_ssh.names(config)
     broker, *broker_volumes = inference.names(config)
     wanted = {'container': {dev, proxy, advisor, advisor_proxy, ssh, broker, aws_access.worker_name(config)},
               'volume': set(volumes + advisor_volumes + ssh_volumes + broker_volumes)}
+    repository_worker, repository_volume = repository_access.names(config)
+    wanted['container'].add(repository_worker)
+    wanted['volume'].add(repository_volume)
     wanted['container'].update(connectors.worker_name(config, i) for i in config.get('connector_ids', []))
     if primary_workspace.agent(config) != 'pi':
         from . import primary_agents

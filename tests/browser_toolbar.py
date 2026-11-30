@@ -145,6 +145,7 @@ def exercise(state, output, *, headed=False, connectors_only=False):
                 page.screenshot(path=str(output/'live-connectors.png'))
                 page.locator('[data-connector="connector:ssh"]').click()
                 page.screenshot(path=str(output/'live-ssh.png'))
+                page.locator('[data-field-group=git-identity] summary').click()
                 page.locator('#git_enabled').check()
                 page.locator('#git_name').fill('Factory Test')
                 page.locator('#git_email').fill('factory-test@example.test')
@@ -159,6 +160,43 @@ def exercise(state, output, *, headed=False, connectors_only=False):
                     sandbox.names(saved)[0], 'git','config','user.email'],text=True).strip()
                 assert actual == 'factory-test@example.test', actual
                 passed('browser Git author update uses real worker; saved and runtime identity match; original editor and FrostPi recover')
+                section('connectors'); page.locator('[data-connector="connector:ssh"]').click()
+                page.locator('#repositories .add-row').click()
+                repository = page.locator('#repositories .data-row').last
+                repository.locator('[data-column=url]').fill('https://github.com/example/project')
+                repository.locator('[data-column=mode]').select_option('read')
+                page.screenshot(path=str(output/'live-repository-review-draft.png'))
+                editor_document = page.frames[1].evaluate('performance.timeOrigin')
+                apply('SSH & Git updated.')
+                saved = json.loads((state/'config.json').read_text())
+                assert saved['repositories'][0]['mode'] == 'read'
+                assert browser_editor.runtime(state)['url'] == editor
+                assert page.frames[1].evaluate('performance.timeOrigin') == editor_document
+                assert request(editor,headers={'Cookie':cookie})[0] == 200
+                token = 'synthetic-repository-browser-token'
+                subprocess.run([sys.executable,'-m','ai_sandbox_factory','--state-dir',str(state.parent),
+                    'repository-login',saved['name'],'https://github.com/example/project','--token-stdin'],
+                    input=token, text=True, check=True, capture_output=True)
+                commands = subprocess.check_output(['podman','exec','--user','node',sandbox.names(saved)[0],
+                    'sandbox-repo','help'],text=True)
+                assert 'GET /pulls' in commands and 'POST /pulls' not in commands,commands
+                assert token not in (state/'config.json').read_text()
+                assert token not in (state/'runtime-config/connectors.md').read_text()
+                assert token not in page.content()
+                section('connectors'); page.locator('[data-connector="connector:ssh"]').click()
+                expect(page.locator('#apply')).to_be_disabled()
+                page.set_viewport_size({'width':390,'height':844})
+                page.screenshot(path=str(output/'live-repositories-narrow.png'))
+                page.set_viewport_size({'width':1440,'height':900})
+                page.get_by_role('button',name='Remove repository',exact=True).click()
+                apply('SSH & Git updated.')
+                saved = json.loads((state/'config.json').read_text())
+                assert saved['repositories'] == []
+                from ai_sandbox_factory import repository_access
+                assert sandbox.inspect(saved,repository_access.names(saved)[0]) is None
+                assert repository_access.private_exists(saved)
+                assert page.frames[1].evaluate('performance.timeOrigin') == editor_document
+                passed('repository grants apply live; installed helper reads current permissions; token stays outside editor/config; removal preserves token and editor')
                 section('connectors'); page.locator('[data-connector="connector:aws"]').click()
                 page.screenshot(path=str(output/'live-aws.png'))
                 page.locator('#access_profile').select_option('custom')

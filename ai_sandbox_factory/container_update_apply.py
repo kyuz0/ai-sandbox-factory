@@ -69,7 +69,7 @@ def _launch(config, state, helpers, old, credentials):
         connectors.up(config, state, prepared=credentials['connector'])
         workspace = sandbox.inspect(config, sandbox.names(config)[0])
         if workspace and workspace['State']['Running']:
-            connector_settings.check_sockets(config, workspace['Id'], config['connector_ids'])
+            connector_settings.check_sockets(config, workspace['Id'], config.get('connector_ids', []))
 
 
 def _verify(config, bindings):

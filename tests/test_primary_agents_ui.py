@@ -299,7 +299,7 @@ class PrimaryAgentsUI(unittest.TestCase):
                     choose_ssh.press()
                     await pilot.pause()
                     ssh = app.screen
-                    self.assertIs(ssh.focused, ssh.query_one('#ssh-hosts', TextArea))
+                    self.assertEqual(ssh.focused.id, 'repository-add')
                     self.assertIsNotNone(ssh.query_one('#git-author-name', Input))
                     ssh.query_one('#create-ssh-key', Select).value = 'import'
                     await pilot.pause()

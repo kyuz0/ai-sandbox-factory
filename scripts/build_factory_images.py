@@ -52,7 +52,7 @@ SMOKE = {
     'advisor': [('advisor-codex', '--version'), ('advisor-claude', '--version'), ('agy', '--version')],
     'ssh': [('ssh', '-V'), ('python3', '-c', "import runpy; runpy.run_path('/opt/ssh-access/service.py')")],
     'aws': [('python3', '-c', "import json, signer; assert 'sts' in json.load(open('/app/services.json'))")],
-    'connector': [('python3', '-c', 'import broker, receive; assert callable(broker.serve)')],
+    'connector': [('python3', '-c', 'import broker, receive, repository_broker, repository_receive; assert callable(broker.serve) and callable(repository_broker.serve)')],
     'inference': [('node', '--input-type=module', '-e',
                    "import {compileRoutes} from '/app/broker.mjs'; compileRoutes({})")],
 }

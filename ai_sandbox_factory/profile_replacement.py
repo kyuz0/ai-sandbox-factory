@@ -10,10 +10,11 @@ from . import profile_services, runtime_context
 
 
 def runtime_names(config):
-    from . import aws_access, connectors, inference, primary_agents, primary_workspace, sandbox, sandbox_advisors, sandbox_ssh
+    from . import aws_access, connectors, inference, primary_agents, primary_workspace, sandbox, sandbox_advisors, sandbox_ssh, repository_access
     names = set(sandbox.names(config)[:2])
     names.update(sandbox_advisors.names(config)[:2])
     names.update((sandbox_ssh.names(config)[0], inference.names(config)[0], aws_access.worker_name(config)))
+    names.add(repository_access.names(config)[0])
     names.update(connectors.worker_name(config, identifier) for identifier in config.get('connector_ids', []))
     if primary_workspace.agent(config) != 'pi':
         names.update(primary_agents.resources(config)['container'])
@@ -133,8 +134,11 @@ def recover_preparation(config, state, *, credentials=None):
         else:
             for name, previous in saved['runtime'].items():
                 if previous and previous['State']['Running']:
-                    def resume(previous=previous):
+                    def resume(previous=previous, name=name):
                         sandbox.run([engine, 'start', previous['Id']])
+                        from . import repository_access
+                        if name == repository_access.names(original)[0]:
+                            repository_access.configure(original, previous['Id'], starting=True)
                         if restore_target:
                             profile_services.ensure_ssh(original, restore_target, previous['Id'])
                             workspace = sandbox.inspect(original, sandbox.names(original)[0])
@@ -461,7 +465,12 @@ def apply(original, updated, state, *, text=None, allow_service_changes=False, r
             restore('previous agent instructions', lambda: connector_settings.refresh_agent_context(original, state))
             for name, info in prior.items():
                 if info and info['State']['Running']:
-                    restore(f'start {name}', lambda info=info: sandbox.run([engine, 'start', info['Id']]))
+                    def resume(info=info, name=name):
+                        sandbox.run([engine, 'start', info['Id']])
+                        from . import repository_access
+                        if name == repository_access.names(original)[0]:
+                            repository_access.configure(original, info['Id'], starting=True)
+                    restore(f'start {name}', resume)
         for name, info in {**prior, **services}.items():
             if info and not info['State']['Running']:
                 restore(f'stopped state {name}', lambda info=info: sandbox.run([engine, 'stop', info['Id']]))

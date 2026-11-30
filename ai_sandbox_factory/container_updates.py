@@ -107,8 +107,11 @@ def runtime_roles(config):
         roles['inference'] = {inference.names(config)[0]}
     if config.get('aws_access'):
         roles['aws'] = {aws_access.worker_name(config)}
-    if config.get('connector_ids'):
-        roles['connector'] = {worker_name(config, identifier) for identifier in config['connector_ids']}
+    if config.get('connector_ids') or config.get('repositories'):
+        from . import repository_access
+        roles['connector'] = {worker_name(config, identifier) for identifier in config.get('connector_ids', [])}
+        if config.get('repositories'):
+            roles['connector'].add(repository_access.names(config)[0])
     return roles
 
 

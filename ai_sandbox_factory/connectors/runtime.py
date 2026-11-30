@@ -3,6 +3,8 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import shutil
+import tempfile
 
 from . import ROOT, login_command, permitted_routes, saved, validate_ids
 
@@ -148,6 +150,10 @@ def prepare(config, state, *, replacing=False):
 
 def restore_token(config, state, worker, *, prepared=None):
     """Re-seed the retained broker whose private process state was restarted."""
+    from .. import repository_access
+    if worker['Config']['Labels'][ROLE] == repository_access.IDENTIFIER:
+        repository_access.configure(config, worker['Id'], starting=True)
+        return
     plugin = next(plugin for plugin in saved(config, state)
                   if plugin.id == worker['Config']['Labels'][ROLE])
     credential = (prepared or {}).get(plugin.id)
@@ -156,24 +162,35 @@ def restore_token(config, state, worker, *, prepared=None):
              {'routes': dict(permitted_routes(plugin, config)), 'token': token}, plugin)
 
 
+def local_image():
+    from .. import sandbox
+    source = ROOT / 'companion'
+    shared = ROOT.parent / 'containers/dev/cli-tools/factory_http.py'
+    digest = hashlib.sha256((sandbox.tree_digest(source) + shared.read_text()).encode()).hexdigest()[:16]
+    return 'localhost/pi-sandbox-factory-connector:' + digest
+
+
 def build(config):
     from .. import sandbox, image_sources
-    source = ROOT / 'companion'
-    local = 'localhost/pi-sandbox-factory-connector:' + sandbox.tree_digest(source)
+    local = local_image()
     def build_local():
         if sandbox.run([config['engine'], 'image', 'inspect', local], capture=True, check=False,
                        stderr=subprocess.PIPE).returncode:
-            sandbox.run([config['engine'], 'build', '-t', local, source])
+            with tempfile.TemporaryDirectory(prefix='factory-connector-build-') as temporary:
+                shutil.copytree(ROOT / 'companion', temporary, dirs_exist_ok=True)
+                shutil.copyfile(ROOT.parent / 'containers/dev/cli-tools/factory_http.py', Path(temporary) / 'factory_http.py')
+                sandbox.run([config['engine'], 'build', '-t', local, temporary])
     return image_sources.ensure(config, 'connector', local, build_local)
 
 
-def up(config, state, *, prepared=None):
+def up(config, state, *, prepared=None, include_repositories=True):
     from .. import sandbox
     plugins = saved(config, state)
+    from .. import repository_access
     if not plugins:
-        return []
+        return repository_access.up(config, state) if include_repositories else []
     source = ROOT / 'companion'
-    tag = 'localhost/pi-sandbox-factory-connector:' + sandbox.tree_digest(source)
+    tag = local_image()
     engine = config['engine']
     workers = {plugin.id: _owned(config, plugin.id) for plugin in plugins}
     tokens = {}
@@ -194,6 +211,8 @@ def up(config, state, *, prepared=None):
             worker = _start(config, state, plugin, tag, workers[plugin.id], tokens.get(plugin.id))
             if worker:
                 started.append(worker)
+        if include_repositories:
+            started.extend(repository_access.up(config, state))
     except BaseException:
         for worker in reversed(started):
             sandbox.run([engine, 'rm', '-f', worker])
@@ -201,8 +220,11 @@ def up(config, state, *, prepared=None):
     return started
 
 
-def down(config, remove=False):
+def down(config, remove=False, *, include_repositories=True):
     from .. import sandbox
+    from .. import repository_access
+    if include_repositories:
+        repository_access.down(config)
     for identifier in validate_ids(config.get('connector_ids', [])):
         current = _owned(config, identifier)
         if current:

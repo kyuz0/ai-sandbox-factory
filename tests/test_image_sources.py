@@ -558,7 +558,9 @@ class ImageSourcesTests(unittest.TestCase):
                      'Type': 'bind', 'RW': False}]}}
                 key = image_sources.recipe(config, role)
                 self.publish({key: {'linux/amd64': PUBLISHED}})
-                def start(updated, directory):
+                def start(updated, directory, **kwargs):
+                    if role == 'connector':
+                        self.assertEqual(kwargs, {'include_repositories': False})
                     self.assertEqual(updated['image_refs'][role], PUBLISHED)
                     for name in container_updates.runtime_roles(updated)[role]:
                         live[name] = {'Id': 'new-helper', 'Image': IMAGE_ID, 'State': {'Running': True}}

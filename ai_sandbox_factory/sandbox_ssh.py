@@ -52,7 +52,7 @@ def key_state(config, *, companion_running):
 
 
 def validate(value):
-    if not isinstance(value, dict) or set(value) - {'hosts'} or not isinstance(value.get('hosts', []), list):
+    if not isinstance(value, dict) or set(value) - {'hosts', 'repositories'} or not isinstance(value.get('hosts', []), list):
         raise ValueError('SSH settings require a hosts list')
     hosts = value.get('hosts', [])
     seen = set()
@@ -76,7 +76,21 @@ def validate(value):
         keys = host['host_keys']
         if not isinstance(keys, list) or not keys or any(not isinstance(k, str) or not re.fullmatch(r'(?:ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)) [A-Za-z0-9+/]+={0,2}', k) for k in keys):
             raise ValueError('Supply trusted plain OpenSSH host public keys; wildcard/CA entries are not accepted')
-    return {'hosts': hosts}
+    result = {'hosts': hosts}
+    references = value.get('repositories', [])
+    if not isinstance(references, list):
+        raise ValueError('SSH repository references must be a list of aliases and project URLs.')
+    canonical = []
+    for row in references:
+        if not isinstance(row, dict) or set(row) != {'alias', 'url'} or row['alias'] not in seen:
+            raise ValueError('Each SSH repository reference needs a configured alias and project URL.')
+        url = repository_destination(row['url'])['url']
+        item = {'alias': row['alias'], 'url': url}
+        if item not in canonical:
+            canonical.append(item)
+    if canonical:
+        result['repositories'] = canonical
+    return result
 
 
 class MissingHostKey(ValueError): pass
@@ -369,7 +383,7 @@ def repository_destination(url):
     host = dict(alias='repository', hostname=hostname, user='git', port=22, host_keys=['ssh-ed25519 AAAA'])
     validate({'hosts': [host]})
     base = 'https://' + hostname + '/' + path
-    return {'line': f'repository git {hostname} 22',
+    return {'url': base, 'line': f'repository git {hostname} 22',
             'settings_url': base + ('/settings/keys' if hostname == 'github.com' else '/-/settings/repository'),
             'clone': 'git clone ' + shlex.quote('git@repository:' + path + '.git')}
 

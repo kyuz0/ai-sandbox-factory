@@ -77,7 +77,7 @@
       return [field.key, field.type === 'checkbox' ? input.checked : field.type === 'multi'
         ? [...input.querySelectorAll('input[type=checkbox]:checked')].map(option=>option.value)
         : field.type === 'rows' ? [...input.querySelectorAll('.data-row')].map(row=>Object.fromEntries(
-          [...row.querySelectorAll('input')].map(cell=>[cell.dataset.column,cell.type === 'number' && cell.value !== '' ? Number(cell.value) : cell.value]))) : input.value];
+          [...row.querySelectorAll('[data-column]')].map(cell=>[cell.dataset.column,cell.type === 'checkbox' ? cell.checked : cell.type === 'number' && cell.value !== '' ? Number(cell.value) : cell.value]))) : input.value];
     }));
   }
   function changed() {
@@ -86,7 +86,8 @@
     return Boolean(section.action) || hasEdits(section,current);
   }
   function modified(field,value) {
-    const normalized = item => field.type === 'multi' ? [...item].sort() : item;
+    const normalized = item => field.type === 'multi' ? [...item].sort()
+      : field.type === 'rows' ? item.map(row=>Object.fromEntries(field.columns.map(column=>[column.key,row[column.key]]))) : item;
     return JSON.stringify(normalized(value)) !== JSON.stringify(normalized(field.value));
   }
   function controls() {
@@ -203,16 +204,44 @@
     const list = element('div',undefined,'data-rows');
     function add(value = {}) {
       const row = element('div',undefined,'data-row');
+      const advanced = element('details',undefined,'row-advanced');
+      advanced.append(element('summary','Advanced'));
+      const inputs = new Map(), labels = new Map();
       for (const column of field.columns) {
         const label = element('label',column.label);
-        const input = element('input'); input.type = column.type || 'text'; input.dataset.column = column.key;
-        input.value = value[column.key] ?? column.default ?? '';
+        if (column.wide) { label.classList.add('wide'); row.classList.add('has-wide-column'); }
+        const input = element(column.type === 'select' ? 'select' : 'input');
+        if (column.type !== 'select') input.type = column.type || 'text';
+        input.dataset.column = column.key;
+        if (column.choices) input.replaceChildren(...column.choices.map(([text,value])=>new Option(text,value)));
+        if (column.type === 'checkbox') input.checked = value[column.key] ?? column.default ?? false;
+        else input.value = value[column.key] ?? column.default ?? '';
         if (column.placeholder) input.placeholder = column.placeholder;
-        label.append(input); row.append(label);
+        if (column.type === 'checkbox') label.prepend(input); else label.append(input);
+        inputs.set(column.key,input); labels.set(column.key,label);
+        (column.advanced ? advanced : row).append(label);
       }
-      const remove = element('button',undefined,'icon-button'); remove.type = 'button'; remove.append(icon('close'));
+      function conditions() {
+        for (const column of field.columns) {
+          const input = inputs.get(column.key), label = labels.get(column.key);
+          if (column.inferred_hosts) {
+            let host; try { host = new URL(inputs.get('url').value).hostname; } catch (_) { host = ''; }
+            const inferred = column.inferred_hosts[host];
+            label.hidden = !host || Boolean(inferred);
+            if (inferred) input.value = inferred;
+          }
+          if (column.visible_when) {
+            label.hidden = !Object.entries(column.visible_when).every(([key,value])=>inputs.get(key)?.value === value);
+            if (label.hidden && input.type === 'checkbox') input.checked = false;
+          }
+        }
+      }
+      row.addEventListener('input',conditions); row.addEventListener('change',conditions);
+      if (advanced.children.length > 1) row.append(advanced);
+      conditions();
+      const remove = element('button','Remove','row-remove'); remove.type = 'button';
       remove.setAttribute('aria-label',`Remove ${field.row_label || 'row'}`);
-      remove.onclick = () => { const next = row.nextElementSibling?.querySelector('input') || row.previousElementSibling?.querySelector('input') || button; row.remove(); dirty(); next.focus(); };
+      remove.onclick = () => { const next = row.nextElementSibling?.querySelector('[data-column]') || row.previousElementSibling?.querySelector('[data-column]') || button; row.remove(); dirty(); next.focus(); };
       row.append(remove); list.append(row); return row;
     }
     const button = element('button',field.add_label || 'Add row','add-row'); button.type = 'button';
@@ -257,6 +286,14 @@
       }
       return group;
     }));
+    for (const group of section.groups || []) {
+      const fields = section.fields.filter(field=>field.group === group.id);
+      if (!fields.length) continue;
+      const fold = element('details',undefined,'field-group'); fold.dataset.fieldGroup = group.id;
+      fold.append(element('summary',group.label)); fold.open = !group.collapsed;
+      document.getElementById(fields[0].key).closest('.setting').before(fold);
+      for (const field of fields) fold.append(document.getElementById(field.key).closest('.setting'));
+    }
     if (section.children) {
       const list = element('div',undefined,'connector-list');
       for (const child of section.children) {
@@ -287,8 +324,15 @@
       }
       $('#fields').prepend(facts);
     }
+    if (section.setup_actions?.length) {
+      const setup = element('details',undefined,'credential-setup');
+      setup.append(element('summary','Repository tokens'), element('p','Run the matching command on your computer. It asks for the token privately.'));
+      for (const action of section.setup_actions) setup.append(element('strong',action.label),element('pre',action.command));
+      const anchor = section.setup_after_field && document.getElementById(section.setup_after_field)?.closest('.setting');
+      if (anchor) anchor.after(setup); else $('#fields').append(setup);
+    }
     const help = section.fields.filter(field=>field.help);
-    $('#help').hidden = !help.length && !section.documentation && !section.setup_command && !section.help && !section.facts?.length;
+    $('#help').hidden = !help.length && !section.documentation && !section.help_blocks?.length && !section.setup_command && !section.help && !section.facts?.length;
     $('#help').open = false;
     $('#help-content').replaceChildren(...help.map(field => {
       const paragraph = element('p');
@@ -296,12 +340,20 @@
       return paragraph;
     }));
     if (section.help) $('#help-content').append(element('p',section.help));
+    for (const block of section.help_blocks || []) {
+      $('#help-content').append(element(block.type === 'heading' ? 'h3' : 'p', block.text));
+    }
     if (section.facts?.length) {
       const facts = element('dl',undefined,'profile-facts');
       for (const fact of section.facts) facts.append(element('dt',fact.label),element('dd',fact.value));
       $('#help-content').append(facts);
     }
     if (section.documentation) $('#help-content').append(element('p',section.documentation));
+    if (section.documentation_url) {
+      const link = element('a','Repository permissions and token setup');
+      link.href = section.documentation_url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+      $('#help-content').append(link);
+    }
     if (section.setup_command) {
       $('#help-content').append(element('p','Run on your computer to set up or replace credentials:'),element('pre',section.setup_command));
     }

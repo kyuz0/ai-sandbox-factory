@@ -174,7 +174,7 @@ def chats(args):
 
 def public_settings(config):
     fields = ('network', 'memory', 'subagents', 'env_file', 'working_directory', 'extra_folders',
-              'ssh', 'advisors', 'local_model_ports', 'aws_access', 'connector_ids', 'connector_operations')
+              'ssh', 'repositories', 'advisors', 'local_model_ports', 'aws_access', 'connector_ids', 'connector_operations')
     value = {key: copy.deepcopy(config[key]) for key in fields if key in config}
     value['image_source'] = image_sources.mode(config)
     value['options'] = options(config.get('options'))
