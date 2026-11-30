@@ -1,62 +1,73 @@
 {
-  "checked_at": "2026-11-30T16:39:37.445085+00:00",
-  "candidate_run": "46460547613",
+  "checked_at": "2026-11-30T18:07:35.842851+00:00",
+  "candidate_run": "46480320439",
   "components": {
     "pi": {
       "current": "1.6.1",
-      "available": "not checked (source rebuild)",
-      "changed": false,
-      "status": "unchanged"
+      "available": "1.7.0",
+      "changed": true,
+      "status": "updated"
     },
     "codex": {
       "current": "0.172.0",
-      "available": "not checked (source rebuild)",
+      "available": "0.172.0",
       "changed": false,
-      "status": "unchanged"
+      "status": "current"
     },
     "claude": {
       "current": "2.1.332",
-      "available": "not checked (source rebuild)",
+      "available": "2.1.332",
       "changed": false,
-      "status": "unchanged"
+      "status": "current"
     },
     "agy": {
       "current": "1.5.18",
-      "available": "not checked (source rebuild)",
-      "changed": false,
-      "status": "unchanged"
+      "available": "1.5.20",
+      "changed": true,
+      "status": "updated"
     },
     "editor": {
       "current": "4.146.0",
-      "available": "not checked (source rebuild)",
+      "available": "4.146.0",
       "changed": false,
-      "status": "unchanged"
+      "status": "current"
     },
     "tools": {
-      "current": "unchanged pinned tool versions",
-      "available": "not checked (source rebuild)",
-      "changed": false,
-      "status": "unchanged"
+      "current": "explicit tool versions",
+      "available": [
+        "AWS CLI: 2.42.4 \u2192 2.42.7"
+      ],
+      "changed": true,
+      "status": "updated"
     },
     "npm": {
-      "current": "unchanged npm locks",
-      "available": "not checked (source rebuild)",
-      "changed": false,
-      "status": "unchanged"
+      "current": "locked packages",
+      "available": [
+        "ws: 8.23.0 \u2192 8.23.1",
+        "pi-compaction-recall: 0.2.0 \u2192 0.3.0",
+        "ai_sandbox_factory/containers/dev/web-access/package.json: compatible dependency lock refreshed"
+      ],
+      "changed": true,
+      "status": "updated"
     },
     "python": {
-      "current": "unchanged Python locks",
-      "available": "not checked (source rebuild)",
-      "changed": false,
-      "status": "unchanged"
+      "current": "resolved document and AWS SDK packages",
+      "available": [
+        "ai_sandbox_factory/containers/dev/document-requirements",
+        "ai_sandbox_factory/containers/aws-access/client/requirements"
+      ],
+      "changed": true,
+      "status": "updated"
     },
     "bases": {
-      "current": "unchanged base-image digests",
-      "available": "not checked (source rebuild)",
-      "changed": false,
-      "status": "unchanged"
+      "current": "declared base tags",
+      "available": [
+        "docker.io/library/python:3.13-slim-trixie: sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7"
+      ],
+      "changed": true,
+      "status": "updated"
     }
   },
-  "base_commit": "06ed69bdb93398d997262e965b00ec3ea1dbd7b0",
-  "review_head": ""
+  "base_commit": "ba6d973a6c584b13c7a075e5e02460da0f59e38e",
+  "review_head": "c6d8d85b4d4aac32a8f67d28586d46987ff59821"
 }
