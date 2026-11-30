@@ -1,10 +1,11 @@
 // Synthetic inference for the disposable FrostPi editor regression.
 import http from 'node:http';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { subagentReply } from './frostpi_subagent_model.mjs';
 
 const suffix = 'FINAL_APPROVAL_ARGUMENT';
+const sessionControlRequests = [];
 const command = "# Write a marker to the test workspace.\n" +
   "printf '%s' '" + "command detail ".repeat(65) + suffix + "' > /workspace/approval-marker.txt";
 const choice = (name, args) => ({
@@ -224,6 +225,21 @@ http.createServer((request, response) => {
         return;
       }
       delta = { content: userText.includes('Read the Factory image fixture.') ? 'Inspect tool images' : 'Fix sign-in errors' };
+    } else if (tools.length && userText.startsWith('Factory controls ')) {
+      sessionControlRequests.push([userText, input.model]);
+      writeFileSync('/tmp/factory-controls-requests.json', JSON.stringify(sessionControlRequests));
+      if (userText === 'Factory controls hold') {
+        while (!existsSync('/tmp/factory-controls-release') && !response.destroyed) {
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        if (response.destroyed) return;
+      }
+      delta = { content: 'CONTROLS REPLY ' + userText.slice('Factory controls '.length) };
+      if (userText === 'Factory controls image saved') {
+        const expected = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+        const images = messageImages(last);
+        if (images.length !== 1 || images[0] !== expected) delta = { content: 'CONTROLS IMAGE MISMATCH' };
+      }
     } else if (userText.startsWith('Factory file reference fixture ')) {
       const path = 'reference docs/Quarterly Observatory Instrument Calibration Notes.tex';
       const kind = userText.slice('Factory file reference fixture '.length).split(' ')[0];
@@ -507,7 +523,12 @@ http.createServer((request, response) => {
         ? 'FACTORY QUESTION DISMISSED' : 'UNEXPECTED QUESTION RESULT: ' + answer;
       delta = { content: delivered ? 'FACTORY QUESTION ANSWERS RECEIVED' : outcome };
     } else if (userText === 'Factory link fixture') {
-      delta = { content: '![Image fixture](http://127.0.0.2:19382/image.png)\n\n[Open link fixture](http://127.0.0.2:19382/fixture)' };
+      delta = { content: [
+        '![Remote image fixture](http://127.0.0.2:19382/image.png)',
+        '![Local image fixture](./local-reference.png)',
+        '[Untrusted link fixture](http://127.0.0.2:19382/docs/guide?view=full#details)',
+        '[Trusted link fixture](https://open-vsx.org/factory-link-fixture/docs/guide?view=full#details)',
+      ].join('\n\n') };
     } else if (userText.startsWith('Factory chat ')) {
       const label = userText.slice('Factory chat '.length);
       if (label === 'steering initial') await new Promise(resolve => setTimeout(resolve, 2500));

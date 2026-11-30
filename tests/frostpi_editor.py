@@ -32,62 +32,135 @@ from knowledge_documents import write_documents
 from ai_sandbox_factory import browser_editor, connector_settings, folders, inference, prompt_library, runtime_context, sandbox
 
 
-def check_external_link(page, frame, send):
-    url = 'http://127.0.0.2:19382/fixture'
-    image_url = 'http://127.0.0.2:19382/image.png'
+def check_external_link(page, frame, send, workspace, output):
+    destination = '/docs/guide?view=full#details'
+    untrusted = 'http://127.0.0.2:19382' + destination
+    # code-server ships this gallery origin in its trusted domains. The browser
+    # serves the fixture path locally, including the newly opened tab's request.
+    trusted = 'https://open-vsx.org/factory-link-fixture' + destination
+    fixture_routes = re.compile(r'^(?:http://127\.0\.0\.2:19382/|https://open-vsx\.org/factory-link-fixture/)')
+    context = page.context
+    original_pages = context.pages
+    editor_url = page.url
+    opened_tabs = []
     visits = []
+    expected_visits = []
+    context.grant_permissions(['clipboard-read', 'clipboard-write'], origin=page.evaluate('location.origin'))
+    local_image = workspace / 'local-reference.png'
+    local_image.write_bytes(base64.b64decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='))
 
     def serve_fixture(route):
         visits.append(route.request.url)
-        route.fulfill(body='<!doctype html><title>Link fixture</title><h1>Link fixture</h1>',
+        route.fulfill(body='<!doctype html><title>Link fixture</title><link rel="icon" href="data:,"><h1>Link fixture</h1>',
                       content_type='text/html')
 
-    context = page.context
-    context.route(url, serve_fixture)
-    context.route(image_url, serve_fixture)
-    try:
-        send('Factory link fixture')
-        link = frame.get_by_role('link', name='Open link fixture', exact=True)
-        dialog = page.get_by_role('dialog').filter(
-            has_text='Open this link in your browser?')
-        trusted_domains = page.get_by_role('dialog').filter(
-            has_text='Do you want code-server to open the external website?')
-        original_pages = context.pages
-        expect(frame.get_by_text('Remote image blocked · 127.0.0.2', exact=True)).to_be_visible()
-        link.click(timeout=25000)
+    dialog = page.get_by_role('dialog').filter(has_text='Open this link in your browser?')
+    trusted_domains = page.get_by_role('dialog').filter(
+        has_text='Do you want code-server to open the external website?')
+
+    def assert_no_navigation():
+        assert page.url == editor_url and context.pages == original_pages, [p.url for p in context.pages]
+        assert visits == expected_visits, visits
+        assert len(opened_tabs) == len(expected_visits), [p.url for p in opened_tabs]
+
+    def ask(link, url, *, keyboard=False):
+        if keyboard:
+            link.press('Enter')
+        else:
+            link.click()
         expect(dialog).to_be_visible()
         expect(dialog).to_contain_text('opening the link may bypass its network restrictions')
-        expect(dialog).to_contain_text(url)
-        assert context.pages == original_pages and not visits, 'The link opened before the user answered'
-        dialog.get_by_role('button', name='Cancel', exact=True).click()
-        expect(dialog).not_to_be_visible()
-        assert context.pages == original_pages and not visits, 'Cancel opened a tab'
+        expect(dialog.get_by_text(url, exact=False)).to_be_visible()
+        assert_no_navigation()
 
-        link.click()
-        expect(dialog).to_be_visible()
-        dialog.get_by_role('button', name='Open in browser', exact=True).click()
-        expect(trusted_domains).to_be_visible()
-        assert context.pages == original_pages and not visits, 'The link opened before the editor confirmed it'
-        trusted_domains.get_by_role('button', name='Cancel', exact=True).click()
-        expect(trusted_domains).not_to_be_visible()
-        assert context.pages == original_pages and not visits, 'Cancelling the editor confirmation opened a tab'
-
-        link.click()
-        expect(dialog).to_be_visible()
-        dialog.get_by_role('button', name='Open in browser', exact=True).click()
-        expect(trusted_domains).to_be_visible()
+    def confirm(button, url):
         with context.expect_page() as opened:
-            trusted_domains.get_by_role('button', name='Open', exact=True).click()
+            button.click()
         tab = opened.value
         expect(tab.get_by_role('heading', name='Link fixture')).to_be_visible()
+        expect(tab).to_have_url(url)
+        # The browser keeps the fragment locally when requesting the document.
+        expected_visits.append(url.partition('#')[0])
+        assert visits == expected_visits, visits
+        assert context.pages == [*original_pages, tab]
         expect(dialog).not_to_be_visible()
         expect(trusted_domains).not_to_be_visible()
-        assert tab.url == url and context.pages == [*original_pages, tab] and visits == [url]
         tab.close()
+        assert_no_navigation()
+
+    # The host replies to every Markdown image load, including failures.
+    # Observe those replies in the shipped webview while an actual Pi turn runs.
+    monitor = frame.evaluate_handle("""() => {
+        const messages = [];
+        function observe({data}) {
+            if (data?.type === 'promptResult' || data?.type === 'markdownImageResult') messages.push(data.type);
+        }
+        window.addEventListener('message', observe);
+        return {messages, stop: () => window.removeEventListener('message', observe)};
+    }""")
+    def record_tab(tab):
+        opened_tabs.append(tab)
+
+    context.on('page', record_tab)
+    context.route(fixture_routes, serve_fixture)
+    try:
+        send('Factory link fixture')
+        remote = frame.locator('.markdown-image').filter(has_text='Remote image fixture')
+        local = frame.locator('.markdown-image').filter(has_text='Local image fixture')
+        for reference, label in ((remote, 'Remote image blocked · 127.0.0.2'),
+                                 (local, 'Ask Pi to read this image to preview it.')):
+            reference.scroll_into_view_if_needed(timeout=25000)
+            expect(reference.get_by_text(label, exact=True)).to_be_visible()
+            expect(reference.locator('img, a[href], button, [role="button"]')).to_have_count(0)
+
+        link = frame.get_by_role('link', name='Trusted link fixture', exact=True)
+        page.evaluate('navigator.clipboard.writeText("FACTORY CLIPBOARD SENTINEL")')
+        link.click(button='right')
+        copy = page.get_by_role('menuitem', name='Copy Link Address', exact=True)
+        expect(copy).to_be_visible()
+        # VS Code starts handling menu mouse-up events 100 ms after opening.
+        copy.click(delay=150)
+        expect(copy).not_to_be_visible()
+        page.wait_for_function('expected => navigator.clipboard.readText().then(text => text === expected)', arg=trusted)
+        expect(dialog).not_to_be_visible()
+        expect(trusted_domains).not_to_be_visible()
+        assert_no_navigation()
+
+        ask(link, trusted)
+        page.screenshot(path=str(output / 'trusted-link-confirmation.png'))
+        dialog.get_by_role('button', name='Cancel', exact=True).click()
+        expect(dialog).not_to_be_visible()
+        assert_no_navigation()
+        for keyboard in (False, True):
+            ask(link, trusted, keyboard=keyboard)
+            confirm(dialog.get_by_role('button', name='Open in browser', exact=True), trusted)
+
+        link = frame.get_by_role('link', name='Untrusted link fixture', exact=True)
+        ask(link, untrusted)
+        dialog.get_by_role('button', name='Cancel', exact=True).click()
+        expect(dialog).not_to_be_visible()
+        assert_no_navigation()
+        for accept in (False, True):
+            ask(link, untrusted)
+            dialog.get_by_role('button', name='Open in browser', exact=True).click()
+            expect(trusted_domains).to_be_visible()
+            assert_no_navigation()
+            if accept:
+                confirm(trusted_domains.get_by_role('button', name='Open', exact=True), untrusted)
+            else:
+                trusted_domains.get_by_role('button', name='Cancel', exact=True).click()
+                expect(trusted_domains).not_to_be_visible()
+                assert_no_navigation()
+        messages = monitor.evaluate('monitor => monitor.messages')
+        assert 'promptResult' in messages and 'markdownImageResult' not in messages, messages
     finally:
-        context.unroute(url, serve_fixture)
-        context.unroute(image_url, serve_fixture)
-    print('PASS FrostPi blocks remote Markdown images and opens external links once after confirmation.')
+        monitor.evaluate('monitor => monitor.stop()')
+        monitor.dispose()
+        context.unroute(fixture_routes, serve_fixture)
+        context.remove_listener('page', record_tab)
+    print('PASS FrostPi kept both Markdown image references inert, copied the full link, '
+          'and opened exactly one tab per confirmed trusted or untrusted link.')
 
 
 def check_cli_goal(name, session, usage, output):
@@ -605,7 +678,7 @@ path = Path('/home/node/.pi/agent/sessions')
 matches = [file for file in path.rglob('*.jsonl')
            if 'Factory sandbox system prompt fixture DEFAULT' in file.read_text()]
 assert len(matches) == 1, matches
-print(matches[0].read_text(), end='')
+print(matches[0])
 '''
     with fixture_rpc(container, output, 'system-prompt-cli', session='/tmp/system-prompt-cli.jsonl') as (send_cli, until):
         cases = [
@@ -639,7 +712,27 @@ print(matches[0].read_text(), end='')
             result = frame.get_by_text(reply, exact=True).or_(frame.get_by_text(re.compile(r'^FACTORY SANDBOX PROMPT FAILED')))
             result.first.wait_for(timeout=20000)
             assert frame.get_by_text(reply, exact=True).is_visible(), result.first.inner_text()
-            history = inside('python3', '-c', find_chat).splitlines()
+            if label == 'DEFAULT':
+                session_file = inside('python3', '-c', find_chat)
+                # Let the independent first-turn title update finish writing history.
+                expect(frame.locator('button.session-heading .session-title')).to_have_text('Fix sign-in errors')
+                saved_history = inside('sha256sum', session_file)
+                model_log = inside('cat', '/tmp/fixture.log')
+                assert 'Sandbox prompt DEFAULT' in model_log
+                frame.get_by_role('button', name='Session actions', exact=True).click()
+                frame.get_by_role('button', name='View system prompt', exact=True).click()
+                viewer = frame.get_by_role('region', name='System prompt', exact=True)
+                details = viewer.get_by_role('region', name='Prompt details', exact=True)
+                for text in ('/workspace/AGENTS.md', 'FACTORY PROJECT CONTEXT MARKER', 'Use HTTP_PROXY/HTTPS_PROXY when present.'):
+                    expect(details).to_contain_text(text)
+                page.screenshot(path=str(output / 'system-prompt-viewer.png'))
+                viewer.get_by_role('button', name='Close', exact=True).click()
+                expect(viewer).not_to_be_visible()
+                expect(frame.get_by_label('Message Pi', exact=True)).to_be_editable()
+                assert inside('sha256sum', session_file) == saved_history, 'Viewing the system prompt changed the saved chat'
+                assert inside('cat', '/tmp/fixture.log') == model_log, 'Viewing the system prompt produced another provider receipt'
+                print('PASS The system prompt viewer showed project and Factory instructions and closed with the saved chat intact.')
+            history = inside('cat', session_file).splitlines()
             assert any(reply in entry for entry in history), 'The new reply was not saved'
             if earlier_history:
                 assert history[:len(earlier_history)] == earlier_history, 'Previously saved chat entries changed'
@@ -883,7 +976,7 @@ def check(image, code_server, output, chromium, startup_only, chat_workflows, se
           subagent_case=None, subagent_client=None, subagent_compaction=None, nonblocking_questions=False,
           local_knowledge=False, deep_research=False, system_prompt=False, scheduled_tasks=False,
           reviewed_file_access=None, provider_connection_check=None, full_width=False, profile_services_check=False,
-          profile_edit_check=False, file_references_check=False):
+          profile_edit_check=False, file_references_check=False, session_controls=False):
     if profile_edit_check:
         profile_services_check = True
     output.mkdir(parents=True, exist_ok=True)
@@ -1138,6 +1231,9 @@ file.write_text('FACTORY USER CONTEXT MARKER\\n' + file.read_text())
                          'contextWindow': 131072, 'maxTokens': 8192, 'cost': dict.fromkeys(('input', 'output', 'cacheRead', 'cacheWrite'), 0)}
                 catalogue = {'providers': {'fixture': {'api': 'openai-completions',
                              'baseUrl': 'http://127.0.0.1:19381/v1', 'apiKey': 'fixture-only', 'models': [model]}}}
+                if session_controls:
+                    catalogue['providers']['fixture']['models'].append(
+                        {**model, 'id': 'fixture-alt', 'name': 'Factory alternate', 'input': ['text', 'image']})
                 if subagent_compaction:
                     model['contextWindow'] = 1_048_576
                 inside('tee', '/home/node/.pi/agent/models.json', input=json.dumps(catalogue))
@@ -1228,6 +1324,12 @@ p.write_text(json.dumps(v))
                 assert not frame.get_by_text(re.compile(r'project is not trusted|Grant project trust')).count(), 'A fresh workspace was not trusted'
                 page.screenshot(path=str(output / 'startup.png'))
                 assert ('/auto-review-settings' in notice.inner_text()) == (mode in ('automatic', 'assisted'))
+                if session_controls:
+                    from frostpi_session_controls import check_session_controls
+                    check_session_controls(page, frame, inside, output)
+                    assert not errors, errors
+                    browser.close()
+                    return
                 if file_references_check:
                     from frostpi_references import check as check_file_references
                     try:
@@ -1476,7 +1578,7 @@ p.write_text(json.dumps(v))
                 allow.click()
                 frame.get_by_text('FACTORY FIXTURE READY', exact=True).nth(1).wait_for(timeout=25000)
                 assert marker.read_text().endswith('FINAL_APPROVAL_ARGUMENT')
-                check_external_link(page, frame, send)
+                check_external_link(page, frame, send, root / 'workspace', output)
                 send('/goal Factory goal fixture')
                 frame.get_by_text('FACTORY GOAL TURN', exact=True).first.wait_for(timeout=25000)
                 composer.fill('/goal pause')
@@ -1534,6 +1636,7 @@ if __name__ == '__main__':
     scope.add_argument('--chat-workflows', action='store_true', help='Check steering, branching, forking and continuing the original chat.')
     scope.add_argument('--scheduled-tasks', action='store_true', help='Check schedule visibility, delivery and persistence across restarts.')
     scope.add_argument('--session-naming', action='store_true', help='Check generated and fallback names shared with Pi.')
+    scope.add_argument('--session-controls', action='store_true', help='Check model selection in new chats and editing queued follow-ups.')
     scope.add_argument('--tool-images', action='store_true', help='Check model-visible image results from Pi read and Betterwright.')
     scope.add_argument('--local-knowledge', nargs='?', const='endpoint', choices=('off', 'endpoint'),
                        help='Check keyword search or an embedding endpoint on a read-only mount in both clients.')
@@ -1569,4 +1672,5 @@ if __name__ == '__main__':
           args.subagent_compaction, args.nonblocking_questions, args.local_knowledge, args.deep_research, args.system_prompt,
           scheduled_tasks=args.scheduled_tasks, reviewed_file_access=args.reviewed_file_access,
           provider_connection_check=args.provider_connection_check, profile_services_check=args.profile_services,
-          profile_edit_check=args.profile_edit, file_references_check=args.file_references)
+          profile_edit_check=args.profile_edit, file_references_check=args.file_references,
+          session_controls=args.session_controls)

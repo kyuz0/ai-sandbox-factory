@@ -12,7 +12,10 @@
     "rpiv-ask-user-question": {
       "repository": "https://github.com/kyuz0/rpiv-mono.git",
       "commit": "a791b06a414144d0024bc0ced731c0a9089a108f",
-      "paths": ["packages/rpiv-ask-user-question", "packages/rpiv-config"]
+      "paths": [
+        "packages/rpiv-ask-user-question",
+        "packages/rpiv-config"
+      ]
     },
     "pi-session-naming": {
       "repository": "https://github.com/jmfederico/pi-web.git",
@@ -26,7 +29,7 @@
     },
     "frostpi": {
       "repository": "https://github.com/kyuz0/pi-vscode-ui.git",
-      "commit": "e13f7c0bca36cc35d2ca43069fd0a19ae89f7732"
+      "commit": "0702a8503dee13eb77a92e50c322d45a5ee2f54c"
     }
   }
 }

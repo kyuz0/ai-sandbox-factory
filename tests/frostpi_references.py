@@ -131,22 +131,43 @@ def check(page, frame, inside, output, cwd):
     composer.focus()
     page.keyboard.press('Control+z')
     expect(frame.locator('.cm-file-reference')).to_have_count(2)
-    for key in ('Backspace', 'Delete'):
-        composer.focus()
-        page.keyboard.press('Control+End')
-        for _ in ' after':
-            page.keyboard.press('ArrowLeft')
-        if key == 'Delete':
-            page.keyboard.press('ArrowLeft')
-        page.keyboard.press(key)
+
+    def copy_draft(expected):
+        page.evaluate('navigator.clipboard.writeText("FACTORY CLIPBOARD SENTINEL")')
+        composer.press('Control+a')
+        composer.press('Control+c')
+        page.wait_for_function('expected => navigator.clipboard.readText().then(text => text === expected)', arg=expected)
+
+    # Replace the draft through the editor's normal text-input path. Both drafts
+    # have the same chips, so their count alone cannot acknowledge the replacement.
+    keyboard_text = 'ref:`' + selected + '` between ref:`other file.md`'
+    composer.press('Control+a')
+    page.keyboard.insert_text(keyboard_text)
+    copy_draft(keyboard_text)
+
+    for key, boundary, removed, survivor, remaining in (
+        ('Backspace', 'Control+End', 'other file.md', selected,
+         'ref:`' + selected + '` between '),
+        ('Delete', 'Control+Home', selected, 'other file.md',
+         ' between ref:`other file.md`'),
+    ):
+        composer.press(boundary)
+        composer.press(key)
+        expect(frame.get_by_role('button', name='Edit file reference ' + removed, exact=True)).to_have_count(0)
+        expect(frame.get_by_role('button', name='Edit file reference ' + survivor, exact=True)).to_be_visible()
         expect(frame.locator('.cm-file-reference')).to_have_count(1)
-        page.keyboard.press('Control+z')
+        copy_draft(remaining)
+        composer.press('Control+z')
         expect(frame.locator('.cm-file-reference')).to_have_count(2)
-    composer.focus()
-    page.keyboard.press('Control+a')
-    page.keyboard.press('Control+c')
-    copied = page.evaluate('navigator.clipboard.readText()')
-    assert copied == text, (copied, text)
+        copy_draft(keyboard_text)
+        composer.press('Control+y')
+        copy_draft(remaining)
+        composer.press('Control+z')
+        copy_draft(keyboard_text)
+
+    composer.press('Control+a')
+    page.keyboard.insert_text(text)
+    copy_draft(text)
     composer.fill('')
     page.keyboard.press('Control+v')
     expect(frame.locator('.cm-file-reference')).to_have_count(2)

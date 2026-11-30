@@ -579,7 +579,7 @@ code-server version pinned by Factory. Select only the agent being checked:
 
 ```sh
 PYTHONPATH=. .venv/bin/python tests/native_browser_editor.py claude \
-  --code-server /path/to/code-server-4.145.2-linux-amd64 --chromium /path/to/chromium \
+  --code-server /path/to/code-server-4.146.0-linux-amd64 --chromium /path/to/chromium \
   --output /tmp/factory-claude-editor \
   --controls --attachments --browser --credential-attack --deny --reload --cancel --web-search
 ```
@@ -642,7 +642,7 @@ and its Chromium installation.
 .venv/bin/pip install playwright
 .venv/bin/python -m playwright install chromium
 .venv/bin/python tests/frostpi_editor.py \
-  --image FACTORY_IMAGE --code-server /path/to/code-server-4.145.2-linux-amd64 \
+  --image FACTORY_IMAGE --code-server /path/to/code-server-4.146.0-linux-amd64 \
   --output /tmp/factory-frostpi
 ```
 
@@ -655,7 +655,10 @@ both choices stay available. **Deny** blocks execution and **Allow this exact
 command once** runs the approved command. Remote Markdown images stay blocked.
 External chat links display the full URL and warn about sandbox network restrictions.
 Code-server may also prompt for an untrusted domain. Cancelling either confirmation
-opens no tab. Confirming in both opens exactly one.
+opens no tab. Confirming in both opens exactly one. Trusted destinations still require
+FrostPi confirmation on every opening. Copy Link Address preserves the complete URL,
+including its query and fragment, without opening it. Local and remote image references
+must make no image-load request; supplied tool images are tested separately.
 The test submits a choice, a custom answer and multiple choices through the shared
 question tool. It also dismisses a question and checks the result delivered to the model.
 It pauses and revises a goal in FrostPi, checks its objective and usage in standalone Pi,
@@ -689,7 +692,7 @@ real editor selection/file context menus and `@CurrentFile` completion. The
 synthetic model verifies the exact reference marker and line range, and rejects
 file contents in the request. Sent messages must display the complete marker as
 one tag, while Copy preserves its original text. The browser checks tag editing,
-removal, keyboard Backspace/Delete, undo, clipboard copy/paste and narrow layouts. Mentioning a file
+removal, keyboard Backspace/Delete, undo/redo, clipboard copy/paste and narrow layouts. Mentioning a file
 must leave that file unchanged. The same check selects a chat answer with a mouse
 drag and verifies the browser clipboard after native-menu Copy and Ctrl+C.
 
@@ -697,6 +700,11 @@ Repeat the browser command with `--chat-workflows` and a separate output
 directory to test steering, switching between branches in one session, and
 forking into a separate session. The check continues the original after the fork
 and verifies that the new messages stay in their respective session files.
+
+Use `--session-controls` to check that saved and temporary editor tabs inherit the
+source tab’s model while the sidebar keeps its selection. The same check edits,
+reorders, removes and steers queued messages during a held response. It verifies
+the delivered order and the original queued image bytes at the synthetic provider.
 
 Use `--scheduled-tasks` to check that the list appears with pending jobs, survives
 a session restart, and shows a named delivery once. A second restart preserves
@@ -745,7 +753,7 @@ For authenticated local discovery, run the following after installing Playwright
 and Chromium.
 
 ```sh
-.venv/bin/python tests/local_model_keys.py --code-server-archive /path/to/code-server-4.145.2-linux-amd64.tar.gz
+.venv/bin/python tests/local_model_keys.py --code-server-archive /path/to/code-server-4.146.0-linux-amd64.tar.gz
 ```
 
 The fixture creates and deletes a Podman sandbox, serves two protected model
@@ -793,7 +801,7 @@ so a failure in one mode does not skip the rest.
 
 ```sh
 .venv/bin/python tests/frostpi_editor.py \
-  --image FACTORY_IMAGE --code-server /path/to/code-server-4.145.2-linux-amd64 \
+  --image FACTORY_IMAGE --code-server /path/to/code-server-4.146.0-linux-amd64 \
   --subagents automatic --output /tmp/factory-subagents-automatic
 ```
 
@@ -1082,7 +1090,7 @@ podman build -t localhost/factory-inference-check ai_sandbox_factory/containers/
 .venv/bin/python tests/inference_container.py --image localhost/factory-inference-check --dev-image YOUR_FACTORY_DEV_IMAGE
 .venv/bin/python tests/hosted_container.py \
   --image YOUR_FACTORY_DEV_IMAGE --inference-image localhost/factory-inference-check \
-  --code-server /path/to/code-server-4.145.2-linux-amd64 --output /tmp/factory-hosted-editor
+  --code-server /path/to/code-server-4.146.0-linux-amd64 --output /tmp/factory-hosted-editor
 .venv/bin/python tests/inference_lifecycle.py --dev-image YOUR_FACTORY_DEV_IMAGE
 ```
 
@@ -1559,7 +1567,7 @@ pinned editor archive:
 
 ```sh
 PYTHONPATH=tests:. .venv/bin/python tests/browser_editor_updates.py \
-  --image CACHED_PI_IMAGE --archive /path/to/code-server-4.145.2-linux-amd64.tar.gz
+  --image CACHED_PI_IMAGE --archive /path/to/code-server-4.146.0-linux-amd64.tar.gz
 ```
 
 This disposable fixture opens and authenticates the actual editor before updating
@@ -1801,7 +1809,7 @@ use a cached Factory image and an extracted copy of the pinned code-server:
 
 ```sh
 .venv/bin/python tests/browser_editor_watching.py \
-  --image FACTORY_IMAGE --code-server /path/to/code-server-4.145.2-linux-amd64 \
+  --image FACTORY_IMAGE --code-server /path/to/code-server-4.146.0-linux-amd64 \
   --output /tmp/factory-watcher-results
 ```
 

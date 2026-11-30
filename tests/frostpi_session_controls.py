@@ -1,0 +1,115 @@
+"""Exercise FrostPi session models and editable follow-ups through the installed webview."""
+import json
+import time
+
+from playwright.sync_api import expect
+
+
+PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+
+
+def new_panel(page, button):
+    existing = set(page.frames)
+    button.click()
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        for frame in page.frames:
+            if frame not in existing and frame.locator('.panel-session-header').count():
+                return frame
+        page.wait_for_timeout(100)
+    raise AssertionError(f'No new FrostPi session tab opened. VS Code tabs: {page.get_by_role("tab").all_text_contents()}')
+
+
+def send(frame, label, action='Send to Pi'):
+    frame.get_by_label('Message Pi', exact=True).fill('Factory controls ' + label)
+    frame.get_by_role('button', name=action, exact=True).click()
+
+
+def expect_reply(frame, label):
+    expect(frame.get_by_text('CONTROLS REPLY ' + label, exact=True)).to_be_visible(timeout=30000)
+
+
+def check_session_controls(page, frame, inside, output):
+    def receipts():
+        return json.loads(inside('cat', '/tmp/factory-controls-requests.json'))
+
+    sidebar_model = frame.locator('.model-picker-trigger')
+    expect(sidebar_model).to_have_attribute('title', 'fixture/fixture')
+    send(frame, 'sidebar')
+    expect_reply(frame, 'sidebar')
+    expect(frame.get_by_role('button', name='Send to Pi', exact=True)).to_be_visible()
+
+    frame.get_by_role('button', name='New or resume session', exact=True).click()
+    source = new_panel(page, frame.get_by_text('New session in editor tab', exact=True))
+    source_model = source.locator('.model-picker-trigger')
+    expect(source_model).to_have_attribute('title', 'fixture/fixture')
+    source_model.click()
+    source.get_by_role('button', name='Factory alternate, fixture/fixture-alt', exact=True).click()
+    expect(source_model).to_have_attribute('title', 'fixture/fixture-alt')
+    send(source, 'source')
+    expect_reply(source, 'source')
+    expect(sidebar_model).to_have_attribute('title', 'fixture/fixture')
+
+    saved = new_panel(page, source.get_by_role('button', name='New session in editor tab', exact=True))
+    expect(saved.locator('.model-picker-trigger')).to_have_attribute('title', 'fixture/fixture-alt')
+    expect(saved.locator('.panel-session-header .ephemeral-badge')).to_have_count(0)
+    send(saved, 'saved')
+    expect_reply(saved, 'saved')
+    temporary = new_panel(page, saved.get_by_role('button', name='New temporary session in editor tab', exact=True))
+    expect(temporary.locator('.model-picker-trigger')).to_have_attribute('title', 'fixture/fixture-alt')
+    expect(temporary.locator('.panel-session-header .ephemeral-badge')).to_have_text('Temporary')
+    send(temporary, 'temporary')
+    expect_reply(temporary, 'temporary')
+    expect(sidebar_model).to_have_attribute('title', 'fixture/fixture')
+    expected = [['Factory controls sidebar', 'fixture']]
+    expected.extend(['Factory controls ' + label, 'fixture-alt'] for label in ('source', 'saved', 'temporary'))
+    assert receipts() == expected, receipts()
+    page.screenshot(path=str(output / 'inherited-model.png'))
+
+    send(temporary, 'hold')
+    expect(temporary.get_by_role('button', name='Stop response', exact=True)).to_be_visible()
+    expected.append(['Factory controls hold', 'fixture-alt'])
+    deadline = time.monotonic() + 30
+    while receipts() != expected and time.monotonic() < deadline:
+        page.wait_for_timeout(100)
+    assert receipts() == expected, receipts()
+
+    queue = temporary.get_by_role('region', name='Queued prompts')
+    rows = queue.locator('.queued-text')
+
+    def row(label):
+        return queue.get_by_role('listitem').filter(has=temporary.get_by_text('Factory controls ' + label, exact=True))
+
+    composer = temporary.get_by_label('Message Pi', exact=True)
+    composer.evaluate('''(editor, png) => {
+        const bytes = Uint8Array.from(atob(png), ch => ch.charCodeAt(0));
+        const data = new DataTransfer();
+        data.items.add(new File([bytes], 'queued.png', {type: 'image/png'}));
+        editor.dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true}));
+    }''', PNG)
+    expect(temporary.locator('.attachment-item')).to_have_count(1)
+    for label in ('image original', 'first', 'discard', 'steered'):
+        send(temporary, label, 'Send as Queue')
+        expect(row(label)).to_be_visible()
+
+    expect(row('image original')).to_contain_text('1 image')
+    row('image original').get_by_role('button', name='Edit queued message').click()
+    queue.get_by_role('textbox', name='Edit queued message').fill('Factory controls image saved')
+    queue.get_by_role('button', name='Save', exact=True).click()
+    expect(row('image saved')).to_contain_text('1 image')
+    row('first').get_by_role('button', name='Move up').click()
+    row('discard').get_by_role('button', name='Remove queued message').click()
+    expect(rows).to_have_text(['Factory controls first', 'Factory controls image saved', 'Factory controls steered'])
+    row('steered').get_by_role('button', name='Steer', exact=True).click()
+    expect(row('steered').get_by_role('button', name='Edit queued message')).to_have_count(0)
+    assert receipts() == expected, receipts()
+    page.screenshot(path=str(output / 'pending-messages.png'))
+
+    inside('touch', '/tmp/factory-controls-release')
+    for label in ('steered', 'first', 'image saved'):
+        expect_reply(temporary, label)
+        expected.append(['Factory controls ' + label, 'fixture-alt'])
+    expect(queue).to_have_count(0)
+    assert receipts() == expected, receipts()
+    page.screenshot(path=str(output / 'delivered-messages.png'))
+    print('PASS FrostPi saved and temporary tabs inherited the source model. Pi received the steered and reordered messages once, including the edited message and its original image.')
