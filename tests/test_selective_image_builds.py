@@ -3,6 +3,7 @@ from contextlib import chdir, redirect_stdout
 from hashlib import sha256
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -277,6 +278,39 @@ class RegistryManifest(unittest.TestCase):
 
 
 class PiCommonParent(unittest.TestCase):
+    def test_cli_transfers_the_parent_in_an_artifact_not_secret_filtered_job_outputs(self):
+        for parent in (None, {'recipe': 'common-recipe', 'image_id': 'a' * 64,
+                             'reference': 'docker.io/fixture-account/pi-common@sha256:' + 'b' * 64}):
+            with self.subTest(parent=parent), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                directory = root / 'reused'
+                directory.mkdir()
+                output = root / 'github-output'
+                planned = {'matrix': {'include': [{'name': 'pi-stock', 'roles': 'pi-stock'}]},
+                           'build_count': 1, 'reuse_count': 0 if parent is None else 11,
+                           'common_parent': parent, 'recipes': {'pi-stock': 'stock-recipe'}}
+                with patch.object(planner, 'promoted_index', return_value=('c' * 40, {})), \
+                        patch.object(planner, 'plan', return_value=planned), \
+                        patch.object(planner.subprocess, 'check_output', return_value='d' * 40), \
+                        patch.dict(os.environ, {'GITHUB_OUTPUT': str(output)}, clear=True), \
+                        patch.object(sys, 'argv', ['plan_factory_images.py', 'plan', '--directory', str(directory)]):
+                    planner.main()
+                # Actions drops a job output containing a configured secret,
+                # including a login name also used in public image references.
+                outputs = dict(line.split('=', 1) for line in output.read_text().splitlines()
+                               if 'fixture-account' not in line)
+                self.assertNotIn('common_parent', outputs)
+                self.assertEqual(json.loads(outputs['recipes']), planned['recipes'])
+                artifact = root / 'downloaded-plan.json'
+                shutil.copyfile(directory / 'plan.json', artifact)
+                with patch.dict(os.environ, {}, clear=True), patch.object(planner, 'build_group') as build, \
+                        patch.object(sys, 'argv', ['plan_factory_images.py', 'build', '--roles', 'pi-stock',
+                                                  '--directory', str(root / 'built'), '--plan', str(artifact)]):
+                    planner.main()
+                build.assert_called_once_with(['pi-stock'], root / 'built', parent, planned['recipes'],
+                                              publish=False, authfile=None,
+                                              cache=Path.home() / '.cache/ai-sandbox-factory')
+
     def test_group_passes_its_verified_parent_to_stock_for_published_and_local_builds(self):
         recipes = {role: 'r-' + role for role in ('pi-common', 'pi-stock')}
         for publish in (True, False):

@@ -59,7 +59,6 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       build_count: ${{ steps.plan.outputs.build_count }}
       reuse_count: ${{ steps.plan.outputs.reuse_count }}
-      common_parent: ${{ steps.plan.outputs.common_parent }}
     steps:
       - name: Require main or an indexed maintenance candidate for publication
         if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref != 'refs/heads/main'
@@ -83,12 +82,15 @@ jobs:
           python -m pip install -e .
       - name: Sign in to inspect published candidate manifests
         if: >-
-          env.PUBLISH == 'true' || (github.repository == 'kyuz0/ai-sandbox-factory' &&
-          github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+          (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+          (env.PUBLISH == 'true' || (github.repository == 'kyuz0/ai-sandbox-factory' &&
+          (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/image-maintenance-test-'))))
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
+          : "${DOCKERHUB_USERNAME:?Set the DOCKERHUB_USERNAME GitHub Actions secret for Docker Hub login.}"
+          : "${DOCKERHUB_TOKEN:?Set the DOCKERHUB_TOKEN GitHub Actions secret for Docker Hub login.}"
           printf '%s' "$DOCKERHUB_TOKEN" | skopeo login --authfile "$RUNNER_TEMP/candidate-auth.json" --username "$DOCKERHUB_USERNAME" --password-stdin docker.io
           echo "REGISTRY_AUTH_FILE=$RUNNER_TEMP/candidate-auth.json" >> "$GITHUB_ENV"
       - name: Verify promoted records and select changed images
@@ -102,7 +104,7 @@ jobs:
           echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
           python scripts/plan_factory_images.py plan --directory "$RUNNER_TEMP/reused" "${args[@]}"
       - uses: actions/upload-artifact@v4
-        if: steps.plan.outputs.reuse_count != '0' && success()
+        if: success()
         with:
           name: planned-image-reuse
           path: ${{ runner.temp }}/reused/
@@ -149,8 +151,6 @@ jobs:
     env:
       ROLES: ${{ matrix.roles }}
       PUBLISH: ${{ needs.plan.outputs.publish }}
-      COMMON_PARENT: ${{ needs.plan.outputs.common_parent }}
-      PLANNED_RECIPES: ${{ needs.plan.outputs.recipes }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -166,21 +166,28 @@ jobs:
           python -m pip install -e .
       - name: Sign in to pull base images and publish candidates
         if: >-
-          env.PUBLISH == 'true' || (github.repository == 'kyuz0/ai-sandbox-factory' &&
-          github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+          (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+          (env.PUBLISH == 'true' || (github.repository == 'kyuz0/ai-sandbox-factory' &&
+          (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/image-maintenance-test-'))))
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
+          : "${DOCKERHUB_USERNAME:?Set the DOCKERHUB_USERNAME GitHub Actions secret for Docker Hub login.}"
+          : "${DOCKERHUB_TOKEN:?Set the DOCKERHUB_TOKEN GitHub Actions secret for Docker Hub login.}"
           printf '%s' "$DOCKERHUB_TOKEN" | podman login --authfile "$RUNNER_TEMP/candidate-auth.json" --username "$DOCKERHUB_USERNAME" --password-stdin docker.io
           echo "REGISTRY_AUTH_FILE=$RUNNER_TEMP/candidate-auth.json" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: planned-image-reuse
+          path: ${{ runner.temp }}/reused
       - name: Build and test the selected image roles
         run: |
           args=()
           if [[ "$PUBLISH" == true ]]; then args+=(--publish --authfile "$REGISTRY_AUTH_FILE"); fi
           read -ra roles <<< "$ROLES"
           export FACTORY_SOURCE_SHA="$(git rev-parse HEAD)"
-          python scripts/plan_factory_images.py build --roles "${roles[@]}" --directory "$RUNNER_TEMP/image-result" "${args[@]}"
+          python scripts/plan_factory_images.py build --roles "${roles[@]}" --plan "$RUNNER_TEMP/reused/plan.json" --directory "$RUNNER_TEMP/image-result" "${args[@]}"
       - uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
         with:
           version: v0.76.2

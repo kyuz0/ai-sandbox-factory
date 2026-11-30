@@ -57,9 +57,10 @@ class ContainerBaseTests(unittest.TestCase):
         self.assertIn('COPY --from=awscli /usr/local/aws-cli /usr/local/aws-cli', source)
         # An ECR fallback would put fresh builds back on the quota that caused
         # the failures even while published Factory images stayed on Docker Hub.
-        for folder in ('containers', 'profiles'):
-            for path in (ROOT / folder).rglob('Dockerfile*'):
-                self.assertNotIn('public.ecr.aws/aws-cli/aws-cli', path.read_text(), str(path.relative_to(ROOT)))
+        sources = [*ROOT.rglob('Dockerfile*'), *ROOT.rglob('*.py'),
+                   *(ROOT.parent / 'scripts').rglob('*.py')]
+        for path in sources:
+            self.assertNotIn('public.ecr.aws/aws-cli/aws-cli', path.read_text(), str(path.relative_to(ROOT.parent)))
 
 
 if __name__ == '__main__':

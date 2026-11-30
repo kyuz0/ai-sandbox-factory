@@ -118,6 +118,10 @@ Selective-build tests cover unchanged sets, changed Pi inputs, stock-only change
 weekly OS refreshes, missing evidence, registry failures and incomplete results.
 They check shared-base reuse and preserve original build commits. Release evidence
 tests cover grouped historical records and exact digest, image-ID and scan matching.
+CI authentication fixtures cover missing secrets, inherited pull credentials and
+anonymous published-image verification. The stock-only plan handoff also covers
+a public registry namespace matching a login secret, which Actions filters from
+job outputs; the parent record travels in the plan artifact.
 For workflow changes, also run a candidate tag with unchanged recipes: all twelve
 digests must be reused, rescanned and included in the index, with no build jobs.
 Check a changed-image run against its plan and confirm unrelated digests stay fixed.

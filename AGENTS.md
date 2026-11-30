@@ -535,6 +535,9 @@ When moving an upstream image, update its Dockerfile and automated pin resolver
 together. CI registry authentication must reach base-image pulls and metadata
 resolution, not just pushes. Test authenticated builds and anonymous access to
 published images separately.
+Transfer public registry references between CI jobs through artifacts when they
+can contain a configured login name; secret filtering can suppress job outputs.
+Test the producer-to-consumer handoff, not just each helper in isolation.
 Async, thread-pool, browser and proxy checks require local socket IPC. A restricted
 shell can allow creating a socket pair but block writes, leaving Python waiting
 at thread-pool shutdown. Use execution permissions that allow local sockets;

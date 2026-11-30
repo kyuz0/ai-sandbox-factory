@@ -139,6 +139,8 @@ jobs:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
+          : "${DOCKERHUB_USERNAME:?Set the DOCKERHUB_USERNAME GitHub Actions secret for Docker Hub login.}"
+          : "${DOCKERHUB_TOKEN:?Set the DOCKERHUB_TOKEN GitHub Actions secret for Docker Hub login.}"
           authfile="$RUNNER_TEMP/dockerhub-auth.json"
           printf '%s' "$DOCKERHUB_TOKEN" | podman login --authfile "$authfile" --username "$DOCKERHUB_USERNAME" --password-stdin docker.io
           echo "REGISTRY_AUTH_FILE=$authfile" >> "$GITHUB_ENV"

@@ -193,6 +193,7 @@ def main():
     build = operations.add_parser('build')
     build.add_argument('--roles', nargs='+', choices=SMOKE, required=True)
     build.add_argument('--directory', type=Path, required=True)
+    build.add_argument('--plan', type=Path, required=True)
     build.add_argument('--publish', action='store_true')
     build.add_argument('--authfile', type=Path)
     scan_args = operations.add_parser('scan')
@@ -206,18 +207,22 @@ def main():
         baseline, snapshot = promoted_index(args.reuse_from)
         result = plan(snapshot, baseline, args.directory, args.authfile)
         source = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+        report = json.dumps({'source_commit': source, **result}, indent=2)
+        (args.directory / 'plan.json').write_text(report + '\n')
         if 'GITHUB_OUTPUT' in os.environ:
             with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
                 print(f'source_commit={source}', file=output)
-                for key, value in result.items():
-                    print(f'{key}={json.dumps(value, separators=(",", ":"))}', file=output)
+                # Registry references can contain the public login name.
+                # Actions suppresses matching job outputs as possible secrets;
+                # carry the verified parent in the plan artifact instead.
+                for key in ('matrix', 'build_count', 'reuse_count', 'recipes'):
+                    print(f'{key}={json.dumps(result[key], separators=(",", ":"))}', file=output)
         else:
-            report = json.dumps({'source_commit': source, **result}, indent=2)
-            (args.directory / 'plan.json').write_text(report + '\n')
             print(report)
     elif args.operation == 'build':
-        build_group(args.roles, args.directory, json.loads(os.environ.get('COMMON_PARENT', 'null')),
-                    json.loads(os.environ['PLANNED_RECIPES']), publish=args.publish,
+        planned = json.loads(args.plan.read_text())
+        build_group(args.roles, args.directory, planned['common_parent'],
+                    planned['recipes'], publish=args.publish,
                     authfile=args.authfile, cache=Path.home() / '.cache/ai-sandbox-factory')
     elif args.operation == 'scan':
         scan(args.directory, args.podman_socket)

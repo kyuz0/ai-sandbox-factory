@@ -276,6 +276,7 @@ class FactoryImagePublication(unittest.TestCase):
     def test_published_index_uses_registry_manifests_pulled_anonymously_and_smoked(self):
         auth = self.root / 'private-login.json'
         auth.write_text('{"auths":{"docker.io":{"auth":"synthetic-private-token"}}}')
+        self.enterContext(patch.dict(os.environ, REGISTRY_AUTH_FILE=str(auth)))
         result = self.execute('--roles', 'gateway', 'inference', '--publish', '--push-authfile', auth)
         self.assertEqual(set(result), {'version', 'images'})
         self.assertEqual(result['version'], 1)
@@ -293,6 +294,10 @@ class FactoryImagePublication(unittest.TestCase):
             smokes = [i for i, args in enumerate(self.engine.commands) if args[1] == 'run' and reference in args]
             self.assertEqual(len(smokes), len(publisher.SMOKE[role]))
             self.assertGreater(min(smokes), pull)
+        verification_start = len(self.engine.commands)
+        verified = publisher.verify_index(self.output, ['gateway', 'inference'])
+        self.assertCountEqual([args[-1] for args in self.engine.commands[verification_start:] if args[1] == 'pull'],
+                              [verified[role]['reference'] for role in ('gateway', 'inference')])
         for args in self.engine.commands:
             self.assertEqual(str(auth) in args, args[1] == 'push')
             self.assertNotIn('synthetic-private-token', ' '.join(args))
@@ -393,6 +398,15 @@ class FactoryImagePublication(unittest.TestCase):
         self.assertEqual(build['env']['PUBLISH'], '${{ needs.plan.outputs.publish }}')
         self.assertEqual(build['if'], "needs.plan.outputs.build_count != '0'")
         self.assertEqual(build['strategy']['matrix'], '${{ fromJSON(needs.plan.outputs.matrix) }}')
+        self.assertNotIn('common_parent', plan['outputs'])
+        self.assertNotIn('COMMON_PARENT', build['env'])
+        upload_plan = next(step for step in plan['steps'] if step.get('uses', '').startswith('actions/upload-artifact@'))
+        self.assertEqual(upload_plan['if'], 'success()')
+        download_plan = next(step for step in build['steps'] if step.get('uses', '').startswith('actions/download-artifact@'))
+        self.assertEqual(download_plan['with']['name'], upload_plan['with']['name'])
+        build_step = next(step for step in build['steps'] if 'plan_factory_images.py build' in step.get('run', ''))
+        self.assertLess(build['steps'].index(download_plan), build['steps'].index(build_step))
+        self.assertIn('--plan "$RUNNER_TEMP/reused/plan.json"', build_step['run'])
         self.assertEqual(reuse['if'], "needs.plan.outputs.reuse_count != '0'")
         self.assertEqual(set(index['needs']), {'plan', 'reuse', 'candidate'})
         for requirement in ("needs.plan.result == 'success'", "needs.plan.outputs.publish == 'true'",
@@ -409,8 +423,10 @@ class FactoryImagePublication(unittest.TestCase):
             if task in (plan, build):
                 self.assertEqual(len(protected), 1)
                 self.assertEqual(protected[0]['if'],
-                                 "env.PUBLISH == 'true' || (github.repository == 'kyuz0/ai-sandbox-factory' && "
-                                 "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')")
+                                 "(github.event_name == 'push' || github.event_name == 'schedule' || "
+                                 "github.event_name == 'workflow_dispatch') && (env.PUBLISH == 'true' || "
+                                 "(github.repository == 'kyuz0/ai-sandbox-factory' && (github.ref == 'refs/heads/main' || "
+                                 "startsWith(github.ref, 'refs/tags/image-maintenance-test-'))))")
                 self.assertEqual(set(protected[0]['env']), {'DOCKERHUB_USERNAME', 'DOCKERHUB_TOKEN'})
             else:
                 self.assertFalse(protected)
@@ -448,8 +464,16 @@ class FactoryImagePublication(unittest.TestCase):
                     shell = f'{tool}() {{ printf "%s\\n" "$@" > "$RUNNER_TEMP/args"; cat > "$RUNNER_TEMP/stdin"; }}'
                     test_env = {**os.environ, 'DOCKERHUB_USERNAME': 'fixture', 'DOCKERHUB_TOKEN': 'fixture-password',
                                 'RUNNER_TEMP': temporary, 'GITHUB_ENV': str(environment)}
-                    result = subprocess.run(['bash', '-euo', 'pipefail', '-c', shell + '\n' + login['run']],
-                                            env=test_env, capture_output=True, text=True, check=True)
+                    command = ['bash', '-euo', 'pipefail', '-c', shell + '\n' + login['run']]
+                    for key in secrets:
+                        with self.subTest(missing=key):
+                            failed = subprocess.run(command, env={**test_env, key: ''}, capture_output=True, text=True)
+                            self.assertNotEqual(failed.returncode, 0)
+                            self.assertIn(f'Set the {key} GitHub Actions secret', failed.stderr)
+                            self.assertNotIn('fixture-password', failed.stdout + failed.stderr)
+                            self.assertFalse((root / 'args').exists())
+                            self.assertFalse(environment.exists())
+                    result = subprocess.run(command, env=test_env, capture_output=True, text=True, check=True)
                     variable, path = environment.read_text().strip().split('=', 1)
                     self.assertEqual(variable, 'REGISTRY_AUTH_FILE')
                     self.assertEqual(Path(path).parent, root)
