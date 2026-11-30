@@ -24,7 +24,7 @@ class CopyAgentUITests(unittest.IsolatedAsyncioTestCase):
             reference.mkdir()
             config = dict(name='source', primary_agent='pi', engine='podman', profile=profile,
                           memory='12g', network='allowlist', workspace=str(root / 'original'),
-                          model_providers={'local': {}}, local_model_ports='8000', subagents=True,
+                          model_providers=[{'name': 'local', 'settings': {}}], local_model_ports='8000', subagents=True,
                           extra_folders=[dict(name='reference', source=str(reference), read_only=True)],
                           advisors={'providers': ['claude']},
                           options=options({'browser': False, 'knowledge_embedding': 'endpoint',

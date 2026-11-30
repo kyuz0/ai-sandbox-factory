@@ -340,7 +340,7 @@ class ContainerUpdateApplyTests(unittest.TestCase):
                 renew.assert_called_once_with('podman', 'original-signer', state / 'aws-access/identity.json',
                                               'fixture', session['Expiration'])
                 broker_seed.assert_called_once_with('podman', 'original-broker', {'routes': {}, 'token': token}, plugin)
-                keyring.assert_called_once_with(plugin)
+                keyring.assert_called_once_with(plugin, 'fixture')
                 assume.assert_not_called()
                 self.assertFalse((state / 'profile-preparation').exists())
 

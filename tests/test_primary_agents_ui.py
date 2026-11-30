@@ -108,7 +108,7 @@ class PrimaryAgentsUI(unittest.TestCase):
             actions = dict((action, label) for label, action in app.screen.actions)
             self.assertEqual(set(actions), {'primary-sign-in', 'folders', 'network-settings',
                                             'connectors', 'skills', 'primary-browser', 'primary-approvals',
-                                            'system-prompt', 'resources', 'editor-settings'})
+                                            'system-prompt', 'resources', 'editor-settings', 'profile-information'})
             await app.pop_screen()
             await app.push_screen(PrimarySignIn(record))
             await pilot.pause()

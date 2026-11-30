@@ -95,7 +95,9 @@ class SandboxJobsTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn(phrase, warning)
                 field.value = 'jq --allow-unauthenticated'
                 await pilot.press('enter')
-                self.assertIn('Enter Debian package names', str(app.screen.query_one('#system-packages-error').render()))
+                error = str(app.screen.query_one('#system-packages-error').render())
+                self.assertIn("Invalid Debian package names: '--allow-unauthenticated'", error)
+                self.assertIn('Enter names such as jq', error)
                 self.assertFalse(calls)
                 await pilot.press('escape')
                 self.assertFalse(calls)

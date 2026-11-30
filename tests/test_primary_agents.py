@@ -177,11 +177,11 @@ class PrimaryAgentIsolation(unittest.TestCase):
                         '/usr/local/bin/' + provider, *suffix])
 
     def test_native_editor_opens_before_account_sign_in(self):
-        from ai_sandbox_factory import browser_editor
+        from ai_sandbox_factory import browser_shell
         for provider in ('codex', 'claude', 'agy'):
             with self.subTest(provider=provider), patch.object(sandbox, 'up') as up, \
                     patch.object(primary_agents, 'has_sign_in', side_effect=AssertionError('Native editor owns sign-in')), \
-                    patch.object(browser_editor, 'open_browser_editor') as editor:
+                    patch.object(browser_shell, 'open_editor') as editor:
                 config = {**self.config, 'primary_agent': provider}
                 sandbox.open_selected(config, Path('/private-state'), mode='browser')
                 up.assert_called_once_with(config, Path('/private-state'))
