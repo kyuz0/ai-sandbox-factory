@@ -11,7 +11,7 @@ from . import connector_settings, editor_settings, host_platform, settings_archi
 from .file_browser import PathField
 from .operations import DEFAULT_SETTINGS
 from .sandbox_options import options
-from .tui_widgets import Feedback
+from .tui_widgets import Feedback, live_ui_owner
 
 
 def imported_draft(opened, path):
@@ -57,6 +57,7 @@ class SettingsTransfer(ModalScreen):
         self.path = path or (str(Path.home() / (name + '-settings.zip')) if name else '')
         self.error = error
         self.request = None
+        self.pending_import = None
 
     def compose(self):
         with Vertical(id='settings-transfer-box'):
@@ -157,7 +158,7 @@ class SettingsTransfer(ModalScreen):
                 raise
 
     def loaded(self, request, opened, draft, error):
-        if not self.is_attached or request is not self.request:
+        if not live_ui_owner(self) or request is not self.request:
             if opened:
                 opened.close()
             return
@@ -168,13 +169,28 @@ class SettingsTransfer(ModalScreen):
             self.query_one('#settings-transfer-fields').disabled = False
             self.show_error(error)
             return
+        self.pending_import = (opened, draft)
+        self.continue_import()
+
+    def continue_import(self):
+        if self.pending_import is None or not live_ui_owner(self) or not self.is_active:
+            return
         from .sandbox_tui import NewSandbox
+        opened, draft = self.pending_import
+        self.pending_import = None
         app = self.app
         self.dismiss()
         app.push_screen(NewSandbox(draft, imported=opened))
 
+    def on_screen_resume(self):
+        self.continue_import()
+
     def on_unmount(self):
         self.request = None
+        if self.pending_import:
+            opened, _ = self.pending_import
+            self.pending_import = None
+            opened.close()
 
     def action_cancel(self):
         self.request = None

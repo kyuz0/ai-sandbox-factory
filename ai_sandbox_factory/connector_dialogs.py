@@ -10,7 +10,7 @@ from textual.widgets import Button, Collapsible, Input, Label, Static
 from . import connectors
 from .connector_fields import ConnectorFields
 from .connector_settings import TOKEN_SHARING
-from .tui_widgets import Checkbox, Command, Details, EntryDialog, Feedback
+from .tui_widgets import Checkbox, Command, Details, EntryDialog, Feedback, live_ui_owner
 
 DISCONNECT_EFFECT = 'Disconnecting removes access for this sandbox. Your saved token stays on this computer.'
 
@@ -26,6 +26,7 @@ class ConnectorToken(EntryDialog):
     def __init__(self, plugin):
         super().__init__()
         self.plugin = plugin
+        self.token_saved = False
 
     def compose(self):
         with Vertical(id='confirm-box'):
@@ -51,12 +52,21 @@ class ConnectorToken(EntryDialog):
         try:
             await asyncio.to_thread(connectors.store_token, self.plugin, value)
         except (ValueError, OSError) as error:
-            if self.is_attached:
+            if live_ui_owner(self):
                 self.query_one('#import-connector-error', Feedback).update(str(error))
                 self.query_one('#import-connector-save', Button).disabled = False
         else:
-            if self.is_attached:
-                self.dismiss(True)
+            if live_ui_owner(self):
+                self.token_saved = True
+                self.finish_save()
+
+    def finish_save(self):
+        if self.token_saved and live_ui_owner(self) and self.is_active:
+            self.token_saved = False
+            self.dismiss(True)
+
+    def on_screen_resume(self):
+        self.finish_save()
 
     @on(Button.Pressed, '#import-connector-cancel')
     def action_cancel(self):
@@ -189,16 +199,17 @@ class ExternalConnectorDialog(ModalScreen):
     @work(exclusive=True)
     async def check_token(self, *, initial=False):
         try:
-            self.token_ready = await asyncio.to_thread(connectors.has_token, self.connector)
-            message = ('Token saved on this computer.' if self.token_ready else
+            ready = await asyncio.to_thread(connectors.has_token, self.connector)
+            message = ('Token saved on this computer.' if ready else
                        'Save your service token on this computer, then choose Check again.\n' +
                        ('Choose Set up token… to save it for the imported service.' if self.imported else
                         'ai-sandbox-factory connector-login ' + self.connector.id))
         except (ValueError, OSError) as exc:
-            self.token_ready = False
+            ready = False
             message = 'Could not check the saved token. ' + str(exc)
-        if not self.is_mounted:
+        if not live_ui_owner(self):
             return
+        self.token_ready = ready
         self.query_one('#connector-token', Static).update(message)
         self.query_one('#connector-retry', Button).display = not self.token_ready
         self.update_choices()
@@ -214,7 +225,7 @@ class ExternalConnectorDialog(ModalScreen):
     @on(Button.Pressed, '#connector-token-setup')
     def setup_token(self):
         def finished(saved):
-            if saved and self.is_attached:
+            if saved and live_ui_owner(self):
                 if self.check_credentials:
                     self.check_token()
                 else:

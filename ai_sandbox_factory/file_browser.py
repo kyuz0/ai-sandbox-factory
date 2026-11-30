@@ -18,7 +18,7 @@ from textual_fspicker.path_filters import Filter
 from textual_fspicker.safe_tests import is_dir
 
 from . import host_platform
-from .tui_widgets import Checkbox, Feedback
+from .tui_widgets import Checkbox, Feedback, live_ui_owner
 
 
 Icons.set_picker(lambda path: Text('▸' if is_dir(path) else '·'))
@@ -116,14 +116,17 @@ class FilteredNavigation(DirectoryNavigation):
             self._repopulate_display()
         self.load_entries(self.generation, self.location, self.filter_text.casefold(),
                           self.recursive and bool(self.filter_text), self.show_hidden,
-                          self.show_files, self.file_filter, self._styles)
+                          self.show_files, self.file_filter, self._styles, max(1, self.size.height))
 
     @work(exclusive=True, thread=True, group='picker-listing')
-    def load_entries(self, generation, base, query, recursive, hidden, files, allowed, styles):
+    def load_entries(self, generation, base, query, recursive, hidden, files, allowed, styles, batch_size):
         worker = get_current_worker()
         errors, batch = [], []
-        cancelled = lambda: worker.is_cancelled or not self.is_mounted
-        self.app.call_from_thread(self.receive_entries, generation, [], True, recursive, ())
+        app = self.app
+        cancelled = lambda: worker.is_cancelled or not app.is_running
+        if cancelled():
+            return
+        app.call_from_thread(self.receive_entries, generation, [], True, recursive, ())
         for path in matching_paths(base, query if recursive else '', recursive=recursive,
                                    hidden=hidden if recursive else True, files=files,
                                    allowed=allowed or (lambda _: True), root=self.root,
@@ -135,14 +138,14 @@ class FilteredNavigation(DirectoryNavigation):
             except OSError as error:
                 errors.append(f'{path}: {error}')
             # A viewport-sized batch keeps the UI responsive and provides backpressure.
-            if recursive and len(batch) >= max(1, self.size.height):
-                self.app.call_from_thread(self.receive_entries, generation, batch, False, recursive, ())
+            if recursive and len(batch) >= batch_size:
+                app.call_from_thread(self.receive_entries, generation, batch, False, recursive, ())
                 batch = []
         if not cancelled():
-            self.app.call_from_thread(self.receive_entries, generation, batch, False, False, errors)
+            app.call_from_thread(self.receive_entries, generation, batch, False, False, errors)
 
     def receive_entries(self, generation, entries, reset, searching, errors):
-        if generation != self.generation or not self.is_mounted:
+        if generation != self.generation or not live_ui_owner(self):
             return
         if reset:
             self.errors = []

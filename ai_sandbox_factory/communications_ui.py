@@ -4,7 +4,7 @@ from textual import on, work
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, Collapsible, Input, Label, Link, Static
-from .tui_widgets import EntryDialog, Checkbox, Feedback
+from .tui_widgets import EntryDialog, Checkbox, Feedback, live_ui_owner
 from .settings_catalog import CATEGORIES
 from . import communications
 
@@ -117,10 +117,12 @@ class CommunicationsForm(Vertical):
         service = self.app.service
         if hasattr(service, 'communication_status'):
             try:
-                self.status = await asyncio.to_thread(service.communication_status, name)
+                status = await asyncio.to_thread(service.communication_status, name)
             except (ValueError, OSError):
-                self.status = None
-            self.sync()
+                status = None
+            if live_ui_owner(self):
+                self.status = status
+                self.sync()
 
     @on(Checkbox.Changed, '#slack-enabled')
     def sync(self):

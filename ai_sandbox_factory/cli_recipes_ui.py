@@ -9,7 +9,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Static, TextArea
 
 from .file_browser import FolderPicker
-from .tui_widgets import Feedback
+from .tui_widgets import Feedback, live_ui_owner
 
 
 class CLICommands(ModalScreen):
@@ -66,7 +66,7 @@ class CLICommands(ModalScreen):
                     raise
 
     def loaded(self, recipe, error):
-        if not self.is_attached:
+        if not live_ui_owner(self):
             return
         self.recipe = recipe
         self.query_one('#cli-title', Static).update('CLI commands' + (' · ' + recipe.title if recipe else ''))
@@ -80,7 +80,7 @@ class CLICommands(ModalScreen):
         self.call_after_refresh(self.focus_action)
 
     def focus_action(self):
-        if self.is_attached:
+        if live_ui_owner(self) and self.is_active:
             self.query_one('#cli-copy' if self.recipe and self.recipe.steps else '#cli-close', Button).focus()
 
     def on_resize(self):
@@ -88,7 +88,7 @@ class CLICommands(ModalScreen):
             self.call_after_refresh(self.render_commands)
 
     def render_commands(self):
-        if not self.is_attached or self.recipe is None:
+        if not live_ui_owner(self) or self.recipe is None:
             return
         area = self.query_one('#cli-text', TextArea)
         width = (area.content_size.width or self.size.width - 6) - area.styles.scrollbar_size_vertical

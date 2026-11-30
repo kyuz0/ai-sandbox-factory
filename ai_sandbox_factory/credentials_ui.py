@@ -6,7 +6,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Label, Select, Static
 
 from . import inference, provider_credentials
-from .tui_widgets import EntryDialog, Checkbox, Feedback
+from .tui_widgets import EntryDialog, Checkbox, Feedback, live_ui_owner
 
 
 def key_caption(label=None):
@@ -163,7 +163,7 @@ class CredentialFields(Vertical):
             provider_credentials.forget(ref)
             log('Forgot saved key “' + label + '”. Existing sandbox connections keep their keys.')
         def forgotten(_):
-            if self.is_mounted:
+            if live_ui_owner(self):
                 self.refresh_choices()
         app.start_task('Saved API keys', 'Forget saved key “' + label + '”', forget,
                        working='Forgetting saved key', on_success=forgotten,

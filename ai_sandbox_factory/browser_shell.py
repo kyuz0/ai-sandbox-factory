@@ -274,9 +274,9 @@ class Shell:
         return self.url + '/#pair=' + self.pair_code
 
     async def snapshot(self):
-        config = json.loads((self.state / 'config.json').read_text())
         editor = await asyncio.to_thread(browser_editor.runtime, self.state)
         job = job_status(self.state)
+        config = json.loads((self.state / 'config.json').read_text())
         network = job.get('network_before', config.get('network', 'allowlist')) if job and job['status'] == 'running' else config.get('network', 'allowlist')
         controls = job.get('controls_before') if job and job['status'] == 'running' else None
         return {'name': self.state.name, 'network': network,

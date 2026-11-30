@@ -5,7 +5,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, Input, Label, Select, Static, TextArea
 
 from . import aws_access, aws_profiles
-from .tui_widgets import Checkbox, EntryDialog, Feedback
+from .tui_widgets import Checkbox, EntryDialog, Feedback, live_ui_owner
 
 
 class AWSAccessDialog(EntryDialog):
@@ -233,7 +233,7 @@ class AWSProfileChoices(Vertical):
                     aws_profiles.apply_selected(service, profile, selected, log)
                     log('Selected sandboxes updated.')
                 def refreshed(_):
-                    if self.is_mounted:
+                    if live_ui_owner(self):
                         self.show_profile()
                 self.app.start_task('AWS access profiles', 'Update AWS access', apply,
                                     working='Updating AWS access', targets=set(selected),

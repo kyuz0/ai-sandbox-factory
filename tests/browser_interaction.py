@@ -10,6 +10,57 @@ from playwright.sync_api import sync_playwright
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from ai_sandbox_factory import sandbox
 from ai_sandbox_factory.browser_viewer import ensure_viewer
+
+
+def check_clipboard_requests(page):
+    copy = page.get_by_role('button', name='Copy text', exact=True)
+    paste = page.get_by_role('button', name='Paste text', exact=True)
+    text = page.get_by_label('Clipboard text')
+    observe = page.get_by_label('Observe', exact=True)
+    page.evaluate("""() => {
+        navigator.clipboard.writeText = value => new Promise((resolve, reject) => {
+            window.clipboardRequest = {value, resolve, reject};
+        });
+    }""")
+    try:
+        copy.click()
+        assert page.evaluate('clipboardRequest.value') == 'Clipboard round trip'
+        paste.click()
+        text.fill('New paste draft')
+        page.evaluate('clipboardRequest.reject()')
+        assert text.input_value() == 'New paste draft' and text.is_editable()
+        assert page.get_by_role('button', name='Paste', exact=True).is_visible()
+        page.get_by_role('button', name='Close', exact=True).click()
+
+        copy.click()
+        observe.check()
+        observe.uncheck()
+        page.evaluate('clipboardRequest.resolve()')
+        assert page.locator('#status').inner_text() == 'Connected'
+        assert not page.locator('#clipboard').is_visible()
+
+        copy.click()
+        page.evaluate('clipboardRequest.reject()')
+        assert page.get_by_role('heading', name='Copy from the browser').is_visible()
+        assert text.input_value() == 'Clipboard round trip' and not text.is_editable()
+        # close() queues its event. Reopen and type before that event is delivered.
+        page.evaluate("""async () => {
+            const dialog = document.querySelector('#clipboard');
+            const closed = new Promise(resolve => dialog.addEventListener('close', resolve, {once:true}));
+            document.querySelector('#cancel').click();
+            document.querySelector('#paste').click();
+            dialog.querySelector('textarea').value = 'Reopened draft';
+            await closed;
+        }""")
+        assert text.input_value() == 'Reopened draft' and text.is_editable()
+        page.get_by_role('button', name='Close', exact=True).click()
+        copy.click()
+        page.evaluate('clipboardRequest.resolve()')
+        assert page.locator('#status').inner_text() == 'Copied'
+    finally:
+        page.evaluate('delete navigator.clipboard.writeText')
+
+
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--state-dir',type=Path,required=True)
 parser.add_argument('--name',required=True)
@@ -69,6 +120,7 @@ try:
   click('#text');page.keyboard.press('Control+a');page.keyboard.press('Backspace')
   page.get_by_role('button',name='Paste text',exact=True).click();page.get_by_label('Clipboard text').fill('Clipboard round trip');page.get_by_role('button',name='Paste',exact=True).click();eventually("()=>document.querySelector('#text').value",'Clipboard round trip')
   page.keyboard.press('Control+a');page.keyboard.press('Control+c');page.get_by_role('button',name='Copy text',exact=True).wait_for();page.wait_for_function("()=>!document.querySelector('#copy').disabled")
+  check_clipboard_requests(page)
   print('PASS explicit clipboard transfer',flush=True)
   page.get_by_role('button',name='Paste text',exact=True).click();page.get_by_label('Clipboard text').fill('x'*(256*1024+1));page.get_by_role('button',name='Paste',exact=True).click()
   assert 'too large' in page.get_by_role('heading').inner_text();assert len(connections)==1

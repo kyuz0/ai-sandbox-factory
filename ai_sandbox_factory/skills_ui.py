@@ -11,7 +11,7 @@ from textual.widgets import Button, Footer, Header, Input, Label, Static
 
 from . import skill_library
 from .file_browser import PathField
-from .tui_widgets import Checkbox, Feedback
+from .tui_widgets import Checkbox, Feedback, live_ui_owner
 
 
 def saved_skills_summary(count):
@@ -56,9 +56,12 @@ class SkillSelection(Vertical):
         await self.refresh_choices()
 
     async def refresh_choices(self, _=None):
+        if not live_ui_owner(self):
+            return
         listing = self.query_one('#skill-choices', Vertical)
+        request = self._row_refresh = object()
         await listing.remove_children()
-        if not listing.is_attached:
+        if self._row_refresh is not request or not live_ui_owner(listing):
             return
         self.rows = skill_library.entries()
         choices = []
@@ -84,7 +87,8 @@ class SkillSelection(Vertical):
         choices.extend(Checkbox('Missing library skill · ' + key, value=True, id='library-skill-' + key)
                        for key in sorted(missing))
         await listing.mount(*choices)
-        self.post_message(self.Changed())
+        if self._row_refresh is request and live_ui_owner(listing):
+            self.post_message(self.Changed())
 
     def summary(self):
         saved = [row for row in self.existing if row['name'] not in self.removed]
@@ -96,6 +100,8 @@ class SkillSelection(Vertical):
 
     @on(Checkbox.Changed)
     def changed(self, event):
+        if not live_ui_owner(event.checkbox):
+            return
         for feedback in self.query('Feedback'):
             feedback.update('')
         identifier = event.checkbox.id or ''
@@ -148,22 +154,28 @@ class SkillLibrary(Vertical):
         self.app.push_screen(ImportSkills())
 
     async def refresh_library(self, _=None):
+        if not live_ui_owner(self):
+            return
         listing = self.query_one('#library-list', Vertical)
+        request = self._row_refresh = object()
         await listing.remove_children()
+        if self._row_refresh is not request or not live_ui_owner(listing):
+            return
         rows = skill_library.entries()
-        if not rows:
-            await listing.mount(Static('Your skill library is empty. Use Add skills… to import a Git repository or local folder.'))
+        widgets = []
         for key, row in sorted(rows.items(), key=lambda pair: pair[1]['name']):
-            box = Vertical(classes='package-row')
-            await listing.mount(box)
             folder = 'Source root' if row['folder'] == '.' else row['folder']
-            await box.mount(Label(row['name'], classes='package-title', markup=False),
-                            Static(row['description'], markup=False, classes='setting-help'),
-                            Static(' · '.join((row['source'], folder, row['commit'][:12])),
-                                   markup=False, classes='setting-help'))
-            actions = Horizontal(classes='buttons package-actions')
-            await box.mount(actions)
-            await actions.mount(Button('Update…', id='update-' + key), Button('Remove', id='remove-' + key))
+            widgets.append(Vertical(
+                Label(row['name'], classes='package-title', markup=False),
+                Static(row['description'], markup=False, classes='setting-help'),
+                Static(' · '.join((row['source'], folder, row['commit'][:12])), markup=False, classes='setting-help'),
+                Horizontal(Button('Update…', id='update-' + key), Button('Remove', id='remove-' + key),
+                           classes='buttons package-actions'),
+                classes='package-row',
+            ))
+        if not widgets:
+            widgets.append(Static('Your skill library is empty. Use Add skills… to import a Git repository or local folder.'))
+        await listing.mount(*widgets)
 
     @on(Button.Pressed)
     def pressed(self, event):
@@ -189,7 +201,7 @@ class SkillLibrary(Vertical):
             skill_library.remove(key)
             log('Skill removed from the library. Saved sandboxes keep their copies.')
         def refreshed(_):
-            if self.is_mounted:
+            if live_ui_owner(self):
                 self.call_later(self.refresh_library)
         app.start_task('Skill library', 'Remove library skill', remove,
                        working='Removing skill', on_success=refreshed, followup_label='Return to skill library')
@@ -245,18 +257,23 @@ class ImportSkills(Screen):
     @on(Input.Changed, '#skill-source')
     @on(Input.Changed, '#skill-ref')
     async def source_changed(self):
-        if self.is_mounted:
+        if live_ui_owner(self):
+            request = self._candidate_update = object()
             self.rows = []
             self.candidates = []
             self.query_one('#skill-search', Input).value = ''
             self.query_one('#skill-search-setting').display = False
             self.query_one('#skill-import-save', Button).disabled = True
             await self.query_one('#skill-candidates', Vertical).remove_children()
+            if self._candidate_update is not request or not live_ui_owner(self):
+                return
             self.query_one('#skill-import-status', Static).display = True
             self.query_one('#skill-import-status', Static).update('Find and validate skills after changing the source.')
 
     @on(Input.Changed, '#skill-search')
     def search_changed(self):
+        if not live_ui_owner(self):
+            return
         self.filter_candidates()
         if self.search_scroll_timer is not None:
             self.search_scroll_timer.stop()
@@ -265,6 +282,8 @@ class ImportSkills(Screen):
             self.search_scroll_timer = self.set_timer(0.05, self.show_search_results)
 
     def show_search_results(self):
+        if not live_ui_owner(self):
+            return
         search = self.query_one('#skill-search-setting')
         form = self.query_one(VerticalScroll)
         visible = next((box for _, _, box, _ in self.candidates if box.display), None)
@@ -275,7 +294,7 @@ class ImportSkills(Screen):
 
     @on(Checkbox.Changed)
     def filter_candidates(self):
-        if not self.is_mounted:
+        if not live_ui_owner(self):
             return
         terms = self.query_one('#skill-search', Input).value.casefold().split()
         shown = selected = 0
@@ -318,10 +337,12 @@ class ImportSkills(Screen):
                 if staging:
                     staging.cleanup()
         def installed(_):
-            if self.is_mounted and app.screen is self:
+            if live_ui_owner(self) and self.is_active:
                 self.dismiss(None)
         async def failed(error):
-            if self.is_mounted and app.screen is self:
+            if not app.is_running:
+                return
+            if live_ui_owner(self) and self.is_active:
                 await self.show_failure(error)
             else:
                 screen = ImportSkills(source, ref, {row['id'] for row in selected})
@@ -348,15 +369,23 @@ class ImportSkills(Screen):
                 staging.cleanup()
                 raise
         async def review(result):
-            screen = self if self.is_mounted and app.screen is self else ImportSkills(source, ref or '', preselect)
+            if not app.is_running:
+                result.close()
+                return
+            screen = self if live_ui_owner(self) and self.is_active else ImportSkills(source, ref or '', preselect)
             if screen is not self:
                 await app.push_screen(screen)
+            if not live_ui_owner(screen):
+                result.close()
+                return
             if screen.staging:
                 screen.staging.cleanup()
             screen.staging, result.staging = result.staging, None
             await screen.show_candidates(result.rows)
         async def failed(error):
-            screen = self if self.is_mounted and app.screen is self else ImportSkills(source, ref or '', preselect)
+            if not app.is_running:
+                return
+            screen = self if live_ui_owner(self) and self.is_active else ImportSkills(source, ref or '', preselect)
             if screen is not self:
                 await app.push_screen(screen)
             await screen.show_failure(error)
@@ -366,9 +395,14 @@ class ImportSkills(Screen):
                        failure_label='Edit skill source')
 
     async def show_candidates(self, rows):
+        if not live_ui_owner(self):
+            return
+        request = self._candidate_update = object()
         self.rows = rows
         listing = self.query_one('#skill-candidates', Vertical)
         await listing.remove_children()
+        if self._candidate_update is not request or not live_ui_owner(listing):
+            return
         boxes = []
         self.candidates = []
         for index, row in enumerate(rows):
@@ -382,6 +416,8 @@ class ImportSkills(Screen):
             searchable = ' '.join(row.get(key, '') for key in ('name', 'description', 'folder')).casefold()
             self.candidates.append((row, checkbox, box, searchable))
         await listing.mount(*boxes)
+        if self._candidate_update is not request or not live_ui_owner(listing):
+            return
         valid = sum(not row.get('error') for row in rows)
         self.query_one('#skill-import-status', Static).display = True
         self.query_one('#skill-import-status', Static).update(f'{valid} valid ' + ('skill' if valid == 1 else 'skills') + f', {len(rows)-valid} invalid. Select the skills to add.')
@@ -390,10 +426,15 @@ class ImportSkills(Screen):
         self.set_busy(False)
 
     async def show_failure(self, error):
+        if not live_ui_owner(self):
+            return
+        request = self._candidate_update = object()
         self.rows = []
         self.candidates = []
         self.query_one('#skill-search-setting').display = False
         await self.query_one('#skill-candidates', Vertical).remove_children()
+        if self._candidate_update is not request or not live_ui_owner(self):
+            return
         self.query_one('#skill-import-status', Static).update('')
         self.query_one('#skill-import-status', Static).display = False
         feedback = self.query_one('#skill-import-error', Feedback)

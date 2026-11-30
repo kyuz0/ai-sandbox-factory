@@ -1,0 +1,280 @@
+"""Deliver queued TUI work after dismissal or partial shutdown, and while its owner survives."""
+import asyncio
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from textual.app import App
+from textual.screen import Screen
+from textual.widget import Widget
+from textual.widgets import OptionList, RichLog, Static
+
+from ai_sandbox_factory import sandbox, settings_archive, skills_ui
+from ai_sandbox_factory.document_search_ui import DocumentSearchHelp, fit_dialog_fields
+from ai_sandbox_factory.models_ui import HostedProviders
+from ai_sandbox_factory.sandbox_jobs import Job
+from ai_sandbox_factory.sandbox_jobs_ui import JobDetails, JobsMenu
+from ai_sandbox_factory.sandbox_tui import Cockpit, CreateFromSandbox, CreationRequest, NewSandbox, PackageRow, PackagesScreen
+from ai_sandbox_factory.session_transfer_ui import ContinueChat
+from ai_sandbox_factory.skills_ui import SkillLibrary, SkillSelection
+from ai_sandbox_factory.settings_transfer_ui import imported_draft
+from test_settings_transfer_ui import fixture
+from test_tui import FakeService
+
+
+class QueuedScreenUpdates(unittest.IsolatedAsyncioTestCase):
+    async def test_job_timers_update_suspended_screens_and_ignore_partial_shutdown(self):
+        app = App()
+        job = Job('demo', 'Copy fixture', 'Copying')
+        self.addCleanup(job.close)
+        details, menu = JobDetails(job), JobsMenu([job])
+        close_all = app._close_all
+        calls = []
+
+        async def close():
+            self.assertFalse(app.is_running)
+            self.assertIn(details, app.screen_stack)
+            self.assertIn(menu, app.screen_stack)
+            await details.query_one(RichLog).remove()
+            await menu.query_one(OptionList).remove()
+            self.assertTrue(details.is_attached)
+            self.assertTrue(menu.is_attached)
+            job.result = 'Failed'
+            # Deliver the actual bound callbacks after their targets disappear
+            # but before Textual finishes closing the screens and their timers.
+            details.refresh_job()
+            menu.refresh_jobs()
+            calls.append('delivered')
+            await close_all()
+
+        with patch.object(app, '_close_all', close):
+            async with app.run_test() as pilot:
+                await app.push_screen(details)
+                await app.push_screen(menu)
+                await pilot.pause()
+                job.result = 'Complete'
+                details.refresh_job()
+                menu.refresh_jobs()
+                self.assertEqual(str(details.query_one('#operation-status', Static).render()), 'Complete')
+                self.assertIn('Complete', menu.labels[0])
+        self.assertEqual(calls, ['delivered'])
+        self.assertIn('Complete', menu.labels[0])
+
+    async def test_chat_load_waits_for_its_own_screen_and_cannot_start_after_dismissal(self):
+        app = App()
+        app.records, app.service = [], Mock()
+        app.active_job = Mock(return_value=None)
+        app.start_task = Mock()
+        chat = ContinueChat('source')
+        # Hold exactly the initial request that the mounted screen queues for
+        # its first refresh. A different screen can be on top when it arrives.
+        queued = []
+        async with app.run_test() as pilot:
+            with patch.object(chat, 'call_after_refresh', lambda callback, *args: queued.append((callback, args))):
+                await app.push_screen(chat)
+                await pilot.pause()
+            load, args = next(item for item in queued if item[0] == chat.load_chats)
+            cover = Screen()
+            await app.push_screen(cover)
+            load(*args)
+            self.assertIs(app.screen, cover)
+            app.start_task.assert_not_called()
+            await app.pop_screen()
+            await pilot.pause()
+            app.start_task.assert_called_once()
+            replacement = Screen()
+            await app.push_screen(replacement)
+            load(*args)
+            chat.restore()
+            chat.finish_restore()
+            self.assertIs(app.screen, replacement)
+            app.start_task.assert_called_once()
+
+    async def test_prepared_sandbox_copy_returns_only_when_its_dialog_is_active(self):
+        app = App()
+        record = {'name': 'source', 'dev': 'stopped', 'config': {'profile': sandbox.load_profile('base')}}
+        dialog = CreateFromSandbox([record])
+        delivered = []
+        async with app.run_test() as pilot:
+            await app.push_screen(dialog, delivered.append)
+            await pilot.pause()
+            request = dialog._copy_request = object()
+            result = ({'name': 'copied'}, {})
+            dialog._ready_copy = result
+            covering_dialog = Screen()
+            await app.push_screen(covering_dialog)
+            dialog.finish_copy(request)
+            self.assertIs(app.screen, covering_dialog)
+            self.assertEqual(delivered, [])
+            await app.pop_screen()
+            await pilot.pause()
+            self.assertEqual(delivered, [result])
+            self.assertNotIn(dialog, app.screen_stack)
+            dialog.finish_copy(request)
+            self.assertEqual(delivered, [result])
+
+    async def test_late_layout_and_search_callbacks_leave_the_replacement_untouched(self):
+        class StyledApp(App):
+            CSS = Cockpit.CSS
+
+        app = StyledApp()
+        help_screen = DocumentSearchHelp()
+        search = skills_ui.ImportSkills()
+        async with app.run_test() as pilot:
+            for owner, callback in ((help_screen, lambda: fit_dialog_fields(help_screen)),
+                                    (search, search.show_search_results)):
+                await app.push_screen(owner)
+                await pilot.pause()
+                callback()
+                await app.pop_screen()
+                replaced_by = Screen()
+                await app.push_screen(replaced_by)
+                callback()
+                self.assertIs(app.screen, replaced_by)
+                await app.pop_screen()
+
+    async def test_row_refresh_drops_a_result_after_its_widget_is_removed(self):
+        for widget, identifier, refresh in ((HostedProviders(), '#hosted-list', 'render_rows'),
+                                           (SkillLibrary(), '#library-list', 'refresh_library'),
+                                           (SkillSelection({}), '#skill-choices', 'refresh_choices')):
+            with self.subTest(widget=type(widget).__name__):
+                app = App()
+                async with app.run_test() as pilot:
+                    await app.screen.mount(widget)
+                    await pilot.pause()
+                    target = widget.query_one(identifier)
+                    entered, release = asyncio.Event(), asyncio.Event()
+                    async def hold_removal():
+                        entered.set()
+                        await release.wait()
+                    with patch.object(target, 'remove_children', hold_removal), \
+                            patch.object(target, 'mount') as mount:
+                        task = asyncio.create_task(getattr(widget, refresh)())
+                        await entered.wait()
+                        await Widget.remove(widget)
+                        await app.screen.mount(Static('Replacement', id='replacement'))
+                        release.set()
+                        await task
+                    mount.assert_not_called()
+                    self.assertEqual(str(app.screen.query_one('#replacement').render()), 'Replacement')
+
+    async def test_older_skill_results_cannot_replace_a_newer_failure(self):
+        app = App()
+        screen = skills_ui.ImportSkills()
+        async with app.run_test() as pilot:
+            await app.push_screen(screen)
+            await pilot.pause()
+            target = screen.query_one('#skill-candidates')
+            remove = target.remove_children
+            entered, release = asyncio.Event(), asyncio.Event()
+            async def pause_first_removal():
+                await remove()
+                if not entered.is_set():
+                    entered.set()
+                    await release.wait()
+            with patch.object(target, 'remove_children', pause_first_removal):
+                old = asyncio.create_task(screen.show_candidates([
+                    dict(id='old', name='Old', description='Older discovery', folder='.'),
+                ]))
+                await entered.wait()
+                await screen.show_failure('Fixture source was removed.')
+                release.set()
+                await old
+            self.assertEqual(screen.rows, [])
+            self.assertEqual(len(target.children), 0)
+            self.assertFalse(screen.query_one('#skill-search-setting').display)
+            self.assertIn('Fixture source was removed', str(screen.query_one('#skill-import-error').render()))
+
+    async def test_superseded_package_refresh_does_not_read_or_append_stale_rows(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, SANDBOX_REGISTRY_DIR=tmp, XDG_CONFIG_HOME=tmp), \
+                patch('ai_sandbox_factory.updates.available_update', return_value=None):
+            app = Cockpit(Path(tmp) / 'state', FakeService([]))
+            async with app.run_test() as pilot:
+                screen = PackagesScreen(initial='profile')
+                await app.push_screen(screen)
+                await pilot.pause()
+                listing = screen.query_one('#profile-packages')
+                remove = listing.remove_children
+                entered, release = asyncio.Event(), asyncio.Event()
+                async def pause_first_removal():
+                    await remove()
+                    if not entered.is_set():
+                        entered.set()
+                        await release.wait()
+                with patch.object(listing, 'remove_children', pause_first_removal), \
+                        patch('ai_sandbox_factory.registry.choices',
+                              side_effect=[{'current': 'Current profile'}, OSError('Abandoned source')]) as choices:
+                    old = asyncio.create_task(screen.show_packages())
+                    await entered.wait()
+                    await screen.show_packages()
+                    release.set()
+                    await old
+                    self.assertEqual([row.package_name for row in listing.query(PackageRow)], ['current'])
+                    await app.pop_screen()
+                    await screen.on_screen_resume()
+                    await screen.show_packages()
+                    choices.assert_called_once_with('profile')
+
+    async def test_opening_skill_review_releases_source_if_the_review_is_closed_during_mount(self):
+        app = App()
+        app.start_task = Mock()
+        origin = skills_ui.ImportSkills()
+        async with app.run_test() as pilot:
+            await app.push_screen(origin)
+            await pilot.pause()
+            origin.discover('fixture', None)
+            review = app.start_task.call_args.kwargs['on_success']
+            await app.pop_screen()
+            replacement = Screen()
+            await app.push_screen(replacement)
+            push = app.push_screen
+            async def open_and_close(screen):
+                await push(screen)
+                await app.pop_screen()
+            staging = tempfile.TemporaryDirectory()
+            self.addCleanup(staging.cleanup)
+            result = skills_ui.SkillDiscovery(staging, [])
+            with patch.object(app, 'push_screen', open_and_close):
+                await review(result)
+            self.assertFalse(Path(staging.name).exists())
+            self.assertIsNone(result.staging)
+            self.assertIs(app.screen, replacement)
+
+    async def test_import_ownership_passes_to_creation_or_closes_on_shutdown(self):
+        with tempfile.TemporaryDirectory() as tmp, patch('ai_sandbox_factory.updates.available_update', return_value=None), \
+                patch.dict(os.environ, SANDBOX_REGISTRY_DIR=str(Path(tmp) / 'registry')):
+            root = Path(tmp)
+            archive = fixture(root)
+            for shutting_down in (False, True):
+                with self.subTest(shutting_down=shutting_down):
+                    imported = settings_archive.open_settings(archive)
+                    self.addCleanup(imported.close)
+                    draft = imported_draft(imported, archive)
+                    page = NewSandbox(draft, imported=imported)
+                    app = Cockpit(root / 'state', FakeService([]))
+                    request = CreationRequest(draft, {}, None, False, imported)
+                    close_all = app._close_all
+                    async def close():
+                        if shutting_down:
+                            self.assertFalse(app.is_running)
+                            self.assertTrue(page.is_attached)
+                            page.start_creation(request)
+                        await close_all()
+                    with patch.object(app, '_close_all', close), patch.object(app, 'start_creation') as start, \
+                            patch.object(imported, 'close', wraps=imported.close) as released:
+                        async with app.run_test() as pilot:
+                            await app.workers.wait_for_complete()
+                            await app.push_screen(page)
+                            await pilot.pause()
+                            if not shutting_down:
+                                page.start_creation(request)
+                                # A shutdown may start before another queued callback gets a turn.
+                                start.assert_called_once_with(request)
+                                self.assertNotIn(page, app.screen_stack)
+                        if shutting_down:
+                            start.assert_not_called()
+                            released.assert_called_once_with()
+                        else:
+                            released.assert_not_called()

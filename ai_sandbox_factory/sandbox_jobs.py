@@ -19,6 +19,7 @@ class Job:
         self.value = None
         self.error = ''
         self.followup = None
+        self._followup_request = None
         self.retry = None
         self.edit = None
         self.notice = ''
@@ -72,6 +73,8 @@ class Job:
         if 'Model status: Not connected.' in safe:
             self.model_disconnected = True
         with self._lock:
+            if self._log.closed:
+                return
             if self.log_error is None:
                 try:
                     self._log.seek(0, 2)
@@ -83,6 +86,8 @@ class Job:
     def read(self, position):
         # Bound work per refresh; the full output stays in the private file.
         with self._lock:
+            if self._log.closed:
+                return [], position
             try:
                 self._log.seek(position)
                 lines = self._log.readlines(64 * 1024)
@@ -110,14 +115,18 @@ class Job:
         return 'Finished.'
 
     def close(self):
-        self._log.close()
+        with self._lock:
+            self._log.close()
         self.discard_followup()
 
     def discard_followup(self):
-        close_value = getattr(self.value, 'close', None)
+        with self._lock:
+            value, self.value = self.value, None
+            self.followup = self.retry = self.edit = None
+            self._followup_request = None
+        close_value = getattr(value, 'close', None)
         if close_value:
             close_value()
-        self.value = self.followup = self.retry = self.edit = None
 
 
 class RebuildJob(Job):
@@ -187,9 +196,10 @@ class CreationJob(Job):
         return f'{self.name} is ready.'
 
     def close_import(self):
-        if self.imported is not None:
-            self.imported.close()
-            self.imported = None
+        with self._lock:
+            imported, self.imported = self.imported, None
+        if imported is not None:
+            imported.close()
 
     def discard_followup(self):
         super().discard_followup()

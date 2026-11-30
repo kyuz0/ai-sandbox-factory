@@ -9,6 +9,7 @@ from threading import Event
 import unittest
 from unittest.mock import patch
 
+from textual.screen import Screen
 from textual.widgets import Button, Checkbox, Collapsible, Input, Select, Static
 from ai_sandbox_factory import cli_recipes, creation, operations, sandbox, settings_archive, settings_transfer, web_access
 from ai_sandbox_factory.aws_ui import AWSAccessDialog
@@ -292,6 +293,40 @@ class SettingsTransferUI(unittest.IsolatedAsyncioTestCase):
             await pilot.press('escape')
             await pilot.pause()
             self.assertFalse(staged.exists())
+
+    async def test_covered_import_keeps_its_packages_until_resume_or_exit(self):
+        for resume in (False, True):
+            with self.subTest(resume=resume):
+                opened = settings_archive.open_settings(self.path)
+                self.addCleanup(opened.close)
+                staged = Path(opened.inputs['profile']['path'])
+                entered, release = Event(), Event()
+                def delayed(path):
+                    entered.set()
+                    release.wait()
+                    return opened
+
+                app = Cockpit(self.root / 'state', FakeService([]))
+                with patch.object(settings_archive, 'open_settings', side_effect=delayed):
+                    async with app.run_test() as pilot:
+                        page = SettingsTransfer(path=str(self.path))
+                        await app.push_screen(page)
+                        try:
+                            page.query_one('#settings-transfer-go', Button).press()
+                            self.assertTrue(await asyncio.to_thread(entered.wait, 10))
+                            overlay = Screen()
+                            await app.push_screen(overlay)
+                        finally:
+                            release.set()
+                        await app.workers.wait_for_complete()
+                        self.assertIs(app.screen, overlay)
+                        self.assertTrue(staged.is_dir())
+                        if resume:
+                            await app.pop_screen()
+                            await pilot.pause()
+                            self.assertIsInstance(app.screen, NewSandbox)
+                            self.assertIs(app.screen.imported, opened)
+                self.assertFalse(staged.exists())
 
     async def test_cancel_inflight_import_closes_late_result(self):
         opened = settings_archive.open_settings(self.path)

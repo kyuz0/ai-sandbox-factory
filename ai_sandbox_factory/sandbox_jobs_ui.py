@@ -9,7 +9,7 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, Footer, Label, OptionList, RichLog, Static
 
 from .sandbox_jobs import Job
-from .tui_widgets import Feedback
+from .tui_widgets import Feedback, live_ui_owner
 
 
 class JobsMenu(ModalScreen[Optional[Job]]):
@@ -33,11 +33,13 @@ class JobsMenu(ModalScreen[Optional[Job]]):
                     yield Button('Open details', id='jobs-open', variant='primary')
 
     def on_mount(self):
-        if self.jobs:
+        if self.jobs and live_ui_owner(self):
             self.refresh_jobs()
             self.set_interval(0.2, self.refresh_jobs)
 
     def refresh_jobs(self):
+        if not live_ui_owner(self):
+            return
         statuses = [job.status + (f' · {job.followup[0]}' if job.followup else '') for job in self.jobs]
         labels = [f'{job.title} · {status}' for job, status in zip(self.jobs, statuses)]
         if labels != self.labels:
@@ -112,12 +114,16 @@ class JobDetails(Screen):
         yield Footer()
 
     def on_mount(self):
+        if not live_ui_owner(self):
+            return
         self.query_one(RichLog).border_title = 'Output'
         self.query_one('#job-hide', Button).focus()
         self.timer = self.set_interval(0.1, self.refresh_job)
         self.refresh_job()
 
     def refresh_job(self):
+        if not live_ui_owner(self):
+            return
         output = self.query_one(RichLog)
         lines, self.position = self.job.read(self.position)
         follow = output.is_vertical_scroll_end

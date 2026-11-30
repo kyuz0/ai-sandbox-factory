@@ -9,7 +9,7 @@ from textual.widgets import Button, Label, Select, Static
 
 from . import primary_workspace, session_transfer
 from .chat_history_ui import transfer_error
-from .tui_widgets import Feedback
+from .tui_widgets import Feedback, live_ui_owner
 
 
 def conversion_change(key, count):
@@ -71,6 +71,7 @@ class ContinueChat(ModalScreen):
         self.busy = False
         self.previewed = False
         self.restoring = True
+        self._load_when_active = False
 
     def compose(self):
         records = [record for record in self.app.records if record['name'] != self.source_name
@@ -107,6 +108,8 @@ class ContinueChat(ModalScreen):
             self.call_after_refresh(self.restore)
 
     def restore(self):
+        if not live_ui_owner(self):
+            return
         if self.transfer is not None:
             self.loaded(self.transfer)
         elif self.initial_rows is not None:
@@ -120,6 +123,8 @@ class ContinueChat(ModalScreen):
         self.call_after_refresh(self.finish_restore)
 
     def finish_restore(self):
+        if not live_ui_owner(self):
+            return
         self.restoring = False
         self.changed()
         if self.initial_error:
@@ -156,7 +161,16 @@ class ContinueChat(ModalScreen):
         if self.transfer:
             self.transfer.close()
 
+    def on_screen_resume(self):
+        if self._load_when_active:
+            self.call_after_refresh(self.load_chats)
+
     def load_chats(self):
+        if not live_ui_owner(self):
+            return
+        self._load_when_active = not self.is_active
+        if self._load_when_active:
+            return
         app, name = self.app, self.source_name
         conflict = app.active_job(name)
         if conflict:
@@ -214,7 +228,7 @@ class ContinueChat(ModalScreen):
 
     @on(Select.Changed)
     def changed(self, event=None):
-        if self.restoring:
+        if self.restoring or not live_ui_owner(self):
             return
         if (event is not None and self.previewed
                 and self.query_one('#copy-chat', Select).value == self.selected_path

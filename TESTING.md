@@ -41,6 +41,17 @@ permissions before treating it as a Factory bug. This control needs no internet.
 python3 -c 'import socket; a,b=socket.socketpair(); b.send(b"x"); print(a.recv(1))'
 ```
 
+UI ownership regressions force callbacks after dismissal, during partial shutdown,
+and after newer requests. They also check that live views still update, accepted
+jobs retain their results and abandoned staging is closed:
+
+```sh
+PYTHONPATH=.:tests .venv/bin/python -m unittest test_cockpit_lifetimes test_queued_ui_lifetimes test_model_worker_lifetimes test_settings_worker_lifetimes
+```
+
+The browser toolbar and remote-desktop fixtures also reverse HTTP/clipboard
+completion order and check that newer drafts and accepted updates survive.
+
 ## File and folder picker
 
 ```sh

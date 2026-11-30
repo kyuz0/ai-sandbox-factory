@@ -49,7 +49,7 @@ from .credentials_ui import (CredentialDialog, LocalKeysDialog, LOCAL_KEYS_LABEL
 from .repository_ui import SSHDestinationFields
 from .connector_fields import ConnectorFields, connector_summary
 from . import hosted_models, inference, provider_credentials
-from .tui_widgets import WrappingCollapsible, Bullet, Command, Details, EntryDialog, Checkbox, Feedback
+from .tui_widgets import WrappingCollapsible, Bullet, Command, Details, EntryDialog, Checkbox, Feedback, live_ui_owner
 from .aws_ui import AWSAccessDialog, AWSProfileChoices, AWSProfilePicker
 from .document_search_ui import CUSTOM, DocumentSearchDialog, DocumentSearchHelp, search_description, search_summary
 from . import embedding_models
@@ -2110,10 +2110,11 @@ class PackagesScreen(Screen):
 
     async def on_mount(self):
         await self.show_packages()
-        self.query_one(Tabs).focus()
+        if live_ui_owner(self) and self.is_active:
+            self.query_one(Tabs).focus()
 
     async def on_screen_resume(self):
-        if self.is_mounted and self.kind != 'system-prompts':
+        if live_ui_owner(self) and self.is_mounted and self.kind != 'system-prompts':
             await self.show_packages()
 
     @on(TabbedContent.TabActivated, '#package-kind')
@@ -2121,6 +2122,9 @@ class PackagesScreen(Screen):
         await self.show_packages()
 
     async def show_packages(self):
+        if not live_ui_owner(self):
+            return
+        request = self._packages_refresh = object()
         kind = self.kind
         if not kind:
             return
@@ -2139,6 +2143,8 @@ class PackagesScreen(Screen):
         install.label = 'Install ' + kind + '…'
         listing = self.query_one(f'#{kind}-packages', Vertical)
         await listing.remove_children()
+        if self._packages_refresh is not request or not live_ui_owner(listing):
+            return
         installed = registry.installed(kind)
         summaries = registry.profile_summaries() if kind == 'profile' else {}
         await listing.mount(*(PackageRow(kind, name, description, installed.get(name), summaries.get(name, ''))
@@ -2328,7 +2334,7 @@ class CopySandboxHelp(ModalScreen[None]):
         self.call_after_refresh(self.fit_dialog)
 
     def fit_dialog(self):
-        if not self.is_attached:
+        if not live_ui_owner(self):
             return
         dialog, body = self.query_one('#confirm-box'), self.query_one('#copy-help-body')
         if dialog.region.height and body.region.height:
@@ -2360,6 +2366,7 @@ class CreateFromSandbox(EntryDialog):
             raise ValueError('No completed sandbox is available to copy. Finish creating a sandbox, then try Create from existing again.')
         self.selected = selected if selected in self.records else next(iter(self.records))
         self._copy_request = None
+        self._ready_copy = None
 
     def compose(self):
         with Vertical(id='copy-sandbox-dialog'):
@@ -2395,7 +2402,7 @@ class CreateFromSandbox(EntryDialog):
         self.call_after_refresh(self.fit_dialog)
 
     def fit_dialog(self):
-        if not self.is_mounted:
+        if not live_ui_owner(self):
             return
         dialog = self.query_one('#copy-sandbox-dialog')
         fields = self.query_one('#copy-sandbox-fields')
@@ -2406,7 +2413,7 @@ class CreateFromSandbox(EntryDialog):
             self.call_after_refresh(self.reveal_copy_feedback)
 
     def reveal_copy_feedback(self):
-        if not self.is_mounted:
+        if not live_ui_owner(self):
             return
         error = self.query_one('#copy-error', Feedback)
         if error.display:
@@ -2421,7 +2428,7 @@ class CreateFromSandbox(EntryDialog):
 
     @on(Select.Changed, '#copy-source')
     def source_changed(self):
-        if self._copy_request is not None:
+        if not live_ui_owner(self) or self._copy_request is not None:
             return
         self.query_one('#copy-error', Static).update('')
         record = self.records[self.query_one('#copy-source', Select).value]
@@ -2444,16 +2451,18 @@ class CreateFromSandbox(EntryDialog):
         self.call_after_refresh(self.fit_dialog)
 
     def action_cancel(self):
+        self._ready_copy = None
         self._copy_request = None
         self.dismiss(None)
 
     def on_unmount(self):
+        self._ready_copy = None
         self._copy_request = None
 
     @on(Button.Pressed)
     def pressed(self, event):
         event.stop()
-        if not self.is_mounted:
+        if not live_ui_owner(self):
             return
         if event.button.id == 'copy-cancel':
             self.action_cancel()
@@ -2484,30 +2493,31 @@ class CreateFromSandbox(EntryDialog):
 
     @work(exit_on_error=False)
     async def prepare_copy(self, request, record, shared, include_keys, disabled):
-        if self._copy_request is not request or not self.is_mounted:
+        if self._copy_request is not request or not live_ui_owner(self):
             return
         completed = False
         phase = 'reading saved settings'
         try:
             draft = await asyncio.to_thread(copy_draft, record, self.app.state_root)
-            if self._copy_request is not request or not self.is_mounted:
+            if self._copy_request is not request or not live_ui_owner(self):
                 return
             draft['share_editable_profile'] = shared
             keys = {}
             if include_keys:
                 phase = 'copying Web Search API keys'
                 stored = await asyncio.to_thread(self.app.service.search_keys, record['name'])
-                if self._copy_request is not request or not self.is_mounted:
+                if self._copy_request is not request or not live_ui_owner(self):
                     return
                 keys = web_access.matching_keys(stored, options(record['config'].get('options'))['web_access'])
             phase = 'preparing copied settings'
             for name, row in draft['options']['web_access']['providers'].items():
                 row['has_key'] = bool(keys.get(name))
-            if self._copy_request is request and self.is_mounted:
+            if self._copy_request is request and live_ui_owner(self):
                 completed = True
-                self.app.call_after_refresh(self.finish_copy, request, draft, keys)
+                self._ready_copy = (draft, keys)
+                self.call_after_refresh(self.finish_copy, request)
         except Exception as error:
-            if self._copy_request is request and self.is_mounted:
+            if self._copy_request is request and live_ui_owner(self):
                 advice = ('Try copying again, or leave Include Web Search API keys unchecked.'
                           if phase == 'copying Web Search API keys' else
                           'Check the source settings, then try Continue again.')
@@ -2524,7 +2534,7 @@ class CreateFromSandbox(EntryDialog):
         finally:
             if self._copy_request is request and not completed:
                 self._copy_request = None
-                if self.is_mounted:
+                if live_ui_owner(self):
                     button = self.query_one('#copy-continue', Button)
                     button.disabled = False
                     button.label = 'Continue'
@@ -2532,9 +2542,15 @@ class CreateFromSandbox(EntryDialog):
                         self.query_one(selector).disabled = previous
                     self.call_after_refresh(self.fit_dialog)
 
-    def finish_copy(self, request, draft, keys):
-        if self._copy_request is request and self.is_mounted:
-            self.dismiss((draft, keys))
+    def on_screen_resume(self):
+        if self._ready_copy is not None:
+            self.call_after_refresh(self.finish_copy, self._copy_request)
+
+    def finish_copy(self, request):
+        if self._copy_request is request and self._ready_copy is not None and live_ui_owner(self) and self.is_active:
+            result, self._ready_copy = self._ready_copy, None
+            self._copy_request = None
+            self.dismiss(result)
 
 
 class CreationRequest(NamedTuple):
@@ -2753,11 +2769,13 @@ class NewSandbox(Screen):
             self.connector_draft = values
 
     def start_creation(self, request):
+        if not live_ui_owner(self) or not self.is_active:
+            return
         app = self.app
         self.imported = None  # The request now owns the staged packages.
         self.dispose_review()
         self.dismiss()
-        app.call_later(app.start_creation, request)
+        app.start_creation(request)
 
     def action_back(self):
         self.app.pop_screen()
@@ -3877,11 +3895,17 @@ class SettingsForm(Screen):
         recipe = self.quick_recipe(kind, value)
         if kind == 'web-search':
             async def failed(message):
+                if not app.screen_stack or not live_ui_owner(app.screen):
+                    return
                 form = self
                 if app.screen is not self:
                     form = SettingsForm(self.draft, editing=True, setting='network-settings')
                     await app.push_screen(form)
+                    if not live_ui_owner(form):
+                        return
                     form.query_one('#' + agent + '-web-search', Checkbox).value = value[WEB_SEARCH_OPTIONS[agent]]
+                if not live_ui_owner(form):
+                    return
                 form.query_one('#form-error', Feedback).update(message)
             app.start_task(name, 'Save web search setting · ' + name, lambda log:
                 app.service.update_settings(name, value, log), success_message=(
@@ -4111,6 +4135,8 @@ class SettingsForm(Screen):
             confirm_volumes(True)
 
     def submit(self, draft, key):
+        if not live_ui_owner(self) or not self.is_active:
+            return
         app = self.app
         choices = list(draft.get('_provider_credential_choices', {}))
         provider_label = self.provider_forms.get(choices[0], {}).get('description') if len(choices) == 1 else None
@@ -4118,11 +4144,11 @@ class SettingsForm(Screen):
             imported = self.imported
             self.owns_import = False
             self.dismiss()
-            app.call_later(self.on_create or app.start_creation,
-                           CreationRequest(draft, key, provider_label, bool(self.guide), imported))
+            start = self.on_create or app.start_creation
+            start(CreationRequest(draft, key, provider_label, bool(self.guide), imported))
             return
         self.dismiss()
-        app.call_later(app.update_configuration, draft, key, provider_label)
+        app.update_configuration(draft, key, provider_label)
 
     def check_action(self, action, parameters):
         if action == 'back':
@@ -4719,10 +4745,15 @@ class Cockpit(App):
         self.resize_banner()
 
     def on_resize(self):
-        if self.is_mounted:
+        if self.dashboard_live() and self.is_mounted:
             self.resize_banner()
 
+    def dashboard_live(self):
+        return bool(self.screen_stack) and live_ui_owner(self.screen_stack[0])
+
     def resize_banner(self):
+        if not self.dashboard_live():
+            return
         self.set_class(self.size.height >= 32, 'tall-terminal')
         self.set_class(self.size.height < 32, 'compact-terminal')
         self.set_class(self.size.width < 100, 'narrow-terminal')
@@ -4740,6 +4771,8 @@ class Cockpit(App):
             self.call_from_thread(self.show_update, latest)
 
     def show_update(self, latest):
+        if not self.dashboard_live():
+            return
         row = self.query_one_optional('#application-update')
         if row is None or not row.is_attached:
             return
@@ -4778,6 +4811,8 @@ class Cockpit(App):
         return self.upgrade_job is not None and self.upgrade_job.result != 'Failed'
 
     def poll_ssh_status(self):
+        if not self.dashboard_live():
+            return
         if (self.screen is self.screen_stack[0] and any('ssh_key_state' in record for record in self.records)
                 and not any(worker.group == 'inventory' and worker.is_running for worker in self.workers)):
             self.refresh_inventory(only_if_changed=True)
@@ -4793,7 +4828,7 @@ class Cockpit(App):
             self.call_from_thread(self.finish_inventory, worker, only_if_changed, records=records)
 
     def finish_inventory(self, worker, only_if_changed, *, records=None, error=None):
-        if worker.is_cancelled:
+        if not self.dashboard_live() or worker.is_cancelled:
             return
         feedback = self.query_one_optional('#home-error', Feedback)
         if feedback is None or not feedback.is_attached:
@@ -4828,6 +4863,8 @@ class Cockpit(App):
         self.render_records()
 
     def render_records(self):
+        if not self.dashboard_live():
+            return
         table = self.query_one('#sandboxes', DataTable)
         selected = self.selected_name()
         table.clear()
@@ -4880,6 +4917,8 @@ class Cockpit(App):
         return sorted(known, key=value, reverse=self.sort_reverse) + sorted(unknown, key=lambda r: r['name'].casefold())
 
     def update_sort(self):
+        if not self.dashboard_live():
+            return
         dated = self.sort_field in activity.FIELDS
         self.query_one('#sort-direction', Button).label = (
             ('Newest first' if self.sort_reverse else 'Oldest first') if dated
@@ -4896,11 +4935,15 @@ class Cockpit(App):
     @on(Button.Pressed, '#sort-direction')
     def reverse_sort(self, event):
         event.stop()
+        if not self.dashboard_live() or self.screen is not self.screen_stack[0]:
+            return
         self.sort_reverse = not self.sort_reverse
         self.update_sort()
 
     @on(DataTable.HeaderSelected, '#sandboxes')
     def sort_header(self, event):
+        if not self.dashboard_live() or self.screen is not self.screen_stack[0]:
+            return
         key = str(event.column_key.value)
         if key not in (*activity.FIELDS, 'name', 'dev'):
             return
@@ -4929,11 +4972,13 @@ class Cockpit(App):
 
     @on(DataTable.CellHighlighted, '#sandboxes')
     def highlighted(self, event):
-        if event.data_table.is_attached:
+        if self.dashboard_live() and live_ui_owner(event.data_table):
             self.update_details()
 
     @on(DataTable.CellSelected, '#sandboxes')
     def select_sandbox_cell(self, event):
+        if not self.dashboard_live() or self.screen is not self.screen_stack[0]:
+            return
         action = event.cell_key.column_key.value
         if action in ('open', 'alerts', 'updates') and event.value:
             name = event.cell_key.row_key.value
@@ -4950,7 +4995,7 @@ class Cockpit(App):
     @on(SandboxTable.ActionsRequested)
     def right_click_actions(self, event):
         event.stop()
-        if self.screen is self.screen_stack[0]:
+        if self.dashboard_live() and self.screen is self.screen_stack[0]:
             self.show_sandbox_actions(event.name)
 
     def action_sandbox_actions(self):
@@ -4990,7 +5035,7 @@ class Cockpit(App):
         return any(job.result is None for job in self.jobs)
 
     def update_jobs_badge(self):
-        if not self.screen_stack:
+        if not self.dashboard_live():
             return
         button = self.screen_stack[0].query_one_optional('#jobs', Button)
         if button is None or not button.is_attached:
@@ -5002,7 +5047,7 @@ class Cockpit(App):
             button.refresh(layout=True)
 
     def poll_jobs(self):
-        if not self.screen_stack:
+        if not self.dashboard_live():
             return
         table = self.screen_stack[0].query_one_optional(SandboxTable)
         if table is None or not table.is_attached:
@@ -5037,11 +5082,17 @@ class Cockpit(App):
         self.update_jobs_badge()
 
     def resume_job(self, job, *args):
+        if not self.screen_stack or not live_ui_owner(self.screen):
+            return
         if followup := job.followup:
             label, resume = followup
+            request = object()
+            job._followup_request = request
 
             def set_followup(value):
                 job.followup = value
+                if not self.dashboard_live():
+                    return
                 if isinstance(job, CreationJob) and label == CHOOSE_MODEL:
                     self.render_records()
                 self.update_jobs_badge()
@@ -5050,21 +5101,31 @@ class Cockpit(App):
                 self.pop_screen()
             context = self.screen
             async def dispatch():
-                if self.screen is not context or job.followup is not followup:
-                    return
-                set_followup(None)
                 try:
+                    if (not self.screen_stack or not live_ui_owner(context) or self.screen is not context
+                            or job._followup_request is not request or job.followup is not followup):
+                        return
+                    set_followup(None)
                     result = resume(*args)
                     if isawaitable(result):
                         await result
                 except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+                    if not self.dashboard_live() or job._followup_request is not request:
+                        return
                     job.notice = f'Could not continue with {label.lower()}: {error}'
                     job.write(job.notice)
                     set_followup(followup)
-                    self.show_job(job)
+                    if self.is_running and self.screen_stack and self.screen is context:
+                        self.show_job(job)
+                finally:
+                    if job._followup_request is request:
+                        job._followup_request = None
             self.call_later(dispatch)
 
     def start_job(self, job, task, completed=None):
+        if not self.dashboard_live():
+            job.close()
+            return None
         if self.upgrade_pending():
             job.close()
             self.notify('Finish upgrading and restart Factory before starting another job.')
@@ -5084,8 +5145,8 @@ class Cockpit(App):
             job.run(task)
             if self.is_running:
                 self.call_from_thread(self.poll_jobs)
-            elif isinstance(job, CreationJob):
-                job.close_import()
+            else:
+                job.close()
         self.run_worker(run, thread=True, exit_on_error=False)
         self.poll_jobs()
         return job
@@ -5286,6 +5347,8 @@ class Cockpit(App):
                 job.close()
 
     def update_details(self):
+        if not self.dashboard_live():
+            return
         record = self.selected()
         text = ('No matching sandboxes. Clear the search or use New sandbox (F2).'
                 if self.records else 'No sandboxes yet. Use New sandbox (F2) to create one.')
@@ -5304,7 +5367,8 @@ class Cockpit(App):
 
     @on(Button.Pressed)
     def pressed(self, event):
-        if self.screen_stack[0] not in event.button.ancestors:
+        if (not self.dashboard_live() or self.screen is not self.screen_stack[0]
+                or self.screen_stack[0] not in event.button.ancestors):
             return
         event.stop()
         self.perform(event.button.id)
@@ -5322,6 +5386,8 @@ class Cockpit(App):
         self.exit()
 
     def check_action(self, action, parameters):
+        if not self.dashboard_live():
+            return False
         if action in ('new', 'search', 'refresh_inventory', 'defaults', 'sandbox_actions', 'jobs'):
             return self.screen is self.screen_stack[0]
         return True

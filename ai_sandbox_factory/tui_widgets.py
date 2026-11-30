@@ -8,6 +8,11 @@ from rich.text import Text
 from textual.widgets import Checkbox as TextualCheckbox, Input, Select, Static, TextArea
 
 
+def live_ui_owner(owner):
+    """A queued update may run while a popped screen still has attached children."""
+    return owner.is_attached and owner.is_running and owner.app.is_running and owner.screen in owner.app.screen_stack
+
+
 class EntryDialog(ModalScreen):
     """Start at the first available field after the dialog configures its controls."""
 
