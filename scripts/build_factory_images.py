@@ -203,7 +203,25 @@ def publish(role, image_id, authfile=None):
     return reference
 
 
-def candidates(roles, cache, *, publishing, authfile=None, inventory=None):
+def prepare_common_parent(config, parent, authfile):
+    recipe = image_sources.recipe(config, 'pi-common')
+    image_id = parent['image_id']
+    if parent['recipe'] != recipe or not re.fullmatch('[a-f0-9]{64}', image_id):
+        raise ValueError(f'Pi stock requires the verified Pi common image for recipe {recipe}. Replan the candidate.')
+    reference = parent.get('reference', image_id)
+    if reference != image_id:
+        if not re.fullmatch(re.escape(REPOSITORY + 'pi-common@') + DIGEST, reference):
+            raise ValueError(f'Unexpected Pi common candidate reference {reference!r}')
+        if image_sources._inspect(config, reference) is None:
+            auth = ['--authfile', authfile] if authfile else []
+            sandbox.run(['podman', 'pull', *auth, reference])
+    actual, digests = inspect_image(reference)
+    if actual != image_id or (reference != image_id and not image_sources._matches_repo_digest(reference, digests)):
+        raise ValueError(f'Pi common {reference} has image ID {actual} and digests {digests!r}; expected {image_id}.')
+    config['image_refs']['pi-common'] = reference
+
+
+def candidates(roles, cache, *, publishing, authfile=None, inventory=None, common_parent=None):
     platform = image_sources._platform('podman', None)
     if platform != PLATFORM:
         raise ValueError(f'The candidate checks run on {PLATFORM}. Podman reported {platform}. '
@@ -213,6 +231,8 @@ def candidates(roles, cache, *, publishing, authfile=None, inventory=None):
         for role in roles:
             config = public_config()
             fingerprint = image_sources.recipe(config, role)
+            if role == 'pi-stock' and common_parent is not None:
+                prepare_common_parent(config, common_parent, authfile)
             print(f'Building {role} recipe {fingerprint}…', flush=True)
             image_id, _ = inspect_image(build(config, role, fingerprint, cache))
             versions = smoke(role, image_id)
@@ -277,16 +297,20 @@ def main(argv=None):
     result = (verify_index(args.verify_index, roles) if args.verify_index else
               merge_fragments(args.merge_fragments, roles) if args.merge_fragments else
               candidates(roles, args.cache, publishing=args.publish, authfile=args.push_authfile, inventory=inventory))
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=args.output.parent) as temporary:
+    write_result(args.output, result, inventory)
+
+
+def write_result(output, result, inventory):
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent) as temporary:
         staged = Path(temporary) / 'result.json'
         staged.write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')
-        staged.replace(args.output)
+        staged.replace(output)
     if inventory:
         metadata = {'source_commit': os.environ.get('FACTORY_SOURCE_SHA', os.environ.get('GITHUB_SHA', '')),
                     'images': inventory}
-        args.output.with_name(args.output.stem + '-inventory.json').write_text(json.dumps(metadata, indent=2) + '\n')
-    print(f'Wrote {args.output}', flush=True)
+        output.with_name(output.stem + '-inventory.json').write_text(json.dumps(metadata, indent=2) + '\n')
+    print(f'Wrote {output}', flush=True)
 
 
 if __name__ == '__main__':

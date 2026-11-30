@@ -95,7 +95,7 @@ Both fixtures accept `--candidate-index FILE`; CI runs them
 against the same candidate list as fresh startup.
 
 ```sh
-PYTHONPATH=.:tests .venv/bin/python -m unittest test_image_dependency_updates test_image_maintenance test_image_scan test_factory_notifications test_factory_image_publication test_image_sources
+PYTHONPATH=.:tests .venv/bin/python -m unittest test_image_dependency_updates test_image_maintenance test_image_scan test_factory_notifications test_factory_image_publication test_image_sources test_selective_image_builds test_release_factory_images
 actionlint .github/workflows/*.yml
 ```
 
@@ -103,6 +103,13 @@ Resolver fixtures cover stable updates, complete checksums and locks, partial
 upstream failures, unchanged versions and duplicate pins. Promotion checks reject
 a stale recipe, wrong digest or a branch changed after verification. Notification
 fixtures cover failed attempts, pagination, idempotency and repository scope.
+Selective-build tests cover unchanged sets, changed Pi inputs, stock-only changes,
+weekly OS refreshes, missing evidence, registry failures and incomplete results.
+They check shared-base reuse and preserve original build commits. Release evidence
+tests cover grouped historical records and exact digest, image-ID and scan matching.
+For workflow changes, also run a candidate tag with unchanged recipes: all twelve
+digests must be reused, rescanned and included in the index, with no build jobs.
+Check a changed-image run against its plan and confirm unrelated digests stay fixed.
 The native candidate fixture runs real client binaries with synthetic auth and
 the shipped workspace hooks. A missing model request fails explicitly.
 

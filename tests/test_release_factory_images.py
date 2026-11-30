@@ -4,12 +4,16 @@ import importlib.util
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+import factory_image_evidence as evidence
+
 spec = importlib.util.spec_from_file_location('release_images', ROOT / 'scripts/release_factory_images.py')
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
@@ -84,21 +88,35 @@ class ReleaseImageEvidence(unittest.TestCase):
         self.report = self.root / '.github/image-maintenance.json'
         self.report.parent.mkdir()
         self.report.write_text(json.dumps({'candidate_run': 42}))
+        self.baseline = 'f' * 40
         self.candidate = {}
         for role, reference in self.refs.items():
             directory = 'image-' + role + '/'
+            image_id = ('1' if role == 'gateway' else '2') * 64
             self.candidate.update({
                 directory + role + '-inventory.json': {
-                    'source_commit': 'c' * 40, 'images': {role: {'reference': reference}},
+                    'source_commit': ('c' if role == 'gateway' else 'd') * 40,
+                    'images': {role: {'role': role, 'recipe': role, 'reference': reference,
+                                      'image_id': image_id, 'versions': {}}},
                 },
-                directory + role + '.cdx.json': {'components': [{'name': 'example'}]},
-                directory + role + '-scan.json': {'Results': [{'Target': 'example'}]},
-                directory + role + '-review.json': {'requires_review': False},
+                directory + role + '.cdx.json': {
+                    'bomFormat': 'CycloneDX', 'components': [{'name': 'example'}],
+                    'metadata': {'component': {'name': reference, 'properties': [
+                        {'name': 'aquasecurity:trivy:ImageID', 'value': 'sha256:' + image_id}]}},
+                },
+                directory + role + '-scan.json': {
+                    'Metadata': {'Reference': reference, 'ImageID': 'sha256:' + image_id},
+                    'Results': [{'Target': 'example', 'Packages': [{'Name': 'example', 'Version': '1'}]}],
+                },
+                directory + role + '-review.json': {
+                    'policy': 'blocking', 'requires_review': [], 'current': False, 'image': None,
+                },
             })
         self.candidate['image-editor/raw.log'] = 'raw diagnostic output'
         self.candidate['image-editor/debug.json'] = {'log': 'raw diagnostic output'}
         self.archives = {}
         self.release_indices = {}
+        self.release_reports = {}
         self.archive_downloads = []
         self.downloads = []
         self.uploads = []
@@ -106,6 +124,9 @@ class ReleaseImageEvidence(unittest.TestCase):
     def run_command(self, args, **kwargs):
         if args[:2] == ['git', 'show']:
             tag, path = args[2].split(':', 1)
+            if path == evidence.REPORT:
+                value = self.report.read_text() if tag == self.baseline else self.release_reports[tag]
+                return subprocess.CompletedProcess(args, 0, value, '')
             self.assertEqual(path, 'ai_sandbox_factory/images.lock.json')
             return subprocess.CompletedProcess(args, 0, self.release_indices[tag], '')
         self.assertEqual(args[0], 'gh')
@@ -118,7 +139,7 @@ class ReleaseImageEvidence(unittest.TestCase):
             target.write_bytes(self.archives[args[3]])
         elif args[1:3] == ['run', 'download']:
             self.downloads.append(args[3])
-            self.assertEqual(args[3], '42')
+            self.assertEqual(args[3], str(json.loads(self.report.read_text())['candidate_run']))
             self.assertIsNotNone(self.candidate, 'Attempted to download an expired artifact')
             for name, value in self.candidate.items():
                 target = Path(args[args.index('--dir') + 1]) / name
@@ -127,6 +148,7 @@ class ReleaseImageEvidence(unittest.TestCase):
         elif args[1:3] == ['release', 'upload']:
             self.uploads.append(args[3])
             self.release_indices[args[3]] = self.index.read_text()
+            self.release_reports[args[3]] = self.report.read_text()
             self.archives[args[3]] = Path(args[4]).read_bytes()
         elif args[1:3] != ['release', 'view']:
             self.fail(f'Unexpected gh command {args}')
@@ -171,6 +193,8 @@ class ReleaseImageEvidence(unittest.TestCase):
             release.evidence('v2026.11.27.2', run=self.run_command)
         self.assertEqual(self.uploads, ['v2026.11.27.1'])
         self.candidate['image-editor/editor-inventory.json']['images']['editor']['reference'] = new
+        self.candidate['image-editor/editor.cdx.json']['metadata']['component']['name'] = new
+        self.candidate['image-editor/editor-scan.json']['Metadata']['Reference'] = new
         release.evidence('v2026.11.27.2', run=self.run_command)
         self.assertEqual(self.downloads, ['42'] * 3)
         self.assertEqual(self.archive_downloads, [])
@@ -197,6 +221,136 @@ class ReleaseImageEvidence(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'every promoted image digest'):
                         release.evidence('v2026.11.27.1', run=self.run_command)
                     self.assertEqual(self.uploads, [])
+
+    def test_reuse_stages_only_matching_role_files_from_a_release_and_baseline_run(self):
+        release.evidence('v2026.11.27.1', run=self.run_command)
+        expected = {role: (role, ref) for role, ref in self.refs.items()}
+        old_editor = self.refs['editor']
+        new_editor = old_editor.split('@')[0] + '@sha256:' + 'd' * 64
+        expected['editor'] = ('editor', new_editor)
+        # The two roles now come from separate builds and artifact layouts.
+        self.candidate = {name.replace('image-editor/', 'image-candidate-reused/'): json.loads(
+            json.dumps(value).replace(old_editor, new_editor)) for name, value in self.candidate.items()
+            if name.startswith('image-editor/')}
+        dest = self.root / 'planned'
+        proven = evidence.load_reusable_evidence(expected, dest, baseline_commit=self.baseline, run=self.run_command)
+        self.assertEqual(proven, {'gateway': '1' * 64, 'editor': '2' * 64})
+        self.assertCountEqual((f.name for f in dest.iterdir()), [
+            'gateway-inventory.json', 'gateway.cdx.json', 'editor-inventory.json', 'editor.cdx.json'])
+        self.assertEqual(json.loads((dest / 'gateway-inventory.json').read_text())['source_commit'], 'c' * 40)
+        self.assertEqual(json.loads((dest / 'editor-inventory.json').read_text())['source_commit'], 'd' * 40)
+        self.assertEqual(self.archive_downloads, ['v2026.11.27.1'])
+        self.assertEqual(self.downloads, ['42', '42'])
+
+    def test_invalid_sbom_or_recipe_requires_rebuilding_only_the_affected_role(self):
+        expected = {role: (role, ref) for role, ref in self.refs.items()}
+        for file, change in [
+            ('editor-inventory.json', lambda row: row['images']['editor'].update(recipe='another')),
+            ('editor.cdx.json', lambda row: row['metadata']['component'].update(name=self.refs['gateway'])),
+            ('editor.cdx.json', lambda row: row['metadata']['component']['properties'].append(
+                {'name': 'aquasecurity:trivy:Reference', 'value': self.refs['gateway']})),
+            ('editor-scan.json', lambda row: row['Metadata'].update(ImageID='sha256:' + 'f' * 64)),
+            ('editor-review.json', lambda row: row.update(requires_review=[{'id': 'CVE-fixture'}])),
+        ]:
+            with self.subTest(file=file), patch.dict(self.candidate):
+                name = 'image-editor/' + file
+                edited = json.loads(json.dumps(self.candidate[name]))
+                change(edited)
+                self.candidate[name] = edited
+                dest = self.root / file
+                self.assertEqual(evidence.load_reusable_evidence(
+                    expected, dest, baseline_commit=self.baseline, run=self.run_command), {'gateway': '1' * 64})
+                self.assertFalse((dest / 'editor-inventory.json').exists())
+
+    def test_grouped_pi_inventory_keeps_only_the_verified_sibling_on_a_partial_rebuild(self):
+        expected, rows, files = {}, {}, {}
+        for previous, role in [('gateway', 'pi-common'), ('editor', 'pi-stock')]:
+            reference = self.refs[previous].replace(previous, role)
+            expected[role] = role, reference
+            for suffix in evidence.SUFFIXES:
+                value = self.candidate['image-' + previous + '/' + previous + suffix]
+                value = json.loads(json.dumps(value).replace(previous, role))
+                if suffix == '-inventory.json':
+                    rows[role] = value['images'][role]
+                else:
+                    if suffix == '-review.json':
+                        value['policy'] = 'informational'
+                    files['image-pi/' + role + suffix] = value
+        files['image-pi/pi-inventory.json'] = {'source_commit': 'c' * 40, 'images': rows}
+        self.candidate = files
+        # A stock SBOM belonging to the common image must not taint the common
+        # row or be copied alongside it from the same old build record.
+        self.candidate['image-pi/pi-stock.cdx.json'] = self.candidate['image-pi/pi-common.cdx.json']
+        dest = self.root / 'normalized'
+        actual = evidence.load_reusable_evidence(expected, dest, baseline_commit=self.baseline, run=self.run_command)
+        self.assertEqual(actual, {'pi-common': '1' * 64})
+        self.assertCountEqual([p.name for p in dest.iterdir()], ['pi-common.cdx.json', 'pi-common-inventory.json'])
+        self.assertEqual(evidence.read_object(dest / 'pi-common-inventory.json'),
+                         {'source_commit': 'c' * 40, 'images': {'pi-common': rows['pi-common']}})
+
+    def test_new_candidate_run_with_unchanged_digests_retains_its_own_reviews(self):
+        release.evidence('v2026.11.27.1', run=self.run_command)
+        self.report.write_text(json.dumps({'candidate_run': 43}))
+        self.candidate['image-editor/editor-review.json'].update(image=self.refs['editor'], current=True)
+        release.evidence('v2026.11.27.2', run=self.run_command)
+        self.assertEqual(self.downloads, ['42', '43'])
+        self.assertEqual(self.archive_downloads, [])
+        with tarfile.open(fileobj=io.BytesIO(self.archives['v2026.11.27.2'])) as archive:
+            review = json.load(archive.extractfile('images/image-editor/editor-review.json'))
+            self.assertEqual(review['image'], self.refs['editor'])
+
+    def test_final_candidate_requires_a_current_review_bound_to_the_digest(self):
+        dest = self.root / 'merged'
+        dest.mkdir()
+        expected = {role: (role, ref) for role, ref in self.refs.items()}
+        for name, value in self.candidate.items():
+            (dest / Path(name).name).write_text(json.dumps(value))
+        with self.assertRaisesRegex(ValueError, 'review'):
+            evidence.validate_candidate_evidence(dest, expected)
+        for role, ref in self.refs.items():
+            path = dest / (role + '-review.json')
+            path.write_text(json.dumps({**json.loads(path.read_text()), 'current': True, 'image': ref}))
+        evidence.validate_candidate_evidence(dest, expected)
+        path = dest / 'gateway-review.json'
+        current = path.read_text()
+        path.write_text(current.replace('blocking', 'informational'))
+        normalized = self.root / 'normalized'
+        self.assertIn('gateway', evidence.collect_roles(dest, expected, normalized, include_reviews=False))
+        with self.assertRaisesRegex(ValueError, 'current blocking'):
+            evidence.validate_candidate_evidence(dest, expected)
+        path.write_text(current)
+        path.write_text(path.read_text().replace(self.refs['gateway'], self.refs['editor']))
+        with self.assertRaisesRegex(ValueError, 'gateway-review'):
+            evidence.validate_candidate_evidence(dest, expected)
+
+    def test_release_list_racing_the_fetched_tags_leaves_the_promoted_snapshot_usable(self):
+        expected = {'gateway': ('gateway', self.refs['gateway'])}
+        tag = 'v2026.11.30.99999'
+        def run(args, **kwargs):
+            if args[:2] == ['gh', 'api']:
+                return subprocess.CompletedProcess(args, 0, tag + '\n', '')
+            if args[:2] == ['git', 'show'] and args[2].startswith(tag + ':'):
+                return subprocess.CompletedProcess(args, 128, '', f"fatal: invalid object name '{tag}'.\n")
+            return self.run_command(args, **kwargs)
+        proven = evidence.load_reusable_evidence(expected, self.root / 'roles', baseline_commit=self.baseline, run=run)
+        self.assertEqual(proven, {'gateway': '1' * 64})
+        self.assertEqual(self.downloads, ['42'])
+
+    def test_expired_runs_allow_rebuild_and_registry_or_api_errors_stay_visible(self):
+        messages = [('no valid artifacts found to download', True), ('HTTP 403: permission denied', False)]
+        for diagnostic, missing in messages:
+            with self.subTest(diagnostic=diagnostic):
+                result = subprocess.CompletedProcess([], 1, '', diagnostic)
+                run = Mock(return_value=result)
+                if missing:
+                    self.assertFalse(evidence.download_run('42', self.root, {'pi-stock'}, run))
+                else:
+                    with self.assertRaisesRegex(ValueError, 'HTTP 403: permission denied'):
+                        evidence.download_run('42', self.root, {'pi-stock'}, run)
+                args = run.call_args.args[0]
+                self.assertEqual([args[i + 1] for i, arg in enumerate(args) if arg == '--pattern'],
+                                 ['image-candidate-pi-common', 'image-candidate-pi-stock', 'image-candidate-reused',
+                                  'image-pi', 'image-pi-stock'])
 
     def test_index_alone_cannot_be_published_as_evidence(self):
         self.report.unlink()

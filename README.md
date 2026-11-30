@@ -50,6 +50,7 @@ Factory images and local builds. Custom profile additions are built locally.
 
 Factory checks prebuilt images for vulnerabilities daily and tests dependency
 updates each Monday before submitting them for review.
+Verified images are reused when their build inputs are unchanged.
 [Image maintenance and scan policy](docs/image-maintenance.md)
 
 The dashboard’s **Updates** column flags built-in sandboxes that can use newer

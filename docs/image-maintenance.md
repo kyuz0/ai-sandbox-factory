@@ -18,6 +18,16 @@ branch’s comparison link for manual PR creation. Merging that PR runs
 the normal release checks. A build or a successful version command alone does
 not qualify an image for promotion.
 
+Candidate builds compare the inputs for each image with the promoted set.
+Unchanged images keep their verified digests and original build records. Their saved
+package inventories are rescanned with the current vulnerability database. Changed
+inputs, a missing image or missing verification records trigger a rebuild of that
+image. A failed registry or scanner request stops the run with its diagnostic.
+
+The Pi stock build uses the verified common Pi base. Updating FrostPi rebuilds
+the two Pi images. Weekly OS-package refreshes can change every image’s inputs
+and require a complete rebuild.
+
 ## What updates
 
 - Pi, Codex, Claude Code and Antigravity. Controller and advisor images share

@@ -199,11 +199,27 @@ def meaningful_update(report, directory):
             target = pending if value.get('kind') == 'pending' else old
             target[role] = packages(json.loads(sbom.read_text()))
             scanned[value['image']] = target[role]
+    # A retried run may retain artifacts from an earlier grouping. Use the
+    # digest from the candidate index that passed the published-image checks.
+    grouped = any(directory.glob('image-candidate-*'))
+    if grouped:
+        images = json.loads((ROOT / INDEX).read_text())['images']
+        expected = {platforms['linux/amd64'] for platforms in images.values()}
+    matched = set()
     for sbom in directory.glob('image-*/*.cdx.json'):
         if sbom.parent.name.startswith('image-scan-'):
             continue
         role = sbom.name.removesuffix('.cdx.json')
-        candidate[role] = packages(json.loads(sbom.read_text()))
+        value = json.loads(sbom.read_text())
+        if grouped:
+            reference = value.get('metadata', {}).get('component', {}).get('name')
+            if reference not in expected or not reference.startswith('docker.io/kyuz0/ai-sandbox-factory-' + role + '@'):
+                continue
+            matched.add(reference)
+        candidate[role] = packages(value)
+    if grouped and matched != expected:
+        raise ValueError('Missing verified package inventory for ' + ', '.join(sorted(expected - matched)) +
+                         '. Download the candidate artifacts from the completed verification run.')
     if candidate and set(candidate)-set(pending) and report.get('review_head'):
         # A digest shared by stable and pending is scanned once. Recover its
         # membership from the exact pending index rather than dropping a role.

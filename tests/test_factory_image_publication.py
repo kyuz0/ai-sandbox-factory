@@ -368,21 +368,37 @@ class FactoryImagePublication(unittest.TestCase):
         self.assertEqual(set(workflow['on']), {'push', 'workflow_call', 'workflow_dispatch'})
         self.assertEqual(workflow['on']['push'], {'tags': ['image-candidate-*']})
         self.assertEqual(workflow['on']['workflow_dispatch']['inputs']['publish']['default'], 'false')
-        job = workflow['jobs']['candidate']
+        plan = workflow['jobs']['plan']
+        build = workflow['jobs']['candidate']
+        reuse = workflow['jobs']['reuse']
         index = workflow['jobs']['candidate-index']
-        self.assertEqual(job['if'], "github.event.deleted != true && inputs.notification_run_id == ''")
-        self.assertEqual(set(job['strategy']['matrix']['role']), set(publisher.SMOKE))
+        self.assertEqual(plan['if'], "github.event.deleted != true && inputs.notification_run_id == ''")
         gate = ("(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/image-candidate-')) || "
                 "((github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/image-maintenance-test-')) && inputs.publish)")
-        self.assertEqual(job['env']['PUBLISH'], '${{ ' + gate + ' }}')
-        self.assertEqual((index['if'], index['needs']), (gate, 'candidate'))
-        for task in (job, index):
+        self.assertEqual(plan['env']['PUBLISH'], '${{ ' + gate + ' }}')
+        self.assertEqual(build['env']['PUBLISH'], '${{ needs.plan.outputs.publish }}')
+        self.assertEqual(build['if'], "needs.plan.outputs.build_count != '0'")
+        self.assertEqual(build['strategy']['matrix'], '${{ fromJSON(needs.plan.outputs.matrix) }}')
+        self.assertEqual(reuse['if'], "needs.plan.outputs.reuse_count != '0'")
+        self.assertEqual(set(index['needs']), {'plan', 'reuse', 'candidate'})
+        for requirement in ("needs.plan.result == 'success'", "needs.plan.outputs.publish == 'true'",
+                            "needs.reuse.result == 'success'", "needs.candidate.result == 'success'",
+                            "needs.plan.outputs.reuse_count == '0' && needs.reuse.result == 'skipped'",
+                            "needs.plan.outputs.build_count == '0' && needs.candidate.result == 'skipped'"):
+            self.assertIn(requirement, index['if'])
+        for task in (plan, build, reuse, index):
             checkout = next(step for step in task['steps'] if step.get('uses', '').startswith('actions/checkout@'))
-            self.assertEqual(checkout['with'], {'ref': '${{ inputs.ref || github.sha }}', 'persist-credentials': 'false'})
-        protected = [step for step in job['steps'] if 'secrets.' in str(step)]
-        self.assertEqual(len(protected), 1)
-        self.assertEqual(protected[0]['if'], "env.PUBLISH == 'true'")
-        self.assertEqual(set(protected[0]['env']), {'DOCKERHUB_USERNAME', 'DOCKERHUB_TOKEN'})
+            self.assertEqual(checkout['with']['ref'], '${{ inputs.ref || github.sha }}' if task is plan
+                             else '${{ needs.plan.outputs.source_commit }}')
+            self.assertEqual(checkout['with']['persist-credentials'], 'false')
+            protected = [step for step in task['steps'] if 'secrets.' in str(step)]
+            if task in (plan, build):
+                self.assertEqual(len(protected), 1)
+                self.assertEqual(protected[0]['if'], "env.PUBLISH == 'true'")
+                self.assertEqual(set(protected[0]['env']), {'DOCKERHUB_USERNAME', 'DOCKERHUB_TOKEN'})
+            else:
+                self.assertFalse(protected)
+        self.assertEqual(plan['permissions'], {'contents': 'read', 'actions': 'read'})
         self.assertEqual(workflow['permissions'], {'contents': 'read'})
 
     def test_prebuilt_lifecycle_has_a_separate_runner_and_is_required(self):

@@ -1,0 +1,211 @@
+"""Read exact-role build and scan records from promoted Factory evidence."""
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+
+from check_image_scan import INFORMATIONAL_ROLES
+
+REPOSITORY = 'kyuz0/ai-sandbox-factory'
+INDEX = 'ai_sandbox_factory/images.lock.json'
+REPORT = '.github/image-maintenance.json'
+ARCHIVE = 'factory-image-evidence.tar.gz'
+SUFFIXES = ('-inventory.json', '.cdx.json', '-scan.json', '-review.json')
+
+
+def read_object(path):
+    try:
+        value = json.loads(path.read_bytes())
+    except (OSError, ValueError) as error:
+        raise ValueError(f'Cannot read {path}: {error}') from error
+    if not isinstance(value, dict):
+        raise ValueError(f'{path}: expected a JSON object')
+    return value
+
+
+def role_evidence(inventory, record, role, recipe, reference, *, fresh=False):
+    """Validate the original build identity and the files belonging to this role."""
+    sbom_path, scan_path, review_path = [inventory.with_name(role + suffix) for suffix in SUFFIXES[1:]]
+    rows = record.get('images')
+    row = rows.get(role) if isinstance(rows, dict) else None
+    source = record.get('source_commit')
+    if not isinstance(source, str) or not re.fullmatch('[0-9a-f]{40}', source):
+        raise ValueError(f'{inventory}: missing original build commit for {reference}')
+    if (not isinstance(row, dict) or (fresh and set(rows) != {role}) or
+            (row.get('role'), row.get('recipe'), row.get('reference')) != (role, recipe, reference)):
+        raise ValueError(f'{inventory}: expected {role} recipe {recipe} at {reference}')
+    image_id = row.get('image_id')
+    if not isinstance(image_id, str) or not re.fullmatch('(?:sha256:)?[0-9a-f]{64}', image_id):
+        raise ValueError(f'{inventory}: expected a SHA-256 image ID for {reference}')
+    image_id = image_id.removeprefix('sha256:')
+    sbom = read_object(sbom_path)
+    if sbom.get('bomFormat') != 'CycloneDX' or not isinstance(sbom.get('components'), list) or not sbom['components']:
+        raise ValueError(f'{sbom_path}: expected a populated CycloneDX inventory for {reference}')
+    metadata = sbom.get('metadata')
+    component = metadata.get('component') if isinstance(metadata, dict) else None
+    if not isinstance(component, dict) or not isinstance(component.get('properties'), list):
+        raise ValueError(f'{sbom_path}: missing Trivy image metadata for {reference}')
+    properties = [prop for prop in component['properties'] if isinstance(prop, dict)]
+    ids = [prop.get('value') for prop in properties if prop.get('name') == 'aquasecurity:trivy:ImageID']
+    references = [prop.get('value') for prop in properties if prop.get('name') == 'aquasecurity:trivy:Reference']
+    if (component.get('name') != reference or any(value != reference for value in references) or
+            not ids or any(value != 'sha256:' + image_id for value in ids)):
+        raise ValueError(f'{sbom_path}: Trivy image name or ID does not match {reference} ({image_id})')
+    scan = read_object(scan_path)
+    metadata = scan.get('Metadata')
+    if not isinstance(metadata, dict) or metadata.get('Reference') != reference or metadata.get('ImageID') != 'sha256:' + image_id:
+        raise ValueError(f'{scan_path}: scan does not identify {reference} ({image_id})')
+    results = scan.get('Results')
+    if not isinstance(results, list) or not any(
+            isinstance(package, dict) and package.get('Name') and package.get('Version')
+            for target in results if isinstance(target, dict) and isinstance(target.get('Packages'), list)
+            for package in target['Packages']):
+        raise ValueError(f'{scan_path}: expected a scan with enumerated packages for {reference}')
+    review = read_object(review_path)
+    policy = 'informational' if role in INFORMATIONAL_ROLES else 'blocking'
+    # Historical candidate reviews omitted --image. Their SBOM and scan still
+    # identify the exact digest. Newly generated candidate reviews set it.
+    if (review.get('policy') not in ('blocking', 'informational') or review.get('requires_review') != [] or
+            review.get('image') not in (None, reference) or
+            (fresh and (review.get('image'), review.get('current'), review.get('policy')) != (reference, True, policy))):
+        required = f'current {policy}' if fresh else 'completed'
+        raise ValueError(f'{review_path}: expected a {required} review with no blocking findings for {reference}')
+    return image_id
+
+
+def validate_candidate_evidence(directory, expected):
+    for role, (recipe, reference) in expected.items():
+        inventory = directory / (role + '-inventory.json')
+        role_evidence(inventory, read_object(inventory), role, recipe, reference, fresh=True)
+
+
+def release_tags(run):
+    response = run(['gh', 'api', '--paginate', f'repos/{REPOSITORY}/releases', '--jq',
+                    f'.[] | select(any(.assets[]; .name == "{ARCHIVE}")) | .tag_name'],
+                   check=False, capture_output=True, text=True)
+    if response.returncode:
+        raise ValueError(f'Cannot list retained releases in {REPOSITORY} (exit {response.returncode}): {response.stderr.strip()}')
+    return response.stdout.splitlines()
+
+
+def release_matches(tag, expected, run):
+    saved = run(['git', 'show', tag + ':' + INDEX], check=False, capture_output=True, text=True)
+    if saved.returncode:
+        # A release published after checkout may already be listed by GitHub.
+        if saved.stderr.strip() == f"fatal: invalid object name '{tag}'.":
+            print(f'Skipping release {tag}: its tag is absent from the fetched checkout.', flush=True)
+            return {}
+        raise ValueError(f'Cannot read {INDEX} at release {tag} (exit {saved.returncode}): {saved.stderr.strip()}')
+    images = json.loads(saved.stdout).get('images')
+    if not isinstance(images, dict):
+        raise ValueError(f'{INDEX} at release {tag} has no image map; inspect the retained release')
+    return {role: (recipe, reference) for role, (recipe, reference) in expected.items()
+            if isinstance(images.get(recipe), dict) and images[recipe].get('linux/amd64') == reference}
+
+
+def recorded_run(commit, run):
+    saved = run(['git', 'show', commit + ':' + REPORT], check=False, capture_output=True, text=True)
+    if saved.returncode:
+        if 'does not exist in' in saved.stderr or 'exists on disk, but not in' in saved.stderr:
+            return None
+        raise ValueError(f'Cannot read {REPORT} at {commit} (exit {saved.returncode}): {saved.stderr.strip()}')
+    run_id = str(json.loads(saved.stdout).get('candidate_run') or '')
+    if not run_id.isdecimal():
+        raise ValueError(f'{REPORT} at {commit} does not identify a candidate run: {run_id!r}')
+    return run_id
+
+
+def download_release(tag, directory, run):
+    directory.mkdir()
+    run(['gh', 'release', 'download', tag, '--repo', REPOSITORY, '--pattern', ARCHIVE,
+         '--dir', str(directory)], check=True)
+    with tarfile.open(directory / ARCHIVE) as archive:
+        archive.extractall(directory, filter='data')
+
+
+def download_run(run_id, directory, roles, run):
+    # Retained historical runs have one artifact per role. Select only the
+    # relevant groups from newer runs, excluding unrelated daily scan reports.
+    groups = {'image-' + role for role in roles} | {'image-candidate-' + role for role in roles}
+    groups.add('image-candidate-reused')
+    if 'pi-common' in roles or 'pi-stock' in roles:
+        groups.add('image-pi')
+    if 'pi-stock' in roles:
+        groups.add('image-candidate-pi-common')
+    patterns = [arg for group in sorted(groups) for arg in ('--pattern', group)]
+    response = run(['gh', 'run', 'download', run_id, '--repo', REPOSITORY, *patterns,
+                    '--dir', str(directory)], check=False, capture_output=True, text=True)
+    if response.returncode:
+        diagnostic = (response.stderr or response.stdout).strip()
+        if any(marker in diagnostic.lower() for marker in ('no artifacts found', 'no valid artifacts', 'artifact has expired', 'http 410')):
+            print(f'Image evidence from Actions run {run_id} is unavailable: {diagnostic}', flush=True)
+            return False
+        raise ValueError(f'Cannot download image evidence from Actions run {run_id} (exit {response.returncode}): {diagnostic}')
+    return True
+
+
+def collect_roles(source, expected, destination, *, include_reviews):
+    proven = {}
+    for inventory in source.rglob('*-inventory.json'):
+        try:
+            record = read_object(inventory)
+        except ValueError as error:
+            print(f'Cannot reuse {inventory}: {error}', flush=True)
+            continue
+        rows = record.get('images')
+        if not isinstance(rows, dict):
+            print(f'Cannot reuse {inventory}: its build record has no image map', flush=True)
+            continue
+        for role, row in rows.items():
+            if role not in expected or role in proven:
+                continue
+            recipe, reference = expected[role]
+            try:
+                image_id = role_evidence(inventory, record, role, recipe, reference)
+            except ValueError as error:
+                print(f'Cannot reuse evidence for {role} at {reference} from {inventory}: {error}', flush=True)
+                continue
+            destination.mkdir(parents=True, exist_ok=True)
+            # Older grouped builds put several rows in a single inventory.
+            # Stage just this verified row with its original build commit.
+            output = destination / (role + '-inventory.json')
+            output.write_text(json.dumps({'source_commit': record['source_commit'], 'images': {role: row}},
+                                         indent=2) + '\n')
+            for suffix in SUFFIXES[1:] if include_reviews else ('.cdx.json',):
+                shutil.copyfile(inventory.with_name(role + suffix), destination / (role + suffix))
+            proven[role] = image_id
+    return proven
+
+
+def load_reusable_evidence(expected, destination, *, baseline_commit, run=subprocess.run):
+    """Stage original inventories and SBOMs; absent or mismatched roles must be built."""
+    if not expected:
+        return {}
+    if not re.fullmatch('[0-9a-f]{40}', baseline_commit):
+        raise ValueError(f'Expected the resolved promoted baseline commit, got {baseline_commit!r}')
+    proven = {}
+    remaining = dict(expected)
+    with tempfile.TemporaryDirectory(prefix='factory-baseline-evidence-') as temporary:
+        folder = Path(temporary)
+        for index, tag in enumerate(release_tags(run)):
+            selected = release_matches(tag, remaining, run)
+            if not selected:
+                continue
+            previous = folder / str(index)
+            try:
+                download_release(tag, previous, run)
+            except (tarfile.TarError, EOFError) as error:
+                print(f'Cannot read image evidence for release {tag}: {error}', flush=True)
+                continue
+            proven.update(collect_roles(previous, selected, destination, include_reviews=False))
+            remaining = {role: identity for role, identity in remaining.items() if role not in proven}
+            if not remaining:
+                return proven
+        run_id = recorded_run(baseline_commit, run)
+        candidate = folder / 'candidate'
+        if run_id and download_run(run_id, candidate, remaining, run):
+            proven.update(collect_roles(candidate, remaining, destination, include_reviews=False))
+    return proven

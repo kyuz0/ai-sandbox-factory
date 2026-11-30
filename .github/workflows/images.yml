@@ -36,16 +36,22 @@ permissions:
   contents: read
 
 jobs:
-  candidate:
+  plan:
     if: github.event.deleted != true && inputs.notification_run_id == ''
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        role: [gateway, pi-common, pi-stock, native-common, controller-codex, controller-claude, controller-agy, advisor, ssh, aws, connector, inference]
+    permissions:
+      contents: read
+      actions: read
     env:
-      ROLE: ${{ matrix.role }}
       PUBLISH: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/image-candidate-')) || ((github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/image-maintenance-test-')) && inputs.publish) }}
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+      source_commit: ${{ steps.plan.outputs.source_commit }}
+      recipes: ${{ steps.plan.outputs.recipes }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      build_count: ${{ steps.plan.outputs.build_count }}
+      reuse_count: ${{ steps.plan.outputs.reuse_count }}
+      common_parent: ${{ steps.plan.outputs.common_parent }}
     steps:
       - name: Require main for publication
         if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref != 'refs/heads/main'
@@ -55,6 +61,86 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install Factory and manifest inspection tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y skopeo
+          python -m pip install -e .
+      - name: Sign in to inspect published candidate manifests
+        if: env.PUBLISH == 'true'
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          printf '%s' "$DOCKERHUB_TOKEN" | skopeo login --authfile "$RUNNER_TEMP/candidate-auth.json" --username "$DOCKERHUB_USERNAME" --password-stdin docker.io
+      - name: Verify promoted records and select changed images
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          args=()
+          if [[ "$PUBLISH" == true ]]; then args+=(--authfile "$RUNNER_TEMP/candidate-auth.json"); fi
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
+          python scripts/plan_factory_images.py plan --directory "$RUNNER_TEMP/reused" "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.reuse_count != '0' && success()
+        with:
+          name: planned-image-reuse
+          path: ${{ runner.temp }}/reused/
+          if-no-files-found: error
+          overwrite: true
+
+  reuse:
+    needs: plan
+    if: needs.plan.outputs.reuse_count != '0'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.source_commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -e .
+      - uses: actions/download-artifact@v4
+        with:
+          name: planned-image-reuse
+          path: ${{ runner.temp }}/reused
+      - uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
+        with:
+          version: v0.76.2
+      - name: Scan retained inventories with the current database and policy
+        run: python scripts/plan_factory_images.py scan --directory "$RUNNER_TEMP/reused"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: image-candidate-reused
+          path: ${{ runner.temp }}/reused/
+          if-no-files-found: error
+          overwrite: true
+
+  candidate:
+    needs: plan
+    if: needs.plan.outputs.build_count != '0'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      ROLES: ${{ matrix.roles }}
+      PUBLISH: ${{ needs.plan.outputs.publish }}
+      COMMON_PARENT: ${{ needs.plan.outputs.common_parent }}
+      PLANNED_RECIPES: ${{ needs.plan.outputs.recipes }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.source_commit }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -71,48 +157,42 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           printf '%s' "$DOCKERHUB_TOKEN" | podman login --authfile "$RUNNER_TEMP/candidate-auth.json" --username "$DOCKERHUB_USERNAME" --password-stdin docker.io
-      - name: Record the candidate source
-        run: echo "FACTORY_SOURCE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
-      - name: Build and test the candidate
-        shell: bash
+      - name: Build and test the selected image roles
         run: |
           args=()
-          # A clean hosted runner deliberately refreshes upstream base tags and
-          # APT steps; existing user sandboxes and their image cache are untouched.
-          if [[ "$PUBLISH" == true ]]; then
-            args+=(--publish --push-authfile "$RUNNER_TEMP/candidate-auth.json")
-          fi
-          python scripts/build_factory_images.py --roles "$ROLE" --output "$RUNNER_TEMP/image-result/$ROLE.json" "${args[@]}"
+          if [[ "$PUBLISH" == true ]]; then args+=(--publish --authfile "$RUNNER_TEMP/candidate-auth.json"); fi
+          read -ra roles <<< "$ROLES"
+          export FACTORY_SOURCE_SHA="$(git rev-parse HEAD)"
+          python scripts/plan_factory_images.py build --roles "${roles[@]}" --directory "$RUNNER_TEMP/image-result" "${args[@]}"
       - uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
         with:
           version: v0.76.2
-      - name: Scan the exact candidate
-        id: scan
-        shell: bash
+      - name: Inventory and scan each built image
         run: |
-          image=$(python3 -c 'import json,os; d=json.load(open(os.environ["RUNNER_TEMP"]+"/image-result/"+os.environ["ROLE"]+".json")); print(next(iter(next(iter(d["images"].values())).values())) if "images" in d else d["local_images"][0]["image_id"])')
           podman system service --time=0 "unix:$RUNNER_TEMP/trivy-podman.sock" &
           service_pid=$!
           trap 'kill "$service_pid" 2>/dev/null || true' EXIT
           while [[ ! -S "$RUNNER_TEMP/trivy-podman.sock" ]]; do kill -0 "$service_pid"; sleep 0.1; done
-          trivy image --image-src podman --podman-host "$RUNNER_TEMP/trivy-podman.sock" --format cyclonedx --output "$RUNNER_TEMP/image-result/$ROLE.cdx.json" "$image"
-          trivy sbom --format json --output "$RUNNER_TEMP/image-result/$ROLE-scan.json" "$RUNNER_TEMP/image-result/$ROLE.cdx.json"
-          python3 scripts/check_image_scan.py --role "$ROLE" --report "$RUNNER_TEMP/image-result/$ROLE-scan.json" --output "$RUNNER_TEMP/image-result/$ROLE-review.json"
+          python scripts/plan_factory_images.py scan --directory "$RUNNER_TEMP/image-result" --podman-socket "$RUNNER_TEMP/trivy-podman.sock"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: image-${{ matrix.role }}
+          name: image-candidate-${{ matrix.name }}
           path: ${{ runner.temp }}/image-result/
           if-no-files-found: error
+          overwrite: true
 
   candidate-index:
-    needs: candidate
-    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/image-candidate-')) || ((github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/image-maintenance-test-')) && inputs.publish)
+    needs: [plan, reuse, candidate]
+    if: >-
+      always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.publish == 'true' &&
+      ((needs.plan.outputs.reuse_count == '0' && needs.reuse.result == 'skipped') || needs.reuse.result == 'success') &&
+      ((needs.plan.outputs.build_count == '0' && needs.candidate.result == 'skipped') || needs.candidate.result == 'success')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref || github.sha }}
+          ref: ${{ needs.plan.outputs.source_commit }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -120,16 +200,19 @@ jobs:
       - run: python -m pip install -e .
       - uses: actions/download-artifact@v4
         with:
-          pattern: image-*
+          pattern: image-candidate-*
           path: ${{ runner.temp }}/image-fragments
-          merge-multiple: true
-      - name: Collect verified repository digests
-        run: python scripts/build_factory_images.py --merge-fragments "$RUNNER_TEMP/image-fragments" --output "$RUNNER_TEMP/images.lock.json"
+      - name: Require complete current recipes and verified evidence for every digest
+        env:
+          BUILD_MATRIX: ${{ needs.plan.outputs.matrix }}
+          PLANNED_RECIPES: ${{ needs.plan.outputs.recipes }}
+        run: python scripts/plan_factory_images.py index --directory "$RUNNER_TEMP/image-fragments" --output "$RUNNER_TEMP/images.lock.json"
       - uses: actions/upload-artifact@v4
         with:
           name: candidate-image-index
           path: ${{ runner.temp }}/images.lock.json
           if-no-files-found: error
+          overwrite: true
 
   notification-test:
     if: github.repository == 'kyuz0/ai-sandbox-factory' && github.event_name == 'workflow_dispatch' && inputs.notification_run_id != ''

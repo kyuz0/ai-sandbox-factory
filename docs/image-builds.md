@@ -113,8 +113,10 @@ git push origin "refs/tags/$candidate"
 ```
 
 Maintainers can also select **publish** when running the Action manually on
-`main`. Both paths publish under `kyuz0` on Docker Hub, pull each digest
-anonymously and repeat its smoke checks before writing candidate fragments.
+`main`. Both paths rebuild changed images and reuse verified digests for unchanged
+images. New images are published under `kyuz0` on Docker Hub, pulled anonymously
+and smoke-tested again. Reused images keep their build records and receive fresh
+vulnerability scans from their saved package inventories.
 
 The Action combines successful fragments into a candidate `images.lock.json`.
 Use that artifact for development checks with `--candidate-index`, as described

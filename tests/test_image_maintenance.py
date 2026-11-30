@@ -109,6 +109,31 @@ class Promotion(unittest.TestCase):
         (new/'gateway.cdx.json').write_text(json.dumps(value))
         self.assertTrue(maintenance.meaningful_update(report,directory))
 
+    def test_grouped_candidate_rerun_compares_only_the_digest_that_passed_verification(self):
+        directory = self.root / 'inventories'
+        stable = directory / 'image-scan-stable'
+        stable.mkdir(parents=True)
+        prefix = 'docker.io/kyuz0/ai-sandbox-factory-gateway@sha256:'
+        selected, stale = prefix + 'a' * 64, prefix + 'b' * 64
+        index = self.root / maintenance.INDEX
+        index.parent.mkdir(parents=True)
+        index.write_text(json.dumps({'images': {'recipe': {'linux/amd64': selected}}}))
+        (stable / 'factory-image-review.json').write_text(json.dumps({'current': True, 'image': selected}))
+        current = {'components': [{'name': 'fixture', 'version': '2'}], 'metadata': {'component': {'name': selected}}}
+        (stable / 'factory-image.cdx.json').write_text(json.dumps(current))
+        report = {'base_commit': OTHER, 'components': {'bases': {'changed': False}}}
+        groups = [directory / 'image-candidate-gateway', directory / 'image-candidate-reused']
+        for group in groups:
+            group.mkdir()
+        previous = {'components': [{'name': 'fixture', 'version': '1'}], 'metadata': {'component': {'name': stale}}}
+        for target, leftover in (groups, reversed(groups)):
+            (target / 'gateway.cdx.json').write_text(json.dumps(current))
+            (leftover / 'gateway.cdx.json').write_text(json.dumps(previous))
+            self.assertFalse(maintenance.meaningful_update(report, directory))
+            (target / 'gateway.cdx.json').unlink()
+            with self.assertRaisesRegex(ValueError, selected):
+                maintenance.meaningful_update(report, directory)
+
     def test_pending_identical_proposal_keeps_its_verified_commit(self):
         directory=self.root/'inventories'
         prior=directory/'image-scan-pending';candidate=directory/'image-gateway'
