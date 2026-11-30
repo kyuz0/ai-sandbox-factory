@@ -16,6 +16,7 @@ ACTIONS = {
     'launch-with': ('open', 'create-and-open'),
     'settings': ('show', 'inspect-and-change-settings'),
     'cli-commands': ('show', 'get-commands-from-the-tui'),
+    'export-settings': ('export-settings', 'copies-and-profiles'),
     'start': ('up', 'create-and-open'),
     'stop': ('down', 'create-and-open'),
     'rebuild': ('recreate', 'copies-and-profiles'),
@@ -53,7 +54,7 @@ SETTINGS = {
     'document-search': ('update', 'inspect-and-change-settings'),
     'resources': ('update', 'inspect-and-change-settings'),
 }
-LIBRARIES = {'profile', 'provider', 'skill', 'prompt', 'defaults', 'self-update', 'copy',
+LIBRARIES = {'profile', 'provider', 'skill', 'prompt', 'defaults', 'self-update', 'copy', 'inspect-settings',
              'profile-fork', 'profile-review', 'profile-apply',
              'service-data-list', 'service-data-export', 'service-data-restore'}
 

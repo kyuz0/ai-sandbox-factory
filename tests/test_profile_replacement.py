@@ -172,5 +172,5 @@ class ReplacementTests(unittest.TestCase):
     def test_ordinary_rebuild_directs_service_changes_to_reviewed_apply(self):
         original={'profile':sandbox.load_profile('base')}
         updated={'profile':sandbox.load_profile('developer-postgres')}
-        with self.assertRaisesRegex(ValueError,'Apply profile changes'):
+        with self.assertRaisesRegex(ValueError,'Apply software changes'):
             profile_services.validate_update(original,updated)

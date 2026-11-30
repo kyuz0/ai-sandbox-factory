@@ -9,6 +9,16 @@ from textual.widgets import Button, Static
 from . import connectors
 
 
+def connector_choices(config, state=None):
+    choices, errors = connectors.catalog_with_errors(config if state is not None else None, state)
+    frozen = config.get('_frozen_inputs', {}).get('connector_manifests', {})
+    if frozen:
+        choices = {item.id: item for item in choices}
+        choices.update({name: connectors._parse(manifest, name) for name, manifest in frozen.items()})
+        choices = tuple(choices.values())
+    return choices, errors
+
+
 def connector_summary(config, state=None):
     selected = []
     if config.get('ssh', {}).get('hosts'):
@@ -19,7 +29,7 @@ def connector_summary(config, state=None):
         selected.append('AWS')
     ids = config.get('connector_ids', [])
     if ids:
-        titles = {item.id: item.title for item in connectors.for_sandbox(config, state)}
+        titles = {item.id: item.title for item in connector_choices(config, state)[0]}
         selected.extend(titles.get(identifier, identifier) for identifier in ids)
     # Keep the heading on one line in the 80-column Settings menu.
     summary = ' · '.join(selected)
@@ -54,7 +64,7 @@ class ConnectorFields(Vertical):
         self.state = state
 
     def compose(self):
-        choices, errors = connectors.catalog_with_errors(self.config if self.state is not None else None, self.state)
+        choices, errors = connector_choices(self.config, self.state)
         self.choices = {connector.id: connector for connector in choices}
         yield Static('Choose which services this sandbox can access. Each connector keeps its credentials outside the workspace.',
                      classes='section-intro')
@@ -78,6 +88,8 @@ class ConnectorFields(Vertical):
     def status(self, identifier):
         connector = self.choices[identifier]
         if not connector.external:
+            if identifier == 'aws' and self.config.get('aws_access') and not self.config['aws_access'].get('profile'):
+                return 'Choose your AWS profile'
             return connectors.ADAPTERS[identifier].status(self.config)
         if identifier not in self.config.get('connector_ids', []):
             return 'Off'

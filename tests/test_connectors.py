@@ -161,7 +161,7 @@ class DiscoveryTests(unittest.TestCase):
               patch('ai_sandbox_factory.provider_credentials.os_store') as store,
               patch('ai_sandbox_factory.sandbox.run') as run):
             store.return_value.get_password.return_value = None
-            with self.assertRaisesRegex(ValueError, 'connector-login status'):
+            with self.assertRaisesRegex(ValueError, 'connector-login status --sandbox test'):
                 connectors.up(self.config, self.state)
             run.assert_not_called()
 

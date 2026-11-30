@@ -100,10 +100,16 @@ def check_ownership(config):
                     raise ValueError(f'{kind.capitalize()} {name!r} belongs to another owner. Choose another sandbox name or inspect it before removal.')
 
 
+def _build_source(config, spec):
+    from . import sandbox
+    return sandbox.build_context_digest(Path(config['profile']['path']) / spec['build']['context'],
+                                       portable=config['profile'].get('portable_files', False), all_permissions=True)
+
+
 def image(config, name, spec):
     if 'image' in spec:
         return spec['image']
-    digest = hashlib.sha256((config['profile']['digest'] + json.dumps(spec['build'], sort_keys=True)).encode()).hexdigest()[:16]
+    digest = hashlib.sha256((_build_source(config, spec) + json.dumps(spec['build'], sort_keys=True)).encode()).hexdigest()[:16]
     return f'localhost/pi-sandbox-factory-service:{name}-{digest}'
 
 
@@ -124,13 +130,11 @@ def resolved_images(config, previous=None):
 def changes(original, updated):
     """Compare runtime recipes, including files consumed by service builds."""
     def contract(config):
-        from . import sandbox
         result = {}
         for name, spec in selected(config).items():
             result[name] = {key: value for key, value in spec.items() if key not in ('description', 'connections')}
             if 'build' in spec:
-                result[name]['source_digest'] = sandbox.tree_digest(
-                    Path(config['profile']['path']) / spec['build']['context'])
+                result[name]['source_digest'] = _build_source(config, spec)
         return result
     before, after = contract(original), contract(updated)
     return {'added_services': sorted(after.keys() - before.keys()),
@@ -146,7 +150,7 @@ def validate_update(original, updated, *, allow_service_changes=False):
         from . import profile_edit
         raise ValueError('This profile changes the sandbox’s profile services. '
                          'Nothing was stopped; the existing services and their data are unchanged. '
-                         f'Open {profile_edit.action_path(original)}, edit the copy, then use Review changes… → Apply profile changes to install service changes. '
+                         f'Open {profile_edit.action_path(original)}, edit the copy, then use Review software changes… → Apply software changes to install service changes. '
                          'Rebuilds that leave profile services unchanged keep their containers and data.')
 
 

@@ -12,7 +12,7 @@ import tempfile
 
 from . import (activity, chat_history, editor_settings, host_platform, hosted_models, image_sources,
                inference, model_providers, operation_locks, primary_workspace, profile_edit,
-               provider_credentials, prompt_library, registry, runtime_context, sandbox, web_access)
+               provider_credentials, prompt_library, registry, runtime_context, sandbox, settings_projection, web_access)
 from .primary_workspace import DEFAULT_AUTH, agent as coding_agent
 from .sandbox_options import DEFAULTS, memory_limit, options, write_json
 from .settings_catalog import ADVISORS_PATH
@@ -120,24 +120,13 @@ def copy_draft(record, state_root):
     """Copy declarative settings, never private state or credential file paths."""
     config = copy.deepcopy(record['config'])
     value = copy.deepcopy(DEFAULT_SETTINGS)
-    for field in ('engine', 'network', 'memory', 'subagents', 'local_model_ports',
-                  'model_providers', 'advisors', 'extra_skills', 'extra_folders'):
-        if field in config:
-            value[field] = copy.deepcopy(config[field])
-    value.update(primary_agent=coding_agent(config), primary_auth=DEFAULT_AUTH, image_source=image_sources.mode(config),
-                 profile=config['profile']['path'], options=options(config.get('options')),
-                 name='', workspace=config['workspace'], workspace_parent=config['workspace'],
+    value.update(settings_projection.local_copy(config, Path(state_root) / record['name']))
+    value.update(name='', workspace=config['workspace'], workspace_parent=config['workspace'],
                  env_file='', pi_config='', working_directory='.',
                  reuse_from=record['name'], reused_profile=copy.deepcopy(config['profile']))
     value['_reuse_config_revision'] = sandbox.config_revision(config)
     value['share_editable_profile'] = False
     value['source_editable_profile'] = copy.deepcopy(config.get(profile_edit.EDIT))
-    value['options']['approval_model'] = 'current'  # Copies start without provider credentials.
-    value['editor'] = editor_settings.copy_choice(editor_settings.load(Path(state_root) / record['name']))
-    value['allowlist'] = (Path(state_root) / record['name'] / 'allowlist.txt').read_text()
-    value['system_prompt'] = prompt_library.selection(Path(state_root) / record['name'])
-    for row in value['options']['web_access']['providers'].values():
-        row['has_key'] = False
     return value
 
 
@@ -161,8 +150,11 @@ def copy_for_agent(value, agent):
         shared['native_approval'] = selected['native_approval']
     draft.update(primary_agent=agent, model_providers={}, local_model_ports=None, subagents=False, advisors={},
                  options=options(shared), _copy_source_agent=source)
+    # Hosted model setup belongs to Pi, in both saved declarations and review drafts.
+    draft.pop('hosted_connections', None)
+    draft.pop('_hosted_changes', None)
     draft['allowlist'] = '\n'.join(
-        f'{host}:{port}' for host, port in sandbox.parse_rules(draft['allowlist'])
+        f'{host}:{port}' for host, port in sandbox.parse_rules(draft.get('allowlist', ''))
         if host != 'local-model.internal')
     return draft
 
@@ -206,6 +198,10 @@ class Service:
 
     def command(self, *args):
         return host_platform.python_command('ai_sandbox_factory', '--state-dir', str(self.state), *args)
+
+    def export_settings(self, name, output):
+        from . import settings_transfer
+        return settings_transfer.export(self.state / name, output)
 
     def cli_recipe(self, name, *, existing_names=()):
         """Read saved-key references without exporting tokens or starting a stopped runtime."""
@@ -305,14 +301,47 @@ class Service:
             yield config
 
     def preview_settings(self, name, changes):
-        from . import aws_access, connector_settings, folders, sandbox_advisors, sandbox_ssh
+        from . import settings_plan
+        with operation_locks.sandbox(name, 'review settings for'):
+            state = self.state / name
+            requested = changes
+            changes = settings_plan.normalize(self.config(name), state, changes)
+            result = self._preview_settings(name, changes)
+            result['revision'] = settings_plan.revision(state)
+            if not changes and isinstance(requested, dict) and set(requested) == {'network'}:
+                from .settings_catalog import network_mode_label
+                label = network_mode_label(requested['network'])
+                result['notes'] = [f'Network mode is already {label}.']
+            if settings_plan.curlie_needed(self.config(name),changes):
+                from . import curlie_catalog
+                result['notes'].append(f'The Curlie website list ({curlie_catalog.DOWNLOAD_SIZE}) will be downloaded.')
+            if isinstance(changes, dict) and changes.get('network') == 'unrestricted' and (state / 'allowlist.txt').read_text().strip():
+                result['notes'].append('Clears the additional allowed destinations.')
+            return result
+
+    def _preview_settings(self, name, changes):
+        from . import aws_access, connector_settings, folders, sandbox_advisors, sandbox_ssh, settings_plan
         config = self.config(name)
         native = coding_agent(config) != 'pi'
         special = {'approval_model', 'native_approval', 'codex_web_search', 'claude_web_search', 'agy_web_search',
                    'connector_ids', 'connector_operations'}
         if not isinstance(changes, dict):
             raise ValueError('Settings must be a JSON object.')
-        unknown = set(changes) - (sandbox.EDITABLE_SETTINGS | special)
+        expected_aws_effect = None
+        if changes.keys() & {'expected_aws_access', 'expected_aws_installation'}:
+            if set(changes) not in ({'aws_access', 'expected_aws_access'},
+                                    {'aws_access', 'expected_aws_access', 'expected_aws_installation'}):
+                raise ValueError('An AWS profile update can only change AWS access.')
+            saved = config.get('aws_access', {})
+            if changes['aws_access'] != saved and changes['expected_aws_access'] != saved:
+                raise ValueError('AWS access changed since this sandbox was selected. Reopen the profile to review it.')
+            expected_aws_effect = changes.get('expected_aws_installation', 'ready')
+            changes = {'aws_access': changes['aws_access']}
+        allowed = sandbox.EDITABLE_SETTINGS | special
+        if {'connector_ids', 'connector_operations'} & changes.keys():
+            allowed |= {'expected_connector_ids', 'expected_connector_operations',
+                        'expected_connector_routes', 'expected_connector_instructions'}
+        unknown = set(changes) - allowed
         if unknown:
             raise ValueError('Unknown editable sandbox settings: ' + ', '.join(sorted(unknown)))
         if 'image_source' in changes:
@@ -370,11 +399,29 @@ class Service:
                  'Keeps project files, private home and saved chats.']
         if not changes:
             effect, notes = 'none', ['No settings were supplied.']
+        elif settings_plan.network_rules_only(config, changes):
+            effect, notes = 'live-network', ['Updates the network gateway rules. The main agent sandbox stays running.']
         elif set(changes) == {'aws_access'} and candidate['aws_access'] == config.get('aws_access', {}):
             effect, notes = 'none', ['No AWS access settings changed.']
         elif set(changes) == {'aws_access'}:
             effect = sandbox.aws_installation(config, self.state / name, candidate['aws_access'])[0] if candidate['aws_access'] else 'ready'
-            notes = (['Updates AWS access without replacing the main agent sandbox.'] if effect not in ('restart','replace','prepare') else notes)
+            if expected_aws_effect is not None and effect != expected_aws_effect:
+                raise ValueError('The sandbox changed while AWS access was open. Open AWS access to review the change again.')
+            changes = {'aws_access':candidate['aws_access'], 'expected_aws_access':config.get('aws_access', {}),
+                       'expected_aws_installation':effect}
+            if effect == 'ready':
+                notes = ['Updates AWS access without replacing the main agent sandbox.']
+            elif effect == 'gateway':
+                notes = ['The sandbox keeps running. Restarting its network gateway interrupts active network connections.']
+            elif effect == 'prepare':
+                notes = ['Builds AWS tools for the next time you start this sandbox.']
+            else:
+                notes = ([f'Running terminals, development servers and active agent work in {name} will stop.']
+                         if effect == 'restart' else [f'{name} will stay stopped. AWS access will be available on its next start.'])
+                if effect == 'restart' and sandbox.network_mode(config) == 'allowlist':
+                    notes.append('Active network connections will close when the gateway restarts.')
+                notes.extend(['Files stored only in the old container, including manually installed system packages, will be removed.',
+                              'Project files, the sandbox home folder and saved chats are kept.'])
         elif {'connector_ids', 'connector_operations'} & changes.keys():
             if connector_settings.preview(config, self.state / name, changes):
                 effect, notes = 'connectors', ['Updates connector services and grants. Required mounts are checked before applying.']
@@ -401,11 +448,22 @@ class Service:
                 effect, notes = 'none', ['Image setup is already set to this choice.']
             else:
                 effect, notes = 'next-build', ['Saves image setup for future builds.']
+        completion = {
+            'next-build': 'Image setup saved for future builds.',
+            'restart': 'Settings saved. Restart the sandbox to use them.',
+            'next-launch': ('Web search saved. Restart the selected agent to use it.' if requested
+                            else 'Starting directory saved for the next client or terminal launch.'),
+            'next-turn': 'Approval model saved for the next agent turn.',
+        }.get(effect)
+        if 'expected_aws_installation' in changes:
+            completion = ('AWS access saved for the next start.' if effect in ('replace', 'prepare')
+                          else 'AWS access saved.')
         return {'name': name, 'changes': changes, 'runtime_effect': effect, 'notes': notes,
+                **({'completion':completion} if completion else {}),
                 'validation': 'Settings format checked. Builds, credentials and live prerequisites are checked when applying.'}
 
     def save_editor(self, name, changes, log=lambda _: None):
-        from . import browser_editor
+        from . import browser_editor, browser_shell
         with self.changing(name, 'save editor settings for'):
             state = self.state / name
             previous = editor_settings.load(state)
@@ -413,6 +471,7 @@ class Service:
             editor_settings.tls_context(value)
             if value == previous:
                 return {'changed': False, 'editor_stopped': False}
+            browser_shell.stop(state)
             running = browser_editor.active(state)
             if running:
                 log('Saving editor settings stops this browser editor and interrupts its active reply. Saved chats are kept.')
@@ -502,6 +561,10 @@ class Service:
                     '--engine', draft['engine'], '--image-source',
                     image_sources.choice(draft.get('image_source', DEFAULT_SETTINGS['image_source'])),
                     '--options-file', str(selected)]
+            if draft.get('_frozen_inputs'):
+                frozen_file = Path(temp) / 'inputs.json'
+                write_json(frozen_file, {**draft['_frozen_inputs'], 'advisors': draft.get('advisors', {})})
+                args += ['--frozen-inputs', str(frozen_file)]
             if draft.get('_curlie_list'):
                 args += ['--curlie-list', draft['_curlie_list']]
             if coding_agent(draft) != 'pi':
@@ -541,8 +604,8 @@ class Service:
                     args += ['--reuse-config-revision', draft['_reuse_config_revision']]
                 if shares_editable_profile(draft):
                     args += ['--reuse-editable-profile']
-                for skill in draft.get('remove_skills', []):
-                    args += ['--omit-skill', skill]
+            for skill in draft.get('remove_skills', []):
+                args += ['--omit-skill', skill]
             if draft['network'] == 'allowlist':
                 rules = Path(temp) / 'allowlist.txt'
                 rules.write_text(draft['allowlist'])
@@ -846,11 +909,14 @@ class Service:
             self.run_update(['update', name, '--settings-file', str(path)], log, update)
             self.setup(name, draft, key, log)
 
-    def update_settings(self, name, settings, log, update=None):
+    def update_settings(self, name, settings, log, update=None, *, revision=None):
         with tempfile.TemporaryDirectory(prefix='sandbox-settings-') as temp:
             path = Path(temp) / 'settings.json'
             write_json(path, settings)
-            self.run_update(['update', name, '--settings-file', str(path)], log, update)
+            args = ['update', name, '--settings-file', str(path)]
+            if revision is not None:
+                args += ['--revision', revision]
+            self.run_update(args, log, update)
 
     def ssh_settings(self, name, settings, log, git_identity, update=None):
         with tempfile.TemporaryDirectory(prefix='sandbox-ssh-') as temp:

@@ -2,6 +2,7 @@
 import copy
 import ipaddress
 import json
+import math
 from pathlib import Path
 import re
 import time
@@ -87,6 +88,58 @@ def expand_v2fly(name, read, stack=()):
         else:
             out.append(token[5:] if token.startswith('full:') else '.' + token.removeprefix('domain:'))
     return out
+
+
+def _timestamp(value):
+    return type(value) is int or (type(value) is float and math.isfinite(value))
+
+
+def _validate_saved_metadata(name, row):
+    text = {'title', 'description', 'source', 'url', 'license', 'note', 'reviewed_at', 'refresh', 'revision'}
+    lists = {'references', 'omitted_entries'}
+    other = {'domains', 'ut1_domains', 'curlie', 'curlie_download', 'updated_at'}
+    if unexpected := row.keys() - (text | lists | other):
+        raise ValueError(f'Saved website category {name!r} contains unknown fields: {", ".join(sorted(unexpected))}. Export it again.')
+    for key in text & row.keys():
+        if not isinstance(row[key], str):
+            raise ValueError(f'Saved website category {name!r} requires text in {key}.')
+    for key in lists & row.keys():
+        if not isinstance(row[key], list) or any(not isinstance(item, str) for item in row[key]):
+            raise ValueError(f'Saved website category {name!r} requires a list of text entries in {key}.')
+    if 'curlie' in row and type(row['curlie']) is not bool:
+        raise ValueError(f'Saved website category {name!r} requires a boolean curlie setting.')
+    if 'updated_at' in row and not _timestamp(row['updated_at']):
+        raise ValueError(f'Saved website category {name!r} requires a finite update timestamp.')
+    if 'curlie_download' in row:
+        info = row['curlie_download']
+        if not isinstance(info, dict):
+            raise ValueError(f'Saved website category {name!r} needs a Curlie download record.')
+        if unexpected := info.keys() - {'revision', 'layout', 'downloaded_at', 'last_modified', 'etag'}:
+            raise ValueError(f'Saved Curlie download for {name!r} contains unknown fields: {", ".join(sorted(unexpected))}. Export it again.')
+        if not _timestamp(info.get('downloaded_at')):
+            raise ValueError(f'Saved website category {name!r} requires a finite Curlie download timestamp.')
+        for key in ('layout', 'last_modified', 'etag'):
+            if info.get(key) is not None and not isinstance(info[key], str):
+                raise ValueError(f'Saved website category {name!r} requires text for Curlie {key}.')
+        curlie_catalog.version_path(Path('.'), info.get('revision'))
+
+
+def restore(names, saved):
+    """Install the exact selected rules without consulting a workstation cache or remote list."""
+    result = {}
+    for name in selected(names):
+        row = saved.get(name)
+        if not isinstance(row, dict) or not isinstance(row.get('domains'), list) or not row['domains']:
+            raise ValueError(f'Saved website category {name!r} has no hostname rules. Export it again or review the category selection.')
+        _validate_saved_metadata(name, row)
+        row = copy.deepcopy(row)
+        for key in ('domains', 'ut1_domains'):
+            if key in row:
+                if not isinstance(row[key], list):
+                    raise ValueError(f'Saved website category {name!r} needs a list of hostnames in {key}.')
+                row[key] = sorted({domain(value) for value in row[key]})
+        result[name] = row
+    return result
 
 
 def snapshots(names, saved=None, cache=None, warn=print, *, download_curlie=True, curlie_revision=None):

@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ai_sandbox_factory import folders, sandbox
+from ai_sandbox_factory import folders, host_platform, sandbox
 from ai_sandbox_factory.sandbox_tui import Cockpit, FoldersScreen, NewSandbox, SettingsForm, DEFAULT_SETTINGS, copy_draft, preset
 from ai_sandbox_factory.folders_ui import FolderFields, FolderEditor
 from textual.widgets import Input, Button, Checkbox, Collapsible, Static
@@ -251,6 +251,45 @@ class FolderTests(unittest.TestCase):
                         save = dialog.query_one('#folder-save')
                         self.assertIs(dialog.get_widget_at(save.region.x, save.region.y)[0], save)
                         await app.pop_screen()
+        with patch('ai_sandbox_factory.updates.available_update', return_value=None):
+            asyncio.run(check())
+
+    def test_editor_default_names_use_resolved_paths_and_reserve_imported_names(self):
+        reports = self.root / 'reports'
+        reports.mkdir()
+        (reports / 'child').mkdir()
+        alias = self.root / 'alias'
+        alias.symlink_to(reports, target_is_directory=True)
+        rows = [{'name': 'reports', 'source': '', 'read_only': True}]
+
+        async def check():
+            app = Cockpit(self.state, FakeService([]))
+            async with app.run_test(size=(80, 24)) as pilot:
+                await app.workers.wait_for_complete()
+                for raw, windows in ((str(alias), False), (str(reports / 'child' / '..'), False),
+                                     (r'C:\data\reports', True)):
+                    with self.subTest(source=raw), patch.object(host_platform, 'is_wsl', return_value=windows), \
+                            patch.object(host_platform.subprocess, 'check_output', return_value=str(reports)) as convert:
+                        values = []
+                        dialog = FolderEditor(None, rows, self.workspace, self.state)
+                        await app.push_screen(dialog, values.append)
+                        source = dialog.query_one('#folder-source', Input)
+                        source.focus()
+                        if windows:
+                            source.value = r'C:\data\repor'
+                            await pilot.pause()
+                        source.value = raw
+                        await pilot.pause()
+                        convert.assert_not_called()
+                        if windows:
+                            self.assertIn('Leave the path field', str(dialog.query_one('#folder-preview').render()))
+                            await pilot.press('tab')
+                            convert.assert_called_once_with(['wslpath', '-u', raw], text=True,
+                                                            stderr=host_platform.subprocess.STDOUT)
+                        self.assertIn('/mnt/reports-2', str(dialog.query_one('#folder-preview').render()))
+                        dialog.query_one('#folder-save', Button).press()
+                        await pilot.pause()
+                        self.assertEqual(values, [{'name': 'reports-2', 'source': str(reports), 'read_only': True}])
         with patch('ai_sandbox_factory.updates.available_update', return_value=None):
             asyncio.run(check())
 

@@ -256,7 +256,7 @@ class ProfileServicesUI(unittest.IsolatedAsyncioTestCase):
                     return ' '.join(str(widget.render()) for widget in screen.query('#copy-profile-setting Static')
                                     if not isinstance(widget,Checkbox))
                 before=(str(share.label),sharing_help())
-                self.assertIn('Both sandboxes use the same editable profile files',before[1])
+                self.assertIn('Both sandboxes use the same editable software files',before[1])
                 self.assertNotIn('own Apply',before[1])
                 self.assertFalse(screen.query('#copy-profile-version'))
                 share.value=True
@@ -338,7 +338,7 @@ class ProfileServicesUI(unittest.IsolatedAsyncioTestCase):
                             page.query_one('#open-editor',Checkbox).value=False
                         before=copy.deepcopy(draft)
                         text=' '.join(str(widget.render()) for widget in page.query(Static))
-                        for reference in ('Profile services start with','Existing application data is not copied',
+                        for reference in ('Services start with','Existing application data is not copied',
                                           'application data is permanently deleted','Stop, start and rebuild'):
                             self.assertNotIn(reference,text)
                         control=page.query_one('#profile-services-information',Button)
@@ -351,7 +351,7 @@ class ProfileServicesUI(unittest.IsolatedAsyncioTestCase):
                             self.assertIsInstance(app.screen,ProfileServicesHelp)
                             self.assertEqual(app.focused.id,'close-profile-services-help')
                             text=' '.join(str(widget.render()) for widget in app.screen.query(Static))
-                            for reference in ('Profile services start with this sandbox','Application data is kept',
+                            for reference in ('Services start with this sandbox','Application data is kept',
                                               'Existing application data is not copied','application data is permanently deleted'):
                                 self.assertIn(reference,text)
                             self.assertFalse(app.screen.query('Bullet'))
@@ -412,7 +412,7 @@ class ProfileServicesUI(unittest.IsolatedAsyncioTestCase):
                     message = app.screen.message
                     self.assertIn('If the sandbox is running, work in its main agent sandbox stops after the build', message)
                     self.assertIn('If the sandbox is stopped, it stays stopped.', message)
-                    self.assertIn('Profile services and their application data are kept', message)
+                    self.assertIn('Services and their application data are kept', message)
                     self.assertNotIn('Fetch current profile sources', message)
                     await pilot.press('escape')
 
@@ -428,7 +428,7 @@ class ProfileServicesUI(unittest.IsolatedAsyncioTestCase):
                                return_value={'developer-postgres':'Developer + PostgreSQL'} if installed else {}):
                         app.perform('rebuild', record=record)
                         await pilot.pause()
-                        self.assertIn('the installed profile' if installed else 'its saved profile', app.screen.message)
+                        self.assertIn('the installed software' if installed else 'its saved software', app.screen.message)
                         self.assertIn('If the sandbox is stopped, it stays stopped.', app.screen.message)
                         self.assertEqual(app.focused.id, 'yes')
                         with patch.object(app, 'start_rebuild') as rebuild:

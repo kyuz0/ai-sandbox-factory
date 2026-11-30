@@ -1,0 +1,262 @@
+"""Browser form, asynchronous-result and agent-visibility checks without an engine."""
+import argparse
+import asyncio
+import copy
+import json
+from pathlib import Path
+import tempfile
+from unittest.mock import patch
+
+from playwright.async_api import async_playwright, expect
+from ai_sandbox_factory import browser_shell, settings_controls
+from ai_sandbox_factory.sandbox_options import options, write_json
+
+
+async def check(output):
+    output.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='factory-toolbar-controls-') as folder:
+        state=Path(folder)/'example'; state.mkdir()
+        config={'name':'example','primary_agent':'pi','network':'allowlist','subagents':False,'options':options()}
+        write_json(state/'config.json',config)
+        (state/'allowlist.txt').write_text('example.test:443')
+        shell=browser_shell.Shell(state)
+        current={'name':'example','network':'allowlist','controls':settings_controls.describe(config,state),'editor':None,'job':None}
+        async def snapshot(): return copy.deepcopy(current)
+        shell.snapshot=snapshot
+        server=await asyncio.start_server(shell.handle,'127.0.0.1',0)
+        shell.url=f'http://127.0.0.1:{server.sockets[0].getsockname()[1]}'
+        async with async_playwright() as p:
+            browser=await p.chromium.launch()
+            page=await browser.new_page(viewport={'width':1200,'height':800})
+            errors=[]
+            page.on('pageerror',lambda error: errors.append(str(error)))
+            try:
+                await page.goto(shell.pair())
+                await page.locator('#handle').click()
+                await page.locator('#settings').click()
+                for agent in ('pi','codex','claude','agy'):
+                    config['primary_agent']=agent
+                    current['controls']=settings_controls.describe(config,state)
+                    # Poll only delivers state; a deliberate reload also checks
+                    # pairing survives within the same top-level browser tab.
+                    await page.reload()
+                    await page.locator('#handle').click()
+                    await page.locator('#settings').click()
+                    await page.locator('[data-section=approvals]').click()
+                    key='approval' if agent=='pi' else 'native_approval'
+                    await expect(page.locator('#'+key)).to_be_visible()
+                    await expect(page.locator('#protect_credentials')).to_have_count(1 if agent=='pi' else 0)
+                    await page.screenshot(path=str(output/(agent+'-approvals.png')))
+                    if agent=='pi':
+                        label=await page.locator('label[for=protect_credentials]').inner_text()
+                        await page.locator('#protect_credentials').uncheck()
+                        assert await page.locator('label[for=protect_credentials]').inner_text()==label
+                        await page.locator('#help summary').click()
+                        await expect(page.locator('#help-content')).to_contain_text('Blocks file tools')
+                    await expect(page.locator('[data-section=features]')).to_have_count(1 if agent=='pi' else 0)
+                    await expect(page.locator('[data-section=web-search]')).to_have_count(0 if agent=='pi' else 1)
+                print('PASS current-agent controls, stable checkbox copy, contextual help and reload pairing',flush=True)
+
+                config['primary_agent']='pi'
+                current['controls']=settings_controls.describe(config,state)
+                await page.reload()
+                await page.locator('#handle').click()
+                await page.locator('#settings').click()
+                await page.locator('[data-section=approvals]').click()
+                # Another interface changes an untouched choice after this form
+                # opens. Only the user's edited field may be sent for review.
+                config['options']['inner_sandbox']=False
+                current['controls']=settings_controls.describe(config,state)
+                received=[]
+                async def capture(body):
+                    received.append(body)
+                    return {'id':'partial','runtime_effect':'replace','notes':[]}
+                shell.preview=capture
+                await page.locator('#approval').select_option('manual')
+                await page.locator('#apply').click()
+                await expect(page.locator('#review')).to_be_visible()
+                assert received==[{'section':'approvals','values':{'approval':'manual'}}],received
+                print('PASS an open form sends only edited fields, preserving changes made elsewhere',flush=True)
+                from ai_sandbox_factory import network_groups
+                config['options']['website_groups']=list(network_groups.catalog())[:2][::-1]
+                current['controls']=settings_controls.describe(config,state)
+                await page.reload()
+                await page.locator('#handle').click()
+                await page.locator('#settings').click()
+                await page.locator('[data-section=destinations]').click()
+                await expect(page.locator('#apply')).to_be_disabled()
+                print('PASS saved category order does not create a spurious change',flush=True)
+                await page.locator('[data-section=network]').click()
+                await page.locator('#network').select_option('unrestricted')
+                entered,release=asyncio.Event(),asyncio.Event()
+                async def delayed(body):
+                    entered.set(); await release.wait()
+                    raise ValueError('Synthetic upstream preview failed (exit 7): repository unavailable. Retry.')
+                shell.preview=delayed
+                await page.locator('#apply').click()
+                await asyncio.wait_for(entered.wait(),10)
+                await page.locator('[data-section=resources]').click()
+                await page.locator('#memory').fill('4g')
+                release.set()
+                await expect(page.locator('#memory')).to_have_value('4g')
+                await expect(page.locator('#review')).to_be_hidden()
+                await expect(page.locator('#status')).not_to_contain_text('repository unavailable')
+                print('PASS a dismissed preview cannot overwrite another form or its feedback',flush=True)
+
+                async def failed(body): raise ValueError('Synthetic upstream preview failed (exit 7): repository unavailable. Retry.')
+                shell.preview=failed
+                await page.locator('#apply').click()
+                await expect(page.locator('#status')).to_contain_text('exit 7')
+                await expect(page.locator('#memory')).to_have_value('4g')
+                async def good(body):
+                    return {'id':'review','revision':'synthetic','title':'Resources','notes':['Changes the memory limit.'],
+                            'runtime_effect':'replace','summary':[],'changes':{'memory':'4g'}}
+                shell.preview=good
+                await page.locator('#apply').click()
+                await expect(page.locator('#review')).to_be_visible()
+                with patch('ai_sandbox_factory.settings_plan.check'), patch.object(browser_shell,'start_job') as start:
+                    job={'id':'job','status':'running','title':'Resources','effect':'replace'}
+                    start.return_value=job
+                    current['job']=job
+                    await page.locator('#apply').click()
+                    await expect(page.locator('#status')).to_contain_text('applying')
+                    await page.locator('#cancel').click()
+                    await page.reload()
+                    await page.locator('#handle').click()
+                    await page.locator('#settings').click()
+                    await expect(page.locator('#status')).to_contain_text('applying')
+                    await page.locator('#cancel').click()
+                    current['job']={**job,'status':'failed','error':'Candidate startup failed (exit 9). Previous sandbox restored.',
+                                    'output':'Synthetic readiness check failed: connection refused.'}
+                    await expect(page.locator('#status')).to_contain_text('Previous sandbox restored',timeout=10000)
+                    await expect(page.locator('#drawer')).to_be_visible()
+                    await page.locator('#job-output summary').click()
+                    await expect(page.locator('#job-output pre')).to_contain_text('connection refused')
+                    await page.screenshot(path=str(output/'rollback-error.png'))
+                    await page.reload()
+                    await page.locator('#handle').click()
+                    await page.locator('#settings').click()
+                    await expect(page.locator('#status')).to_have_text('')
+                print('PASS preview failure/retry, accepted-job reload and actionable rollback diagnostics',flush=True)
+                await check_profile_and_job_interactions(page, shell, config, state, current)
+                assert not errors,errors
+            finally:
+                await browser.close()
+                server.close(); await server.wait_closed()
+                await asyncio.gather(*list(shell.tasks))
+
+
+async def check_profile_and_job_interactions(page, shell, config, state, current):
+    # Keep the old preview's response pending while a different review is submitted.
+    # Signal after the old response has been consumed and its promise handlers ran.
+    await page.evaluate("""() => {
+        const fetch = window.fetch;
+        window.fetch = async (...args) => {
+            const response = await fetch(...args);
+            if (args[0] === '/preview' && JSON.parse(args[1].body).section === 'network') {
+                const text = response.text.bind(response);
+                response.text = async () => {
+                    const body = await text();
+                    setTimeout(() => { document.documentElement.dataset.oldPreviewHandled = 'true'; }, 0);
+                    return body;
+                };
+            }
+            return response;
+        };
+    }""")
+    preview_started, release_preview = asyncio.Event(), asyncio.Event()
+    apply_started, release_apply = asyncio.Event(), asyncio.Event()
+    async def preview(body):
+        if body['section'] == 'network':
+            preview_started.set()
+            await release_preview.wait()
+            raise ValueError('Obsolete network preview.')
+        return {'id':'resources-review', 'title':'Resources', 'notes':['Changes memory.'],
+                'runtime_effect':'replace', 'operation':'update', 'revision':'synthetic'}
+    shell.preview = preview
+    job = {'id':'local-resources', 'title':'Resources', 'effect':'replace', 'status':'running'}
+    original_route = shell.route
+    async def gated_route(target, body):
+        if target != '/apply':
+            return await original_route(target, body)
+        apply_started.set()
+        await release_apply.wait()
+        current['job'] = job
+        return {'job':job}
+    shell.route = gated_route
+    try:
+        await page.locator('[data-section=network]').click()
+        await page.locator('#network').select_option('unrestricted')
+        await page.locator('#apply').click()
+        await asyncio.wait_for(preview_started.wait(), 10)
+        await page.locator('[data-section=resources]').click()
+        await page.locator('#memory').fill('5g')
+        await page.locator('#apply').click()
+        await expect(page.locator('#review')).to_be_visible()
+        await page.locator('#apply').click()
+        await asyncio.wait_for(apply_started.wait(), 10)
+        release_preview.set()
+        await expect(page.locator('html')).to_have_attribute('data-old-preview-handled','true')
+        await expect(page.locator('#cancel')).to_be_disabled()
+        await expect(page.locator('[data-section=directory]')).to_be_disabled()
+        await expect(page.locator('#status')).not_to_contain_text('Obsolete network preview')
+        release_apply.set()
+        await expect(page.locator('#status')).to_contain_text('applying')
+    finally:
+        release_preview.set()
+        release_apply.set()
+        shell.route = original_route
+    print('PASS an abandoned preview cannot unlock a newer Apply request', flush=True)
+
+    current['job'] = {**job, 'status':'failed', 'error':'Synthetic resources update failed.'}
+    await expect(page.locator('#status')).to_contain_text('Synthetic resources update failed.')
+    await expect(page.locator('#memory')).to_have_value('5g')
+    await page.locator('[data-section=directory]').click()
+    await page.locator('#working_directory').fill('draft-directory')
+    other_job = {'id':'external-network', 'status':'running', 'title':'Network mode', 'effect':'live'}
+    current['job'] = other_job
+    await expect(page.locator('#status')).to_contain_text('applying')
+    current['job'] = {**other_job, 'status':'succeeded', 'completion':'External network update completed.'}
+    await expect(page.locator('#status')).to_contain_text('External network update completed.')
+    await expect(page.locator('#working_directory')).to_have_value('draft-directory')
+    await page.locator('[data-section=resources]').click()
+    await expect(page.locator('#memory')).to_have_value('5g')
+    print('PASS an unrelated completion preserves the active draft and a previous failed job’s draft', flush=True)
+
+    await page.locator('[data-section=profile]').click()
+    await expect(page.locator('#destination')).to_be_visible()
+    config['editable_profile'] = {'path':'/host/synthetic/editable'}
+    current['controls'] = settings_controls.describe(config, state)
+    await expect(page.locator('#apply')).to_have_text('Review software changes')
+    await expect(page.locator('#destination')).to_have_count(0)
+    await expect(page.locator('#fields')).to_contain_text('/host/synthetic/editable')
+
+    async def profile_review(body):
+        assert body == {'section':'profile', 'values':{}}, body
+        return {'id':'profile-review', 'title':'Apply software changes', 'notes':[],
+                'runtime_effect':'replace', 'operation':'profile-apply', 'changes':['Added: empty.txt'],
+                'diff':'', 'added_services':[], 'replaced_services':['database'], 'removed_services':[],
+                'retained_volumes':['synthetic-database-data'], 'shared_with':[]}
+    shell.preview = profile_review
+    await page.locator('#apply').click()
+    await expect(page.locator('#review')).to_be_visible()
+    files = page.locator('#review-files details').filter(has=page.get_by_text('File changes (1)', exact=True))
+    if not await files.evaluate('(node) => node.open'):
+        await files.locator('summary').click()
+    await expect(page.get_by_text('Added: empty.txt', exact=True)).to_be_visible()
+    await page.get_by_text('Service data kept for recovery', exact=True).click()
+    await expect(page.get_by_text('synthetic-database-data', exact=True)).to_be_visible()
+    await page.locator('#edit-change').click()
+    await page.locator('[data-section=destinations]').click()
+    await expect(page.locator('#allowlist')).to_be_visible()
+    config['network'] = current['network'] = 'unrestricted'
+    current['controls'] = settings_controls.describe(config, state)
+    await expect(page.locator('[data-section=destinations]')).to_have_count(0)
+    await expect(page.locator('#allowlist')).not_to_be_visible()
+    print('PASS external changes refresh clean forms, remove unavailable controls and show all reviewed files and retained volumes', flush=True)
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output',type=Path,required=True)
+    asyncio.run(check(parser.parse_args().output))

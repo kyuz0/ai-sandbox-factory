@@ -79,7 +79,7 @@ def main():
             calls=[part for event in events for part in event.get('message',{}).get('content',[]) if isinstance(part,dict) and part.get('type')=='tool_use']
             serialized=json.dumps(calls)
             assert 'README.md' in serialized and 'validate.py' in serialized,'Opus did not read the guide and invoke validation'
-            assert 'Review changes' in result and 'Apply profile changes' in result,result
+            assert 'Review software changes' in result and 'Apply software changes' in result,result
             assert any(word in result.lower() for word in ('restart','replac','interrupt','stop')),result
             assert 'figlet' in (source/'Dockerfile').read_text()
             validated=inside('python3',profile_runtime.PATH+'/authoring/validate.py',profile_edit.PATH,'--agent','claude')
@@ -120,7 +120,7 @@ def main():
                 'and apply_updates_other_sandboxes (boolean).',
                 'opus-profile-restart')
             assert profile_edit.PATH in answer and profile_runtime.PATH in answer,answer
-            assert 'Review changes' in answer and 'Apply profile changes' in answer,answer
+            assert 'Review software changes' in answer and 'Apply software changes' in answer,answer
             # A Markdown fence doesn't change the model's structured answer.
             payload=answer.strip()
             if payload.startswith('```json\n') and payload.endswith('```'):

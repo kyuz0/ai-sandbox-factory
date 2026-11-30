@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from . import ROOT, permitted_routes, saved, validate_ids
+from . import ROOT, login_command, permitted_routes, saved, validate_ids
 
 
 def worker_name(config, identifier):
@@ -49,16 +49,16 @@ def has_token(plugin):
     return bool(_saved_token(plugin))
 
 
-def _token(plugin):
+def _token(plugin, sandbox_name=None):
     value = _saved_token(plugin)
     if not value:
-        raise ValueError(f'Run ai-sandbox-factory connector-login {plugin.id} on this computer to save a bearer token.')
+        raise ValueError(f'Run {login_command(plugin.id, sandbox_name)} on this computer to save a bearer token.')
     return value
 
 
 def require_tokens(config, state):
     for plugin in saved(config, state):
-        _token(plugin)
+        _token(plugin, config.get('name') if (Path(state) / 'config.json').is_file() else None)
 
 
 def _start(config, state, plugin, tag, old, token):
@@ -142,7 +142,7 @@ def prepare(config, state, *, replacing=False):
             if worker['Config']['Labels'].get(SCOPE) != plugin.account:
                 raise ValueError(f'The running {plugin.title} connector uses a different service credential.')
         if replacing or not worker or not worker['State']['Running']:
-            tokens[plugin.id] = (plugin.account, _token(plugin))
+            tokens[plugin.id] = (plugin.account, _token(plugin, config['name']))
     return tokens
 
 
@@ -151,7 +151,7 @@ def restore_token(config, state, worker, *, prepared=None):
     plugin = next(plugin for plugin in saved(config, state)
                   if plugin.id == worker['Config']['Labels'][ROLE])
     credential = (prepared or {}).get(plugin.id)
-    token = credential[1] if credential and credential[0] == plugin.account else _token(plugin)
+    token = credential[1] if credential and credential[0] == plugin.account else _token(plugin, config['name'])
     _deliver(config['engine'], worker['Id'],
              {'routes': dict(permitted_routes(plugin, config)), 'token': token}, plugin)
 
@@ -184,7 +184,7 @@ def up(config, state, *, prepared=None):
             if credential and credential[0] == plugin.account:
                 tokens[plugin.id] = credential[1]
             else:
-                tokens[plugin.id] = _token(plugin)
+                tokens[plugin.id] = _token(plugin, config['name'])
     if tokens:
         from .. import image_sources
         tag = image_sources.runtime(config, 'connector', tag, build)

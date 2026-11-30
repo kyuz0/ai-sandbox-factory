@@ -116,8 +116,14 @@ def manifest(kind, path):
         from . import profile_spec
         data = profile_spec.validate(path)
     else:
-        data = json.loads((Path(path) / KINDS[kind]).read_text())
-    if not NAME.fullmatch(data.get("name", "")) or data.get("version", 1) != 1:
+        file = Path(path) / KINDS[kind]
+        try:
+            data = json.loads(file.read_text(encoding='utf-8'))
+        except json.JSONDecodeError as error:
+            raise ValueError(f'{file}: line {error.lineno}, column {error.colno}: {error.msg}. Correct the provider manifest and retry.') from error
+        if not isinstance(data, dict):
+            raise ValueError(f'{file}: the provider manifest must be a JSON object, found {type(data).__name__}. Correct the manifest and retry.')
+    if not isinstance(data.get("name"), str) or not NAME.fullmatch(data["name"]) or data.get("version", 1) != 1:
         raise ValueError("Package needs a valid name and interface version 1")
     required = ("Dockerfile", "profile.md") if kind == "profile" else (data.get("entry", ""),)
     for filename in required:

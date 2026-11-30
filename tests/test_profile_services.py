@@ -2,6 +2,7 @@
 import copy
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -189,8 +190,34 @@ class ProfileServicesTests(unittest.TestCase):
                     config['editable_profile'] = {'path':'/synthetic/profile'}
                 with self.assertRaises(ValueError) as caught:
                     services.validate_update(config, updated)
-                self.assertIn('Editable profile…' if attached else 'Make profile editable…', str(caught.exception))
-                self.assertIn('Apply profile changes', str(caught.exception))
+                self.assertIn('Editable software…' if attached else 'Customize software…', str(caught.exception))
+                self.assertIn('Apply software changes', str(caught.exception))
+
+    def test_build_and_replacement_observe_executable_modes_across_sandbox_states(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        configs = []
+        for name, mode in (('private', 0o600), ('public', 0o644), ('executable', 0o755)):
+            folder = root / name
+            shutil.copytree(self.config['profile']['path'], folder)
+            entrypoint = folder / 'services/database/entrypoint.sh'
+            entrypoint.write_text('#!/bin/sh\nexec postgres\n')
+            entrypoint.chmod(mode)
+            configs.append({**self.config, 'name': name, 'profile': sandbox.load_profile(str(folder))})
+        built = set()
+        def engine(config, command, *args, **kwargs):
+            if command == 'image':
+                return subprocess.CompletedProcess(args, 0 if args[1] in built else 1)
+            self.assertEqual(command, 'build')
+            self.assertNotIn(args[1], built)
+            built.add(args[1])
+        with patch.object(services, '_run', side_effect=engine):
+            for config in configs:
+                services.build(config)
+                services.build(config)
+        self.assertEqual(configs[0]['profile']['digest'], configs[1]['profile']['digest'])
+        self.assertEqual(len(built), 3)
+        for before, after in zip(configs, configs[1:]):
+            self.assertEqual(services.changes(before, after)['replaced_services'], ['database'])
 
     def test_bad_profile_modes_do_not_affect_ordinary_profiles(self):
         services.validate(dict(self.config, profile=sandbox.load_profile('base'), engine='docker', network='unrestricted'))

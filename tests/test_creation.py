@@ -46,6 +46,7 @@ class CreationTests(unittest.TestCase):
         def worker(*args):
             (self.state / 'providers').mkdir()
             (self.state / 'providers' / 'partial').write_text('partial')
+            (self.state / 'providers').chmod(0o555)
             job.cancel()
         with patch.object(job, '_worker', side_effect=worker), patch.object(self.service, 'run') as run:
             with self.assertRaises(creation.Cancelled):
@@ -53,6 +54,7 @@ class CreationTests(unittest.TestCase):
         run.assert_not_called()
         self.assertFalse(self.state.exists())
         self.assertEqual((workspace / 'receipt.txt').read_text(), 'keep')
+        self.assertFalse(job.retry_blocked)
 
     def test_cancel_after_start_uses_checked_delete_and_suppresses_worker_error(self):
         job = creation.Creation()

@@ -9,6 +9,10 @@ from .sandbox_options import write_json
 LIBRARY_FILE = 'aws-access-profiles.json'
 
 
+def profile_label(current):
+    return current.get('profile_name') or current.get('profile', 'Off')
+
+
 def entries(base=None):
     path = (base or registry.root()) / LIBRARY_FILE
     try:

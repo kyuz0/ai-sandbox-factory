@@ -38,6 +38,9 @@ Implementation and shipped assets live in `ai_sandbox_factory/`:
 - `sandbox_tui.py`: terminal forms; `sandbox_options.py`: shared validation.
 - `operations.py`: shared non-UI workflows. `cli_lifecycle.py` supervises foreground jobs;
   `cli_management.py` and `cli_models.py` adapt commands to those operations.
+- `settings_projection.py` defines which saved settings can be copied or exported.
+  `settings_transfer.py` exports and reviews them. `settings_archive.py` owns ZIP
+  verification and staging, and `frozen_inputs.py` validates the included packages and rules.
 - `communications.py` and `communications_ui.py`: optional channel tools and private credential configuration.
 - `web_access.py`: search modes, provider settings and reusable private keys; `network_groups.py`: trusted category updates and gateway rules.
 - `updates.py`: GitHub tags, installed version and pipx upgrade detection.
@@ -426,6 +429,15 @@ clear the other margins. Verify the rendered gap, not just the stylesheet.
 Application CSS can override a screen's `DEFAULT_CSS` regardless of selector
 specificity. Put overrides at the appropriate stylesheet precedence and check
 rendered control text as well as widget bounds after a label changes.
+
+### Browser controls
+
+Use the shared brand tokens and field renderer. Keep icons, navigation, labels,
+control spacing and review actions consistent across sections. Use searchable
+checkboxes for multiple selections. Inspect every changed screen over the real
+editor and at narrow sizes, including drafts, help, review, progress and errors.
+Check asynchronous results and preserved drafts as well as layout; see the
+browser toolbar fixtures in `TESTING.md`.
 
 ## Changes and docs
 

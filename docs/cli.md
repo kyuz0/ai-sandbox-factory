@@ -8,6 +8,7 @@ Run `ai-sandbox-factory COMMAND --help` for every option of a command.
 - [Creation files and credentials](#creation-files-and-credentials)
 - [Inspect and change settings](#inspect-and-change-settings)
 - [Models and keys](#models-and-keys)
+- [Import and export settings](sharing.md#command-line)
 - [Copies and profiles](#copies-and-profiles)
 - [Chats](#chats)
 - [Libraries and defaults](#libraries-and-defaults)
@@ -182,6 +183,7 @@ ai-sandbox-factory list --json
 ai-sandbox-factory show dev --section settings --json
 ai-sandbox-factory show dev --section containers
 ai-sandbox-factory show dev --section alerts
+ai-sandbox-factory show dev --section controls --json
 ai-sandbox-factory logs dev --follow
 ai-sandbox-factory shell dev
 ai-sandbox-factory exec dev -- python3 --version
@@ -198,6 +200,18 @@ To change settings, save only the fields you want to change, for example
 ai-sandbox-factory update dev --settings-file changes.json --preview --json
 ai-sandbox-factory update dev --settings-file changes.json
 ```
+
+`show --section controls` lists the browser toolbar's available fields, choices
+and current values for this agent. These describe existing Factory operations;
+they do not include sign-in credentials.
+
+To apply exactly the settings you reviewed, pass the `revision` returned by
+`update --preview` as `update --revision REVISION`. Factory refuses the change
+if another operation has changed the saved settings since that review.
+
+`install-system-packages dev --preview jq ripgrep` also supports review and
+`--revision`. Without `--preview`, it installs the packages in the running
+sandbox using the same operation as the terminal and browser controls.
 
 `--preview` checks the format and reports the runtime effect without applying
 anything. Builds, credentials and live prerequisites are checked when you apply.
@@ -422,8 +436,10 @@ These commands can be cancelled: `create --start`, `copy`, `update`, `recreate`,
 | **Install system packages…** | `install-system-packages dev PACKAGE…` |
 | **Update sources and recreate…**, **Rebuild sandbox…** | `recreate dev` |
 | **Container updates…** | `inspect dev --section updates`, then `update-containers dev --revision REVIEW_ID` |
-| **Make profile editable…** | `profile-fork` |
-| **Review changes…** | `profile-review`, then `profile-apply` |
+| **Customize software…** | `profile-fork` |
+| **Export settings…** | `export-settings NAME --output FILE` |
+| **Import settings…** | `create NAME --from-settings FILE --workspace PATH` |
+| **Review software changes…** | `profile-review`, then `profile-apply` |
 | **Export chat history…** | `chat export` |
 | **Import chat history…** | `chat import` |
 | **Continue in another sandbox…** | `chat copy` |

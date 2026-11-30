@@ -299,11 +299,19 @@ class TUITests(unittest.TestCase):
                     await pilot.press('escape')
                     app.show_update('2099.1.1.1')
                     await pilot.pause()
+                    for identifier in ('settings', 'more', 'jobs'):
+                        button = app.query_one('#' + identifier, Button)
+                        self.assertLessEqual(button.region.bottom, size[1] - 1)
+                        self.assertIs(app.screen.get_widget_at(button.region.x, button.region.y)[0], button)
                     self.assertTrue(await pilot.click('#settings'))
                     await pilot.press('escape')
                     self.assertTrue(await pilot.click('#new'))
                     await pilot.pause()
                     self.assertIsInstance(app.screen, NewSandbox)
+                    await pilot.press('escape')
+                    self.assertTrue(await pilot.click('#import-settings'))
+                    from ai_sandbox_factory.settings_transfer_ui import SettingsTransfer
+                    self.assertIsInstance(app.screen, SettingsTransfer)
                     await pilot.press('escape')
                     which.side_effect = None
                     which.return_value = '/usr/bin/dependency'
@@ -674,6 +682,27 @@ class TUITests(unittest.TestCase):
                 menu.query_one('#connector-release', Button).focus()
                 await pilot.press('enter')
                 self.assertIsInstance(app.screen, ExternalConnectorDialog)
+                app.screen.query_one('#connector-setup', Button).press()
+                await pilot.pause()
+                self.assertIn('connector-login release --sandbox ' + record['name'],
+                              str(app.screen.query_one('.connector-command').render()))
+                await pilot.press('escape')
+                with patch.object(connectors, 'store_token') as save:
+                    app.screen.query_one('#connector-token-setup', Button).press()
+                    await pilot.pause()
+                    field = app.screen.query_one('#import-connector-token', Input)
+                    self.assertTrue(field.password)
+                    self.assertIn('Sandboxes with the same connector ID, operation names and service URLs share this token.',
+                                  str(app.screen.query_one('#connector-token-sharing', Static).render()))
+                    field.value = 'synthetic-replacement'
+                    app.screen.query_one('#import-connector-save', Button).press()
+                    await self.ready(app, pilot)
+                    self.assertEqual(dict(save.call_args.args[0].routes)['status'], route)
+                    self.assertEqual(save.call_args.args[1], 'synthetic-replacement')
+                    status = app.screen.query_one('#connector-token', Static)
+                    self.assertTrue(status.display)
+                    self.assertFalse(status.has_class('error'))
+                    self.assertIn('next time it starts', str(status.render()))
                 checks = app.screen.query(Checkbox)
                 self.assertEqual([(box.name, box.value) for box in checks], [('details', False), ('status', True)])
                 self.assertTrue(app.screen.query_one('#connector-confirm', Button).disabled)
@@ -1265,10 +1294,10 @@ class TUITests(unittest.TestCase):
         app=Cockpit(self.root,FakeService(self.records))
         async with app.run_test(size=(80,24)) as pilot:
             await self.ready(app,pilot);self.assertEqual(app.theme,'cockpit-gold')
-            for name in ['settings','new','create-from','more','packages','jobs']:
+            for name in ['settings','new','create-from','import-settings','more','packages','jobs']:
                 b=app.query_one('#'+name,Button)
                 self.assertLessEqual(b.region.right,80,name);self.assertLessEqual(b.region.bottom,23,name)
-            self.assertEqual(sum(button.display for button in app.query('#home Button')), 7)
+            self.assertEqual(sum(button.display for button in app.query('#home Button')), 8)
             app.save_screenshot(filename='sandbox-home-declutter.svg',path='/tmp')
             await self.settings_page(app,pilot,action="network-settings")
             self.assertLessEqual(app.screen.query_one('#apply',Button).region.bottom,23)

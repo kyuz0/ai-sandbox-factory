@@ -50,12 +50,35 @@ def workspace_layers(config, *, stock):
     return layers
 
 
+def imported_lineage(profile, installed_version):
+    """Classify declared origin without treating it as a verified historical release."""
+    from packaging.version import InvalidVersion, Version
+    from . import frozen_inputs, sandbox
+    origin = profile.get('import_origin')
+    if not origin:
+        return None
+    name = origin['name']
+    if name not in BUILTINS or not (sandbox.ROOT / 'profiles' / name).is_dir():
+        return 'custom'
+    if frozen_inputs.matches_installed(profile, name):
+        return 'current'
+    try:
+        source, installed = Version(origin['factory_version']), Version(installed_version)
+    except InvalidVersion:
+        return 'different'
+    if '0.0.0+source' in (str(source), str(installed)):
+        return 'different'
+    if source < installed or (source == installed and not origin['matched_installed']):
+        return 'available'
+    return 'different'
+
+
 def builtin(config):
     """A user folder named 'base' is still a custom profile."""
     profile = config.get('profile') or {}
     if config.get('editable_profile') or profile.get('customized_from'):
         return None
-    identifier = profile.get('factory_profile') or profile.get('registry_name')
+    identifier = (profile.get('import_origin') or {}).get('name') or profile.get('factory_profile') or profile.get('registry_name')
     return identifier if identifier in BUILTINS else None
 
 
@@ -204,8 +227,11 @@ def target_config(config, state, reviewed):
     from . import sandbox
     target = _target(config, reviewed['profile_id'])
     if reviewed['workspace']:
-        for key in ('profile', 'common'):
-            target[key] = sandbox.snapshot_profile(target[key], Path(state))
+        target['common'] = sandbox.snapshot_profile(target['common'], Path(state))
+        if reviewed.get('profile_update', True):
+            target['profile'] = sandbox.snapshot_profile(target['profile'], Path(state))
+        else:
+            target['profile'] = copy.deepcopy(config['profile'])
     else:
         target['profile'] = copy.deepcopy(config['profile'])
         target['common'] = copy.deepcopy(config['common'])
@@ -215,13 +241,21 @@ def target_config(config, state, reviewed):
 def plan(config, state, *, current=None, cache=None):
     """No downloads, builds, snapshot writes or custom Dockerfile inspection."""
     from . import image_sources, profile_runtime, profile_services
+    from . import updates
     identifier = builtin(config)
+    lineage = None
     result = dict(status='custom' if identifier is None else 'current', profile_id=identifier,
-                  roles=[], workspace=False, profile_services=False, changes=[])
+                  roles=[], workspace=False, profile_services=False, profile_update=False, changes=[])
     if identifier is None:
         result['reason'] = 'You maintain this custom profile’s software and services. Use Rebuild sandbox to rebuild it.'
         return result
     try:
+        if config['profile'].get('import_origin'):
+            lineage = imported_lineage(config['profile'], updates.installed_version())
+            if lineage == 'custom':
+                result.update(status='custom', profile_id=None,
+                              reason='This imported starter is absent from the installed Factory. Its saved software remains available for rebuild.')
+                return result
         if cache is None:
             target = _target(config, identifier)
         else:
@@ -234,6 +268,8 @@ def plan(config, state, *, current=None, cache=None):
             if identifier not in profiles:
                 profiles[identifier] = sandbox.load_profile(identifier)
             target = {**config, 'common': cache['common'], 'profile': profiles[identifier]}
+        if lineage == 'different':
+            target['profile'] = config['profile']
         roles = runtime_roles(config)
         live = _live(config, roles, current)
         saved = _receipt(state)
@@ -263,7 +299,9 @@ def plan(config, state, *, current=None, cache=None):
                 missing.append('the main agent sandbox’s Factory source versions')
             if any(isinstance(recorded.get(name), str) and recorded[name] != digest for name, digest in needed.items()):
                 changed.add('workspace')
-            if old_profile is not None and old_profile != target['profile']['factory_profile_digest']:
+            if lineage == 'available' or (lineage != 'different' and old_profile is not None
+                                          and old_profile != target['profile']['factory_profile_digest']):
+                result['profile_update'] = True
                 changed.add('workspace')
                 service_changes = profile_services.changes(config, target)
                 result['profile_services'] = any(service_changes.values())
@@ -317,6 +355,10 @@ def plan(config, state, *, current=None, cache=None):
         result['workspace'] = bool(changed & {'workspace', 'pi-stock', 'pi-common', 'native-common',
                                             'controller-codex', 'controller-claude', 'controller-agy'})
         result['changes'] = [{'role': role, 'label': LABELS[role]} for role in sorted(changed)]
+        if result['workspace'] and lineage is None:
+            result['profile_update'] = True
+            service_changes = profile_services.changes(config, target)
+            result.update(profile_services=any(service_changes.values()), service_changes=service_changes)
         result['effects'] = ([
             'Running work in the main agent sandbox stops after preparation. Workspace files, saved chats and sign-ins are kept.',
             'Packages installed directly in the container must be installed again.',
@@ -328,12 +370,15 @@ def plan(config, state, *, current=None, cache=None):
         # Incomplete evidence never silently turns into a claim that everything is current.
         result['unknown'] = missing
         result['status'] = 'available' if changed else 'unknown' if missing else 'current'
+        if lineage == 'different' and not changed and not missing:
+            result.update(status='unknown', reason='The imported software differs from the installed starter. Factory cannot establish which version is newer. The sandbox keeps its imported software.')
         if missing:
             next_step = (' Start this sandbox to record its applied versions.' if not main
                          else ' Rebuild this sandbox to record its applied versions.')
             result['reason'] = 'Cannot compare ' + ', '.join(missing) + '.' + next_step
         evidence = {'applied': applied, 'receipts': saved, 'live': {n: [v.get('Id'), v.get('Image')] if v else None for n, v in live.items()},
-                    'targets': targets, 'roles': result['roles'], 'profile_id': identifier}
+                    'targets': targets, 'roles': result['roles'], 'profile_id': identifier,
+                    'lineage': lineage, 'profile_update': result['profile_update']}
         result['revision'] = hashlib.sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest()
     except (OSError, ValueError, KeyError, TypeError) as error:
         result.update(status='unknown', reason=f'Cannot compare container updates for {config["name"]}: {error}. Check the engine and saved build records, then retry.')

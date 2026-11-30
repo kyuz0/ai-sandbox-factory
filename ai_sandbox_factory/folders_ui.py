@@ -6,7 +6,7 @@ from textual import on
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, Input, Label, Static
 
-from . import folders
+from . import folders, host_platform
 from .file_browser import PathField
 from .tui_widgets import Details, EntryDialog, Checkbox, Feedback
 
@@ -24,6 +24,7 @@ class FolderEditor(EntryDialog):
         super().__init__()
         self.row, self.rows, self.workspace, self.state_root = row, rows, workspace, state_root
         self.private_paths = private_paths
+        self.resolved_preview = None
 
     def compose(self):
         with Vertical():
@@ -47,11 +48,27 @@ class FolderEditor(EntryDialog):
         self.preview()
 
     @on(Input.Changed)
+    @on(Input.Blurred, '#folder-source')
     def preview(self):
-        source = self.query_one('#folder-source', Input).value.strip()
+        field = self.query_one('#folder-source', Input)
+        source = field.value.strip()
         name = self.query_one('#folder-name', Input).value.strip()
         if not name:
-            name = folders.suggested_name(source, self.rows) if source else '<folder-name>'
+            preview = self.query_one('#folder-preview', Static)
+            if source:
+                windows = host_platform.is_wsl() and len(source) > 2 and source[1:3] in (':\\', ':/')
+                if windows and field.has_focus and (self.resolved_preview is None or self.resolved_preview[0] != source):
+                    preview.update('Leave the path field to preview the Windows folder name.')
+                    return
+                try:
+                    if not windows or self.resolved_preview is None or self.resolved_preview[0] != source:
+                        self.resolved_preview = (source, host_platform.resolve_path(source))
+                    name = folders.suggested_name(self.resolved_preview[1], self.rows)
+                except (ValueError, OSError) as error:
+                    preview.update(str(error))
+                    return
+            else:
+                name = '<folder-name>'
         self.query_one('#folder-preview', Static).update('Available in the sandbox at /mnt/' + name)
 
     @on(Button.Pressed)
@@ -64,7 +81,12 @@ class FolderEditor(EntryDialog):
                        name=self.query_one('#folder-name', Input).value.strip(),
                        read_only=self.query_one('#folder-read-only', Checkbox).value)
             try:
-                result = folders.validate(self.rows + [row], self.workspace, self.state_root, private_paths=self.private_paths)
+                if not row['name']:
+                    row['name'] = folders.suggested_name(host_platform.resolve_path(row['source']), self.rows)
+                if any(not existing.get('source') and existing['name'] == row['name'] for existing in self.rows):
+                    raise ValueError(f'The mount name {row["name"]!r} is already selected for another imported folder. Choose a different name.')
+                result = folders.validate([existing for existing in self.rows if existing.get('source')] + [row],
+                                          self.workspace, self.state_root, private_paths=self.private_paths)
                 self.dismiss(result[-1])
             except (ValueError, OSError) as error:
                 feedback = self.query_one('#folder-error', Static)
@@ -92,7 +114,7 @@ class FolderFields(Vertical):
         self.rows = copy.deepcopy(config.get('extra_folders', []))
 
     def compose(self):
-        yield Details([('Main workspace', str(self.config['workspace']) + ' → /workspace')], classes='section-intro')
+        yield Details([('Main workspace', str(self.config['workspace']) + ' → /workspace')], classes='section-intro', id='main-workspace')
         with Vertical(id='starting-folder-setting', classes='setting'):
             caption = ('Start Pi and VS Code in' if self.config.get('primary_agent', 'pi') == 'pi' else 'Start the coding agent in')
             yield Label(caption + ' · relative to /workspace', id='starting-folder-label')
@@ -101,6 +123,7 @@ class FolderFields(Vertical):
         with Vertical(classes='setting'):
             yield Label('Additional host folders', id='additional-folders-label')
             yield Vertical(id='folder-rows')
+            yield Feedback('', id='folder-binding-error', markup=False)
             yield Button('Add folder…', id='folder-add')
             yield Static('Separately mounted filesystems inside an added folder are not included.', markup=False, classes='setting-help')
 
@@ -108,13 +131,19 @@ class FolderFields(Vertical):
         await self.refresh_rows()
 
     async def refresh_rows(self):
+        self._rows_request = request = object()
         target = self.query_one('#folder-rows', Vertical)
         await target.remove_children()
+        if request is not self._rows_request or not self.is_attached:
+            return
+        widgets = []
         for index, row in enumerate(self.rows):
             label = '/mnt/' + row['name'] + ' · ' + ('read-only' if row['read_only'] else 'read and write')
-            await target.mount(Vertical(Static(label, markup=False, classes='mount-name'),
-                Static(row['source'], markup=False, classes='setting-help'),
-                Horizontal(Button('Edit', id=f'folder-edit-{index}'), Button('Remove', id=f'folder-remove-{index}'), classes='mount-buttons'), classes='mount-row'))
+            widgets.append(Vertical(Static(label, markup=False, classes='mount-name'),
+                Static(row.get('source') or 'Choose a folder on this computer.', markup=False, classes='setting-help'),
+                Horizontal(Button('Edit' if row.get('source') else 'Choose folder…', id=f'folder-edit-{index}', name=row['name']),
+                           Button('Remove', id=f'folder-remove-{index}', name=row['name']), classes='mount-buttons'), classes='mount-row'))
+        await target.mount(*widgets)
 
     @on(Button.Pressed)
     async def pressed(self, event):
@@ -122,6 +151,11 @@ class FolderFields(Vertical):
         if not action.startswith('folder-'):
             return
         event.stop()
+        self.query_one('#folder-binding-error', Feedback).update('')
+        if action.startswith(('folder-remove-', 'folder-edit-')):
+            index = int(action.rsplit('-', 1)[1])
+            if not event.button.is_attached or index >= len(self.rows) or self.rows[index]['name'] != event.button.name:
+                return
         if action.startswith('folder-remove-'):
             self.rows.pop(int(action.rsplit('-', 1)[1]))
             await self.refresh_rows()
@@ -130,15 +164,28 @@ class FolderFields(Vertical):
             row = None if index is None else self.rows[index]
             others = [r for i, r in enumerate(self.rows) if i != index]
             async def saved(result):
-                if result is not None:
+                if result is not None and self.is_attached:
                     if index is None:
                         self.rows.append(result)
-                    else:
+                    elif index < len(self.rows) and self.rows[index] is row:
                         self.rows[index] = result
+                    else:
+                        return
                     await self.refresh_rows()
             self.app.push_screen(FolderEditor(row, others, self.config['workspace'], self.state_root, [self.config.get('pi_config')]), saved)
 
     def collect(self, private_paths=None):
+        pending = next((row for row in self.rows if not row.get('source')), None)
+        if pending:
+            message = f'Choose a local folder for /mnt/{pending["name"]}, or remove that folder from this sandbox.'
+            feedback = self.query_one('#folder-binding-error', Feedback)
+            feedback.update(message)
+            from textual.widgets import Collapsible
+            for parent in self.ancestors:
+                if isinstance(parent, Collapsible):
+                    parent.collapsed = False
+            self.call_after_refresh(feedback.scroll_visible, animate=False)
+            raise ValueError(message)
         value = self.query_one('#working-directory', Input).value.strip() or '.'
         if self.config.get('mkdir') and not Path(self.config['workspace']).exists() and value == '.':
             cwd = '.'

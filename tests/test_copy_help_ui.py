@@ -52,8 +52,8 @@ class CopyHelpUI(unittest.IsolatedAsyncioTestCase):
                     for field in ('copy-share-profile','copy-keys'):
                         page.query_one('#'+field,Checkbox).value=True
                     text=' '.join(str(widget.render()) for widget in page.query(Static))
-                    for hidden in ('Application data','Model and advisor credentials','Review changes…',
-                                   '/home/example/sandbox-profiles','profile version installed'):
+                    for hidden in ('Application data','Model and advisor credentials','Review software changes…',
+                                   '/home/example/sandbox-profiles','software version installed'):
                         self.assertNotIn(hidden,text)
                     self.assertLessEqual(page.query_one('#copy-sandbox-fields').virtual_size.height,
                                          page.query_one('#copy-sandbox-fields').content_size.height)
@@ -69,10 +69,11 @@ class CopyHelpUI(unittest.IsolatedAsyncioTestCase):
                         self.assertIsInstance(app.screen,CopySandboxHelp)
                         self.assertEqual(app.focused.id,'close-copy-help')
                         details=' '.join(str(widget.render()) for widget in app.screen.query(Static))
-                        for expected in ('network rules','profile version installed in the source sandbox, example','Profile folder',
+                        for expected in ('network rules','software version installed in the source sandbox, example','Software folder',
                                          'Leave it unchecked','Editing files does not update either sandbox',
-                                         'Editable profile… → Review changes… → Apply profile changes',
-                                         'To edit a separate copy later, choose Actions… → Profile and services… → Make profile editable…',
+                                         'Editable software… → Review software changes… → Apply software changes',
+                                         'Settings → Software & services → Editable software…',
+                                         'To edit a separate copy later, choose Settings → Software & services → Customize software…',
                                          'Project files are not copied','Application data',
                                          'Model and advisor credentials, including sign-ins, are not copied','SSH keys, browser sessions and saved chats'):
                             self.assertIn(expected,details)
@@ -117,5 +118,5 @@ class CopyHelpUI(unittest.IsolatedAsyncioTestCase):
                 text=' '.join(str(widget.render()) for widget in app.screen.query(Static))
                 self.assertIn('source sandbox, plain',text)
                 self.assertIn('including sign-ins, are not copied',text)
-                for absent in ('Sharing the profile folder','Application data','Profile folder'):
+                for absent in ('Sharing the software folder','Application data','Software folder'):
                     self.assertNotIn(absent,text)

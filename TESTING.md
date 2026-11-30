@@ -1856,6 +1856,17 @@ or restarts an existing sandbox.
 
 ## Service connectors
 
+Run `PYTHONPATH=.:tests .venv/bin/python -m unittest test_connector_controls test_builtin_connector_controls test_cli_connector_preview`
+for browser descriptors, exact request grants, saved manifests, stale reviews,
+SSH host-key preservation and AWS profile snapshots. Then run
+`PYTHONPATH=. .venv/bin/python tests/browser_connector_controls.py --output /tmp/factory-connector-screens`
+for Chromium discovery, nested navigation, draft preservation, missing-token retry,
+review/apply and responsive field rendering. Inspect the resulting list, SSH, AWS,
+external-service and review screenshots. These fixtures use synthetic credentials.
+`tests/browser_toolbar.py --connectors-only --output /tmp/factory-connector-live`
+checks a real Git author update with FrostPi open, verifies the original editor
+address and authentication, and removes its disposable sandbox.
+
 Run `PYTHONPATH=tests .venv/bin/python -m unittest test_connectors test_connector_context test_connector_settings test_primary_agents_ui test_aws_profiles` for plugin discovery, saved permissions and the creation form. `test_tui` also checks editing a saved sandbox. The connector fixtures in `tests/render_tui.py` cover creation, saved settings, SSH, AWS and installed HTTPS connectors.
 
 With local rootless Podman, run `PYTHONPATH=. .venv/bin/python tests/connector_live_settings.py`. The fixture uses a temporary workspace, a synthetic keyring token and the shipped connector container. It checks that permissions change while the workspace and connector keep running, disconnect revokes access and a stopped sandbox stays stopped.
@@ -1959,8 +1970,8 @@ PYTHONPATH=.:tests .venv/bin/python tests/render_profile_service_help.py /tmp/fa
 The UI checks cover help being absent from the main form, opening and dismissing
 the popup by keyboard and button, unchanged form values, and profiles without services.
 The renderer captures both entry points at 80×24, 120×40 and 220×50.
-The Actions menu has one **Profile and services…** entry. Its page shows
-**Make profile editable…** until a copy is attached, then **Editable profile…**.
+The Actions menu has one **Software & services…** entry. Its page shows
+**Customize software…** until a copy is attached, then **Editable software…**.
 It shows **Saved service data…** only when data exists.
 Keyboard checks cover both paths, returning after editing, and redirecting to
 an existing job. Returning reads the saved configuration without waiting for the
@@ -2038,8 +2049,34 @@ completion after leaving Job details. Inspect the actual screenshots before
 committing UI changes.
 Applying a reviewed profile must first show its replacement notice, including
 at 80×24. Enter confirms; Escape returns to the unchanged review without starting
-a job. Keep Review and Profile and services actions within their bounded forms
+a job. Keep Review software changes and Software & services actions within their bounded forms
 at wide terminal sizes.
+
+### Portable sandbox settings
+
+```sh
+PYTHONPATH=.:tests .venv/bin/python -m unittest test_settings_archive test_frozen_inputs test_settings_transfer test_cli_lifecycle.PortableSettingsCLI
+PYTHONPATH=.:tests .venv/bin/python tests/check_button_heights.py test_settings_transfer_ui
+PYTHONPATH=.:tests .venv/bin/python tests/render_settings_transfer.py /tmp/factory-sharing-ui
+PYTHONPATH=.:tests .venv/bin/python tests/render_settings_transfer.py /tmp/factory-sharing-mono --monochrome
+PYTHONPATH=.:tests .venv/bin/python tests/settings_sharing_integration.py
+```
+
+The unit and CLI tests cover archive integrity, package identity, recipient
+settings and credential choices, and the export, inspect and create commands.
+The TUI checks cover Back, cancellation, late results, failed creation followed
+by retry, isolation from default search keys, imported folder names, and native-agent
+conversion with CLI recipe replay. Inspect the rendered import/export, folder and connection forms at all
+three terminal sizes in colour and monochrome. Browser export is covered by the
+browser toolbar checks below, including failed downloads and navigation during export.
+The integration fixture requires rootless Podman on Linux and OpenSSL. It
+exports a customized Developer + PostgreSQL sandbox, deletes the sender and
+its ZIP after staging, then creates a recipient with conflicting Library
+entries. It checks the running database software, fresh service credentials
+and data, and a real HTTPS provider request through the credential companion.
+A synthetic HTTP 503 exercises rollback and retry with the same sandbox name.
+The fixture verifies cleanup of its containers, volumes, networks and generated
+images. Shared build images remain available for subsequent runs.
 
 ### Shared editable profiles
 
@@ -2131,3 +2168,44 @@ also check Git history, local-origin pushes and dirty edits across restart, add
 `--profile-root "$HOME/sandbox-profiles"`. Git requires lock-file metadata changes
 that some Windows drive mounts reject. These checks use cached images and do not
 establish an image-build result.
+
+### Browser toolbar
+
+```sh
+PYTHONPATH=.:tests .venv/bin/python -m unittest test_browser_shell test_settings_controls
+PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar_controls.py --output /tmp/factory-toolbar-controls
+PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar_visual.py --output /tmp/factory-toolbar-visual
+PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --output /tmp/factory-toolbar
+PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --agent codex --output /tmp/factory-toolbar-codex
+PYTHONPATH=.:tests .venv/bin/python tests/browser_editor_updates.py --image WORKSPACE_IMAGE --proxy-image PROXY_IMAGE
+```
+
+The browser fixture creates its own prebuilt sandbox, opens the shipped editor
+and FrostPi, and applies changes through the host toolbar and real CLI workers.
+It checks review/cancel, stale settings, replacement, live destination updates,
+package-manager failure and retry, approval and feature changes, and persistent
+addresses and sign-in. It forks the profile, applies a Dockerfile edit, checks
+the resulting file inside the container, and verifies FrostPi accepts a draft
+after replacements.
+Screenshots cover desktop, narrow and short windows; inspect them for readable
+controls, keyboard focus and visible actions. Add `--headed` for desktop review.
+The native-client variant accepts `codex`, `claude` or `agy`. It opens the actual
+extension, saves approvals and web search, checks the required restart notice,
+and verifies the editor stays running. It makes no model requests or host sign-in copies.
+The controls fixture checks all four agents, overlapping preview/apply requests,
+external settings changes and draft preservation without an engine. The visual
+fixture renders every section at desktop and narrow sizes, plus a 200%
+zoom-equivalent viewport and forced colours. It exercises category filtering,
+selection, keyboard dismissal, profiles and review. Inspect the generated images;
+geometry assertions alone do not establish visual quality.
+
+The HTTP tests reject foreign origins, missing authority, reused pairing links,
+unknown fields and superseded reviews. Browser checks exercise cross-origin
+editor access, inherited popup storage and fullscreen isolation. Worker-death
+checks distinguish a stopped supervisor from a still-running CLI child.
+The editor-update fixture verifies toolbar continuity during actual startup and
+editor failures, rollback, ordinary rebuilds, and stopped or unopened editors.
+All runtime fixtures remove their own containers, volumes and networks.
+
+New settings must pass the catalogue completeness check: expose an appropriate
+control or name its dedicated workflow. See [extending browser settings](docs/architecture.md#browser-settings-controls).

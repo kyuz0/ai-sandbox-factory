@@ -265,13 +265,13 @@ class DeleteSandbox(ModalScreen[bool]):
                     yield Static('This sandbox’s saved sign-ins, keys, settings and editor data will be deleted. '
                                  'Original sign-ins and keys outside this sandbox are kept.', classes='chat-note', markup=False)
                 if self.services:
-                    yield Static('Application data for these profile services will be permanently deleted: ' + ', '.join(self.services)
+                    yield Static('Application data for these services will be permanently deleted: ' + ', '.join(self.services)
                                  + '. Cancel and ask your coding agent to export any needed application data before deleting.', classes='chat-note', markup=False)
                 if self.retained_volumes:
-                    yield Static('Factory kept old service data when you applied profile changes or restored saved data. '
+                    yield Static('Factory kept old service data when you applied software changes or restored saved data. '
                                  'It is stored in Podman volumes on this computer. '
                                  'Deleting this sandbox permanently deletes that data. '
-                                 'Cancel and open Actions… → Profile and services… → Saved service data… to see each service and date, '
+                                 'Cancel and open Actions… → Software & services… → Saved service data… to see each service and date, '
                                  'and export anything you want to keep.',
                                  classes='chat-note', markup=False)
                     with WrappingCollapsible(title='Command-line export', collapsed=True):

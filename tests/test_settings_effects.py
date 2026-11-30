@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
-from textual.widgets import Button
+from textual.widgets import Button, Label
 from ai_sandbox_factory import settings_effects
 from ai_sandbox_factory.sandbox_options import DEFAULTS
 from ai_sandbox_factory.sandbox_tui import Cockpit, DEFAULT_SETTINGS, ApplySettingsReview
@@ -63,6 +63,7 @@ class SettingsEffectsTests(unittest.TestCase):
                         draft={'options':{'browser':True,'goals':False,'git_identity':{'name':'Example','email':'example@example.com'}},'library_skills':['id']}
                         review=ApplySettingsReview({},draft)
                         await app.push_screen(review);await pilot.pause()
+                        self.assertEqual(str(review.query_one('Label.title', Label).render()), 'Review changes')
                         for key in ('#yes','#cancel'):
                             button=review.query_one(key,Button)
                             self.assertGreaterEqual(button.region.y,0)

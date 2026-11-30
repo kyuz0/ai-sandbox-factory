@@ -45,6 +45,11 @@ def directory():
     return Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'ai-sandbox-factory/connectors'
 
 
+def login_command(identifier, sandbox_name=None):
+    command = 'ai-sandbox-factory connector-login ' + identifier
+    return command + ' --sandbox ' + sandbox_name if sandbox_name else command
+
+
 def permitted_routes(plugin, config):
     """The selected subset of the manifest routes approved for this sandbox."""
     grants = config.get('connector_operations', {})
