@@ -22,8 +22,10 @@ export function reviewedActions() {
     if (!isCurrent()) return { reason: 'The request was cancelled or changed.' };
     if (decision.kind === 'deny') {
       const policy = decision.denialSource === 'hard-deny' || decision.review.preflightBlocked;
-      const label = policy ? 'Blocked by sandbox policy' : decision.denialSource === 'reviewer'
-        ? 'Reviewer denied access' : 'Approval unavailable';
+      const reviewerLabel = decision.review.outcome === 'defer'
+        ? 'Reviewer needs more information' : 'Reviewer denied access';
+      const label = policy ? 'Blocked by sandbox policy'
+        : decision.denialSource === 'reviewer' ? reviewerLabel : 'Approval unavailable';
       return { reason: label + '. ' + decision.review.rationale };
     }
     if (decision.kind === 'defer') {

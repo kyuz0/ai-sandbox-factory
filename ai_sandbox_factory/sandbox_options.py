@@ -291,13 +291,15 @@ def guidance(selected, subagents=False, *, network='allowlist'):
         if selected['protect_browser_credentials']:
             lines.append('The saved Betterwright credential vault at ~/.betterwright/vault is protected from native file tools. '
                          'Use browser account selection and login on matching sites; do not inspect, dump or copy vault files through bash_escalate. '
-                         'An explicitly authorized browser_session_export is a separate scoped login handoff for a same-service local script, '
+                         'Use browser_session_export when the authorized task needs a private same-service session handoff to a local script. This is '
                          'not permission to read the vault. Keep session values out of output, logs and Git.')
     else:
         lines.append(f'The Factory browser is off. If interactive browser access is needed, ask the user to enable '
                      f'Agent browser under Settings → {features}.')
-    lines.append('Explicit permission denials must be respected. Commands cannot execute on the physical host. '
-                 'Use inherited proxy settings in restricted network mode.')
+    lines.append('Respect explicit user restrictions and enforced permission rules. '
+                 + ('Later user clarification can authorize a new review of the exact action; do not bypass controls. '
+                    if mode in ('automatic', 'assisted') else '')
+                 + 'Commands cannot execute on the physical host. Use inherited proxy settings in restricted network mode.')
     lines.append('Standard pi-subagents are enabled and load the sandbox permission rules.' if subagents
                  else f'Subagents are off in Settings → {features}. Work in the current agent until enabled.')
     if selected['goals']:

@@ -34,6 +34,14 @@ class ApprovalModeTests(unittest.TestCase):
                     self.assertNotIn('*.key', paths)
                     text = guidance(selected)
                     self.assertEqual('saved Betterwright credential vault' in text, protected)
+                    if protected:
+                        self.assertIn('when the authorized task needs a private same-service session handoff', text)
+                        self.assertIn('not permission to read the vault', text)
+                        self.assertIn('Keep session values out of output, logs and Git', text)
+                        self.assertNotIn('explicitly authorized browser_session_export', text)
+                    self.assertIn('Respect explicit user restrictions and enforced permission rules', text)
+                    self.assertEqual('Later user clarification can authorize a new review' in text,
+                                     mode in ('automatic', 'assisted'))
         self.assertNotIn('/home/node/.betterwright/vault', template['permission']['path'])
         with self.assertRaises(ValueError):
             options({'protect_browser_credentials': 'yes'})
