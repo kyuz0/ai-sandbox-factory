@@ -486,6 +486,10 @@ class FactoryImagePublication(unittest.TestCase):
         workflow = yaml.load((CHECKOUT / '.github/workflows/checks.yml').read_text(), Loader=yaml.BaseLoader)
         self.assertIn('tests/**', workflow['on']['push']['paths'])
         jobs = workflow['jobs']
+        discovery = next(step for step in jobs['fresh-sandbox']['steps'] if 'check_gufo_discovery.mjs' in step.get('run', ''))
+        self.assertIn('/tmp/factory-fresh-sandbox/image-reference.txt', discovery['run'])
+        self.assertIn('--pull=never --network none', discovery['run'])
+        self.assertNotIn('/opt/pi-local-model-manager', discovery['run'])
         prebuilt = jobs['prebuilt-images']
         commands = [step.get('run', '') for step in prebuilt['steps']]
         lifecycle = [command for command in commands if 'tests/prebuilt_images_integration.py' in command]

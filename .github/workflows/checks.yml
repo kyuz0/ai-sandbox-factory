@@ -155,6 +155,14 @@ jobs:
             args+=(--candidate-index ai_sandbox_factory/images.lock.json --stock-tools)
           fi
           python tests/fresh_sandbox.py --output /tmp/factory-fresh-sandbox "${args[@]}"
+      - name: Verify Gufo discovery and thinking controls in shipped Pi
+        if: ${{ !cancelled() && steps.fresh.outcome == 'success' }}
+        shell: bash
+        run: |
+          image=$(cat /tmp/factory-fresh-sandbox/image-reference.txt)
+          podman run --rm --pull=never --network none --security-opt label=disable --entrypoint node \
+            -v "$PWD/tests/check_gufo_discovery.mjs:/tmp/check-gufo.mjs:ro" \
+            "$image" /tmp/check-gufo.mjs 2>&1 | tee /tmp/factory-fresh-sandbox/gufo-discovery.log
       - name: Verify browser Web Search, Skills and toolbar interaction
         if: ${{ !cancelled() && steps.fresh.outcome == 'success' }}
         shell: bash

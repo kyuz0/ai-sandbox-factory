@@ -1026,6 +1026,19 @@ create a disposable reporting sandbox with local discovery on port 18082 and tha
 port allowed, then run `tests/provider_container.py --name NAME`.
 It checks local discovery, preservation of unrelated models and the profile skill.
 
+To check Gufo Inkling discovery and every thinking choice through the shipped Pi
+client, run this fixture with synthetic metadata and replies:
+
+```sh
+podman run --rm --network none --security-opt label=disable --entrypoint node \
+  -v "$PWD/tests/check_gufo_discovery.mjs:/tmp/check-gufo.mjs:ro" \
+  FACTORY_IMAGE /tmp/check-gufo.mjs
+```
+
+It checks fresh startup, the context limit, image support and the request sent for
+each thinking choice. The fresh-sandbox release job runs it on the exact image
+used for Pi and FrostPi startup checks.
+
 To verify Radiance discovery without a GPU server, run the synthetic metadata fixture
 inside a disposable Factory image (replace `FACTORY_IMAGE` with its local image name):
 

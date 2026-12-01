@@ -486,6 +486,10 @@ Factory uses [Pi Local Model Manager](https://github.com/kyuz0/pi-local-model-ma
 to discover models and configure their context, image and thinking support in
 Pi and FrostPi.
 
+Gufo's Inkling-2-Mini supports the thinking choices from **Off** through **Max**.
+**Off** selects Gufo's effort zero; the model can still produce reasoning.
+[Thinking controls and overrides](https://github.com/kyuz0/pi-local-model-manager/blob/main/docs/configuration.md#thinking-controls)
+
 If a local server requires a bearer API key, open **Local server keys…** and
 choose its port. Enter a key or pick a saved key for that port. Leave the other
 ports empty if their servers allow anonymous requests. Factory checks the key
