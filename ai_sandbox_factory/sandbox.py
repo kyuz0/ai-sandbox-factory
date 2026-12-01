@@ -1819,7 +1819,7 @@ def apply_settings(config, state, changes, *, apply_gate=None, revision=None):
             # A saved profile rollout only changes permissions on prepared sandboxes.
             aws_install_approval = 'ready'
         changes = {'aws_access': changes['aws_access']}
-    allowed = EDITABLE_SETTINGS
+    allowed = EDITABLE_SETTINGS | {'expected_library_skills'}
     if not isinstance(changes, dict) or set(changes) - allowed:
         raise ValueError('Unknown editable sandbox setting')
     if 'aws_access' in changes:
@@ -1835,7 +1835,7 @@ def apply_settings(config, state, changes, *, apply_gate=None, revision=None):
             return
     updated = dict(config)
     updated.update({k: v for k, v in changes.items() if k not in
-                    ('allowlist', 'skill_source', 'skill_path', 'remove_skills', 'library_skills', 'curlie_list')})
+                    ('allowlist', 'skill_source', 'skill_path', 'remove_skills', 'library_skills', 'expected_library_skills', 'curlie_list')})
     updated['working_directory'] = folders.working_directory(updated['workspace'], updated.get('working_directory', '.'))
     updated['extra_folders'] = folders.validate_config(updated, state.parent)
     if native:
@@ -1875,7 +1875,8 @@ def apply_settings(config, state, changes, *, apply_gate=None, revision=None):
     if network_mode(updated) == 'unrestricted' and rules:
         raise ValueError('Unrestricted networking cannot include an active allowlist')
     from . import skill_library
-    updated['extra_skills'] = skill_library.snapshot(changes.get('library_skills', []), state, updated['extra_skills'])
+    reviewed_skills = {'expected':changes['expected_library_skills']} if 'expected_library_skills' in changes else {}
+    updated['extra_skills'] = skill_library.snapshot(changes.get('library_skills', []), state, updated['extra_skills'], **reviewed_skills)
     if changes.get('skill_source'):
         added = sandbox_skills.snapshot(changes['skill_source'], changes.get('skill_path', '.'), state, SimpleNamespace(run=run, tree_digest=tree_digest))
         updated['extra_skills'] = [s for s in updated['extra_skills'] if s['name'] != added['name']] + [added]

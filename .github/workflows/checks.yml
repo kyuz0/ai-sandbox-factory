@@ -154,6 +154,10 @@ jobs:
             args+=(--candidate-index ai_sandbox_factory/images.lock.json --stock-tools)
           fi
           python tests/fresh_sandbox.py --output /tmp/factory-fresh-sandbox "${args[@]}"
+      - name: Verify browser Web Search, Skills and toolbar interaction
+        if: ${{ !cancelled() && steps.fresh.outcome == 'success' }}
+        shell: bash
+        run: python tests/browser_toolbar.py --features-only --output /tmp/factory-fresh-sandbox/browser-features
       - name: Require fresh creation with a model provider and verify lifecycle locks
         if: ${{ !cancelled() && steps.fresh.outcome == 'success' }}
         shell: bash

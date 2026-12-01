@@ -92,15 +92,19 @@ def resolve_source(source, ref=None):
     return repository, matched, folder
 
 
-def discover(source, destination, ref=None):
+def discover(source, destination, ref=None, *, resolved=None):
     """Fetch once into a private staging directory and report each candidate separately."""
     from .sandbox import tree_digest
     source = skill_source_url(source)
     try:
-        repository, revision_ref, subdir = resolve_source(source, ref)
+        repository, revision_ref, subdir = resolved or resolve_source(source, ref)
         revision = registry.export(repository, Path(destination), revision_ref, subdir=subdir, check=False)
     except subprocess.CalledProcessError as error:
-        raise ValueError('Could not fetch the skills. Check the repository URL, revision and your Git access.') from error
+        detail = error.stderr or error.stdout or str(error)
+        if isinstance(detail, bytes):
+            detail = detail.decode(errors='replace')
+        raise ValueError(f'Could not fetch skills from {source} (exit {error.returncode}): {detail.strip()}. '
+                         'Check the repository URL, revision and your Git access.') from error
     root = Path(destination)
     rows = []
     parents = []
@@ -122,7 +126,8 @@ def discover(source, destination, ref=None):
         if parsed.scheme == 'https' and parsed.hostname == 'github.com':
             identity_source = repository.rstrip('/').removesuffix('.git') + '.git'
         row = dict(id=hashlib.sha256((identity_source + '\0' + folder).encode()).hexdigest()[:24],
-                   source=source, folder=folder, commit=revision or 'local', path=str(file.parent), ref=ref)
+                   source=source, folder=folder, commit=revision or 'local', path=str(file.parent), ref=ref,
+                   repository=repository, source_root=subdir)
         try:
             row.update(metadata(file.parent), digest=tree_digest(file.parent))
         except (ValueError, UnicodeError, OSError) as error:
@@ -199,14 +204,19 @@ def selections(identifiers):
     return sorted(rows, key=lambda row: row['name'])
 
 
-def snapshot(identifiers, state, existing=()):
+def snapshot(identifiers, state, existing=(), *, expected=None):
     """Copy into sandbox-owned state, preserving existing explicitly retained snapshots."""
     from .sandbox import tree_digest
+    if expected is not None and (not isinstance(expected,dict) or any(
+            not isinstance(key,str) or not isinstance(value,str) for key,value in expected.items())):
+        raise ValueError('Reviewed skill versions must map library identifiers to their digests.')
     result = list(existing)
     if not identifiers:
         return sorted(result, key=lambda row: row['name'])
     with registry.locked():
         for row in selections(identifiers):
+            if expected is not None and row['digest'] != expected.get(row['id']):
+                raise ValueError(f"Library skill {row['name']} changed after review. Review its current version before applying.")
             previous = next((skill for skill in result if skill['name'] == row['name']), None)
             if previous:
                 if previous.get('library_id') == row['id'] and previous['digest'] == row['digest']:

@@ -54,7 +54,8 @@ async def check(output):
                         await page.locator('#help summary').click()
                         await expect(page.locator('#help-content')).to_contain_text('Blocks file tools')
                     await expect(page.locator('[data-section=features]')).to_have_count(1 if agent=='pi' else 0)
-                    await expect(page.locator('[data-section=web-search]')).to_have_count(0 if agent=='pi' else 1)
+                    await expect(page.locator('[data-section=web-search]')).to_have_count(1)
+                    await expect(page.locator('[data-section=skills]')).to_have_count(1)
                 print('PASS current-agent controls, stable checkbox copy, contextual help and reload pairing',flush=True)
 
                 config['primary_agent']='pi'

@@ -100,7 +100,7 @@ Add Debian packages to a running sandbox with **Actions… → Install system pa
 [Installing system packages](docs/usage.md#install-system-packages)
 
 In the browser editor, the small tab at the top opens **Settings** and **Full screen**.
-Change network rules, approvals and other common settings, or install packages,
+Change network rules, approvals, Web Search and Skills, or install packages,
 without returning to the terminal. Review the effect before applying.
 [Browser toolbar](docs/browser-editor.md#sandbox-toolbar)
 

@@ -94,9 +94,14 @@ def groups(config):
 
 
 def describe(config, state):
-    from . import connector_controls
+    from . import browser_features, connector_controls
     controls = [{'id': key, 'label': label, 'fields': [field.describe(config,state) for field in fields]}
             for key,(label,fields) in groups(config).items()]
+    if primary_workspace.agent(config) == 'pi':
+        index = next(index for index,row in enumerate(controls) if row['id'] == 'approvals')
+        controls.insert(index,browser_features.web_search(config))
+    index = next(index for index,row in enumerate(controls) if row['id'] == 'resources')
+    controls.insert(index,browser_features.skills(config))
     editable = config.get(profile_edit.EDIT)
     destination = Path.home() / 'sandbox-profiles' / Path(state).name
     if config.get('workspace') and folders.overlaps(destination, config['workspace']):
@@ -116,6 +121,13 @@ def describe(config, state):
 
 def prepare(config, state, section, values):
     """Translate one form into existing CLI inputs, rejecting hidden/unknown keys."""
+    from . import browser_features
+    if section == 'skills':
+        return browser_features.prepare_skills(config, values)
+    if section == 'web-search' and primary_workspace.agent(config) == 'pi' or section.startswith('search-provider:'):
+        if primary_workspace.agent(config) != 'pi':
+            raise ValueError('Search providers apply to Pi sandboxes. Use this agent’s built-in Web Search setting.')
+        return browser_features.prepare_search(config, section, values)
     if section.startswith('connector:'):
         from . import connector_controls
         return connector_controls.prepare(config, state, section, values)
@@ -168,19 +180,18 @@ DEDICATED_OPTIONS = {
     'knowledge_embedding_provider':'Document search provider setup.',
     'knowledge_embedding_url':'Document search provider setup.',
     'knowledge_embedding_model':'Document search provider setup.',
-    'disabled_skills':'Installed skill selection.',
-    'web_access':'Search providers and endpoint-bound credentials.',
     'communications':'Channel setup and private credentials.',
 }
 DEDICATED_SETTINGS = {
     'extra_folders':'Host folder selection and mount grants.',
     'advisors':'Advisor selection and sign-in.',
     'env_file':'Host credential environment file selection.',
-    'skill_source':'Skill installation.',
-    'skill_path':'Skill installation.',
-    'remove_skills':'Skill installation.',
-    'library_skills':'Skill installation.',
     'local_model_ports':'Local model setup and connection checks.',
     'model_providers':'Provider setup, discovery and private credentials.',
     'curlie_list':'Website-list download and version selection.',
 }
+
+# These adapters expose compound settings through rendered, reviewed forms.
+# Tests require their controls and operations, rather than exempting them.
+FEATURE_OPTIONS = {'web_access':'web-search', 'disabled_skills':'skills'}
+FEATURE_SETTINGS = {key:'skills' for key in ('skill_source','skill_path','remove_skills','library_skills')}

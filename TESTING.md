@@ -2204,9 +2204,11 @@ establish an image-build result.
 
 ```sh
 PYTHONPATH=.:tests .venv/bin/python -m unittest test_browser_shell test_settings_controls
+PYTHONPATH=.:tests .venv/bin/python -m unittest test_browser_features test_skill_library test_web_access
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar_controls.py --output /tmp/factory-toolbar-controls
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar_visual.py --output /tmp/factory-toolbar-visual
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --output /tmp/factory-toolbar
+PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --features-only --output /tmp/factory-toolbar-features
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --agent codex --output /tmp/factory-toolbar-codex
 PYTHONPATH=.:tests .venv/bin/python tests/browser_editor_updates.py --image WORKSPACE_IMAGE --proxy-image PROXY_IMAGE
 ```
@@ -2218,6 +2220,11 @@ package-manager failure and retry, approval and feature changes, and persistent
 addresses and sign-in. It forks the profile, applies a Dockerfile edit, checks
 the resulting file inside the container, and verifies FrostPi accepts a draft
 after replacements.
+The `--features-only` fixture checks Pi search providers, endpoint-bound keys,
+masked review, key-write failure and retry, and key rotation without replacement.
+It discovers, imports, updates and removes a real skill, verifies its installed
+files and checks FrostPi after each change. It also tests the toolbar tab's
+hover and keyboard feedback at desktop and narrow widths.
 Screenshots cover desktop, narrow and short windows; inspect them for readable
 controls, keyboard focus and visible actions. Add `--headed` for desktop review.
 The native-client variant accepts `codex`, `claude` or `agy`. It opens the actual

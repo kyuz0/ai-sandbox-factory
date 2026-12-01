@@ -448,12 +448,21 @@ rendered control text as well as widget bounds after a label changes.
 
 ### Browser controls
 
-Use the shared brand tokens and field renderer. Keep icons, navigation, labels,
+Use the shared brand tokens and field renderer. Keep browser controls and shared
+operations available when adding a TUI setting. A browser
+coverage exception must name a real host-only operation; a descriptive string is
+not an implemented flow. Test compound features through their rendered forms,
+real workers and resulting sandbox state, including credential failure and retry.
+Keep browser-entered keys out of descriptors, reviews, job files and logs; pass
+them to workers over stdin and check their absence from public responses.
+Keep icons, navigation, labels,
 control spacing and review actions consistent across sections. Use searchable
 checkboxes for multiple selections. Inspect every changed screen over the real
 editor and at narrow sizes, including drafts, help, review, progress and errors.
 Check asynchronous results and preserved drafts as well as layout; see the
 browser toolbar fixtures in `TESTING.md`.
+Field IDs must not collide with the toolbar's fixed IDs. Exercise each new field
+in Chromium and assert that its edit enables Review and produces no page errors.
 
 ## Changes and docs
 

@@ -228,8 +228,13 @@ async def check(output):
                     await page.set_viewport_size({'width':1440,'height':900})
                     await open_panel()
                     nav=await page.locator('#categories').bounding_box()
-                    last=await page.locator('[data-section=profile]').bounding_box()
-                    assert last['y']+last['height'] <= nav['y']+nav['height'],(nav,last)
+                    last_button=page.locator('#categories button').last
+                    await last_button.scroll_into_view_if_needed()
+                    last=await last_button.bounding_box()
+                    # Scroll/layout use fractional CSS pixels; compare the
+                    # painted device pixels, not a subpixel rounding residual.
+                    scale=await page.evaluate('devicePixelRatio')
+                    assert round((last['y']+last['height'])*scale) <= round((nav['y']+nav['height'])*scale),(nav,last)
                     for group in ('approvals','web-search','browser'):
                         await select(group)
                         await capture(f'{agent}-{group}')

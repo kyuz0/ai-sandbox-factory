@@ -31,6 +31,7 @@
     destinations:['M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2','M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2'],
     approvals:['M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6l-8-3Z','m8 12 3 3 5-6'],
     features:['M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z'],
+    skills:['M4 3h12v18H4zM8 7h4M8 11h4M8 15h4M16 7h4v14h-4'],
     resources:['M6 6h12v12H6zM9 9h6v6H9z','M9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3'],
     directory:['M3 7V5h6l2 2h10v13H3V7Z'],
     packages:['m4 6 6 6-6 6M13 18h7'],
@@ -56,9 +57,16 @@
   const view = name => { $('#drawer').dataset.view = name; $('#welcome').hidden = name !== 'categories'; };
   let state, section, plan, pending = false, applying = false, submitting = false, exporting = false, generation = 0, displayedJob, categoryKey;
   let stateRequest = 0;
-  const sections = () => (state?.controls || []).flatMap(group=>[group,...(group.children || [])]);
+  let discoveryRequest;
+  const flatten = groups => groups.flatMap(group=>[group,...flatten(group.children || [])]);
+  const sections = () => flatten(state?.controls || []);
   const findSection = id => sections().find(group=>group.id === id);
-  const parentSection = id => state?.controls.find(group=>group.children?.some(child=>child.id === id));
+  const parentSection = id => sections().find(group=>group.children?.some(child=>child.id === id));
+  function categoryFor(id) {
+    let group = findSection(id), parent;
+    while (group && (parent = parentSection(group.id))) group = parent;
+    return group?.id;
+  }
   const visible = (field,current) => Object.entries(field.visible_when || {}).every(([key,value])=>current[key] === value);
   const hasEdits = (group,current) => group.fields.some(field=>visible(field,current) && modified(field,current[field.key]));
   const draftEdited = id => { const draft = drafts.get(id); return draft && hasEdits(draft.section,draft.values); };
@@ -98,15 +106,15 @@
       document.getElementById(field.key).disabled = pending || applying || Boolean(field.depends && !current[field.depends]);
       if (field.depends) document.getElementById(field.key+'-dependency').hidden = Boolean(current[field.depends]);
     }
-    $('#apply').hidden = !section || Boolean(section.children) || (!section.fields.length && !section.action);
-    $('#apply').disabled = pending || applying || !changed() || Boolean(plan && plan.operation === 'profile-apply' && !plan.changes?.length);
+    $('#apply').hidden = !section || (!section.fields.length && !section.action);
+    $('#apply').disabled = pending || applying || !changed() || Boolean(plan && plan.operation === 'profile-apply' && !plan.changes?.length) || Boolean(!plan && section?.action === 'import-skills' && !current.selected?.length);
     $('#apply').textContent = applying ? 'Applying…' : pending ? 'Checking…' : plan ? (plan.operation === 'profile-fork' ? 'Create editable copy' : plan.operation === 'profile-apply' ? 'Apply software changes' : section?.id === 'packages' ? 'Install packages' : 'Apply changes') : (section?.action_label || 'Review changes');
     $('#cancel').textContent = 'Close';
     $('#discard').hidden = !section || Boolean(plan) || applying || !section.fields.some(field=>modified(field,current[field.key]));
     for (const button of document.querySelectorAll('#categories button,.connector-row,#close,#cancel,#discard,#section-back,#edit-change')) button.disabled = submitting;
     if (section) {
       const parent = parentSection(section.id);
-      const button = [...$('#categories').children].find(node=>node.dataset.section === (parent?.id || section.id));
+      const button = [...$('#categories').children].find(node=>node.dataset.section === categoryFor(section.id));
       const edited = hasEdits(section,current) || (parent?.children || section.children)?.some(child=>child.id !== section.id && draftEdited(child.id));
       button?.classList.toggle('nav-dirty',Boolean(edited));
       button?.querySelector('.unsaved')?.remove();
@@ -115,6 +123,10 @@
     }
   }
   function dirty() {
+    if (discoveryRequest) {
+      const requestId = discoveryRequest; discoveryRequest = null;
+      void request('/skills-cancel',{request:requestId}).catch(()=>{});
+    }
     generation++;
     pending = false;
     plan = null;
@@ -159,10 +171,10 @@
     for (const group of groups) {
       const button = [...$('#categories').children].find(node=>node.dataset.section === group.id);
       button.querySelector('.nav-value').textContent = groupValue(group);
-      const edited = draftEdited(group.id) || group.children?.some(child=>draftEdited(child.id));
+      const edited = flatten([group]).some(child=>draftEdited(child.id));
       button.classList.toggle('nav-dirty',Boolean(edited));
       button.title = edited ? 'Unsaved changes' : '';
-      if (section?.id === group.id || group.children?.some(child=>child.id === section?.id)) button.setAttribute('aria-current','page'); else button.removeAttribute('aria-current');
+      if (flatten([group]).some(child=>child.id === section?.id)) button.setAttribute('aria-current','page'); else button.removeAttribute('aria-current');
     }
   }
   function categories() {
@@ -173,6 +185,7 @@
   function multi(field) {
     const group = element('fieldset'); group.id = field.key;
     group.append(element('legend',field.label));
+    if (!field.choices.length) { group.append(element('p',field.empty_label || 'No choices available.','secondary')); return group; }
     const search = element('input'); search.type = 'search'; search.placeholder = `Search ${field.label.toLowerCase()}`;
     search.setAttribute('aria-label',`Search ${field.label.toLowerCase()}`);
     const searchRow = element('div',undefined,'choice-search'); searchRow.append(icon('search'),search);
@@ -244,7 +257,9 @@
         input.type = 'checkbox'; input.checked = field.value;
         label.prepend(input); group.append(label);
       } else if (field.type === 'multi' || field.type === 'rows') { group.append(input); } else {
-        if (field.type === 'text') input.type = 'text';
+        if (field.type === 'text' || field.type === 'password') input.type = field.type;
+        if (field.type === 'password') { input.autocomplete = 'new-password'; input.spellcheck = false; }
+        if (field.placeholder) input.placeholder = field.placeholder;
         if (field.choices?.length) input.replaceChildren(...field.choices.map(([text,value]) => new Option(text,value)));
         input.value = field.value;
         group.append(label,input);
@@ -263,8 +278,9 @@
       for (const child of section.children) {
         const button = element('button',undefined,'connector-row'); button.dataset.connector = child.id;
         const copy = element('span',undefined,'connector-copy');
-        copy.append(element('strong',child.label),element('span',child.status || 'Off','secondary'));
-        button.append(icon('connectors'),copy,icon('chevron'));
+        copy.append(element('strong',child.label));
+        if (child.status) copy.append(element('span',child.status,'secondary'));
+        button.append(icon(child.icon || 'connectors'),copy,icon('chevron'));
         button.onclick = () => { remember(); choose(child.id); };
         if (draftEdited(child.id)) {
           button.classList.add('nav-dirty'); button.title = 'Unsaved changes';
@@ -273,8 +289,8 @@
         list.append(button);
       }
       $('#fields').append(list);
-      for (const error of section.errors || []) $('#fields').append(element('p',error,'catalog-error'));
     }
+    for (const error of section.errors || []) $('#fields').append(element('p',error,'catalog-error'));
     if (section.description) $('#fields').prepend(element('p',section.description,'secondary'));
     if (section.id === 'profile') {
       const facts = element('dl',undefined,'profile-facts');
@@ -409,7 +425,7 @@
     } else if (state.job && displayedJob !== state.job.id && sessionStorage.getItem('factory-watched-job') === state.job.id) {
       displayedJob = state.job.id;
       sessionStorage.removeItem('factory-watched-job');
-      const selected = section?.id;
+      let selected = section?.id;
       const ownership = JSON.parse(sessionStorage.getItem('factory-job-owner') || 'null');
       const applied = ownership?.id === state.job.id ? ownership.section : null;
       if (selected && selected !== applied) remember();
@@ -422,6 +438,8 @@
       sessionStorage.setItem('factory-reloaded-job',state.job.id);
       if (state.job.status === 'succeeded') {
         if (applied) drafts.delete(applied);
+        if (selected === applied && ownership?.root &&
+            (!findSection(selected) || parentSection(selected)?.id !== ownership.parent)) selected = ownership.root;
         if (selected) choose(selected); else categories();
         status(state.job.completion || 'Settings updated.');
       } else {
@@ -507,6 +525,17 @@
     try {
       if (!plan) {
         const current = values();
+        if (section.action === 'discover-skills') {
+          const requestId = discoveryRequest = crypto.randomUUID();
+          const result = await request('/skills-discover',{...current,request:requestId});
+          if (discoveryRequest === requestId) discoveryRequest = null;
+          if (owner !== generation) return;
+          const group = state.controls.find(group=>group.id === 'skills');
+          group.children = group.children.filter(child=>!child.id.startsWith('skills-candidates:'));
+          group.children.push(result);
+          remember(); choose(result.id);
+          return;
+        }
         const edits = Object.fromEntries(section.fields.filter(field=>visible(field,current) && (section.action || modified(field,current[field.key]))).map(field=>[field.key,current[field.key]]));
         if (section.settings_revision) edits.settings_revision = section.settings_revision;
         const result = await request('/preview',{section:section.id, values:edits});
@@ -516,7 +545,8 @@
         const submittedSection = section.id;
         const result = await request('/apply',{plan:plan.id});
         if (result.job) {
-          sessionStorage.setItem('factory-job-owner',JSON.stringify({id:result.job.id,section:submittedSection}));
+          sessionStorage.setItem('factory-job-owner',JSON.stringify({id:result.job.id,section:submittedSection,
+            parent:parentSection(submittedSection)?.id,root:categoryFor(submittedSection)}));
           sessionStorage.setItem('factory-watched-job',result.job.id);
         }
         // A submitted job belongs to the sandbox even if its panel was closed.

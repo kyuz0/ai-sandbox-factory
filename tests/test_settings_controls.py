@@ -1,6 +1,7 @@
 """Each browser field uses existing validation and preserves unrelated settings."""
 import copy
 import json
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -40,8 +41,11 @@ class Controls(unittest.TestCase):
             self.assertTrue(callable(adapter.browser_prepare))
             option_keys.update(getattr(adapter,'browser_options',()))
             config_keys.update(getattr(adapter,'browser_settings',()))
-        self.assertEqual(set(DEFAULTS),option_keys|controls.DEDICATED_OPTIONS.keys())
-        self.assertEqual(sandbox.EDITABLE_SETTINGS,config_keys|{'options'}|controls.DEDICATED_SETTINGS.keys())
+        described = {row['id'] for row in controls.describe(self.config,self.state)}
+        self.assertTrue(set(controls.FEATURE_OPTIONS.values()) <= described)
+        self.assertTrue(set(controls.FEATURE_SETTINGS.values()) <= described)
+        self.assertEqual(set(DEFAULTS),option_keys|controls.DEDICATED_OPTIONS.keys()|controls.FEATURE_OPTIONS.keys())
+        self.assertEqual(sandbox.EDITABLE_SETTINGS,config_keys|{'options'}|controls.DEDICATED_SETTINGS.keys()|controls.FEATURE_SETTINGS.keys())
         self.assertFalse(option_keys & controls.DEDICATED_OPTIONS.keys())
         self.assertFalse(config_keys & controls.DEDICATED_SETTINGS.keys())
 
@@ -63,6 +67,17 @@ class Controls(unittest.TestCase):
                 self.assertEqual(self.service.preview_settings('demo',{'native_approval':'manual'})['runtime_effect'],'restart')
                 self.assertEqual(self.service.preview_settings('demo',{agent+'_web_search':True})['runtime_effect'],'next-launch')
         self.assertNotIn('destinations',controls.groups({**self.config,'network':'unrestricted'}))
+
+    def test_field_ids_never_collide_with_fixed_browser_elements(self):
+        from ai_sandbox_factory import browser_shell
+        reserved = set(re.findall(r'id="([^"]+)"',(browser_shell.ASSETS / 'panel.html').read_text()))
+        def check(groups):
+            for group in groups:
+                for field in group['fields']:
+                    self.assertNotIn(field['key'],reserved,(group['id'],field['key']))
+                check(group.get('children',[]))
+        for agent in ('pi','codex','claude','agy'):
+            check(controls.describe({**self.config,'primary_agent':agent},self.state))
 
     def test_descriptors_never_expose_dedicated_credentials_or_paths(self):
         config={**self.config,'env_file':'/host/private/credentials.env',

@@ -337,7 +337,11 @@ class Service:
                 raise ValueError('AWS access changed since this sandbox was selected. Reopen the profile to review it.')
             expected_aws_effect = changes.get('expected_aws_installation', 'ready')
             changes = {'aws_access': changes['aws_access']}
-        allowed = sandbox.EDITABLE_SETTINGS | special
+        allowed = sandbox.EDITABLE_SETTINGS | special | {'expected_library_skills'}
+        if 'expected_library_skills' in changes:
+            expected = changes['expected_library_skills']
+            if not isinstance(expected,dict) or any(not isinstance(key,str) or not isinstance(value,str) for key,value in expected.items()):
+                raise ValueError('Reviewed skill versions must map library identifiers to their digests.')
         if {'connector_ids', 'connector_operations'} & changes.keys():
             allowed |= {'expected_connector_ids', 'expected_connector_operations',
                         'expected_connector_routes', 'expected_connector_instructions'}

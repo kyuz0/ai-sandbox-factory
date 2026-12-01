@@ -54,7 +54,9 @@ Settings shows the choices relevant to this sandbox:
 | Allowed destinations | Hosts, ports and website categories in Restricted mode |
 | Approvals / Approvals & sandbox | The selected agent's approval mode; Pi's file and command protections |
 | Pi features | Optional subagents, conversation recall, Betterwright, question forms, goals and scheduled prompts |
-| Web Search / Browser | Built-in web search and the agent browser for Codex, Claude Code and Antigravity |
+| Web Search | Pi search providers, search mode and private API keys; built-in search for Codex, Claude Code and Antigravity |
+| Skills | Select saved or library skills; discover and add skills from a Git source or local folder |
+| Browser | The agent browser for Codex, Claude Code and Antigravity |
 | Resources | Memory limit and prebuilt or locally built images |
 | Starting directory | The folder used by the next client or terminal launch |
 | Install system packages | Debian packages installed in the running container |
@@ -84,7 +86,24 @@ Model connections, sign-ins and additional host folders keep
 their existing Factory forms. Open **More information** in a section for details
 about its settings.
 
+For Pi, open **Web Search → Add provider** to add Exa, OpenAI, Brave Search,
+Tavily or SearXNG. Enter a key in the provider's form; an empty field keeps its
+saved key for the same endpoint. **Remove saved API key** removes it explicitly.
+For a keyed provider, a new endpoint needs its own key. **Search mode** selects
+Automatic fallback or Only one configured provider. Review shows whether applying
+will restart the main agent sandbox. Changing only a key keeps it running.
+
+Under **Skills**, select saved sandbox copies or versions from the skill library.
+Choose **Add skills from source**, enter a Git URL or a folder on the computer
+running Factory, then **Find skills**. Select the skills and review before applying.
+Factory validates the reviewed files, saves library copies and adds them to this
+sandbox. When choosing a library version, deselect the saved copy with the same
+name. Importing from source can update an installed skill; review names the
+versions it replaces. Deselecting removes a skill from this sandbox; its library copy remains.
+
 Factory runs the toolbar on the host, at a separate address from the editor.
+After upgrading Factory, choose **Open** to load the updated toolbar. Factory
+refreshes its controls without stopping the browser editor or changing its address.
 The one-use link that **Open** opens, or the CLI prints with `--no-open`, connects
 this browser tab to this sandbox's controls. Treat that link as private. Reloading the connected tab works; to
 connect a new tab or recover after Factory's toolbar process restarts, choose
@@ -116,7 +135,8 @@ Codex and Claude also offer native chat controls for changing an individual sess
 ![Choosing automatic or manual tool approvals during sandbox setup](native-approvals.png)
 
 The built-in search tool starts off for all three agents. Turn it on under
-**Settings → Network and Web Search**. [Web search settings](web-access.md#native-coding-agents)
+**Settings → Web Search** in the browser toolbar, or **Settings → Network and
+Web Search** in the TUI. [Web search settings](web-access.md#native-coding-agents)
 
 ## Close, stop or reconnect
 

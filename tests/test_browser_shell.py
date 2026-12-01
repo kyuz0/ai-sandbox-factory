@@ -78,6 +78,117 @@ class ShellCase(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(expected, head)
             self.assertNotIn(self.shell.bearer, body.decode())
 
+    async def test_search_review_never_returns_entered_keys(self):
+        from ai_sandbox_factory import browser_features
+        from ai_sandbox_factory.sandbox_options import options
+        self.config['options'] = options({'web_access':{'providers':{'brave':{'has_key':True}}}})
+        write_json(self.state / 'config.json', self.config)
+        values = dict(api_key='synthetic-search-secret',settings_revision=browser_features.revision(self.config['options']['web_access']))
+        with patch.object(operations.sandbox,'inspect',return_value={'State':{'Running':True}}):
+            code,_,body = await self.request('/preview',dict(section='search-provider:brave',values=values))
+        self.assertEqual(code,200,body)
+        self.assertNotIn('synthetic-search-secret',body.decode())
+        self.assertEqual(json.loads(body)['runtime_effect'],'credentials')
+        self.assertEqual(self.shell.plan['web_keys'],{'brave':'synthetic-search-secret'})
+        with patch.object(browser_editor,'runtime',return_value=None):
+            code,_,body = await self.request('/state')
+        self.assertNotIn('synthetic-search-secret',body.decode())
+
+    async def test_skill_discovery_is_authenticated_and_uses_real_cli_results(self):
+        source = self.state.parent / 'source'; source.mkdir()
+        (source / 'SKILL.md').write_text('---\nname: example-skill\ndescription: Example\n---\nUse it.\n')
+        body = dict(source=str(source),ref='')
+        for changes in ({'Authorization':''},{'Origin':'http://editor.invalid'}):
+            code,_,_ = await self.request('/skills-discover',body,headers={**self.headers,**changes})
+            self.assertIn(code,(400,403))
+        code,_,result = await self.request('/skills-discover',body)
+        self.assertEqual(code,200,result)
+        descriptor = json.loads(result)
+        identifier = descriptor['fields'][0]['choices'][0][1]
+        self.assertNotIn('"path"',result.decode())
+        code,_,review = await self.request('/preview',dict(section=descriptor['id'],values=dict(selected=[identifier])))
+        self.assertEqual(code,200,review)
+        self.assertEqual(json.loads(review)['runtime_effect'],'replace')
+        self.assertTrue(any('Builds the replacement' in note for note in json.loads(review)['notes']))
+        self.assertEqual(self.shell.plan['skill_import']['rows'][0]['name'],'example-skill')
+        code,_,_ = await self.request('/preview',dict(section=descriptor['id'],values=dict(selected=['not-reviewed'])))
+        self.assertEqual(code,400)
+
+    async def test_new_discovery_cancels_old_work_and_cannot_publish_old_results(self):
+        entered, cancelled = asyncio.Event(),asyncio.Event()
+        async def discover(source,ref):
+            if source == 'first':
+                entered.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    cancelled.set()
+            return [dict(id='second',name='second',folder='.',commit='local',digest='digest',description='Second')]
+        with patch.object(self.shell,'discover_skills',side_effect=discover):
+            first = asyncio.create_task(self.request('/skills-discover',dict(source='first',ref='')))
+            await asyncio.wait_for(entered.wait(),10)
+            code,_,_ = await self.request('/skills-discover',dict(source='second',ref=''))
+            self.assertEqual(code,200)
+            code,_,body = await first
+        self.assertEqual(code,400,body)
+        self.assertTrue(cancelled.is_set())
+        self.assertEqual(self.shell.skill_discovery['source'],'second')
+
+    async def test_discovery_cancellation_reaps_a_stubborn_process_and_its_staging(self):
+        source = self.state.parent / 'source'; source.mkdir()
+        marker = self.state / 'discovery-started'
+        code = ('import os,signal,time; from pathlib import Path; '
+                'signal.signal(signal.SIGTERM,signal.SIG_IGN); '
+                f'Path({str(marker)!r}).write_text(str(os.getpid())); '
+                'Path(os.environ["TMPDIR"],"staged-source").write_text("fixture"); time.sleep(120)')
+        with patch.object(browser_shell,'command',return_value=[sys.executable,'-c',code]):
+            task = asyncio.create_task(self.shell.discover_skills(str(source),''))
+            try:
+                async with asyncio.timeout(10):
+                    while not marker.exists():
+                        await asyncio.sleep(.02)
+                pid = int(marker.read_text())
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(pid,0)
+                self.assertEqual(list(browser_shell.directory(self.state).glob('skill-discovery-*')),[])
+            finally:
+                if not task.done():
+                    task.cancel()
+                    await asyncio.gather(task,return_exceptions=True)
+
+    async def test_discovery_repeated_cancellation_still_reaps_before_staging_cleanup(self):
+        source = self.state.parent / 'source';source.mkdir()
+        marker,terminated = self.state / 'started',self.state / 'terminated'
+        code = ('import os,signal,time; from pathlib import Path; '
+                f'signal.signal(signal.SIGTERM,lambda *args:Path({str(terminated)!r}).touch()); '
+                f'Path({str(marker)!r}).write_text(str(os.getpid())); time.sleep(120)')
+        with patch.object(browser_shell,'command',return_value=[sys.executable,'-c',code]):
+            task = asyncio.create_task(self.shell.discover_skills(str(source),''))
+            try:
+                async with asyncio.timeout(10):
+                    while not marker.exists():await asyncio.sleep(.02)
+                task.cancel()
+                async with asyncio.timeout(10):
+                    while not terminated.exists():await asyncio.sleep(.02)
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):await task
+                with self.assertRaises(ProcessLookupError):os.kill(int(marker.read_text()),0)
+                self.assertEqual(list(browser_shell.directory(self.state).glob('skill-discovery-*')),[])
+            finally:
+                if not task.done():
+                    task.cancel();await asyncio.gather(task,return_exceptions=True)
+
+    async def test_cancel_invalidates_its_owner_before_a_process_is_spawned(self):
+        self.shell.discovery_owner = object()
+        self.shell.discovery_request = 'waiting-for-previous-cleanup'
+        self.shell.discovery_task = None
+        code,_,_ = await self.request('/skills-cancel',{'request':'waiting-for-previous-cleanup'})
+        self.assertEqual(code,200)
+        self.assertIsNone(self.shell.discovery_owner)
+
     async def test_completed_job_snapshot_includes_its_saved_settings(self):
         entered, release = threading.Event(), threading.Event()
         def editor_runtime(state):
@@ -313,6 +424,11 @@ class ShellCase(unittest.IsolatedAsyncioTestCase):
 
 
 class JobReceipt(unittest.TestCase):
+    def test_pre_upgrade_worker_invocation_without_stdin_remains_valid(self):
+        with patch.object(sys,'argv',['browser_shell','apply','/tmp/example','revision','123']), \
+                patch.object(sys,'stdin',io.StringIO('')),patch.object(browser_shell,'run_job') as run:
+            browser_shell.main()
+        run.assert_called_once_with(Path('/tmp/example'),'revision',123,{},[])
     def test_aws_workspace_replacement_reconnects_but_client_restart_does_not(self):
         for changes, effect in (({'expected_aws_installation':'restart'}, 'replace'),
                                 ({'native_approval':'manual'}, 'restart')):
@@ -491,6 +607,26 @@ class OpenOwnership(unittest.TestCase):
 
 
 class ServerLifecycle(unittest.TestCase):
+    def test_open_after_upgrade_refreshes_only_toolbar_at_its_saved_address(self):
+        from urllib.parse import urlsplit
+        with tempfile.TemporaryDirectory(prefix='factory-toolbar-upgrade-') as folder:
+            state = Path(folder)
+            write_json(state / 'editor-address.json',{'automatic_address':'127.0.0.1'})
+            try:
+                first,started = browser_shell.start(state)
+                self.assertTrue(started)
+                second,started = browser_shell.start(state)
+                self.assertFalse(started)
+                self.assertEqual(urlsplit(first).netloc,urlsplit(second).netloc)
+                # A pre-upgrade toolbar has no matching source/asset marker.
+                (browser_shell.directory(state) / 'server-version.json').unlink()
+                with patch.object(browser_editor,'stop') as editor_stop:
+                    refreshed,started = browser_shell.start(state)
+                self.assertTrue(started)
+                self.assertEqual(urlsplit(first).netloc,urlsplit(refreshed).netloc)
+                editor_stop.assert_not_called()
+            finally:
+                browser_shell.stop(state)
     def test_https_shutdown_without_newer_server_abort_api(self):
         original=browser_shell.host_platform.python_command
         def command(*args):
