@@ -22,6 +22,7 @@ class Field:
     choices: tuple = ()
     help: str = ''
     depends: str = ''
+    choice_groups: tuple = ()
 
     def describe(self, config, state):
         selected = options(config.get('options')) if self.option else config
@@ -36,7 +37,8 @@ class Field:
             value = config.get(self.key, '.')
         return {'key': self.key, 'label': self.label, 'type': self.kind,
                 'value': bool(value) if self.kind == 'checkbox' else (value or [] if self.kind == 'multi' else value or ''),
-                'choices': self.choices, 'help': self.help, 'depends': self.depends}
+                'choices': self.choices, 'help': self.help, 'depends': self.depends,
+                'groups': self.choice_groups}
 
 
 NETWORK = Field('network', settings_catalog.NETWORK_MODE_LABEL, 'select', choices=settings_catalog.NETWORK_MODES,
@@ -71,11 +73,15 @@ def groups(config):
     result = {'network': ('Network mode', (NETWORK,))}
     if config.get('network', 'allowlist') == 'allowlist':
         from . import network_groups
+        categories = network_groups.category_sections()
         result['destinations'] = ('Allowed destinations', (
             Field('allowlist', 'Additional allowed destinations', 'textarea',
                   help='One hostname:port per line, for example example.com:443.'),
             Field('website_groups','Website categories','multi',True,
-                  tuple((value['title'],key) for key,value in network_groups.catalog().items())),))
+                  tuple(choice for category in categories for choice in category['choices']),
+                  choice_groups=tuple({'id': category['id'], 'label': category['label'],
+                                       'values': tuple(value for _, value in category['choices'])}
+                                      for category in categories)),))
     result['approvals'] = (settings_catalog.CATEGORIES['approval-settings'].label if selected == 'pi' else 'Approvals', PI_APPROVALS if selected == 'pi' else (
         Field('native_approval', settings_catalog.CONTROL_LABELS['native_approval'], 'select', True,
               ((NATIVE_APPROVAL_LABELS[selected], 'automatic'), ('Ask for approval', 'manual'))),))

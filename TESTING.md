@@ -2223,6 +2223,7 @@ PYTHONPATH=.:tests .venv/bin/python -m unittest test_browser_shell test_settings
 PYTHONPATH=.:tests .venv/bin/python -m unittest test_browser_features test_skill_library test_web_access
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar_controls.py --output /tmp/factory-toolbar-controls
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar_visual.py --output /tmp/factory-toolbar-visual
+PYTHONPATH=.:tests .venv/bin/python tests/browser_category_hierarchy.py --output /tmp/factory-category-hierarchy
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --output /tmp/factory-toolbar
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --features-only --output /tmp/factory-toolbar-features
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --agent codex --output /tmp/factory-toolbar-codex
@@ -2236,6 +2237,10 @@ package-manager failure and retry, approval and feature changes, and persistent
 addresses and sign-in. It forks the profile, applies a Dockerfile edit, checks
 the resulting file inside the container, and verifies FrostPi accepts a draft
 after replacements.
+Category checks preserve the shared TUI/browser hierarchy, exercise partial and
+whole-group selection, filtering, keyboard controls and draft/review payloads.
+The real `--features-only` fixture saves and clears a category group through the
+network worker without replacing the editor. `--categories-only` runs that flow alone.
 The `--features-only` fixture checks Pi search providers, endpoint-bound keys,
 masked review, key-write failure and retry, and key rotation without replacement.
 It discovers, imports, updates and removes a real skill, verifies its installed

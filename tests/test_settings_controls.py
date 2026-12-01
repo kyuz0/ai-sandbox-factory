@@ -68,6 +68,24 @@ class Controls(unittest.TestCase):
                 self.assertEqual(self.service.preview_settings('demo',{agent+'_web_search':True})['runtime_effect'],'next-launch')
         self.assertNotIn('destinations',controls.groups({**self.config,'network':'unrestricted'}))
 
+    def test_website_categories_preserve_the_terminal_hierarchy_and_every_member(self):
+        from ai_sandbox_factory import network_groups
+        from ai_sandbox_factory.sandbox_tui import WebsiteGroups
+        sections=network_groups.category_sections()
+        self.assertEqual([(row['id'],row['label']) for row in sections],
+                         [(key,title) for key,title,_ in WebsiteGroups.GROUPS])
+        expected=[{'id':row['id'],'label':row['label'],'values':tuple(value for _,value in row['choices'])}
+                  for row in sections]
+        members=[value for row in sections for _,value in row['choices']]
+        self.assertEqual(set(members),set(network_groups.catalog()))
+        self.assertEqual(len(members),len(set(members)))
+        for agent in ('pi','codex','claude','agy'):
+            config={**self.config,'primary_agent':agent}
+            destination=next(row for row in controls.describe(config,self.state) if row['id']=='destinations')
+            field=next(row for row in destination['fields'] if row['key']=='website_groups')
+            self.assertEqual(list(field['groups']),expected)
+            self.assertEqual([value for _,value in field['choices']],members)
+
     def test_profile_facts_match_terminal_lineage_and_only_expose_an_available_mount(self):
         from ai_sandbox_factory import profile_edit, profile_runtime
         self.config['profile']={'name':'base','digest':'applied'}

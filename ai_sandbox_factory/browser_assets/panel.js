@@ -54,6 +54,7 @@
   }
   document.querySelectorAll('[data-icon]').forEach(node=>node.replaceChildren(icon(node.dataset.icon)));
   const drafts = new Map();
+  const choiceViews = new Map();
   const view = name => { $('#drawer').dataset.view = name; $('#welcome').hidden = name !== 'categories'; };
   let state, section, plan, pending = false, applying = false, submitting = false, exporting = false, generation = 0, displayedJob, categoryKey;
   let stateRequest = 0;
@@ -84,7 +85,7 @@
     return Object.fromEntries((section?.fields || []).map(field => {
       const input = document.getElementById(field.key);
       return [field.key, field.type === 'checkbox' ? input.checked : field.type === 'multi'
-        ? [...input.querySelectorAll('input[type=checkbox]:checked')].map(option=>option.value)
+        ? [...input.querySelectorAll('input[data-choice-value]:checked')].map(option=>option.value)
         : field.type === 'rows' ? [...input.querySelectorAll('.data-row')].map(row=>Object.fromEntries(
           [...row.querySelectorAll('input')].map(cell=>[cell.dataset.column,cell.type === 'number' && cell.value !== '' ? Number(cell.value) : cell.value]))) : input.value];
     }));
@@ -186,7 +187,12 @@
     const group = element('fieldset'); group.id = field.key;
     group.append(element('legend',field.label));
     if (!field.choices.length) { group.append(element('p',field.empty_label || 'No choices available.','secondary')); return group; }
+    const key = `${section.id}:${field.key}`;
+    const grouped = Boolean(field.groups?.length);
+    const view = (grouped && choiceViews.get(key)) || {query:'',text:'',open:new Set(),filteredClosed:new Set()};
+    if (grouped) choiceViews.set(key,view);
     const search = element('input'); search.type = 'search'; search.placeholder = `Search ${field.label.toLowerCase()}`;
+    search.value = view.text;
     search.setAttribute('aria-label',`Search ${field.label.toLowerCase()}`);
     const searchRow = element('div',undefined,'choice-search'); searchRow.append(icon('search'),search);
     const count = element('div',undefined,'choice-count'); count.setAttribute('aria-live','polite');
@@ -195,14 +201,58 @@
     const rows = field.choices.map(([text,value])=>{
       const row = element('label',undefined,'choice-row');
       const check = element('input'); check.type = 'checkbox'; check.value = value; check.checked = field.value.includes(value);
-      row.append(check,element('span',text)); list.append(row); return row;
+      check.dataset.choiceValue = '';
+      row.append(check,element('span',text)); return {row,check,text};
     });
+    const byValue = new Map(rows.map(row=>[row.check.value,row]));
+    const sections = (field.groups || []).map(definition=>{
+      const members = definition.values.map(value=>byValue.get(value));
+      const container = element('section',undefined,'choice-group'); container.dataset.choiceGroup = definition.id;
+      const heading = element('div',undefined,'choice-group-heading');
+      const all = element('input'); all.type = 'checkbox';
+      all.setAttribute('aria-label',`Allow all ${definition.label}`);
+      all.title = `Select or clear every category in ${definition.label}`;
+      const title = element('h3');
+      const toggle = element('button',undefined,'choice-group-disclosure'); toggle.type = 'button';
+      toggle.setAttribute('aria-label',definition.label);
+      const label = element('span',definition.label); label.id = `${field.key}-${definition.id}-title`;
+      container.setAttribute('role','group'); container.setAttribute('aria-labelledby',label.id);
+      const tally = element('span',undefined,'choice-group-count'); tally.id = `${field.key}-${definition.id}-count`;
+      all.setAttribute('aria-describedby',tally.id); toggle.setAttribute('aria-describedby',tally.id);
+      toggle.append(icon('chevron'),label,tally); title.append(toggle); heading.append(all,title);
+      const children = element('div',undefined,'choice-group-members'); children.id = `${field.key}-${definition.id}-members`;
+      toggle.setAttribute('aria-controls',children.id);
+      children.append(...members.map(member=>member.row)); container.append(heading,children); list.append(container);
+      all.addEventListener('input',()=>{ members.forEach(member=>{member.check.checked=all.checked;}); update(); });
+      toggle.onclick = () => {
+        const expanded = view.query ? view.filteredClosed : view.open;
+        if (expanded.has(definition.id)) expanded.delete(definition.id); else expanded.add(definition.id);
+        update();
+      };
+      return {definition,members,container,all,toggle,tally,children};
+    });
+    if (sections.length) list.classList.add('choice-groups'); else list.append(...rows.map(({row})=>row));
     function update() {
       const query = search.value.trim().toLocaleLowerCase();
-      rows.forEach(row=>{ row.hidden = !row.textContent.toLocaleLowerCase().includes(query); });
-      const visible = rows.filter(row=>!row.hidden).length;
-      count.textContent = `${rows.filter(row=>row.querySelector('input').checked).length} selected` + (query ? ` · ${visible} matching` : '');
-      empty.hidden = visible !== 0;
+      if (view.query !== query) view.filteredClosed.clear();
+      view.query = query;
+      view.text = search.value;
+      rows.forEach(({row,text})=>{ row.hidden = !text.toLocaleLowerCase().includes(query); });
+      for (const section of sections) {
+        const {definition,members,container,all,toggle,tally,children} = section;
+        if (definition.label.toLocaleLowerCase().includes(query)) members.forEach(({row})=>{row.hidden=false;});
+        const selected = members.filter(({check})=>check.checked).length;
+        all.checked = selected === members.length;
+        all.indeterminate = selected > 0 && selected < members.length;
+        tally.replaceChildren(document.createTextNode(`${selected} of ${members.length}`),element('span',' selected','visually-hidden'));
+        const open = query ? !view.filteredClosed.has(definition.id) : view.open.has(definition.id);
+        container.hidden = members.every(({row})=>row.hidden);
+        children.hidden = !open;
+        toggle.setAttribute('aria-expanded',String(open));
+      }
+      const matches = rows.filter(({row})=>!row.hidden).length;
+      count.textContent = `${rows.filter(({check})=>check.checked).length} selected` + (query ? ` · ${matches} matching` : '');
+      empty.hidden = matches !== 0;
     }
     // Filtering is navigation, never a settings edit. Hidden selections stay selected.
     search.addEventListener('input',event=>{ event.stopPropagation(); update(); });

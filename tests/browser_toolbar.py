@@ -21,7 +21,7 @@ from ai_sandbox_factory import browser_editor, browser_shell, editor_settings, s
 from browser_editor_lifecycle import request
 
 
-def exercise(state, output, *, headed=False, connectors_only=False, features_only=False):
+def exercise(state, output, *, headed=False, connectors_only=False, features_only=False, categories_only=False):
     config = json.loads((state / 'config.json').read_text())
     editor = browser_editor.runtime(state)['url']
     origin = browser_shell.origin(state)
@@ -142,6 +142,12 @@ def exercise(state, output, *, headed=False, connectors_only=False, features_onl
             assert untrusted.evaluate("async () => {try{await document.documentElement.requestFullscreen();return 'allowed'}catch{return 'blocked'}}") == 'blocked'
             passed('editor cannot read authority, call controls, inherit an authorized popup or enter fullscreen')
 
+            if features_only or categories_only:
+                from browser_category_hierarchy import exercise_real_categories
+                exercise_real_categories(state,page,section,apply,editor,output,chat,passed)
+                if categories_only:
+                    assert not errors, errors
+                    return results
             if features_only:
                 from browser_toolbar_features import exercise_features
                 exercise_features(state,page,section,apply,editor,cookie,output,chat,passed)
@@ -431,7 +437,7 @@ def exercise_native(state,output,*,headed=False):
             browser.close()
 
 
-def _run(output, headed=False,agent='pi',connectors_only=False,features_only=False):
+def _run(output, headed=False,agent='pi',connectors_only=False,features_only=False,categories_only=False):
     output.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='factory-toolbar-test-') as temporary:
         root=Path(temporary)
@@ -456,7 +462,7 @@ def _run(output, headed=False,agent='pi',connectors_only=False,features_only=Fal
             while not browser_editor.runtime(state) and launcher.poll() is None and time.monotonic()<deadline:
                 time.sleep(.1)
             assert browser_editor.runtime(state), (output/'launcher.log').read_text()
-            results=(exercise(state,output,headed=headed,connectors_only=connectors_only,features_only=features_only) if agent=='pi'
+            results=(exercise(state,output,headed=headed,connectors_only=connectors_only,features_only=features_only,categories_only=categories_only) if agent=='pi'
                      else exercise_native(state,output,headed=headed))
             assert launcher.poll() is None,'Foreground launcher exited during a settings replacement'
             (output/'results.json').write_text(json.dumps(results,indent=2)+'\n')
@@ -475,12 +481,12 @@ def _run(output, headed=False,agent='pi',connectors_only=False,features_only=Fal
             print('PASS disposable containers, volumes and networks removed',flush=True)
 
 
-def run(output,headed=False,agent='pi',connectors_only=False,features_only=False):
+def run(output,headed=False,agent='pi',connectors_only=False,features_only=False,categories_only=False):
     if features_only:
         with tempfile.TemporaryDirectory(prefix='factory-toolbar-skill-library-') as library, \
                 patch.dict(os.environ,{'SANDBOX_REGISTRY_DIR':library}):
             return _run(output,headed,agent,connectors_only,features_only)
-    return _run(output,headed,agent,connectors_only,features_only)
+    return _run(output,headed,agent,connectors_only,features_only,categories_only)
 
 
 if __name__=='__main__':
@@ -490,5 +496,6 @@ if __name__=='__main__':
     parser.add_argument('--agent',choices=('pi','codex','claude','agy'),default='pi')
     parser.add_argument('--connectors-only',action='store_true',help='Check connector forms and a real Git identity update with FrostPi.')
     parser.add_argument('--features-only',action='store_true',help='Check Web Search, private keys, skill imports/removal and the enlarged toolbar tab over FrostPi.')
+    parser.add_argument('--categories-only',action='store_true',help='Check category group selection and clearing through the real network-settings worker.')
     args=parser.parse_args()
-    run(args.output,args.headed,args.agent,args.connectors_only,args.features_only)
+    run(args.output,args.headed,args.agent,args.connectors_only,args.features_only,args.categories_only)

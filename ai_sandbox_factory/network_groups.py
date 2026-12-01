@@ -13,6 +13,11 @@ from urllib.request import urlopen
 from . import curlie_catalog
 
 CATALOG = Path(__file__).with_name('network-catalog') / 'groups.json'
+CATEGORY_SECTIONS = (
+    ('dev', 'Developer services', ('dev-',)),
+    ('auth', 'Authentication', ('auth-',)),
+    ('ut1', 'Topics', ('ut1-', 'curlie-')),
+)
 PRIVATE_RANGES = ('0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 '
                   '169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.0.2.0/24 '
                   '192.168.0.0/16 198.18.0.0/15 198.51.100.0/24 203.0.113.0/24 '
@@ -32,6 +37,15 @@ def catalog():
             'curlie': True,
         }
     return groups
+
+
+def category_sections():
+    """The same ordered website category hierarchy for every interface."""
+    available = catalog()
+    return tuple({'id': key, 'label': title,
+                  'choices': tuple((row['title'], name) for name, row in available.items()
+                                   if name.startswith(prefixes))}
+                 for key, title, prefixes in CATEGORY_SECTIONS)
 
 
 def domain(value):

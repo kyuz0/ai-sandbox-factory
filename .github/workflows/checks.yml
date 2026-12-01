@@ -166,7 +166,9 @@ jobs:
       - name: Verify browser Web Search, Skills and toolbar interaction
         if: ${{ !cancelled() && steps.fresh.outcome == 'success' }}
         shell: bash
-        run: python tests/browser_toolbar.py --features-only --output /tmp/factory-fresh-sandbox/browser-features
+        run: |
+          python tests/browser_category_hierarchy.py --output /tmp/factory-fresh-sandbox/category-hierarchy
+          python tests/browser_toolbar.py --features-only --output /tmp/factory-fresh-sandbox/browser-features
       - name: Require fresh creation with a model provider and verify lifecycle locks
         if: ${{ !cancelled() && steps.fresh.outcome == 'success' }}
         shell: bash

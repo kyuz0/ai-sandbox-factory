@@ -139,11 +139,7 @@ class WebsiteGroups(Vertical):
     .website-category-heading > Checkbox { width: auto; margin: 0; }
     WebsiteGroups #refresh-curlie { margin: 1 0 0 0; }
     """
-    GROUPS = (
-        ('dev', 'Developer services', ('dev-',)),
-        ('auth', 'Authentication', ('auth-',)),
-        ('ut1', 'Topics', ('ut1-', 'curlie-')),
-    )
+    GROUPS = network_groups.CATEGORY_SECTIONS
 
     def __init__(self, names, *, assigned=None):
         super().__init__()

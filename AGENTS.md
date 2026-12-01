@@ -70,6 +70,13 @@ protocol and keyring identifiers unchanged; they preserve live environments.
 
 ## Design
 
+HARD GATE — preserve information hierarchy across interfaces and iterations.
+Keep or improve existing sections, subcategories, ordering and group selection;
+never flatten an organised control without the user's explicit consent and a
+concrete reason. Share grouping metadata across the TUI and browser. Grouped
+choices need visible group names and select-all/clear-all controls, with tests
+for partial selection, filtering and preserved drafts.
+
 Profiles provide tools, skills and instructions. Providers configure models.
 Neither requires a new launcher branch for a particular company or use case.
 Keep private providers and specialist profiles outside this application. A plugin
