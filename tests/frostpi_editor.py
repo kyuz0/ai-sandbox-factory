@@ -1285,10 +1285,18 @@ p.write_text(json.dumps(v))
             if code_server:
                 from ai_sandbox_factory import editor_assets
                 editor_assets.prepare_extracted_editor(code_server, verify_only=True)
-            elif subprocess.run(['podman', 'exec', name, 'test', '-x', editor_dir + '/bin/code-server']).returncode:
-                raise ValueError(f'Image {image} has no bundled browser editor at {editor_dir}. '
-                                 'Use the published Pi stock image or provide --code-server '
-                                 'with a prepared copy of the pinned editor.')
+            else:
+                from ai_sandbox_factory import editor_assets
+                if subprocess.run(['podman', 'exec', name, 'test', '-x', editor_dir + '/bin/code-server']).returncode:
+                    raise ValueError(f'Image {image} has no bundled browser editor at {editor_dir}. '
+                                     'Use the published Pi stock image or provide --code-server '
+                                     'with a prepared copy of the pinned editor.')
+                prepared = subprocess.run(['podman', 'exec', '-i', name, 'python3', '-', '--verify', editor_dir],
+                                          input=editor_assets.WORKSPACE_PATCH.read_text(), text=True,
+                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                if prepared.returncode:
+                    raise ValueError(f'Image {image} has an unprepared browser editor at {editor_dir} '
+                                     f'(exit {prepared.returncode}):\n{prepared.stdout}')
             settings = {'binary': editor_dir + '/bin/code-server', 'cwd': cwd,
                         'authority': address, 'password_hash': '', 'watch_fallback': (EDITOR / 'watch-fallback.cjs').read_text()}
             with (output / 'editor.log').open('w') as log, sync_playwright() as playwright:
