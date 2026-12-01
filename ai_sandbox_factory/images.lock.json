@@ -1,16 +1,13 @@
 {
   "images": {
-    "35f09f4ca42f9e3d83017e693a16c878c94b16a68822c99d73eca130c68ce62c": {
-      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-pi-stock@sha256:57098195629e5774a4f4284e5bc4b99053d548e6fdae15421e071873ad59ccc5"
+    "2ca8f1188d2192d7b2f78317082d72f911bda70fb076a35cf5825e8a777824bf": {
+      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-pi-common@sha256:4a02076c52c6f3b5d4a121e1ddec40c68c79d8cb66a39cb55d362eea3b0537dc"
     },
     "441628f33fe27cd0ad6386a045b3d565e7a650f2fa6943880286753ef43a2aeb": {
       "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-gateway@sha256:21319116f021a4511879d9c8d303bcb4a10144d0a4b0f23cab75649d63d8b455"
     },
     "4444c216eebddb20f6d93ee4c30a35b02070e552a9636b48f16816934f0d6bcd": {
       "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-connector@sha256:77732e246a6f462e0a832d75449eca2ab95e7ab32a1fff65827af8e194167792"
-    },
-    "636c76b6757d7ff44544d8e63f05c25e806d46f7a9579ee4240a582d521c72bc": {
-      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-pi-common@sha256:cfe3a832a274922178966c18745cacc78097de1ad5b47d303a12a0bc1e2b1b05"
     },
     "95118c88b6fb0dfc912c80e92e1b78efcf00fb4a028aaf41da2dd7e1d5469d37": {
       "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-controller-claude@sha256:7185a31d9cb58c79d41aedac49c20de9ad9166ddf9d40cad7fa919a88517bdd7"
@@ -23,6 +20,9 @@
     },
     "ba685ac4cda0c46ec4eb68202bb17be5efc28dbb6173819369217f57d00c27b4": {
       "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-controller-codex@sha256:f102f17e40445190327ebf0770afe9210f24adeead68874fb0d3ed37433255bf"
+    },
+    "c61a3dcc92b184c4ff8ade84c4a7113e2145865e55d812e230b171c807b0e489": {
+      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-pi-stock@sha256:21ab17588c6ee4a5a760882e4e433c33698090efc4f404bceb6d1e69cf9228ee"
     },
     "d1427221694c00b4f620170797a90b4ca6ba7fe084bbee82ec55df97f2564c28": {
       "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-advisor@sha256:81242a9cace2c54a7969fa41726261fd399144b779b7874a1ed7bffcbab59f2f"

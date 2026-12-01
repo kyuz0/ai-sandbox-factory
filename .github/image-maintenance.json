@@ -1,73 +1,14 @@
 {
-  "checked_at": "2026-12-01T12:08:28.865917+00:00",
-  "candidate_run": "46641466586",
+  "checked_at": "2026-12-01T14:23:56.336468+00:00",
+  "candidate_run": "46664817780",
   "components": {
-    "pi": {
-      "current": "1.6.1",
-      "available": "1.7.0",
-      "changed": true,
-      "status": "updated"
-    },
-    "codex": {
-      "current": "0.172.0",
-      "available": "0.172.0",
-      "changed": false,
-      "status": "current"
-    },
-    "claude": {
-      "current": "2.1.332",
-      "available": "2.1.332",
-      "changed": false,
-      "status": "current"
-    },
-    "agy": {
-      "current": "1.5.18",
-      "available": "1.5.20",
-      "changed": true,
-      "status": "updated"
-    },
-    "editor": {
-      "current": "4.146.0",
-      "available": "4.146.0",
-      "changed": false,
-      "status": "current"
-    },
-    "tools": {
-      "current": "explicit tool versions",
-      "available": [
-        "AWS CLI: 2.42.4 \u2192 2.42.7"
-      ],
-      "changed": true,
-      "status": "updated"
-    },
-    "npm": {
-      "current": "locked packages",
-      "available": [
-        "ws: 8.23.0 \u2192 8.23.1",
-        "pi-compaction-recall: 0.2.0 \u2192 0.3.0",
-        "ai_sandbox_factory/containers/dev/web-access/package.json: compatible dependency lock refreshed"
-      ],
-      "changed": true,
-      "status": "updated"
-    },
-    "python": {
-      "current": "resolved document and AWS SDK packages",
-      "available": [
-        "ai_sandbox_factory/containers/dev/document-requirements",
-        "ai_sandbox_factory/containers/aws-access/client/requirements"
-      ],
-      "changed": true,
-      "status": "updated"
-    },
-    "bases": {
-      "current": "declared base tags",
-      "available": [
-        "docker.io/library/python:3.13-slim-trixie: sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7"
-      ],
+    "Pi reviewer": {
+      "current": "22143d5",
+      "available": "5790939",
       "changed": true,
       "status": "updated"
     }
   },
-  "base_commit": "ba6d973a6c584b13c7a075e5e02460da0f59e38e",
-  "review_head": "c6d8d85b4d4aac32a8f67d28586d46987ff59821"
+  "base_commit": "e8f06cf4bb7ff19b28254ccac0e4d8311d86d971",
+  "review_head": ""
 }
