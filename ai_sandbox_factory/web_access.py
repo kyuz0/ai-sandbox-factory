@@ -178,11 +178,21 @@ def save_keys(path, value, keys):
     from .sandbox_options import write_json
     value = settings(value)
     stored = {}
-    for name, row in value['providers'].items():
-        key = keys.get(name, '')
-        row['has_key'] = bool(key)
+    for name, key in keys.items():
+        if name not in value['providers']:
+            raise ValueError(f'Cannot save a search API key for {name}: add the provider to Web Search first.')
+        label, key_field, _ = SERVICES[name]
+        if not key_field:
+            raise ValueError(f'{label} does not use an API key. Omit its key and set its server URL instead.')
+        # The sandbox credential helper validates the raw text before trimming it.
+        if not isinstance(key, str) or len(key) > 16384 or any(ord(char) < 32 or ord(char) == 127 for char in key):
+            raise ValueError(f'Cannot save the {label} API key. Enter a single line of at most 16384 characters '
+                             'without control characters, or an empty value to remove it.')
+        key = key.strip()
         if key:
-            stored[name] = {'endpoint': row['endpoint'], 'key': key}
+            stored[name] = {'endpoint': value['providers'][name]['endpoint'], 'key': key}
+    for name, row in value['providers'].items():
+        row['has_key'] = name in stored
     path = Path(path)
     if path.is_symlink():
         raise ValueError('Saved search keys must be a regular file')

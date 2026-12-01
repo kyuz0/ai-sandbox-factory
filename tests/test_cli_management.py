@@ -348,6 +348,42 @@ class DefaultsCommands(CliCase):
                 self.fails('defaults', 'set', '--settings-file', self.file('d.json', change))
                 self.assertEqual(operations.defaults_path().read_text(), before)
 
+    def test_invalid_search_keys_leave_both_default_files_usable(self):
+        options_file = self.file('search.json', {'options': {'web_access': {'enabled': True,
+            'providers': {'brave': {}, 'searxng': {'endpoint': 'https://search.example.org'}}}}})
+        updates_file = self.file('updates.json', {})
+        def save(path, keys):
+            return self.cli('defaults', 'set', '--settings-file', path, '--secrets-stdin', '--json',
+                            stdin=json.dumps({'web_keys': keys}))
+        def files():
+            return operations.defaults_path().read_bytes(), operations.search_keys_path().read_bytes()
+
+        self.assertEqual(save(options_file, {'brave': 'synthetic-original'})[0], 0)
+        original = files()
+        cases = [
+            ({'searxng': 'synthetic-searxng'}, 'SearXNG does not use an API key'),
+            ({'brave': 'synthetic\nprivate'}, 'control characters'),
+            ({'brave': 'synthetic' + chr(127) + 'private'}, 'control characters'),
+            ({'brave': 'x' * 16385}, '16384 characters'),
+            ({'tavily': 'synthetic-unconfigured'}, 'no configured provider'),
+        ]
+        for keys, expected in cases:
+            with self.subTest(expected=expected):
+                code, output, error = save(updates_file, keys)
+                self.assertEqual(code, 1)
+                self.assertIn(expected, error)
+                self.assertNotIn('synthetic', output + error)
+                self.assertNotIn('x' * 50, output + error)
+                self.assertEqual(files(), original)
+                saved, _ = self.json_ok('defaults', 'show')
+                self.assertTrue(saved['options']['web_access']['providers']['brave']['has_key'])
+        self.assertEqual(save(updates_file, {'brave': '  synthetic-replacement  '})[0], 0)
+        self.assertEqual(json.loads(files()[1])['brave']['key'], 'synthetic-replacement')
+        self.assertEqual(save(updates_file, {'brave': '   '})[0], 0)
+        saved, _ = self.json_ok('defaults', 'show')
+        self.assertFalse(saved['options']['web_access']['providers']['brave']['has_key'])
+        self.assertEqual(json.loads(files()[1]), {})
+
     def test_unknown_field_is_named_in_the_error(self):
         err = self.fails('defaults', 'set', '--settings-file', self.file('d.json', {'memmory': '12g'}))
         self.assertIn('memmory', err)

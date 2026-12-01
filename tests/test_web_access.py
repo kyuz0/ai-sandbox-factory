@@ -273,6 +273,61 @@ class WebAccessTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 web_access.saved_keys(keyfile, old)
 
+    def test_reusable_key_validation_before_replacing_private_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'web-access-keys.json'
+            value = {'providers': {'brave': {}, 'searxng': {}}}
+            boundary = 'a' * 16384
+            saved = web_access.save_keys(path, value, {'brave': boundary})
+            self.assertEqual(web_access.saved_keys(path, saved), {'brave': boundary})
+            before = path.read_bytes()
+            for name, key, message in [('tavily', 'synthetic', 'add the provider'),
+                                       ('searxng', '', 'does not use an API key'),
+                                       ('brave', None, 'single line')]:
+                with self.subTest(provider=name):
+                    with self.assertRaisesRegex(ValueError, message):
+                        web_access.save_keys(path, value, {name: key})
+                    self.assertEqual(path.read_bytes(), before)
+            cleared = web_access.save_keys(path, saved, {'brave': ''})
+            self.assertFalse(cleared['providers']['brave']['has_key'])
+            self.assertEqual(json.loads(path.read_text()), {})
+
+    def test_credential_helper_reads_escaped_json_and_validates_decoded_keys(self):
+        import io
+        import os
+        import runpy
+        import sys
+        from contextlib import redirect_stdout
+        helper = Path(__file__).resolve().parents[1] / 'ai_sandbox_factory/containers/dev/web-access-config.py'
+        with tempfile.TemporaryDirectory() as temp:
+            agent = Path(temp) / 'agent'; agent.mkdir()
+            runtime = Path(temp) / 'runtime'; runtime.mkdir()
+            selection = web_access.settings({'enabled': True, 'providers': {'brave': {'has_key': True}}})
+            (runtime / 'web-providers.json').write_text(json.dumps(selection))
+            (runtime / 'web-search.json').write_text(json.dumps(web_access.extension_config(selection)))
+            paths = {'/home/node/.pi/agent': agent, '/opt/pi-security/config': runtime}
+            def invoke(payload):
+                previous_umask = os.umask(0o077)
+                try:
+                    with patch('pathlib.Path', side_effect=paths.__getitem__), patch.object(sys, 'argv', [str(helper), '--keys-stdin']), \
+                         patch.object(sys, 'stdin', io.StringIO(payload)), redirect_stdout(io.StringIO()) as output:
+                        runpy.run_path(str(helper), run_name='__main__')
+                        return json.loads(output.getvalue())
+                finally:
+                    os.umask(previous_umask)
+
+            key = chr(0x1f511) * 8400
+            payload = json.dumps({'brave': key})
+            self.assertGreater(len(payload), 100000)
+            self.assertEqual(invoke(payload), {'brave': True})
+            config_path = agent / 'web-search.json'
+            self.assertEqual(json.loads(config_path.read_text())['braveApiKey'], key)
+            saved = (agent / 'sandbox-web-keys.json').read_bytes()
+            with self.assertRaisesRegex(ValueError, 'Invalid API key'):
+                invoke(json.dumps({'brave': 'x' * 16385}))
+            self.assertEqual((agent / 'sandbox-web-keys.json').read_bytes(), saved)
+            self.assertEqual(json.loads(config_path.read_text())['braveApiKey'], key)
+
     def test_key_update_does_not_reactivate_a_stored_unused_key(self):
         value = {'enabled': True, 'providers': {'exa': {}, 'brave': {}, 'tavily': {'has_key': True}}}
         updated = web_access.update_key_status(value, {'exa': True, 'brave': True, 'tavily': False}, {'brave': 'new-key'})

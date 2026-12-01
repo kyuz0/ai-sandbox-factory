@@ -100,9 +100,6 @@ if __name__ == '__main__':
     os.umask(0o077)
     updates = None
     if '--keys-stdin' in sys.argv:
-        raw = sys.stdin.read(100001)
-        if len(raw) > 100000:
-            raise ValueError('Search credentials too large')
-        updates = json.loads(raw)
+        updates = json.load(sys.stdin)
     statuses = configure(Path('/home/node/.pi/agent'), Path('/opt/pi-security/config'), updates, '--status' in sys.argv, '--export-keys' in sys.argv)
     print(json.dumps(statuses))
