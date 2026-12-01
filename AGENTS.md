@@ -104,6 +104,11 @@ Keep the inner command sandbox, outer container, gateway and credential companio
 separate. Approval never grants host access. Automatic approval returns failures
 to Pi without a human dialog; assisted mode enables human fallback.
 `ask_user_question` goes directly to the user without reviewer authorization.
+Necessary credential use for the user's requested service workflow is ordinary
+operation, including private same-service session handoff. Preserve contextual
+review and later user clarification; never substitute a blanket credential-use
+deny. Test legitimate authentication alongside unrelated harvesting, printing
+and exfiltration denials.
 
 Search defaults and sandbox copies must keep credentials separate from options.
 Match keys to both provider and endpoint; a copy without keys must not inherit

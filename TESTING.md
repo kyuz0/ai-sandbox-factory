@@ -1299,7 +1299,9 @@ still apply.
 For login/session policy changes, also run the extension's documented synthetic
 authentication matrix with the authorized live reviewer. It checks private
 same-service session reuse, advice, disclosure denials and unresolved helpers in
-both reviewer modes. Provider failures cannot count as successful denials.
+both reviewer modes. Include task-implied authentication, explicit clarification
+after a denial, application-token use and unrelated SSH-key uploads. Provider
+failures cannot count as successful denials.
 
 Create disposable state, workspace and an unused fixture port:
 

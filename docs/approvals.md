@@ -55,9 +55,13 @@ flowchart LR
     GRANT --> RUN[Execute inside the main agent sandbox]
 ```
 
-You can sign in through the agent browser, then authorize a command-line tool to
-reuse that session for the same service. Keep session tokens out of chat, logs,
-Git, and other destinations. If a tool needs to save a session file, put it in a
+A requested service workflow includes the authentication it needs, unless you
+restrict it. The reviewer allows scoped application-credential use and private
+browser-session handoff to a local script for that service. `browser_session_export`
+returns a private file path, never cookie values. You do not need to name each
+necessary authentication step or repeat permission after a reviewer mistake.
+The reviewer still rejects unrelated credential collection and secret uploads.
+Keep session tokens out of chat, logs, Git, and other destinations. If a tool needs to save a session file, put it in a
 private directory and set its permissions to `0600`. Browser and sandbox rules
 still apply. An advisor can help plan the setup. Pi requests approval separately
 for any command or helper it needs to run.
