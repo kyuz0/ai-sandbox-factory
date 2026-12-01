@@ -1717,8 +1717,9 @@ Model replies in these checks came from synthetic fixtures.
 
 Run `tests/test_packages_ui.py` and the registry and bootstrap suites. Check all three
 Library tabs and the read-only profile details at the three terminal review sizes.
-`test_bootstrap_resources` checks omitted prompt declarations and failed
-initialization followed by retry, preserving the user's own registrations.
+`test_bootstrap_resources` checks read-only configuration seeds, omitted prompt
+declarations, and failed or partial writes followed by retry. It verifies that
+private state and the user's own registrations survive.
 Run `tests/frostpi_editor.py --profile-prompt examples/profile` with the image and
 code-server arguments from the [FrostPi check](#frostpi-editor-and-shared-pi-goals).
 The synthetic model verifies that Pi CLI and FrostPi send the addendum once after

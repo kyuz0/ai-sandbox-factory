@@ -7,6 +7,19 @@ import subprocess
 import sys
 import tempfile
 
+def publish_private_file(path, contents):
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix='.' + path.name + '-')
+    temporary = Path(name)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            stream.write(contents)
+            stream.flush()
+            os.fsync(stream.fileno())
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def profile_instructions():
     saved = Path('/opt/sandbox/base-profile/profile')
     profile = saved / 'profile.md' if saved.is_dir() else Path('/opt/sandbox/profile.md')
@@ -29,10 +42,10 @@ for source in sorted(shared.iterdir()):
         continue
     # Sessions, OAuth refreshes, trust decisions, and settings need writable storage.
     if source.name in {'sessions', 'models.json',
-                       'auth.json', 'web-search.json', 'settings.json', 'trust.json', 'APPEND_SYSTEM.md'}:
+                       'auth.json', 'web-search.json', 'settings.json', 'trust.json', 'APPEND_SYSTEM.md', 'AGENTS.md'}:
         target = agent / source.name
         # Migrate writable configuration links created by older versions.
-        migrate = (source.name in {'models.json', 'web-search.json', 'APPEND_SYSTEM.md'} and target.is_symlink()
+        migrate = (source.name in {'models.json', 'web-search.json', 'APPEND_SYSTEM.md', 'AGENTS.md'} and target.is_symlink()
                    and target.readlink() == source)
         if source.is_file() and (not target.exists() or migrate):
             temporary = agent / ('.' + source.name + '.seed')
@@ -240,10 +253,9 @@ if subagents_enabled and Path(subagent_extensions[-1]).exists():
     scan_dirs = subagents.setdefault('agentScanDirs', [])
     if '/opt/pi-security/agents' not in scan_dirs:
         scan_dirs.append('/opt/pi-security/agents')
-settings_file.write_text(json.dumps(settings, indent=2) + '\n')
+publish_private_file(settings_file, json.dumps(settings, indent=2) + '\n')
 # A failed registration must retain the previous ownership record for retry.
-resource_state.write_text(profile_registrations)
-resource_state.chmod(0o600)
+publish_private_file(resource_state, profile_registrations)
 
 # Pi natively reads this file; preserve user instructions around the managed block.
 profile_text = profile_instructions()

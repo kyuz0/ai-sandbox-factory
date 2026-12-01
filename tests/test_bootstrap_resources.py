@@ -1,7 +1,12 @@
 """Exercise profile resource changes against the executable Pi bootstrap."""
+import errno
 import json
 import os
 from pathlib import Path
+import resource
+import signal
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -69,3 +74,75 @@ class BootstrapResourcesTest(unittest.TestCase):
         self.options.write_text(json.dumps({'compaction_recall': 'off'}))
         self.launch()
         self.assertEqual(self.prompts(), [self.personal])
+
+    def check_seed_instructions(self, *, existing_symlink):
+        seed = self.root / 'pi-config/AGENTS.md'
+        original = b'Use the project glossary.\n'
+        seed.write_bytes(original)
+        seed.chmod(0o444)
+        private = self.agent / 'AGENTS.md'
+        if existing_symlink:
+            private.symlink_to(seed)
+        (self.profile / 'profile.md').write_text('Review the local style guide.')
+        self.launch()
+        self.assertFalse(private.is_symlink())
+        with private.open('a') as stream:
+            stream.write('Local private preference.\n')
+        self.launch()
+        self.assertEqual(seed.read_bytes(), original)
+        contents = private.read_text()
+        for text in ('Use the project glossary.', 'Local private preference.',
+                     '<!-- sandbox-profile -->', 'Review the local style guide.',
+                     '<!-- /sandbox-profile -->'):
+            self.assertEqual(contents.count(text), 1, text)
+
+    def test_seed_instructions_are_copied_before_adding_profile(self):
+        self.check_seed_instructions(existing_symlink=False)
+
+    def test_existing_shared_instructions_link_migrates_to_private_copy(self):
+        self.check_seed_instructions(existing_symlink=True)
+
+    def check_short_write(self, *, ownership):
+        self.declare({})
+        record = self.agent / 'sandbox-resources.json'
+        before_settings = self.settings.read_bytes()
+        before_record = record.read_bytes()
+        before_files = set(self.agent.iterdir())
+        # The next settings document is smaller after removing the prompt.
+        # The ownership record includes all managed extensions and is larger.
+        cutoff = len(before_settings) if ownership else 16
+        self.assertGreater(len(before_record), cutoff)
+        subprocess.run([sys.executable, '-W', 'error::ResourceWarning', __file__,
+                        '--short-write', str(self.root), str(cutoff)], check=True)
+        if ownership:
+            self.assertEqual(self.prompts(), [self.personal])
+        else:
+            self.assertEqual(self.settings.read_bytes(), before_settings)
+        self.assertEqual(record.read_bytes(), before_record)
+        self.assertEqual(set(self.agent.iterdir()), before_files)
+        self.launch()
+        self.assertEqual(self.prompts(), [self.personal])
+        self.assertEqual(json.loads(record.read_text())['prompts'], [])
+        self.assertEqual(self.settings.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(record.stat().st_mode & 0o777, 0o600)
+
+    def test_partial_settings_write_preserves_files_for_retry(self):
+        self.check_short_write(ownership=False)
+
+    def test_partial_ownership_write_preserves_record_for_retry(self):
+        self.check_short_write(ownership=True)
+
+
+if __name__ == '__main__':
+    if sys.argv[1:2] == ['--short-write']:
+        case = BootstrapResourcesTest()
+        case.root = Path(sys.argv[2])
+        case.bootstrap = compile(BOOTSTRAP.read_bytes(), str(BOOTSTRAP), 'exec')
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        _, hard_limit = resource.getrlimit(resource.RLIMIT_FSIZE)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (int(sys.argv[3]), hard_limit))
+        with case.assertRaises(OSError) as raised:
+            case.launch()
+        case.assertEqual(raised.exception.errno, errno.EFBIG)
+    else:
+        unittest.main()

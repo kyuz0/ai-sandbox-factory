@@ -167,6 +167,8 @@ Do not solve VM mount failures with recursive ownership changes or wider host mo
 - Keep previous resource ownership until the corresponding client settings are
   written successfully. Test removing optional declarations and failing before
   commit, then retrying, while preserving unrelated user registrations.
+  Publish persistent client JSON with atomic replacement so a short write keeps
+  the previous complete file. Inject process-wide test limits in a child process.
 
 - If initialization can finish before its initial snapshot is published, adopt
   the current authoritative values before marking it ready. A readiness flag
