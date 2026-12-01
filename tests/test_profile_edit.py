@@ -20,7 +20,7 @@ class EditTests(unittest.TestCase):
     def test_completion_status_failure_preserves_success_and_diagnostic(self):
         with patch.object(sandbox,'inspect',side_effect=ValueError('Podman socket unavailable')):
             text=edit.completion_message({'name':'fixture'},Path('/unused-fixture'))
-        self.assertIn('Software changes applied.',text)
+        self.assertIn('Profile changes applied.',text)
         self.assertIn('Podman socket unavailable',text)
         self.assertIn('refresh the sandbox list',text)
 
@@ -148,7 +148,7 @@ class EditTests(unittest.TestCase):
         self.attach()
         renamed = self.destination.with_name('moved-profile')
         self.destination.rename(renamed)
-        with self.assertRaisesRegex(ValueError,'Software folder .* is missing.*Restore it'):
+        with self.assertRaisesRegex(ValueError,'Profile folder .* is missing.*Restore it'):
             edit.freeze(self.config,self.state)
         self.assertTrue(Path(self.saved['path']).is_dir())
         renamed.rename(self.destination)
@@ -318,9 +318,9 @@ class EditTests(unittest.TestCase):
                 context = edit.guidance(config)
                 self.assertIn('--agent ' + agent, context)
                 self.assertIn('Editing the source does not change the running sandbox', context)
-                self.assertIn('Review software changes', context)
-                self.assertIn('Settings → Software & services → Editable software… → Review software changes…', context)
-                self.assertNotIn('Customize software…', context)
+                self.assertIn('Review profile changes', context)
+                self.assertIn('Settings → Container profile → View editable copy… → Review profile changes…', context)
+                self.assertNotIn('Create editable copy…', context)
                 self.assertIn('Dockerfile', context)
                 self.assertIn('services entry in profile.json', context)
                 self.assertIn('forked from '+repr(self.saved['name']),context)
@@ -340,12 +340,12 @@ class EditTests(unittest.TestCase):
         for agent in profile_spec.AGENTS:
             with self.subTest(agent=agent):
                 config = {**self.config, 'primary_agent':agent}
-                self.assertEqual(edit.action_label(config), 'Customize software…')
+                self.assertEqual(edit.action_label(config), 'Create editable copy…')
                 context = edit.guidance(config)
-                self.assertIn('Settings → Software & services → Customize software…', context)
+                self.assertIn('Settings → Container profile → Create editable copy…', context)
                 self.assertIn('create an editable copy outside the project', context)
-                self.assertNotIn('→ Editable software…', context)
-                with self.assertRaisesRegex(ValueError, 'Customize software… to create a copy first'):
+                self.assertNotIn('→ View editable copy…', context)
+                with self.assertRaisesRegex(ValueError, 'Create editable copy… to create a copy first'):
                     edit.review(config, self.state)
 
     def test_profile_customization_is_need_based_in_every_agent_context(self):

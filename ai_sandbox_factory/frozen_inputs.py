@@ -89,12 +89,12 @@ def _validate_profile(profile):
         if (not isinstance(origin.get('name'), str) or not registry.NAME.fullmatch(origin['name'])
                 or not isinstance(origin.get('factory_version'), str) or type(origin.get('matched_installed')) is not bool
                 or 'customized_from' in profile):
-            raise ValueError('Software origin requires a starter name, Factory version and boolean matched_installed on an uncustomized starter.')
+            raise ValueError('Container profile origin requires a starter name, Factory version and boolean matched_installed on an uncustomized starter.')
     if 'customized_from' in profile:
         parent = profile['customized_from']
-        _shape(parent, {'name', 'digest'}, 'custom software origin')
+        _shape(parent, {'name', 'digest'}, 'custom container profile origin')
         if not isinstance(parent.get('name'), str) or not isinstance(parent.get('digest'), str):
-            raise ValueError('Customized software needs its original name and digest.')
+            raise ValueError('Customized container profile needs its original name and digest.')
 
 
 def _validate_skill(row):

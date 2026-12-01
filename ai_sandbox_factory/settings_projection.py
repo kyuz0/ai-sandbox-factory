@@ -24,7 +24,7 @@ STATE_POLICY = {
     'allowlist.txt': 'portable destinations',
     'runtime-config/sandbox-system-prompt.json': 'custom instructions only',
     'connector-manifests': 'applied definitions',
-    'profiles': 'applied software only',
+    'profiles': 'applied container profile only',
     'providers': 'applied adapters only',
     'skills': 'applied extra skills only',
     'other': 'not exported',

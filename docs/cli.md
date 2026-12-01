@@ -436,10 +436,10 @@ These commands can be cancelled: `create --start`, `copy`, `update`, `recreate`,
 | **Install system packages…** | `install-system-packages dev PACKAGE…` |
 | **Update sources and recreate…**, **Rebuild sandbox…** | `recreate dev` |
 | **Container updates…** | `inspect dev --section updates`, then `update-containers dev --revision REVIEW_ID` |
-| **Customize software…** | `profile-fork` |
+| **Create editable copy…** | `profile-fork` |
 | **Export settings…** | `export-settings NAME --output FILE` |
 | **Import settings…** | `create NAME --from-settings FILE --workspace PATH` |
-| **Review software changes…** | `profile-review`, then `profile-apply` |
+| **Review profile changes…** | `profile-review`, then `profile-apply` |
 | **Export chat history…** | `chat export` |
 | **Import chat history…** | `chat import` |
 | **Continue in another sandbox…** | `chat copy` |

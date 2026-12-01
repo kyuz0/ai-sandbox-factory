@@ -144,6 +144,9 @@ async def capture(output,size,only=None):
                     await app.push_screen(AppliedProfile(information,Path(tmp)))
                     await app.workers.wait_for_complete()
                     await shot('profile-edit-information' if attached else 'profile-edit-information-initial')
+                    app.screen.query_one('#container-profile-information',Button).press()
+                    await shot('container-profile-help-attached' if attached else 'container-profile-help')
+                    await pilot.press('escape')
                     await app.pop_screen()
             shared=record(True)
             shared['config']['options']={'web_access':{'providers':{'exa':{'has_key':True}}}}

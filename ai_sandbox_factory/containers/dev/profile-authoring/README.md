@@ -225,7 +225,7 @@ not belong in the user's project repository.
 In Factory, choose **New sandbox**, select a coding agent and `team-dev`, choose
 the project's workspace folder, configure model access or sign-in on **Review
 sandbox**, and keep **Restricted** networking. Create and start the sandbox.
-Open **Settings → Software & services** and check both services are running.
+Open **Settings → Container profile** and check both services are running.
 Run the SSH and direct TCP SQL checks in `start-here.md`, then verify:
 
 - Both hostnames resolve and each host accepts its documented SSH command.
@@ -249,7 +249,7 @@ a new task, session or day does not require a fork, rebuild or profile edit.
 Manage ordinary project dependencies in the project. Reuse an attached editable
 profile for later necessary changes unless a separate fork is wanted.
 
-Choose **Settings → Software & services → Customize software…**. Select a new or empty host folder outside
+Choose **Settings → Container profile → Create editable copy…**. Select a new or empty host folder outside
 the project and choose **Create editable copy…**. Review the replacement notice
 and confirm. Factory copies the sandbox's saved profile, including its saved
 source files; it does not fetch a newer upstream revision or modify the Library.
@@ -311,10 +311,10 @@ referenced build paths. Errors identify the file, JSON location or rejected
 service field. These are static checks: Dockerfile commands and application
 startup are tested when applying, not by the validator.
 
-Choose **Settings → Software & services → Editable software… → Review software changes…**. Factory freezes the
+Choose **Settings → Container profile → View editable copy… → Review profile changes…**. Factory freezes the
 working-tree files, including uncommitted edits, and shows their diff against the
 applied profile, any added services and the replacement consequences. Choose
-**Apply software changes**, review the replacement notice and confirm to use
+**Apply profile changes**, review the replacement notice and confirm to use
 exactly that revision. If files change after
 review, review them again before applying.
 
@@ -415,7 +415,7 @@ A copied profile with fetched source includes its saved `source/` files and
 the original source again.
 
 Registering the folder makes that version available for new sandboxes. It does
-not change any running sandbox; use Review software changes and Apply software changes for the sandbox
+not change any running sandbox; use Review profile changes and Apply profile changes for the sandbox
 attached to this editable folder. For a registration added without `--ref`,
 `profile update NAME` imports its latest committed revision. A pinned registration
 keeps its tag or commit. An ordinary non-Git folder uses its current files.
@@ -423,15 +423,15 @@ keeps its tag or commit. An ordinary non-Git folder uses its current files.
 **Create from existing** starts the new sandbox with the profile version installed
 in the selected sandbox. Edits in the folder are not installed automatically.
 The new sandbox gets fresh private state and application data.
-When the source has an editable profile, choose **Share the software folder**:
+When the source has an editable profile, choose **Share the profile folder**:
 
-- Leave it off for a separate copy of the installed profile. To edit it later, choose **Settings → Software & services → Customize software…** in the new sandbox.
+- Leave it off for a separate copy of the installed profile. To edit it later, choose **Settings → Container profile → Create editable copy…** in the new sandbox.
 - Turn it on so both sandboxes use the same profile files and Git repository. Editing files does not update either sandbox automatically.
 
-**Editable software…** and **Review software changes…** show which sandboxes share the folder.
+**View editable copy…** and **Review profile changes…** show which sandboxes share the folder.
 Each review compares the files with the profile version installed in that sandbox.
-To install the edits, choose **Settings → Software & services → Editable software… → Review software changes… → Apply
-software changes** in each sandbox you want to update. Sharing does not share databases,
+To install the edits, choose **Settings → Container profile → View editable copy… → Review profile changes… → Apply
+profile changes** in each sandbox you want to update. Sharing does not share databases,
 private homes, chats or Factory-managed credentials.
 
 To share the profile folder from `first` with another Pi sandbox on Podman:

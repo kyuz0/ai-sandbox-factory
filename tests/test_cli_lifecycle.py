@@ -346,7 +346,7 @@ class PortableSettingsCLI(CliCase):
         self.assertNotIn('/sender', output)
         summary = self.cli('inspect-settings', self.archive)[1]
         self.assertIn(digest, summary)
-        self.assertIn('Software: base', summary)
+        self.assertIn('Container profile: base', summary)
         self.assertIn('Network: Unrestricted', summary)
         self.assertEqual(json.loads(output)['settings']['network'], 'unrestricted')
         self.assertNotIn('disabled_skills', summary)

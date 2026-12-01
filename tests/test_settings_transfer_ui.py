@@ -266,7 +266,7 @@ class SettingsTransferUI(unittest.IsolatedAsyncioTestCase):
             self.assertIsInstance(app.screen, SettingsForm)
             review = app.screen
             software_summary = str(review.query_one('#review-project').render())
-            self.assertIn('(saved software)', software_summary)
+            self.assertIn('(saved profile)', software_summary)
             review.query_one('#memory', Input).value = '12g'
             folders = review.query_one(FolderFields)
             with self.assertRaisesRegex(ValueError, 'reports'):
@@ -540,7 +540,7 @@ class SettingsTransferUI(unittest.IsolatedAsyncioTestCase):
             if len(calls) == 1:
                 raise ValueError(f'Cannot export settings to {path}: a file already exists. Choose another filename.')
             path.write_bytes(self.path.read_bytes())
-            return {'sha256': 'fixture', 'notices': ['Unapplied software edits are not included.']}
+            return {'sha256': 'fixture', 'notices': ['Unapplied container profile edits are not included.']}
         service.export_settings = export
         app = Cockpit(self.root / 'state', service)
         async with app.run_test(size=(80, 24)) as pilot:
@@ -565,7 +565,7 @@ class SettingsTransferUI(unittest.IsolatedAsyncioTestCase):
             app.poll_jobs()
             await pilot.pause()
             self.assertEqual(app.jobs[-1].result, 'Complete')
-            self.assertIn('Unapplied software edits are not included.', app.jobs[-1].notice)
-            self.assertIn('Unapplied software edits are not included.',
+            self.assertIn('Unapplied container profile edits are not included.', app.jobs[-1].notice)
+            self.assertIn('Unapplied container profile edits are not included.',
                           str(app.screen.query_one('#operation-next').render()))
             self.assertTrue(changed.exists())

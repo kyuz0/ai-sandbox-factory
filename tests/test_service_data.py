@@ -116,7 +116,7 @@ class ServiceDataTests(unittest.TestCase):
             calls = list(self.calls)
             with self.assertRaises(ValueError) as caught:
                 service_data.restore(config, self.state, self.entry['id'], 'target')
-            self.assertIn('Editable software…' if attached else 'Customize software…', str(caught.exception))
+            self.assertIn('View editable copy…' if attached else 'Create editable copy…', str(caught.exception))
             self.assertIn('editable copy', str(caught.exception))
             self.assertEqual(config, before)
             self.assertEqual(self.calls, calls)

@@ -343,7 +343,7 @@ class TUILayoutTests(unittest.TestCase):
             prompts = [str(menu.get_option_at_index(i).prompt) for i in range(menu.option_count)]
             editing = [prompt.split(' · ', 1)[0] for prompt in prompts]
             self.assertEqual(creation, expected_order)
-            self.assertEqual(editing, ['Software & services', *expected_order])
+            self.assertEqual(editing, ['Container profile', *expected_order])
             for action in ('models', 'editor-settings', 'connectors', 'network-settings', 'approval-settings',
                            'agent-tools', 'advisors', 'communications'):
                 index = next(i for i, (_, key) in enumerate(SettingsMenu.ACTIONS) if key == action)

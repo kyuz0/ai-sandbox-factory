@@ -2001,9 +2001,12 @@ PYTHONPATH=.:tests .venv/bin/python tests/render_profile_service_help.py /tmp/fa
 The UI checks cover help being absent from the main form, opening and dismissing
 the popup by keyboard and button, unchanged form values, and profiles without services.
 The renderer captures both entry points at 80×24, 120×40 and 220×50.
-The Actions menu has one **Software & services…** entry. Its page shows
-**Customize software…** until a copy is attached, then **Editable software…**.
+The Actions menu has one **Container profile…** entry. Its page shows
+**Create editable copy…** until a copy is attached, then **View editable copy…**.
 It shows **Saved service data…** only when data exists.
+The profile hash, copy origin and read-only build-file path are under **More information…**.
+Check that dismissing it preserves the page and returns focus to its opener. Browser
+and TUI details must agree, including the rebuild guidance when the files are not mounted.
 Keyboard checks cover both paths, returning after editing, and redirecting to
 an existing job. Returning reads the saved configuration without waiting for the
 sandbox list and restores focus to the initiating control. Delayed service-status
@@ -2080,7 +2083,7 @@ completion after leaving Job details. Inspect the actual screenshots before
 committing UI changes.
 Applying a reviewed profile must first show its replacement notice, including
 at 80×24. Enter confirms; Escape returns to the unchanged review without starting
-a job. Keep Review software changes and Software & services actions within their bounded forms
+a job. Keep Review profile changes and Container profile actions within their bounded forms
 at wide terminal sizes.
 
 ### Portable sandbox settings

@@ -476,21 +476,21 @@ class Shell:
         if not config.get(profile_edit.EDIT):
             if (not isinstance(values, dict) or set(values) != {'destination'}
                     or not isinstance(values['destination'], str) or not values['destination'].strip()):
-                raise ValueError('Enter a new or empty folder in New software folder on this computer.')
+                raise ValueError('Enter a new or empty folder in Folder for editable copy.')
             folder, _ = profile_edit.fork_destination(config, self.state, values['destination'].strip())
             return {**plan, 'operation': 'profile-fork', 'destination': str(folder),
-                    'title': 'Customize software', 'completion': 'Editable software ready.',
+                    'title': profile_edit.MAKE_EDITABLE.removesuffix('…'), 'completion': 'Editable profile ready.',
                     'notes': [f'Factory will attach {folder} as {profile_edit.PATH} in the sandbox.',
                               *profile_edit.consequences(config)]}
         if values != {}:
-            raise ValueError('Review software changes uses the attached software folder and accepts no other settings. Reload the form.')
+            raise ValueError('Review profile changes uses the attached profile folder and accepts no other settings. Reload the form.')
         reviewed = operations.Service(self.state.parent).review_profile(self.state.name)
-        return {**plan, 'operation': 'profile-apply', 'title': 'Apply software changes',
-                'completion': 'Software changes applied.', 'profile_revision': reviewed['revision'],
+        return {**plan, 'operation': 'profile-apply', 'title': profile_edit.APPLY_CHANGES,
+                'completion': 'Profile changes applied.', 'profile_revision': reviewed['revision'],
                 'runtime_effect': 'replace' if reviewed['changes'] else 'none',
                 'notes': (['Factory builds images first, then prepares services before replacing the main agent sandbox.',
                            *profile_edit.consequences(config, reviewed)] if reviewed['changes'] else
-                          ['These files match the software version installed in this sandbox. There is nothing to install.']),
+                          ['These files match the applied profile. There are no changes to apply.']),
                 **{key: reviewed[key] for key in ('changes', 'diff', 'added_services', 'removed_services',
                                                   'replaced_services', 'retained_volumes', 'shared_with')}}
 

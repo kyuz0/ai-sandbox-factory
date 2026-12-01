@@ -254,7 +254,7 @@ def plan(config, state, *, current=None, cache=None):
             lineage = imported_lineage(config['profile'], updates.installed_version())
             if lineage == 'custom':
                 result.update(status='custom', profile_id=None,
-                              reason='This imported starter is absent from the installed Factory. Its saved software remains available for rebuild.')
+                              reason='This imported starter is absent from the installed Factory. Its saved profile remains available for rebuild.')
                 return result
         if cache is None:
             target = _target(config, identifier)

@@ -1,4 +1,4 @@
-"""Find, export and restore data kept by reviewed software changes."""
+"""Find, export and restore data kept by reviewed profile changes."""
 from datetime import datetime
 from pathlib import Path
 
@@ -88,7 +88,7 @@ class SavedServiceData(Screen):
         row = self.selected()
         self.query_one('#saved-data-details', Details).set_rows([
             ('Service', row['service']), ('Saved at', saved_time(row)), ('Source image', image_label(row['image'],row.get('image_id'))),
-            ('Software version', row['profile_digest'])])
+            ('Applied profile hash', row['profile_digest'])])
         self.query_one('#saved-data-volumes', Details).set_rows([
             (key + ' · ' + item['target'] + ' · Podman volume', item['volume']) for key, item in row['volumes'].items()])
         can_restore = bool(targets(self.record,row))
@@ -259,7 +259,7 @@ class RestoreServiceData(Screen):
                 args = ['service-data-restore', name, '--saved', self.saved['id'], '--service', target]
                 app.start_settings_job(name, 'Restore service data · ' + name,
                     lambda log, update: app.service.run_update(args, log, update), cooperative=True,
-                    success_message=f'Saved data restored to {target}. Its previous data is available in Actions… → Software & services… → Saved service data…')
+                    success_message=f'Saved data restored to {target}. Its previous data is available in Actions… → Container profile… → Saved service data…')
         notes = ['Factory stops this service during restore.', 'Its current data is kept for recovery.',
                  'Its current image and connection settings are kept.', 'The image must be able to read the saved data format.',
                  'Other services and coding-agent work are unchanged.']

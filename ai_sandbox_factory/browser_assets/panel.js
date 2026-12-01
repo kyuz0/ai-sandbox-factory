@@ -108,7 +108,7 @@
     }
     $('#apply').hidden = !section || (!section.fields.length && !section.action);
     $('#apply').disabled = pending || applying || !changed() || Boolean(plan && plan.operation === 'profile-apply' && !plan.changes?.length) || Boolean(!plan && section?.action === 'import-skills' && !current.selected?.length);
-    $('#apply').textContent = applying ? 'Applying…' : pending ? 'Checking…' : plan ? (plan.operation === 'profile-fork' ? 'Create editable copy' : plan.operation === 'profile-apply' ? 'Apply software changes' : section?.id === 'packages' ? 'Install packages' : 'Apply changes') : (section?.action_label || 'Review changes');
+    $('#apply').textContent = applying ? 'Applying…' : pending ? 'Checking…' : plan ? (['profile-fork','profile-apply'].includes(plan.operation) ? plan.title : section?.id === 'packages' ? 'Install packages' : 'Apply changes') : (section?.action_label || 'Review changes');
     $('#cancel').textContent = 'Close';
     $('#discard').hidden = !section || Boolean(plan) || applying || !section.fields.some(field=>modified(field,current[field.key]));
     for (const button of document.querySelectorAll('#categories button,.connector-row,#close,#cancel,#discard,#section-back,#edit-change')) button.disabled = submitting;
@@ -291,16 +291,16 @@
       $('#fields').append(list);
     }
     for (const error of section.errors || []) $('#fields').append(element('p',error,'catalog-error'));
-    if (section.description) $('#fields').prepend(element('p',section.description,'secondary'));
+    const description = section.description ? element('p',section.description,'secondary') : null;
+    if (description) $('#fields').prepend(description);
     if (section.id === 'profile') {
       const facts = element('dl',undefined,'profile-facts');
-      if (section.profile_name) facts.append(element('dt','Software'),element('dd',section.profile_name));
+      if (section.profile_name) facts.append(element('dt','Name'),element('dd',section.profile_name));
       if (section.services?.length) { facts.append(element('dt','Services'),element('dd',section.services.join(', '))); }
       if (section.folder) {
-        facts.append(element('dt','Software folder'),element('dd',section.folder),element('dt','Inside the sandbox'),element('dd',section.sandbox_folder));
-        $('#fields').prepend(element('p','Ask your agent to edit the software files, then review the changes here.','secondary'));
-      } else {
-        $('#fields').prepend(element('p','Create an editable copy for this sandbox.','secondary'));
+        facts.append(element('dt','Editable profile folder'),element('dd',section.folder),element('dt','Inside the sandbox'),element('dd',section.sandbox_folder));
+        const instruction = element('p','Ask your agent to edit this copy, then review the changes here.','secondary');
+        if (description) description.after(instruction); else $('#fields').prepend(instruction);
       }
       $('#fields').prepend(facts);
     }
@@ -497,7 +497,7 @@
       const details = element('details'); details.append(element('summary','Service data kept for recovery'));
       const list = element('ul'); result.retained_volumes.forEach(name=>list.append(element('li',name))); details.append(list); $('#change').append(details);
     }
-    if (result.shared_with?.length) $('#change').append(element('p',`Software folder shared with ${result.shared_with.join(', ')}. Applying here updates only this sandbox.`));
+    if (result.shared_with?.length) $('#change').append(element('p',`Profile folder shared with ${result.shared_with.join(', ')}. Applying here updates only this sandbox.`));
     $('#review-files').replaceChildren();
     if (result.diff !== undefined) {
       const details = element('details'); details.append(element('summary',`File changes (${result.changes.length})`));

@@ -1,6 +1,6 @@
 # Share a sandbox setup
 
-**Export settings** saves a sandbox’s settings and installed software definitions
+**Export settings** saves a sandbox’s settings and container profile
 in one `name-settings.zip` file. Send that file to someone else, or keep it to
 create another sandbox later. The source sandbox and its Library are not needed
 when importing.
@@ -19,21 +19,21 @@ register packages in Library or change another sandbox.
 
 | Included | Set up on the destination |
 | --- | --- |
-| Installed software, services, skills and provider definitions | Workspace, additional folders, environment file and Pi configuration folder |
+| Applied container profile (including services), skills and provider definitions | Workspace, additional folders, environment file and Pi configuration folder |
 | Network rules, approvals and other saved choices | Sign-ins, service tokens and model credentials |
 | Nonsecret connection details and selected connector operations | Git author and browser connection |
 | Factory-managed agent instructions | The agent’s selected conversation/default model |
 
 Project files, saved chats, private home and database contents are not copied.
 Each new sandbox starts with its own private state and generated service credentials.
-Manually installed container packages are included only if recorded in the software’s
+Manually installed container packages are included only if recorded in the profile’s
 Dockerfiles. Imports build with the destination’s Factory runtime; the archive contains
 build definitions, not container images.
 
-Export uses the installed software version. Unapplied edits in an editable folder
-are left out, and Factory tells you when they differ. Software files are included
+Export uses the profile currently applied to the sandbox. Unapplied edits in an editable folder
+are left out, and Factory tells you when they differ. Profile files are included
 as authored; inspect any secrets you placed in those files before sharing them.
-Import software only from a source you trust: its Dockerfiles and scripts execute
+Import settings only from a source you trust: its Dockerfiles and scripts execute
 during builds and setup.
 
 ## Command line
@@ -69,14 +69,14 @@ For an included HTTPS connector, save its token with
 `connector-login ID --from-settings FILE` before creating the sandbox. To replace its token later, open the service in **Settings → Connectors** and choose **Set up token…**, or run
 `connector-login ID --sandbox NAME`. Sandboxes using the same connector ID, operation names and service URLs share the token. Each connector uses the replacement at its next start.
 
-## Customize or share software
+## Customize or share a container profile
 
-Use **Settings → Software & services → Customize software…** to create an editable
-software folder outside the project. The [profile authoring guide](profiles.md#write-a-profile)
+Use **Settings → Container profile → Create editable copy…** to create an editable
+profile folder outside the project. The [profile authoring guide](profiles.md#write-a-profile)
 describes its Dockerfiles, services and instructions. Commit that folder to Git
-when you want to version or share just the software definitions.
+when you want to version or share just the container profile.
 
-**Create from existing…** can share an editable software folder on the same computer.
-Each sandbox keeps its own settings and data. Review and apply software changes in
+**Create from existing…** can share an editable profile folder on the same computer.
+Each sandbox keeps its own settings and data. Review and apply profile changes in
 each sandbox you want to update. Export/import instead includes the installed
-software as an independent copy.
+profile as an independent copy.

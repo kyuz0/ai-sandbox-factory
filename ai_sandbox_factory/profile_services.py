@@ -150,7 +150,7 @@ def validate_update(original, updated, *, allow_service_changes=False):
         from . import profile_edit
         raise ValueError('This profile changes the sandbox’s profile services. '
                          'Nothing was stopped; the existing services and their data are unchanged. '
-                         f'Open {profile_edit.action_path(original)}, edit the copy, then use Review software changes… → Apply software changes to install service changes. '
+                         f'Open {profile_edit.action_path(original)}, edit the copy, then use Review profile changes… → Apply profile changes to install service changes. '
                          'Rebuilds that leave profile services unchanged keep their containers and data.')
 
 

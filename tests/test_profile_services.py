@@ -229,8 +229,8 @@ class ProfileServicesTests(unittest.TestCase):
                     config['editable_profile'] = {'path':'/synthetic/profile'}
                 with self.assertRaises(ValueError) as caught:
                     services.validate_update(config, updated)
-                self.assertIn('Editable software…' if attached else 'Customize software…', str(caught.exception))
-                self.assertIn('Apply software changes', str(caught.exception))
+                self.assertIn('View editable copy…' if attached else 'Create editable copy…', str(caught.exception))
+                self.assertIn('Apply profile changes', str(caught.exception))
 
     def test_build_and_replacement_observe_executable_modes_across_sandbox_states(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))

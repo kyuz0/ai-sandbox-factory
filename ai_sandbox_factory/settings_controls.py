@@ -106,13 +106,15 @@ def describe(config, state):
     destination = Path.home() / 'sandbox-profiles' / Path(state).name
     if config.get('workspace') and folders.overlaps(destination, config['workspace']):
         destination = Path(config['workspace']).resolve().parent / (Path(state).name + '-profile')
-    field = Field('destination', 'New software folder on this computer', 'text',
-                  help='Choose a new or empty folder outside the project. Your agent will edit it at ' + profile_edit.PATH + '.')
-    controls.append({'id': 'profile', 'label': profile_edit.SOFTWARE_LABEL,
+    field = Field('destination', 'Folder for editable copy', 'text',
+                  help='Choose a new or empty folder on the computer running Factory, outside the project. Your agent will edit it at ' + profile_edit.PATH + '.')
+    controls.append({'id': 'profile', 'label': profile_edit.PROFILE_LABEL,
                      'action': 'profile-apply' if editable else 'profile-fork',
-                     'action_label': 'Review software changes' if editable else 'Customize software',
+                     'action_label': profile_edit.REVIEW_CHANGES if editable else profile_edit.MAKE_EDITABLE.removesuffix('…'),
+                     'description': profile_edit.DESCRIPTION, 'help': profile_edit.HELP,
+                     'facts': [{'label':label, 'value':value} for label,value in profile_edit.information(config,state)],
                      'folder': editable['path'] if editable else '',
-                     'sandbox_folder': profile_edit.PATH, 'profile_name': config.get('profile', {}).get('name', ''),
+                     'sandbox_folder': profile_edit.PATH, 'profile_name': (config.get('profile', {}).get('description') or config.get('profile', {}).get('name', '')),
                      'services': sorted(profile_services.selected(config)),
                      'fields': [] if editable else [{**field.describe(config, state), 'value': str(destination)}]})
     controls.append(connector_controls.describe(config, state))

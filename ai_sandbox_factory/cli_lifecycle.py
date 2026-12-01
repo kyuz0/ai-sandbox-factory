@@ -586,7 +586,7 @@ def inspect_settings(args):
     if args.json:
         return emit(args, result)
     settings = result['settings']
-    print(f'Software: {result["software"]}')
+    print(f'Container profile: {result["software"]}')
     print(f'Coding agent: {primary_workspace.AGENTS[primary_workspace.agent(settings)]}')
     print(f'Network: {settings_catalog.network_mode_label(settings["network"])}')
     for label, names in (('Services', result['services']), ('Skills', result['skills']),
@@ -616,7 +616,7 @@ def creation_draft(args):
 
 
 def register(sub):
-    p = sub.add_parser('export-settings', help='Export applied sandbox settings and software')
+    p = sub.add_parser('export-settings', help='Export sandbox settings and its applied container profile')
     p.add_argument('name')
     p.add_argument('--output', metavar='FILE', required=True)
     p.set_defaults(cli_handler=export_settings)

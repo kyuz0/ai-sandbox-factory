@@ -40,13 +40,13 @@ def _object(value, allowed, label, required=()):
 def _descriptor(value):
     """Reject accidental host metadata before it enters the portable document."""
     _object(value, frozen_inputs.FIELDS, 'Frozen settings inputs', frozen_inputs.FIELDS)
-    _object(value['profile'], frozen_inputs.PROFILE_FIELDS, 'Software record', ('name', 'path', 'digest'))
+    _object(value['profile'], frozen_inputs.PROFILE_FIELDS, 'Container profile record', ('name', 'path', 'digest'))
     for field, allowed, required in (
             ('customized_from', {'name', 'digest'}, ('name', 'digest')),
             ('import_origin', {'name', 'factory_version', 'matched_installed'},
              ('name', 'factory_version', 'matched_installed'))):
         if field in value['profile']:
-            _object(value['profile'][field], allowed, 'Software ' + field, required)
+            _object(value['profile'][field], allowed, 'Container profile ' + field, required)
     for group, allowed in (('model_providers', frozen_inputs.PROVIDER_FIELDS), ('extra_skills', frozen_inputs.SKILL_FIELDS)):
         if not isinstance(value.get(group, []), list):
             raise ValueError(f'Frozen settings {group} must be a list. Correct the settings document and retry.')
@@ -149,13 +149,13 @@ def _write(stream, settings, inputs, requirements, notices):
                     with os.fdopen(child_fd, 'rb') as source:
                         before = os.fstat(source.fileno())
                         if not stat.S_ISREG(before.st_mode):
-                            raise ValueError(f'Cannot export {name!r}: software packages support regular files and directories only.')
+                            raise ValueError(f'Cannot export {name!r}: profile packages support regular files and directories only.')
                         permissions = stat.S_IMODE(before.st_mode)
                         with archive.open(_info(name, permissions), 'w', force_zip64=True) as target:
                             digest = _copy(source, target)
                         after = os.fstat(source.fileno())
                         if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
-                            raise ValueError(f'Cannot export {name!r}: the file changed while being read. Retry after the software files stop changing.')
+                            raise ValueError(f'Cannot export {name!r}: the file changed while being read. Retry after the profile files stop changing.')
                     entries[name] = {'type': 'file', 'mode': permissions, 'sha256': digest}
                 else:
                     raise ValueError(f'Cannot export {name!r}: symbolic links and special files are not supported in saved packages. Use regular files and retry.')

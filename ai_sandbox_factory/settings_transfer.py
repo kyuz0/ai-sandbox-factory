@@ -18,7 +18,7 @@ def export(state, output):
             raise ValueError(f'Cannot export {state.name}: could not read update recovery record {journal}: {error}. '
                              'Complete the interrupted update recovery before exporting.') from error
         if pending:
-            raise ValueError(f'Cannot export {state.name}: its software update needs recovery. '
+            raise ValueError(f'Cannot export {state.name}: its profile update needs recovery. '
                              f'Run ai-sandbox-factory up {state.name} to complete recovery, then export again.')
         from .operations import Service
         config = Service(state.parent).config(state.name)
@@ -31,10 +31,10 @@ def export(state, output):
             try:
                 changed = sandbox.build_context_digest(editable['path']) != sandbox.build_context_digest(config['profile']['path'])
             except (OSError, ValueError) as error:
-                diagnostics.append(f'Exported the installed software. Could not compare the editable folder: {error}')
+                diagnostics.append(f'Exported the applied container profile. Could not compare the editable folder: {error}')
             else:
                 if changed:
-                    notices.append('Unapplied software edits are not included.')
+                    notices.append('Unapplied container profile edits are not included.')
         digest = settings_archive.write_settings(output, settings, inputs, requirements=requirements, notices=notices)
     return {'sha256': digest, 'notices': [*notices, *diagnostics]}
 

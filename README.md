@@ -37,7 +37,7 @@ continues to forward to the new application. [Migration details](docs/usage.md#u
 
 ## Create a sandbox
 
-1. Choose **New sandbox** and select a **Coding agent**. Choose compatible **Software**. Pick your **Workspace**, check the **Sandbox name**, then choose **Continue**.
+1. Choose **New sandbox** and select a **Coding agent**. Choose a compatible **Container profile**. Pick your **Workspace**, check the **Sandbox name**, then choose **Continue**.
 2. On **Review sandbox**, set up the agent you chose.
    - **Pi** — Open **Model Providers**. For a local model, enable **Connect to models on this computer** and enter the server port, usually `8000`. If a model is missing, check that the server is running and refresh the model list. For OpenRouter, Together, Azure/Foundry or Bedrock, choose **Connect hosted provider…**. Hosted credentials stay in a separate container. [Local models](docs/usage.md#local-models) · [Hosted models](docs/hosted-models.md)
    - **Codex, Claude Code or Antigravity** — **Copy sign-in from this computer** is selected by default where supported. Choose **Sign in inside the sandbox** if you want a fresh login. [Agent sign-in](docs/usage.md#choose-a-coding-agent)
@@ -104,9 +104,9 @@ Change network rules, approvals, Web Search and Skills, or install packages,
 without returning to the terminal. Review the effect before applying.
 [Browser toolbar](docs/browser-editor.md#sandbox-toolbar)
 
-Customize installed software and services with **Settings → Software & services → Customize software…**.
+Customize the container profile with **Settings → Container profile → Create editable copy…**.
 Factory creates a separate writable copy outside the project for you or your agent.
-Use **Editable software… → Review software changes…** to review and apply later edits.
+Use **View editable copy… → Review profile changes…** to review and apply later edits.
 Factory keeps existing application data when applying these changes.
 [Edit and validate profiles](ai_sandbox_factory/containers/dev/profile-authoring/README.md#edit-the-profile-of-an-existing-sandbox)
 

@@ -12,9 +12,16 @@ from . import profile_runtime, profile_services, profile_spec
 
 PATH = '/opt/sandbox/profile'
 EDIT = 'editable_profile'
-SOFTWARE_LABEL = 'Software & services'
-MAKE_EDITABLE = 'Customize software…'
-EDITABLE_PROFILE = 'Editable software…'
+PROFILE_LABEL = 'Container profile'
+MAKE_EDITABLE = 'Create editable copy…'
+EDITABLE_PROFILE = 'View editable copy…'
+REVIEW_CHANGES = 'Review profile changes'
+APPLY_CHANGES = 'Apply profile changes'
+DESCRIPTION = 'Defines the main agent sandbox and its optional service containers.'
+HELP = ('A container profile contains Dockerfiles, service definitions, skills and agent instructions. '
+        'Services can also use existing images. Factory manages gateway and credential containers separately. '
+        'Creating an editable copy keeps the original profile unchanged. Editing files does not change running containers; '
+        'review and apply the changes in each sandbox you want to update.')
 
 PURPOSE = (
     'Customize the profile only for needed persistent system software, profile services '
@@ -22,6 +29,24 @@ PURPOSE = (
     'Keep ordinary project dependencies in the project. Once the environment works, leave it unchanged: '
     'a new task, session or day needs no profile change. Reuse an editable profile unless the user requests another fork.'
 )
+
+
+
+def information(config, state):
+    """The same optional profile facts in terminal and browser controls."""
+    profile = config.get('profile', {})
+    rows = [('Applied profile hash', profile.get('digest', ''))]
+    editable = config.get(EDIT)
+    origin = profile.get('customized_from')
+    if not origin and editable and editable.get('origin_name') and editable.get('origin_digest'):
+        origin = {'name':editable['origin_name'], 'digest':editable['origin_digest']}
+    if origin:
+        rows += [('Copied from', origin['name']), ('Original profile hash', origin['digest'])]
+    if profile_runtime.applied(state):
+        rows.append(('Read-only profile and build files', profile_runtime.PATH))
+    else:
+        rows.append(('Profile files', 'Rebuild this sandbox to expose its applied profile and build files.'))
+    return rows
 
 
 def consequences(record, review=None):
@@ -38,7 +63,7 @@ def consequences(record, review=None):
         if review.get('removed_services'):
             notes.append('Removed service containers are deleted. Their data volumes are kept until you delete this sandbox.')
         if (review or {}).get('retained_volumes'):
-            notes.append('Factory keeps the previous service data in Settings → Software & services → Saved service data…, where you can export or restore it.')
+            notes.append('Factory keeps the previous service data in Settings → Container profile → Saved service data…, where you can export or restore it.')
         notes.append('Factory does not perform application-specific data migrations.')
     else:
         notes.append('Existing profile services and their application data are kept.')
@@ -56,17 +81,17 @@ def completion_message(config, state):
     try:
         current = sandbox.inspect(config, sandbox.names(config)[0])
         if not current or not current['State']['Running']:
-            return 'Software changes applied. The sandbox is stopped.'
+            return 'Profile changes applied. The sandbox is stopped.'
         if browser_editor.runtime(state):
-            return 'Software changes applied. Refresh the browser editor to use the new image and instructions.'
+            return 'Profile changes applied. Refresh the browser editor to use the new image and instructions.'
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        return (f'Software changes applied. Could not check the client connection: {error}. '
+        return (f'Profile changes applied. Could not check the client connection: {error}. '
                 'Check the container engine and refresh the sandbox list.')
-    return 'Software changes applied. Open the coding agent to use the new image and instructions.'
+    return 'Profile changes applied. Open the coding agent to use the new image and instructions.'
 
 
 def action_path(config):
-    return 'Settings → Software & services → ' + action_label(config)
+    return 'Settings → Container profile → ' + action_label(config)
 
 
 def roots(config):
@@ -130,12 +155,12 @@ def guidance(config):
             f'Read {profile_runtime.AUTHORING} for the format and examples. '
             f'Validate with `python3 -I - {PATH} --agent {agent} < {profile_runtime.PATH}/authoring/validate.py`. '
             'Fix reported files or fields and validate again. Static checks do not build images or test startup.\n\n'
-            f'Tell the user what changed and direct them to {action_path(config)} → Review software changes… → Apply software changes. '
+            f'Tell the user what changed and direct them to {action_path(config)} → Review profile changes… → Apply profile changes. '
             'Then resume your saved conversation. '
             'Factory builds before replacement. Replacement stops running agent work and terminals, and keeps project files, '
             'home, chats and sign-ins. Apply can add, replace or remove services. Affected services stop during preparation; '
             'replacements use copies of their data volumes. Factory keeps the previous data from replaced or removed services '
-            'under Settings → Software & services → Saved service data… for export or restore. '
+            'under Settings → Container profile → Saved service data… for export or restore. '
             'Factory does not perform application-specific data migrations. '
             'Never claim an edit is installed until Apply succeeds.\n\n'
             'If undecided, ask whether to track this folder with Git, whether commits stay local or are pushed, '
@@ -146,7 +171,7 @@ def guidance(config):
             'Settings → Connectors → SSH & Git and required Network destinations. '
             'Record tracking and ongoing maintenance instructions in profile.md so future sessions receive them after Apply. '
             'When resuming profile maintenance, inspect this folder’s Git status, log and remotes, preserve uncommitted edits, '
-            'and read editable profile.md for choices saved since the last Apply. Unapplied software and service changes remain proposals. '
+            'and read editable profile.md for choices saved since the last Apply. Unapplied profile changes remain proposals. '
             'Do not revert another agent’s edits.\n')
 
 
@@ -159,12 +184,12 @@ def _folder(path, config, state, *, allow_new=False):
     from . import folders, host_platform, primary_workspace
     path = host_platform.local_path(str(path)).expanduser().resolve()
     if not allow_new and not path.is_dir():
-        raise ValueError(f'Software folder {path} is missing or is not a directory. '
-                         'Restore it at this saved location, then retry. The sandbox keeps its installed software and private state.')
+        raise ValueError(f'Profile folder {path} is missing or is not a directory. '
+                         'Restore it at this saved location, then retry. The sandbox keeps its applied profile and private state.')
     folders.validate([{'source': str(path), 'name': 'profile', 'read_only': False}],
                      config['workspace'], Path(state).parent, private_paths=[config.get('pi_config')], allow_new=allow_new)
     if any(folders.overlaps(path, row['source']) for row in config.get('extra_folders', [])):
-        raise ValueError(f'Software folder {path} overlaps an additional project folder. Choose a separate software folder.')
+        raise ValueError(f'Profile folder {path} overlaps an additional project folder. Choose a separate profile folder.')
     primary_workspace.validate_mounts({**config, 'extra_folders': [{'source': str(path)}]}, Path(state).parent)
     return path
 
@@ -306,7 +331,7 @@ def fork_destination(config, state, destination):
     try:
         _folder(destination, config, state, allow_new=True)
     except ValueError as error:
-        raise ValueError(f'Cannot use {destination} for the editable profile: {error} Choose a separate software folder.') from error
+        raise ValueError(f'Cannot use {destination} for the editable profile: {error} Choose a separate profile folder.') from error
     return destination, retry
 
 
@@ -359,7 +384,7 @@ def fork(config, state, destination, gate=None):
         with profile_replacement.prepared_services(config, updated, state):
             profile_replacement.apply(config, updated, state, retain_previous=True)
     pending.unlink(missing_ok=True)
-    print(f'Software folder ready at {destination}. The coding agent can edit {PATH}.', flush=True)
+    print(f'Profile folder ready at {destination}. The coding agent can edit {PATH}.', flush=True)
 
 
 def apply(config, state, revision, gate=None):
@@ -389,7 +414,7 @@ def apply(config, state, revision, gate=None):
     if reviewed['base_build'] == reviewed['proposed_build']:
         print('The edited profile already matches the applied revision; no containers changed.', flush=True)
         return
-    progress = Progress(['Build profile images', 'Prepare profile services', 'Apply software changes'])
+    progress = Progress(['Build profile images', 'Prepare profile services', 'Apply profile changes'])
     with sandbox.image_graph(updated):
         with progress.stage('Build profile images'):
             with sandbox.cancellable_build(lambda: _cancelled(gate)):
@@ -405,7 +430,7 @@ def apply(config, state, revision, gate=None):
                 profile_services.ready(updated, state, check_ssh=False, cancelled=lambda: _cancelled(gate))
             if not updating.begin_apply(gate):
                 raise updating.UpdateCancelled()
-            with progress.stage('Apply software changes'):
+            with progress.stage('Apply profile changes'):
                 profile_replacement.apply(config, updated, state, allow_service_changes=True, retain_previous=True)
     print(completion_message(updated, state), flush=True)
     retained = set(updated.get('profile_service_retained_volumes', [])) - set(config.get('profile_service_retained_volumes', []))
@@ -415,4 +440,4 @@ def apply(config, state, revision, gate=None):
         for row in service_data.entries(updated):
             if row['id'] not in previous_ids:
                 print(f'Saved service data: {row["service"]} · {row["time"]} · {row["reason"]}', flush=True)
-        print('Find the service, date and profile version in Settings → Software & services → Saved service data… You can export or restore the saved data there.', flush=True)
+        print('Find the service, date and profile version in Settings → Container profile → Saved service data… You can export or restore the saved data there.', flush=True)

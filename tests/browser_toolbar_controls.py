@@ -229,13 +229,13 @@ async def check_profile_and_job_interactions(page, shell, config, state, current
     await expect(page.locator('#destination')).to_be_visible()
     config['editable_profile'] = {'path':'/host/synthetic/editable'}
     current['controls'] = settings_controls.describe(config, state)
-    await expect(page.locator('#apply')).to_have_text('Review software changes')
+    await expect(page.locator('#apply')).to_have_text('Review profile changes')
     await expect(page.locator('#destination')).to_have_count(0)
     await expect(page.locator('#fields')).to_contain_text('/host/synthetic/editable')
 
     async def profile_review(body):
         assert body == {'section':'profile', 'values':{}}, body
-        return {'id':'profile-review', 'title':'Apply software changes', 'notes':[],
+        return {'id':'profile-review', 'title':'Apply profile changes', 'notes':[],
                 'runtime_effect':'replace', 'operation':'profile-apply', 'changes':['Added: empty.txt'],
                 'diff':'', 'added_services':[], 'replaced_services':['database'], 'removed_services':[],
                 'retained_volumes':['synthetic-database-data'], 'shared_with':[]}

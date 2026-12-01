@@ -68,6 +68,23 @@ class Controls(unittest.TestCase):
                 self.assertEqual(self.service.preview_settings('demo',{agent+'_web_search':True})['runtime_effect'],'next-launch')
         self.assertNotIn('destinations',controls.groups({**self.config,'network':'unrestricted'}))
 
+    def test_profile_facts_match_terminal_lineage_and_only_expose_an_available_mount(self):
+        from ai_sandbox_factory import profile_edit, profile_runtime
+        self.config['profile']={'name':'base','digest':'applied'}
+        self.config[profile_edit.EDIT]={'path':'/home/example/profiles/copy','origin_name':'base','origin_digest':'original'}
+        for mounted in (None,{'path':'/synthetic/applied'}):
+            with self.subTest(mounted=bool(mounted)), patch.object(profile_runtime,'applied',return_value=mounted):
+                control=next(row for row in controls.describe(self.config,self.state) if row['id']=='profile')
+                expected=profile_edit.information(self.config,self.state)
+                self.assertEqual(control['facts'],[{'label':label,'value':value} for label,value in expected])
+                facts=dict(expected)
+                self.assertEqual(facts['Copied from'],'base')
+                self.assertEqual(facts['Original profile hash'],'original')
+                self.assertEqual('Read-only profile and build files' in facts,bool(mounted))
+                self.assertEqual('Profile files' in facts,not bool(mounted))
+        self.config[profile_edit.EDIT]={'path':'/home/example/profiles/copy'}
+        self.assertNotIn('Copied from',dict(profile_edit.information(self.config,self.state)))
+
     def test_field_ids_never_collide_with_fixed_browser_elements(self):
         from ai_sandbox_factory import browser_shell
         reserved = set(re.findall(r'id="([^"]+)"',(browser_shell.ASSETS / 'panel.html').read_text()))

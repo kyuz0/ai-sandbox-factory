@@ -101,7 +101,7 @@ async def check(output):
                     started.set()
                     release.wait()
                     result = export(service, name, destination)
-                    result['notices'].append('Unapplied software edits are not included.')
+                    result['notices'].append('Unapplied container profile edits are not included.')
                     return result
                 with patch.object(operation_locks,'private_runtime_dir',return_value=locks), patch.object(browser_shell.operations.Service,'export_settings',delayed):
                     try:
@@ -116,7 +116,7 @@ async def check(output):
                     finally:
                         release.set()
                 await open_panel()
-                await expect(page.locator('#export-status')).to_contain_text('Unapplied software edits are not included.')
+                await expect(page.locator('#export-status')).to_contain_text('Unapplied container profile edits are not included.')
                 await expect(page.locator('#network')).to_have_value('unrestricted')
                 await page.locator('#discard').click()
                 await select('destinations')
@@ -217,8 +217,8 @@ async def check(output):
                 await capture('390-failure')
                 current['job']={'id':'visual-retry','status':'running','title':'Profile','effect':'replace'}
                 await expect(page.locator('#status')).to_contain_text('applying',timeout=10000)
-                current['job']={**current['job'],'status':'succeeded','completion':'Software changes applied.'}
-                await expect(page.locator('#status')).to_have_text('Software changes applied.',timeout=10000)
+                current['job']={**current['job'],'status':'succeeded','completion':'Profile changes applied.'}
+                await expect(page.locator('#status')).to_have_text('Profile changes applied.',timeout=10000)
                 await capture('390-success')
                 for agent in ('codex','claude','agy'):
                     config['primary_agent']=agent

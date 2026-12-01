@@ -27,7 +27,7 @@ does not silently start a potentially long local build.
 
 Custom profiles keep their Dockerfiles and build order. Factory can reuse a
 prebuilt common base, then builds the profile and selected additions locally.
-Editable profiles still require **Review software changes… → Apply software changes**.
+Editable profiles still require **Review profile changes… → Apply profile changes**.
 Profile services keep their own image or Dockerfile and separate data volumes.
 [Profile setup](profiles.md)
 

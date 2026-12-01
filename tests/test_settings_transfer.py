@@ -381,11 +381,11 @@ class SettingsTransferTests(unittest.TestCase):
         (editable / 'Dockerfile').chmod(0o664)
         self.assertEqual(transfer.export(self.state, io.BytesIO())['notices'], [])
         (editable / 'empty-directory').mkdir()
-        self.assertEqual(transfer.export(self.state, io.BytesIO())['notices'], ['Unapplied software edits are not included.'])
+        self.assertEqual(transfer.export(self.state, io.BytesIO())['notices'], ['Unapplied container profile edits are not included.'])
         (editable / 'empty-directory').rmdir()
         (editable / 'Dockerfile').write_text('broken pending edit')
         result = transfer.export(self.state, self.root / 'applied.zip')
-        self.assertEqual(result['notices'], ['Unapplied software edits are not included.'])
+        self.assertEqual(result['notices'], ['Unapplied container profile edits are not included.'])
         with settings_archive.open_settings(self.root / 'applied.zip') as opened:
             self.assertIn('FROM ${BASE_IMAGE}', (Path(opened.inputs['profile']['path']) / 'Dockerfile').read_text())
 

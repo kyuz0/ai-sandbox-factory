@@ -64,7 +64,7 @@ class SettingsTransfer(ModalScreen):
             yield Label(('Export settings · ' + self.sandbox_name) if self.sandbox_name else 'Import settings', classes='title')
             with VerticalScroll(id='settings-transfer-fields', classes='spaced-form-fields'):
                 if self.sandbox_name:
-                    yield Static('Exports the applied software and saved settings.', classes='section-intro')
+                    yield Static('Exports the applied container profile and saved settings.', classes='section-intro')
                 with Vertical(classes='setting'):
                     yield Label('Save as' if self.sandbox_name else 'Settings file')
                     yield PathField('settings-transfer-path', self.path,
@@ -92,12 +92,12 @@ class SettingsTransfer(ModalScreen):
         elif event.button.id == 'settings-transfer-help':
             from .sandbox_tui import FactoryUpdateDetails
             self.app.push_screen(FactoryUpdateDetails('Sharing sandbox settings',
-                'The file includes applied software, service definitions, skills and saved settings. '
+                'The file includes applied container profile, service definitions, skills and saved settings. '
                 'Project files, chats, service data, sign-ins and saved credentials are not included.\n\n'
-                'Software files are included as written, including any credentials you placed in those files. '
-                'Packages installed only in the running container and unapplied software edits are not included.\n\n'
+                'Profile files are included as written, including any credentials you placed in those files. '
+                'Packages installed only in the running container and unapplied container profile edits are not included.\n\n'
                 'Import creates an independent sandbox. Choose its workspace and local connections in the normal creation review. '
-                'The sender’s editable software folder is not attached. Select your model after connecting its provider.'))
+                'The sender’s editable profile folder is not attached. Select your model after connecting its provider.'))
         elif event.button.id == 'settings-transfer-go' and self.request is None:
             try:
                 value = self.query_one('#settings-transfer-path', Input).value.strip()

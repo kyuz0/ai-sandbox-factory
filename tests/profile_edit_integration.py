@@ -85,7 +85,7 @@ def exercise(agent, root, *, require_prebuilt=False):
         assert inside('cat','/workspace/AGENTS.md').stdout == 'PROJECT_INSTRUCTIONS_UNCHANGED\n'
         context_path = '/home/node/.pi/agent/AGENTS.md' if agent == 'pi' else '/run/primary-runtime/context.md'
         context = inside('cat',context_path).stdout
-        for expected in (profile_edit.PATH,'Review software changes','Editing the source does not change the running sandbox','validate.py'):
+        for expected in (profile_edit.PATH,'Review profile changes','Editing the source does not change the running sandbox','validate.py'):
             assert expected in context, (agent,expected)
         assert inside('sh','-c','echo wrong >> '+profile_runtime.PATH+'/profile/profile.md',check=False).returncode
         assert not (destination/'.git').exists()

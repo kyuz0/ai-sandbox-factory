@@ -60,7 +60,7 @@ Settings shows the choices relevant to this sandbox:
 | Resources | Memory limit and prebuilt or locally built images |
 | Starting directory | The folder used by the next client or terminal launch |
 | Install system packages | Debian packages installed in the running container |
-| Software & services | Customize software, review file changes and apply them |
+| Container profile | Create an editable copy, review file changes and apply them |
 | Connectors | SSH destinations and Git author, AWS access, and requests granted to installed connectors |
 
 Choose a setting, make your changes, then select **Review changes**. The review
@@ -70,10 +70,12 @@ Package installation and live destination changes leave it running.
 Failures keep their diagnostic output in the panel so you can correct the input
 and retry. Closing the panel or reloading the page does not cancel an accepted job.
 
-Under **Software & services**, choose **Customize software** to create a
+Under **Container profile**, choose **Create editable copy** to create a
 separate copy outside your project. Your agent can edit it at
-`/opt/sandbox/profile`. Then choose **Review software changes** to inspect the
+`/opt/sandbox/profile`. Then choose **Review profile changes** to inspect the
 files and affected services before applying. [Editable profiles](profiles.md#write-a-profile)
+
+![Creating an editable container profile in the browser toolbar](container-profile-browser.png)
 
 **Connectors** lists the services installed on the computer running Factory,
 including connectors you add. Choose a service, select its access, then review
@@ -109,7 +111,7 @@ this browser tab to this sandbox's controls. Treat that link as private. Reloadi
 connect a new tab or recover after Factory's toolbar process restarts, choose
 **Open** again. Editor extensions and agents do not receive control credentials.
 
-Open **Settings → Export settings** to download this sandbox’s saved settings and installed software
+Open **Settings → Export settings** to download this sandbox’s saved settings and applied container profile
 definitions. Edits still in the form are not included. Use **Import settings…** in
 the TUI or `create --from-settings` on the destination computer to create a sandbox.
 [Sharing a setup](sharing.md)

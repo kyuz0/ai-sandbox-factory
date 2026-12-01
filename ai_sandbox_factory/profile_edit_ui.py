@@ -1,4 +1,4 @@
-"""Create an editable software and review the exact files Factory will apply."""
+"""Create an editable profile copy and review the exact files Factory will apply."""
 from pathlib import Path
 
 from pygments.token import Generic
@@ -32,28 +32,28 @@ class EditProfile(Screen):
             editable = self.record['config'].get(profile_edit.EDIT)
             if editable:
                 with Vertical(classes='setting'):
-                    yield Label('Software folder')
+                    yield Label('Editable profile folder')
                     yield Static(editable['path'], markup=False)
                     yield Details([('Inside the sandbox', profile_edit.PATH)], classes='setting-help')
                     if self.record.get('shared_profiles'):
                         yield Details([('Shared with', ', '.join(self.record['shared_profiles']))])
-                        yield Static('Installing edits here updates only this sandbox.', classes='setting-help', markup=False)
-                yield Static('Ask your coding agent to edit the software files. Editing files does not update the sandbox.', classes='section-intro')
-                yield Static('Choose Review software changes… to check the files and see what will be installed.', classes='section-intro')
+                        yield Static('Applying changes here updates only this sandbox.', classes='setting-help', markup=False)
+                yield Static('Ask your coding agent to edit the profile files. Editing files does not update the sandbox.', classes='section-intro')
+                yield Static('Choose Review profile changes… to check the files and see what will be applied.', classes='section-intro')
             else:
-                yield Static('Create a separate, editable copy of this sandbox’s saved software. The original software and project files stay separate.', classes='section-intro')
+                yield Static('Create an editable copy of this sandbox’s container profile. The original profile stays unchanged.', classes='section-intro')
                 with Vertical(classes='setting'):
-                    yield Label('New software folder on this computer')
-                    yield PathField('profile-edit-folder', self.destination, title='Choose an empty software folder')
+                    yield Label('Folder for editable copy')
+                    yield PathField('profile-edit-folder', self.destination, title='Choose folder for editable copy')
                     yield Feedback(self.error, id='profile-edit-error', markup=False)
-                    yield Static('Choose a new or empty folder outside the project. Your agent will edit it at ' + profile_edit.PATH + '.',
+                    yield Static('Choose a new or empty folder on the computer running Factory, outside the project. Your agent will edit it at ' + profile_edit.PATH + '.',
                                  classes='setting-help', markup=False)
                 yield Static('Attaching the copy replaces the main agent sandbox. You will review the consequences before continuing.', classes='section-intro')
             if editable:
                 yield Feedback(self.error, id='profile-edit-error', markup=False)
         with Horizontal(classes='wizard-actions'):
             yield Button('Back', id='profile-edit-back')
-            yield Button('Review software changes…' if editable else 'Create editable copy…', id='profile-edit-go', variant='primary')
+            yield Button('Review profile changes…' if editable else 'Create editable copy…', id='profile-edit-go', variant='primary')
         yield Footer()
 
     def on_mount(self):
@@ -71,26 +71,26 @@ class EditProfile(Screen):
             app.pop_screen()
             def resume(result):
                 app.push_screen(ReviewProfile(record, result))
-            app.start_task(name, 'Review software changes · ' + name,
-                           lambda log: app.service.review_profile(name), working='Validating software files',
-                           on_success=resume, followup_label='Review software changes',
+            app.start_task(name, 'Review profile changes · ' + name,
+                           lambda log: app.service.review_profile(name), working='Validating profile files',
+                           on_success=resume, followup_label='Review profile changes',
                            on_failure=lambda error: app.push_screen(EditProfile(record, error=error)),
                            failure_label=profile_edit.EDITABLE_PROFILE.removesuffix('…'))
             return
         destination = self.query_one('#profile-edit-folder', Input).value.strip()
         if not destination:
-            self.query_one('#profile-edit-error', Feedback).update('Enter a new or empty folder on this computer for the editable software.')
+            self.query_one('#profile-edit-error', Feedback).update('Enter a new or empty folder on this computer for the editable profile copy.')
             self.query_one('#profile-edit-folder', Input).focus()
             return
         self.query_one('#profile-edit-error', Feedback).update('')
         from .sandbox_tui import Confirm
-        message = f'Create an editable software copy for {name}?'
+        message = f'Create an editable copy of the container profile for {name}?'
         def confirmed(yes):
             if yes:
                 app.pop_screen()
-                app.start_settings_job(name, 'Create editable software · ' + name,
+                app.start_settings_job(name, 'Create editable profile copy · ' + name,
                     lambda log, update: app.service.run_update(['profile-fork', name, '--directory', destination], log, update),
-                    cooperative=True, success_message='Editable software ready.')
+                    cooperative=True, success_message='Editable profile ready.')
         app.push_screen(Confirm(message, 'Create editable copy', confirm_by_default=True, notes=consequences(record), on_choice=confirmed))
 
 
@@ -104,24 +104,24 @@ class ReviewProfile(Screen):
 
     def compose(self):
         yield Header()
-        yield Label('Review software changes · ' + self.record['name'], classes='title focused-settings-title')
+        yield Label(profile_edit.REVIEW_CHANGES + ' · ' + self.record['name'], classes='title focused-settings-title')
         with VerticalScroll(classes='form'):
             with Vertical(classes='setting'):
                 yield Label('Review ID')
                 yield Static(self.review['revision'], markup=False)
             with Vertical(classes='setting'):
-                yield Label('Software folder')
+                yield Label('Editable profile folder')
                 yield Static(self.review['folder'], markup=False)
                 if self.review.get('shared_with'):
                     yield Details([('Shared with', ', '.join(self.review['shared_with']))])
-                    yield Static('Installing these edits updates only this sandbox. Other sandboxes keep their installed versions until you install the edits there too.',
+                    yield Static('Applying these changes updates only this sandbox. Other sandboxes keep their applied profiles until you apply the changes there too.',
                                  classes='setting-help', markup=False)
             if not self.review['changes']:
-                yield Static('These files match the software version installed in this sandbox. There is nothing to install.')
+                yield Static('These files match the profile applied to this sandbox. There are no changes to apply.')
             else:
                 with Vertical(classes='setting'):
                     yield Label('Changed files', classes='section-heading')
-                    yield Static('Compared with the software version installed in this sandbox.', classes='setting-help')
+                    yield Static('Compared with the profile applied to this sandbox.', classes='setting-help')
                     for item in self.review['changes']:
                         yield Bullet(item)
                 if self.review['added_services']:
@@ -155,7 +155,7 @@ class ReviewProfile(Screen):
                     yield Static(Syntax(self.review['diff'], 'diff', theme=theme, word_wrap=True), id='profile-edit-diff')
         with Horizontal(classes='wizard-actions'):
             yield Button('Back', id='profile-review-back')
-            yield Button('Apply software changes', id='profile-review-apply', variant='primary', disabled=not self.review['changes'])
+            yield Button(profile_edit.APPLY_CHANGES, id='profile-review-apply', variant='primary', disabled=not self.review['changes'])
         yield Footer()
 
     def on_mount(self):
@@ -172,10 +172,10 @@ class ReviewProfile(Screen):
         def confirmed(yes):
             if yes:
                 app.pop_screen()
-                app.start_settings_job(name, 'Apply software changes · ' + name,
+                app.start_settings_job(name, 'Apply profile changes · ' + name,
                     lambda log, update: app.service.run_update(['profile-apply', name, '--revision', self.review['revision']], log, update),
-                    cooperative=True, success_message='Software changes applied.')
+                    cooperative=True, success_message='Profile changes applied.')
         target=name+' only' if self.review.get('shared_with') else name
-        app.push_screen(Confirm(f'Apply the reviewed software changes to {target}? Factory builds images first, then prepares services before replacing the main agent sandbox.',
-                                'Apply software changes',confirm_by_default=not bool(self.review.get('removed_services')),
+        app.push_screen(Confirm(f'Apply the reviewed profile changes to {target}? Factory builds images first, then prepares services before replacing the main agent sandbox.',
+                                'Apply profile changes',confirm_by_default=not bool(self.review.get('removed_services')),
                                 notes=consequences(self.record, self.review), on_choice=confirmed))
