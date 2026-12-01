@@ -2230,10 +2230,17 @@ PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar_controls.py --output /
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar_visual.py --output /tmp/factory-toolbar-visual
 PYTHONPATH=.:tests .venv/bin/python tests/browser_category_hierarchy.py --output /tmp/factory-category-hierarchy
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --output /tmp/factory-toolbar
+PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --overlay-only --output /tmp/factory-toolbar-overlay
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --features-only --output /tmp/factory-toolbar-features
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --agent codex --output /tmp/factory-toolbar-codex
 PYTHONPATH=.:tests .venv/bin/python tests/browser_editor_updates.py --image WORKSPACE_IMAGE --proxy-image PROXY_IMAGE
 ```
+
+The visual fixture checks that the editor fills the viewport without outer scrolling
+when the notch is collapsed, hovered or expanded, including in full screen.
+Use `--overlay-only` to check the shipped editor at desktop and phone widths.
+It opens a file and the command centre, exercises keyboard disclosure, and
+captures the notch and expanded toolbar over the editor.
 
 The browser fixture creates its own prebuilt sandbox, opens the shipped editor
 and FrostPi, and applies changes through the host toolbar and real CLI workers.

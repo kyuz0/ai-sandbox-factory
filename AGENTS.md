@@ -478,6 +478,11 @@ rendered control text as well as widget bounds after a label changes.
 
 ### Browser controls
 
+HARD GATE — browser toolbars and notches overlay the editor. Never reserve
+blank space, margins or padding for them. Collapsing, expanding or hovering
+must not move or shrink the editor iframe. Test full-viewport editor bounds
+and absence of outer-page overflow at desktop and narrow sizes.
+
 Use the shared brand tokens and field renderer. Keep browser controls and shared
 operations available when adding a TUI setting. A browser
 coverage exception must name a real host-only operation; a descriptive string is

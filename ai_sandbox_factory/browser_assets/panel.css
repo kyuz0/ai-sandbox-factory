@@ -26,9 +26,8 @@ button:disabled { opacity:.5; cursor:default; }
 #handle:hover .grip,#handle:focus-visible .grip { width:32px; background:var(--brand-gold-pale); }
 @media (prefers-reduced-motion:reduce) { #handle,.grip { transition:none; } }
 #handle:focus-visible { outline-offset:-2px; }
-/* Reserve the tab's height so it cannot cover VS Code's command centre. */
-main { height:calc(100dvh - 16px); margin-top:16px; }
-iframe { width:100%; height:100%; border:0; }
+main { height:100dvh; }
+iframe { display:block; width:100%; height:100%; border:0; }
 #drawer { position:fixed; z-index:40; top:12px; right:12px; width:min(720px,calc(100% - 24px)); height:min(720px,calc(100dvh - 24px)); max-height:calc(100dvh - 24px); display:flex; flex-direction:column; background:var(--brand-charcoal); border:var(--brand-border); border-radius:8px; box-shadow:0 12px 40px #0007; overflow:hidden; }
 .heading { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; padding:20px 24px 16px; flex:none; border-bottom:var(--brand-border); }
 .heading>div { min-width:0; }

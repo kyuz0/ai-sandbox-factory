@@ -63,6 +63,39 @@ async def check(output):
                 assert await page.locator('#drawer').inner_text()
             try:
                 await page.goto(shell.pair())
+                handle = page.locator('#handle')
+                await expect(handle).to_be_visible()
+                async def check_viewport():
+                    width, height = await page.evaluate('[innerWidth, innerHeight]')
+                    frame = await page.locator('#editor').bounding_box()
+                    assert frame == {'x':0, 'y':0, 'width':width, 'height':height}, frame
+                    document = await page.evaluate('[document.scrollingElement.scrollWidth, document.scrollingElement.scrollHeight]')
+                    assert document == [width, height], document
+                    assert await page.evaluate("document.elementFromPoint(1,innerHeight-1).id") == 'editor'
+
+                for width, height in ((1440,900),(390,844)):
+                    await page.set_viewport_size({'width':width, 'height':height})
+                    await check_viewport()
+                    await handle.hover()
+                    await check_viewport()
+                    grip = await handle.bounding_box()
+                    assert grip['width'] == 80 and grip['height'] == 16, grip
+                    for x in (grip['x'] - 1, grip['x'] + grip['width'] + 1):
+                        assert await page.evaluate('x => document.elementFromPoint(x,1).id', x) == 'editor'
+                    await handle.focus()
+                    await page.keyboard.press('Enter')
+                    await expect(page.locator('#toolbar')).to_be_visible()
+                    await check_viewport()
+                    await page.locator('#fullscreen').click()
+                    await expect(page.locator('#fullscreen')).to_have_text('Exit full screen')
+                    await check_viewport()
+                    await page.locator('#fullscreen').click()
+                    await expect(page.locator('#fullscreen')).to_have_text('Full screen')
+                    await page.keyboard.press('Escape')
+                    await expect(page.locator('#toolbar')).to_be_hidden()
+                    await expect(handle).to_be_focused()
+                    await check_viewport()
+                await page.set_viewport_size({'width':1440, 'height':900})
                 await page.locator('#handle').click()
                 await page.screenshot(path=str(output/'toolbar.png'))
                 await open_panel()

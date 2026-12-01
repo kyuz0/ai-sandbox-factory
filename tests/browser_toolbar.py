@@ -21,7 +21,7 @@ from ai_sandbox_factory import browser_editor, browser_shell, editor_settings, s
 from browser_editor_lifecycle import request
 
 
-def exercise(state, output, *, headed=False, connectors_only=False, features_only=False, categories_only=False):
+def exercise(state, output, *, headed=False, connectors_only=False, features_only=False, categories_only=False, overlay_only=False):
     config = json.loads((state / 'config.json').read_text())
     editor = browser_editor.runtime(state)['url']
     origin = browser_shell.origin(state)
@@ -108,8 +108,11 @@ def exercise(state, output, *, headed=False, connectors_only=False, features_onl
             page.screenshot(path=str(output/'editor-closed.png'))
             centre = frame.locator('.command-center-center')
             expect(centre).to_be_visible(timeout=120000)
-            grip = page.locator('#handle').bounding_box()
-            assert grip['y'] + grip['height'] <= centre.bounding_box()['y']
+            editor_frame = page.locator('#editor')
+            assert editor_frame.bounding_box() == {'x':0, 'y':0, **page.viewport_size}
+            # The exposed part of the editor's title bar still receives clicks.
+            point = centre.bounding_box()
+            assert page.evaluate('p => document.elementFromPoint(p.x + 12, p.y + 14).id', point) == 'editor'
             centre.click(position={'x':12,'y':14})
             frame.locator('.quick-input-widget input').wait_for()
             page.keyboard.press('Escape')
@@ -120,7 +123,23 @@ def exercise(state, output, *, headed=False, connectors_only=False, features_onl
             expect(page.locator('#toolbar')).to_be_visible()
             page.keyboard.press('Escape')
             expect(page.locator('#toolbar')).to_be_hidden()
-            passed('real editor login and file opening; command centre unobstructed; keyboard disclosure and Escape')
+            passed('real editor fills the viewport; file and command centre open; keyboard disclosure and Escape')
+            if overlay_only:
+                for width, height in ((1440,900),(390,844)):
+                    page.set_viewport_size({'width':width,'height':height})
+                    handle = page.locator('#handle')
+                    handle.hover()
+                    assert editor_frame.bounding_box() == {'x':0, 'y':0, **page.viewport_size}
+                    page.screenshot(path=str(output/f'notch-{width}.png'))
+                    handle.click()
+                    expect(page.locator('#toolbar')).to_be_visible()
+                    assert editor_frame.bounding_box() == {'x':0, 'y':0, **page.viewport_size}
+                    page.screenshot(path=str(output/f'toolbar-{width}.png'))
+                    page.keyboard.press('Escape')
+                    expect(page.locator('#toolbar')).to_be_hidden()
+                assert not errors, errors
+                passed('desktop and narrow editor bounds are unchanged under the hovered notch and expanded toolbar')
+                return results
             chat()
             page.screenshot(path=str(output/'frostpi.png'))
             passed('shipped FrostPi nested webview accepts a draft without a model request')
@@ -437,7 +456,7 @@ def exercise_native(state,output,*,headed=False):
             browser.close()
 
 
-def _run(output, headed=False,agent='pi',connectors_only=False,features_only=False,categories_only=False):
+def _run(output, headed=False,agent='pi',connectors_only=False,features_only=False,categories_only=False,overlay_only=False):
     output.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='factory-toolbar-test-') as temporary:
         root=Path(temporary)
@@ -462,7 +481,7 @@ def _run(output, headed=False,agent='pi',connectors_only=False,features_only=Fal
             while not browser_editor.runtime(state) and launcher.poll() is None and time.monotonic()<deadline:
                 time.sleep(.1)
             assert browser_editor.runtime(state), (output/'launcher.log').read_text()
-            results=(exercise(state,output,headed=headed,connectors_only=connectors_only,features_only=features_only,categories_only=categories_only) if agent=='pi'
+            results=(exercise(state,output,headed=headed,connectors_only=connectors_only,features_only=features_only,categories_only=categories_only,overlay_only=overlay_only) if agent=='pi'
                      else exercise_native(state,output,headed=headed))
             assert launcher.poll() is None,'Foreground launcher exited during a settings replacement'
             (output/'results.json').write_text(json.dumps(results,indent=2)+'\n')
@@ -481,12 +500,12 @@ def _run(output, headed=False,agent='pi',connectors_only=False,features_only=Fal
             print('PASS disposable containers, volumes and networks removed',flush=True)
 
 
-def run(output,headed=False,agent='pi',connectors_only=False,features_only=False,categories_only=False):
+def run(output,headed=False,agent='pi',connectors_only=False,features_only=False,categories_only=False,overlay_only=False):
     if features_only:
         with tempfile.TemporaryDirectory(prefix='factory-toolbar-skill-library-') as library, \
                 patch.dict(os.environ,{'SANDBOX_REGISTRY_DIR':library}):
             return _run(output,headed,agent,connectors_only,features_only)
-    return _run(output,headed,agent,connectors_only,features_only,categories_only)
+    return _run(output,headed,agent,connectors_only,features_only,categories_only,overlay_only)
 
 
 if __name__=='__main__':
@@ -497,5 +516,6 @@ if __name__=='__main__':
     parser.add_argument('--connectors-only',action='store_true',help='Check connector forms and a real Git identity update with FrostPi.')
     parser.add_argument('--features-only',action='store_true',help='Check Web Search, private keys, skill imports/removal and the enlarged toolbar tab over FrostPi.')
     parser.add_argument('--categories-only',action='store_true',help='Check category group selection and clearing through the real network-settings worker.')
+    parser.add_argument('--overlay-only',action='store_true',help='Check the toolbar overlay and editor hit targets in a disposable Pi browser editor.')
     args=parser.parse_args()
-    run(args.output,args.headed,args.agent,args.connectors_only,args.features_only,args.categories_only)
+    run(args.output,args.headed,args.agent,args.connectors_only,args.features_only,args.categories_only,args.overlay_only)
