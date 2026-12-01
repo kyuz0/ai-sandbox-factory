@@ -183,6 +183,8 @@ class WebsiteGroups(Vertical):
                             yield Static(group['description'], classes='setting-help checkbox-help')
 
     def on_mount(self):
+        if not live_ui_owner(self):
+            return
         self.available_list = curlie_catalog.metadata()
         self.update_title()
         self.show_curlie_status()
@@ -295,6 +297,8 @@ class WebsiteGroups(Vertical):
 
     @on(Checkbox.Changed)
     def selection_changed(self, event):
+        if not live_ui_owner(self):
+            return
         control = event.checkbox
         if control.id == 'use-newer-curlie':
             return

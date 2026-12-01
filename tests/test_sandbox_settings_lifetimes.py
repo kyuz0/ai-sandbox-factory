@@ -303,6 +303,38 @@ class SandboxSettingsLifetimes(unittest.IsolatedAsyncioTestCase):
                 await first.wait()
                 self.assertEqual(str(page.query_one('#profile-information-error').render()), message)
 
+    async def test_category_callbacks_ignore_a_removed_settings_screen(self):
+        app = Cockpit(self.root, FakeService([]))
+        async with app.run_test() as pilot:
+            draft = preset('base', DEFAULT_SETTINGS)
+            draft.update(name='example', workspace=str(self.root))
+            form = SettingsForm(draft, editing=True, setting='network-settings')
+            await app.push_screen(form)
+            await pilot.pause()
+            groups = form.query_one(WebsiteGroups)
+            checkbox = groups.query_one('#category-dev-github', Checkbox)
+            checkbox.value = True
+            await pilot.pause()
+            self.assertIn('dev-github', groups.selected())
+            entered, release = asyncio.Event(), asyncio.Event()
+
+            async def delayed_callbacks():
+                entered.set()
+                await release.wait()
+                groups.on_mount()
+                groups.selection_changed(Checkbox.Changed(checkbox, False))
+
+            pending = asyncio.create_task(delayed_callbacks())
+            try:
+                await asyncio.wait_for(entered.wait(), 10)
+                await app.pop_screen()
+                await pilot.pause()
+                self.assertFalse(groups.is_attached)
+            finally:
+                release.set()
+                await pending
+            self.assertIsNot(app.screen, form)
+
     async def test_curlie_check_does_not_notify_an_unrelated_screen(self):
         started, release = Event(), Event()
         def check():

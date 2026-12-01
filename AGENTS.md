@@ -165,8 +165,9 @@ Do not solve VM mount failures with recursive ownership changes or wider host mo
   standing guidance or unrelated settings. Keep full values and relevant examples
   in that reference, and test prompt size, readable access and credential exclusion.
 
-- Give every queued UI event, timer and worker result an owner. Resolve widgets
-  on the UI thread. Check that the app is running, the owning widget is running
+- Give every queued UI event, including Mount and control changes, timer and
+  worker result an owner. Resolve widgets on the UI thread. Check that the app
+  is running, the owning widget is running
   and attached, and its screen is still on the stack before rendering. In Textual, shutdown
   starts before children are removed; `is_mounted` can remain true after removal,
   and one attached sibling does not prove the rest of a view exists.
