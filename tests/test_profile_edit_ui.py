@@ -14,6 +14,7 @@ from ai_sandbox_factory.profile_edit_ui import EditProfile, ReviewProfile, conse
 from ai_sandbox_factory.chat_history_ui import DeleteSandbox
 from ai_sandbox_factory.sandbox_tui import AppliedProfile, Cockpit, MoreActions, NewSandbox, SettingsForm, copy_draft
 from test_tui import FakeService
+from test_sandbox_jobs import wait_for
 from tui_geometry import check_input_layout
 
 
@@ -208,7 +209,7 @@ class ProfileEditUI(unittest.IsolatedAsyncioTestCase):
                 await pilot.pause()
                 await pilot.press('escape')
                 await app.workers.wait_for_complete()
-                await pilot.pause()
+                await wait_for(pilot, lambda: getattr(app.focused, 'id', None) == 'profile-information-edit')
                 self.assertEqual(page.record['config'],updated['config'])
                 self.assertEqual(str(page.query_one('#profile-information-edit', Button).label), 'View editable copy…')
                 self.assertEqual(app.focused.id,'profile-information-edit')
@@ -227,7 +228,7 @@ class ProfileEditUI(unittest.IsolatedAsyncioTestCase):
                 with patch.object(app.service,'config',side_effect=ValueError('config.json: expected a comma at line 4')):
                     await pilot.press('escape')
                     await app.workers.wait_for_complete()
-                    await pilot.pause()
+                    await wait_for(pilot, lambda: getattr(app.focused, 'id', None) == 'profile-information-edit')
                 self.assertIs(app.screen,page)
                 self.assertEqual(app.focused.id,'profile-information-edit')
                 self.assertIn('expected a comma at line 4',str(page.query_one('#profile-information-error').render()))
