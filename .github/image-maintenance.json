@@ -1,14 +1,20 @@
 {
-  "checked_at": "2026-12-01T15:48:44.121836+00:00",
-  "candidate_run": 46678472245,
+  "checked_at": "2026-12-01T19:32:52.242512+00:00",
+  "candidate_run": 46725165819,
   "components": {
-    "Pi reviewer": {
-      "current": "5790939",
-      "available": "957eeda",
+    "FrostPi": {
+      "current": "0702a8503dee13eb77a92e50c322d45a5ee2f54c",
+      "available": "3dd230a7f0e2c940983369695e3e661a5d30ffd8",
+      "changed": true,
+      "status": "updated"
+    },
+    "code-server workspace initialization": {
+      "current": "4.146.0",
+      "available": "4.146.0 with workspace initialization correction",
       "changed": true,
       "status": "updated"
     }
   },
-  "base_commit": "4edbfd9966a99e17400599147fcbc14dcbdd8a72",
+  "base_commit": "89e041ff0cf28d9096ce71041b606d229169ab0f",
   "review_head": ""
 }

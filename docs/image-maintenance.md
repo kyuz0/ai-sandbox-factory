@@ -49,8 +49,8 @@ Factory's own patched FrostPi commit remains a reviewed source pin. Maintenance
 does not replace the fork or automatically import upstream commits. User
 profiles and provider packages are outside this workflow.
 
-Factory applies a verified workspace-initialization correction to code-server
-4.146.0 during installation. The original vendor script is retained; a separate
+Factory applies a verified [workspace-initialization correction](https://github.com/coder/code-server/pull/8178)
+to code-server 4.146.0 during installation. The original vendor script is retained; a separate
 corrected script has its own cache identity. Prebuilt images and local or existing
 installations use the same helper. A running editor is left unchanged.
 Editor updates check compatibility before changing either architecture's pin.
