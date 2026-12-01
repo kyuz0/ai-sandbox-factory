@@ -90,9 +90,86 @@ class WebAccessTests(unittest.TestCase):
             self.assertNotIn('openaiApiKey', config)
             value['enabled'] = False; save()
             configure(agent, runtime, {'brave': 'saved-for-later'})
-            self.assertEqual(json.loads((agent / 'web-search.json').read_text())['webSearch']['allowedProviders'], [])
+            config = json.loads((agent / 'web-search.json').read_text())
+            self.assertEqual(config['webSearch'], {'enabled': False})
+            self.assertEqual(config['commands']['websearch'], {'enabled': False})
             with self.assertRaises(ValueError):
                 configure(agent, runtime, {'unknown': 'key'})
+
+    def test_no_ready_provider_disables_search_without_enabling_fallback(self):
+        values = [
+            {'enabled': True, 'mode': 'brave', 'providers': {'exa': {}, 'brave': {}}},
+            {'enabled': True, 'providers': {'brave': {}, 'tavily': {}}},
+            {'enabled': True, 'providers': {}},
+            {'enabled': False, 'providers': {'exa': {}}},
+        ]
+        for value in values:
+            with self.subTest(value=value):
+                config = web_access.extension_config(value)
+                self.assertEqual(config['webSearch'], {'enabled': False})
+                self.assertEqual(config['commands']['websearch'], {'enabled': False})
+                self.assertEqual(config['fetchRouting']['providers'], ['http'])
+                self.assertEqual(web_access.destinations(value), [])
+        guidance = web_access.guidance(values[0])
+        self.assertIn('Web Search has no ready provider.', guidance)
+        self.assertNotIn('Use web_search', guidance)
+        self.assertIn('Use fetch_content', guidance)
+
+    def test_only_provider_key_removal_and_restore_keep_valid_runtime_configuration(self):
+        import runpy
+        configure = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+            'ai_sandbox_factory/containers/dev/web-access-config.py'))['configure']
+        with tempfile.TemporaryDirectory() as temp:
+            agent = Path(temp) / 'agent'; agent.mkdir()
+            runtime = Path(temp) / 'runtime'; runtime.mkdir()
+            value = web_access.settings({'enabled': True, 'mode': 'brave', 'providers': {
+                'exa': {}, 'brave': {'has_key': True}}})
+            def save():
+                (runtime / 'web-providers.json').write_text(json.dumps(value))
+                (runtime / 'web-search.json').write_text(json.dumps(web_access.extension_config(value)))
+            def config():
+                return json.loads((agent / 'web-search.json').read_text())
+            save(); configure(agent, runtime, {'brave': 'synthetic-brave'})
+            self.assertEqual(config()['webSearch'], {'allowedProviders': ['brave']})
+            configure(agent, runtime, {'brave': ''})
+            self.assertEqual(config()['webSearch'], {'enabled': False})
+            self.assertEqual(config()['commands']['websearch'], {'enabled': False})
+            self.assertNotIn('braveApiKey', config())
+            # Key insertion first runs against the previous public has_key=false;
+            # that intermediate state must also be valid and must not enable Exa.
+            value['providers']['brave']['has_key'] = False
+            save(); statuses = configure(agent, runtime, {'brave': 'synthetic-restored'})
+            self.assertEqual(config()['webSearch'], {'enabled': False})
+            value = web_access.update_key_status(value, statuses, {'brave': 'synthetic-restored'})
+            save(); configure(agent, runtime)
+            self.assertEqual(value['mode'], 'brave')
+            self.assertEqual(config()['webSearch'], {'allowedProviders': ['brave']})
+            self.assertNotIn('commands', config())
+            self.assertEqual(config()['braveApiKey'], 'synthetic-restored')
+            self.assertNotIn('exaApiKey', config())
+
+    def test_ready_provider_keeps_previous_fingerprint_and_manual_settings(self):
+        import hashlib
+        import runpy
+        configure = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+            'ai_sandbox_factory/containers/dev/web-access-config.py'))['configure']
+        with tempfile.TemporaryDirectory() as temp:
+            agent = Path(temp) / 'agent'; agent.mkdir()
+            runtime = Path(temp) / 'runtime'; runtime.mkdir()
+            value = web_access.settings({'enabled': True})
+            previous = {'provider': 'auto', 'webSearch': {'allowedProviders': ['exa']},
+                'workflow': 'none', 'allowBrowserCookies': False,
+                'fetchRouting': {'providers': ['http'], 'allowRemoteHostedProviders': False},
+                'proxy': 'http://127.0.0.1:3128', 'lockProxy': True, 'ssrf': {'trustEnvProxy': True}}
+            self.assertEqual(web_access.extension_config(value), previous)
+            (runtime / 'web-providers.json').write_text(json.dumps(value))
+            (runtime / 'web-search.json').write_text(json.dumps(previous))
+            fingerprint = hashlib.sha256(json.dumps(previous, sort_keys=True).encode()).hexdigest()
+            (agent / 'sandbox-web-config.json').write_text(json.dumps(fingerprint))
+            customized = json.dumps({**previous, 'maxTokens': 1234, 'commands': {'websearch': {'enabled': False}}})
+            (agent / 'web-search.json').write_text(customized)
+            configure(agent, runtime)
+            self.assertEqual((agent / 'web-search.json').read_text(), customized)
 
     def test_reusable_keys_are_private_and_bound_to_endpoint(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -62,7 +62,14 @@ def configure(agent, runtime, updates=None, status_only=False, export_keys=False
     active = [name for name, row in providers.items()
               if selection['enabled'] and selection['mode'] in ('auto', name)
               and (name == 'exa' or (bool(row['endpoint']) if name == 'searxng' else (row['has_key'] and statuses[name])))]
-    base['webSearch']['allowedProviders'] = active
+    # Credentials can disappear independently of the public provider selection.
+    # The extension requires a nonempty allowlist, even when search is disabled.
+    if active:
+        base['webSearch'] = {'allowedProviders': active}
+        base.pop('commands', None)
+    else:
+        base['webSearch'] = {'enabled': False}
+        base['commands'] = {'websearch': {'enabled': False}}
     # Remove settings for inactive providers, including credentials saved for later use.
     for field in (*FIELDS.values(), 'openaiResponsesUrl', 'openaiSearchModel', 'searxngBaseUrl'):
         base.pop(field, None)

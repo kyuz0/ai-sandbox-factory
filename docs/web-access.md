@@ -52,6 +52,8 @@ Each row shows whether its key or server URL is configured. Providers missing
 required settings are inactive. In an **Only…** mode, other providers stay saved
 for later use. **Edit** lets you replace or explicitly remove a key; leaving the
 key field empty keeps it. Changing a custom endpoint requires its own key.
+If no selected provider is ready, search is unavailable until one is configured;
+chat and direct page fetching remain available.
 
 Factory allows the active search providers’ endpoints automatically, including
 `mcp.exa.ai` for keyless Exa and `api.exa.ai` for keyed Exa. To read a result directly
