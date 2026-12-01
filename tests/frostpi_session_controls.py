@@ -8,6 +8,15 @@ from playwright.sync_api import expect
 PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 
 
+def create_multi_root_workspace(workspace):
+    folders = [{'name': 'Primary controls', 'path': 'primary'}, {'name': 'Secondary controls', 'path': 'secondary'}]
+    for folder in folders:
+        (workspace / folder['path']).mkdir()
+    workspace_file = workspace / 'controls.code-workspace'
+    workspace_file.write_text(json.dumps({'folders': folders}))
+    return workspace_file
+
+
 def new_panel(page, button):
     existing = set(page.frames)
     button.click()
@@ -33,6 +42,9 @@ def check_session_controls(page, frame, inside, output):
     def receipts():
         return json.loads(inside('cat', '/tmp/factory-controls-requests.json'))
 
+    explorer = page.locator('.explorer-viewlet')
+    for name in ('Primary controls', 'Secondary controls'):
+        expect(explorer.get_by_text(name, exact=True)).to_be_visible()
     sidebar_model = frame.locator('.model-picker-trigger')
     expect(sidebar_model).to_have_attribute('title', 'fixture/fixture')
     send(frame, 'sidebar')
@@ -112,4 +124,4 @@ def check_session_controls(page, frame, inside, output):
     expect(queue).to_have_count(0)
     assert receipts() == expected, receipts()
     page.screenshot(path=str(output / 'delivered-messages.png'))
-    print('PASS FrostPi saved and temporary tabs inherited the source model. Pi received the steered and reordered messages once, including the edited message and its original image.')
+    print('PASS FrostPi saved and temporary tabs inherited the source model in a two-folder workspace. Pi received the steered and reordered messages once, including the edited message and its original image.')

@@ -679,10 +679,9 @@ and verifies that the reason, full command, justification and execution scope
 appear in separate sections. The command can be scrolled with the keyboard while
 both choices stay available. **Deny** blocks execution and **Allow this exact
 command once** runs the approved command. Remote Markdown images stay blocked.
-External chat links display the full URL and warn about sandbox network restrictions.
-Code-server may also prompt for an untrusted domain. Cancelling either confirmation
-opens no tab. Confirming in both opens exactly one. Trusted destinations still require
-FrostPi confirmation on every opening. Copy Link Address preserves the complete URL,
+Trusted chat links open directly in one new tab. For an untrusted destination,
+code-server shows the full URL in its Trusted Domains prompt. Cancel opens no tab,
+and Open opens exactly one. Copy Link Address preserves the complete URL,
 including its query and fragment, without opening it. Local and remote image references
 must make no image-load request; supplied tool images are tested separately.
 The test submits a choice, a custom answer and multiple choices through the shared
@@ -728,7 +727,7 @@ forking into a separate session. The check continues the original after the fork
 and verifies that the new messages stay in their respective session files.
 
 Use `--session-controls` to check that saved and temporary editor tabs inherit the
-source tab’s model while the sidebar keeps its selection. The same check edits,
+source tab’s model in a two-folder workspace while the sidebar keeps its selection. The same check edits,
 reorders, removes and steers queued messages during a held response. It verifies
 the delivered order and the original queued image bytes at the synthetic provider.
 
@@ -744,9 +743,10 @@ With a Betterwright-enabled image, use `--tool-images` to verify that Pi's
 `read` tool and Betterwright deliver the same image bytes to the model and
 FrostPi. The check opens both thumbnails and reopens them after a session restart.
 
-Use `--streaming-metrics` to verify the running count and average rate during
-reasoning and answer generation. The fixture also sends 420 estimated tokens in
-a burst after a delay and checks the final average uses the reported count.
+Use `--streaming-metrics` to verify the compact badge and its details during
+reasoning and answer generation while the provider repeats an initial count of
+one. The fixture also holds a delayed burst open until the browser observes its
+420 estimated tokens, then checks that completion uses the provider's count.
 
 Run `--local-knowledge off` with the Local Knowledge profile image to check that
 both clients can find text without an embedding request. Run `--local-knowledge endpoint`

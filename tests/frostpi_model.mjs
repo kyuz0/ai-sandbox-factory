@@ -79,15 +79,16 @@ function checkSandboxPrompt(messages, label) {
 
 async function streamReasoningAndAnswer(response) {
   response.writeHead(200, { 'content-type': 'text/event-stream' });
-  writeChunk(response, { role: 'assistant' });
+  const initialUsage = { prompt_tokens: 40, completion_tokens: 1, total_tokens: 41 };
+  writeChunk(response, { role: 'assistant' }, null, initialUsage);
   for (const field of ['reasoning_content', 'content']) {
     const text = field === 'reasoning_content' ? 'Planning how to stream this fixture. ' : 'FACTORY STREAMING ANSWER. ';
     for (let index = 0; index < 12; index++) {
-      writeChunk(response, { [field]: text });
+      writeChunk(response, { [field]: text }, null, initialUsage);
       await new Promise(resolve => setTimeout(resolve, 350));
     }
   }
-  writeChunk(response, {}, 'stop');
+  writeChunk(response, {}, 'stop', { prompt_tokens: 40, completion_tokens: 360, total_tokens: 400 });
   response.end('data: [DONE]\n\n');
 }
 
@@ -98,7 +99,11 @@ async function streamOutputBurst(response) {
   writeChunk(response, { reasoning_content: 'abc '.repeat(200) });
   await new Promise(resolve => setTimeout(resolve, 30));
   writeChunk(response, { content: 'def '.repeat(220) });
-  await new Promise(resolve => setTimeout(resolve, 850));
+  // Keep the response live until the browser has observed its estimated count.
+  while (!existsSync('/tmp/factory-metrics-release')) {
+    if (response.destroyed) return;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
   writeChunk(response, {}, 'stop', { prompt_tokens: 40, completion_tokens: 360, total_tokens: 400 });
   response.end('data: [DONE]\n\n');
 }
@@ -526,8 +531,9 @@ http.createServer((request, response) => {
       delta = { content: [
         '![Remote image fixture](http://127.0.0.2:19382/image.png)',
         '![Local image fixture](./local-reference.png)',
-        '[Untrusted link fixture](http://127.0.0.2:19382/docs/guide?view=full#details)',
-        '[Trusted link fixture](https://open-vsx.org/factory-link-fixture/docs/guide?view=full#details)',
+        '[Unsupported link fixture](mailto:fixture@example.invalid)',
+        '[Untrusted link fixture](http://127.0.0.2:19382/docs/guide?view=full&section=show-the-complete-query-in-the-editor-dialog&topic=links#details)',
+        '[Trusted link fixture](https://open-vsx.org/factory-link-fixture/docs/guide?view=full&section=show-the-complete-query-in-the-editor-dialog&topic=links#details)',
       ].join('\n\n') };
     } else if (userText.startsWith('Factory chat ')) {
       const label = userText.slice('Factory chat '.length);

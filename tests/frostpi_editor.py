@@ -33,7 +33,7 @@ from ai_sandbox_factory import browser_editor, connector_settings, folders, infe
 
 
 def check_external_link(page, frame, send, workspace, output):
-    destination = '/docs/guide?view=full#details'
+    destination = '/docs/guide?view=full&section=show-the-complete-query-in-the-editor-dialog&topic=links#details'
     untrusted = 'http://127.0.0.2:19382' + destination
     # code-server ships this gallery origin in its trusted domains. The browser
     # serves the fixture path locally, including the newly opened tab's request.
@@ -64,19 +64,9 @@ def check_external_link(page, frame, send, workspace, output):
         assert visits == expected_visits, visits
         assert len(opened_tabs) == len(expected_visits), [p.url for p in opened_tabs]
 
-    def ask(link, url, *, keyboard=False):
-        if keyboard:
-            link.press('Enter')
-        else:
-            link.click()
-        expect(dialog).to_be_visible()
-        expect(dialog).to_contain_text('opening the link may bypass its network restrictions')
-        expect(dialog.get_by_text(url, exact=False)).to_be_visible()
-        assert_no_navigation()
-
-    def confirm(button, url):
+    def expect_one_tab(activate, url):
         with context.expect_page() as opened:
-            button.click()
+            activate()
         tab = opened.value
         expect(tab.get_by_role('heading', name='Link fixture')).to_be_visible()
         expect(tab).to_have_url(url)
@@ -127,28 +117,29 @@ def check_external_link(page, frame, send, workspace, output):
         expect(trusted_domains).not_to_be_visible()
         assert_no_navigation()
 
-        ask(link, trusted)
-        page.screenshot(path=str(output / 'trusted-link-confirmation.png'))
-        dialog.get_by_role('button', name='Cancel', exact=True).click()
+        assert link.get_attribute('href') is None
+        link.click(button='middle')
+        blocked = frame.get_by_text('Unsupported link fixture', exact=True)
+        assert blocked.get_attribute('href') is None
+        blocked.click()
         expect(dialog).not_to_be_visible()
+        expect(trusted_domains).not_to_be_visible()
         assert_no_navigation()
-        for keyboard in (False, True):
-            ask(link, trusted, keyboard=keyboard)
-            confirm(dialog.get_by_role('button', name='Open in browser', exact=True), trusted)
+
+        expect_one_tab(link.click, trusted)
+        expect_one_tab(lambda: link.press('Enter'), trusted)
 
         link = frame.get_by_role('link', name='Untrusted link fixture', exact=True)
-        ask(link, untrusted)
-        dialog.get_by_role('button', name='Cancel', exact=True).click()
-        expect(dialog).not_to_be_visible()
-        assert_no_navigation()
         for accept in (False, True):
-            ask(link, untrusted)
-            dialog.get_by_role('button', name='Open in browser', exact=True).click()
+            link.click(modifiers=[] if accept else ['Control'])
             expect(trusted_domains).to_be_visible()
+            expect(trusted_domains.get_by_text(untrusted, exact=True)).to_be_visible()
+            expect(dialog).not_to_be_visible()
             assert_no_navigation()
             if accept:
-                confirm(trusted_domains.get_by_role('button', name='Open', exact=True), untrusted)
+                expect_one_tab(trusted_domains.get_by_role('button', name='Open', exact=True).click, untrusted)
             else:
+                page.screenshot(path=str(output / 'untrusted-link-confirmation.png'))
                 trusted_domains.get_by_role('button', name='Cancel', exact=True).click()
                 expect(trusted_domains).not_to_be_visible()
                 assert_no_navigation()
@@ -160,7 +151,7 @@ def check_external_link(page, frame, send, workspace, output):
         context.unroute(fixture_routes, serve_fixture)
         context.remove_listener('page', record_tab)
     print('PASS FrostPi kept both Markdown image references inert, copied the full link, '
-          'and opened exactly one tab per confirmed trusted or untrusted link.')
+          'and opened one tab per trusted link or approved untrusted link.')
 
 
 def check_cli_goal(name, session, usage, output):
@@ -453,46 +444,62 @@ assert.equal(new ProjectTrustStore('/home/node/.pi/agent').get('/workspace/app')
     print(f'PASS {len(cases)} folder-access checks in each client. No approvals requested.')
 
 
-def check_streaming_metrics(frame, send, output):
+def check_streaming_metrics(frame, send, output, inside):
     metrics = frame.locator('.response-metrics')
+    trigger = metrics.locator('.response-trigger')
+    panel = frame.locator('.response-panel')
     active = frame.get_by_role('button', name='Stop response', exact=True)
     answer = frame.get_by_text(re.compile(r'^FACTORY STREAMING ANSWER\.')).first
-    live = re.compile(r'≈([\d,]+) output tokens · ≈([\d.]+) tok/s avg')
+
+    def details():
+        if not panel.is_visible():
+            trigger.click()
+        expect(panel).to_be_visible()
+        expect(panel.locator('dt')).to_have_text(['Average speed', 'Output tokens', 'Elapsed'])
+        assert '≈' not in trigger.inner_text(), trigger.inner_text()
+        return panel.locator('dd')
 
     def read_live_count():
         expect(active).to_be_visible()
-        expect(metrics).to_contain_text(live)
-        count, rate = live.search(metrics.inner_text()).groups()
-        assert float(rate) > 0
-        return int(count.replace(',', ''))
+        rows = details()
+        expect(rows.nth(0)).to_have_text(re.compile(r'^≈[\d.]+ tok/s$'))
+        expect(rows.nth(1)).to_have_text(re.compile(r'^≈[\d,]+$'))
+        assert float(rows.nth(0).inner_text().removeprefix('≈').split()[0]) > 0
+        return int(rows.nth(1).inner_text().removeprefix('≈').replace(',', ''))
 
     send('Factory live token meter fixture')
     reasoning_count = read_live_count()
     assert reasoning_count > 0
     assert not answer.is_visible(), 'The token meter appeared after the answer started'
-    metrics.screenshot(path=str(output / 'reasoning-meter.png'))
+    panel.screenshot(path=str(output / 'reasoning-meter.png'))
 
     expect(answer).to_be_visible(timeout=15000)
     answer_count = read_live_count()
     assert answer_count > reasoning_count
-    metrics.screenshot(path=str(output / 'answer-meter.png'))
+    panel.screenshot(path=str(output / 'answer-meter.png'))
     expect(active).to_be_hidden(timeout=15000)
+    expect(details().nth(1)).to_have_text('360')
+    trigger.press('Escape')
     print(f'PASS live output count and rate during reasoning ({reasoning_count} tokens) '
-          f'and answer generation ({answer_count} tokens).')
+          f'and answer generation ({answer_count} tokens), despite a repeated provider count of one.')
 
+    inside('rm', '-f', '/tmp/factory-metrics-release')
     send('Factory burst token meter fixture')
-    burst = re.compile(r'≈420 output tokens · ≈([\d.]+) tok/s avg')
-    expect(metrics).to_contain_text(burst, timeout=15000)
-    live_rate = float(burst.search(metrics.inner_text())[1])
-    assert 0 < live_rate <= 420 / 2.4, live_rate
-    metrics.screenshot(path=str(output / 'burst-meter.png'))
+    expect(trigger).to_have_text('---')
+    rows = details()
+    expect(rows.nth(1)).to_have_text('≈420', timeout=15000)
+    live_rate = float(rows.nth(0).inner_text().removeprefix('≈').split()[0])
+    # The details round the average to one decimal place.
+    assert 0 < live_rate <= 420 / 2.4 + .05, live_rate
+    panel.screenshot(path=str(output / 'burst-meter.png'))
+    inside('touch', '/tmp/factory-metrics-release')
 
     expect(active).to_be_hidden(timeout=15000)
-    final = re.compile(r'^360 output tokens · ([\d.]+) tok/s avg$')
-    expect(metrics).to_contain_text(final)
-    final_rate = float(final.search(metrics.inner_text().strip())[1])
-    assert 0 < final_rate <= 360 / 3.25, final_rate
-    metrics.screenshot(path=str(output / 'final-meter.png'))
+    expect(rows.nth(1)).to_have_text('360')
+    expect(rows.nth(0)).to_have_text(re.compile(r'^[\d.]+ tok/s$'))
+    final_rate = float(rows.nth(0).inner_text().split()[0])
+    assert 0 < final_rate <= 360 / 2.4 + .05, final_rate
+    panel.screenshot(path=str(output / 'final-meter.png'))
     print(f'PASS buffered output averaged {live_rate} tok/s live and {final_rate} tok/s with reported usage.')
 
 
@@ -1112,6 +1119,11 @@ def check(image, code_server, output, chromium, startup_only, chat_workflows, se
                 {'name': name, 'source': str(root / name), 'read_only': name == 'reference'}
                 for name in ('reference', 'output')
             ])
+        editor_target = f'folder={cwd}'
+        if session_controls:
+            from frostpi_session_controls import create_multi_root_workspace
+            workspace_file = create_multi_root_workspace(root / 'workspace')
+            editor_target = f'workspace=/workspace/{workspace_file.name}'
         if profile_services_check:
             from ai_sandbox_factory import profile_runtime, profile_services
             from unittest.mock import patch
@@ -1287,7 +1299,7 @@ p.write_text(json.dumps(v))
                 page = browser.new_page(viewport={'width': 1440, 'height': 960})
                 errors = []
                 page.on('pageerror', lambda error: errors.append(str(error)))
-                page.goto(f'http://{address}/?folder={cwd}')
+                page.goto(f'http://{address}/?{editor_target}')
                 page.locator('.monaco-workbench').wait_for(timeout=60000)
                 deadline = time.monotonic() + 40
                 while time.monotonic() < deadline:
@@ -1301,7 +1313,13 @@ p.write_text(json.dumps(v))
                         break
                     page.wait_for_timeout(150)
                 else:
-                    raise AssertionError('Factory did not open a fresh FrostPi session')
+                    page.screenshot(path=str(output / 'workspace-startup.png'))
+                    snapshot = output / 'workspace-startup.txt'
+                    snapshot.write_text(page.locator('body').aria_snapshot())
+                    raise AssertionError(
+                        f'FrostPi composer did not appear for {editor_target!r}. '
+                        f'Editor title: {page.title()!r}. Browser frames: {len(page.frames)}. '
+                        f'Inspect {snapshot} and {output / "editor.log"}.')
                 composer = frame.get_by_label('Message Pi', exact=True)
                 if full_width:
                     page.locator('[aria-label="Maximize Secondary Side Bar"]').click()
@@ -1454,7 +1472,7 @@ p.write_text(json.dumps(v))
                     print('PASS The real Pi CLI and FrostPi model requests each include the profile, user and project context once.')
                     return
                 if streaming_metrics:
-                    check_streaming_metrics(frame, send, output)
+                    check_streaming_metrics(frame, send, output, inside)
                     assert not errors, errors
                     browser.close()
                     return
