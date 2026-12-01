@@ -1,13 +1,16 @@
 {
   "images": {
-    "3d19197962e3aee5a1e01e72314d7de78565475ad74273bd10f632c9981f7af2": {
-      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-pi-common@sha256:6c3bfe22d2bc62ebfaa240cb2b9771d28a38ab472cf4cdd948af7157fc1ef366"
+    "35f09f4ca42f9e3d83017e693a16c878c94b16a68822c99d73eca130c68ce62c": {
+      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-pi-stock@sha256:57098195629e5774a4f4284e5bc4b99053d548e6fdae15421e071873ad59ccc5"
     },
     "441628f33fe27cd0ad6386a045b3d565e7a650f2fa6943880286753ef43a2aeb": {
       "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-gateway@sha256:21319116f021a4511879d9c8d303bcb4a10144d0a4b0f23cab75649d63d8b455"
     },
     "4444c216eebddb20f6d93ee4c30a35b02070e552a9636b48f16816934f0d6bcd": {
       "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-connector@sha256:77732e246a6f462e0a832d75449eca2ab95e7ab32a1fff65827af8e194167792"
+    },
+    "636c76b6757d7ff44544d8e63f05c25e806d46f7a9579ee4240a582d521c72bc": {
+      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-pi-common@sha256:cfe3a832a274922178966c18745cacc78097de1ad5b47d303a12a0bc1e2b1b05"
     },
     "95118c88b6fb0dfc912c80e92e1b78efcf00fb4a028aaf41da2dd7e1d5469d37": {
       "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-controller-claude@sha256:7185a31d9cb58c79d41aedac49c20de9ad9166ddf9d40cad7fa919a88517bdd7"
@@ -26,9 +29,6 @@
     },
     "d44c0334343177b59abb2aac0ad81b9abeec947bdef4b27c65c427251b620cc2": {
       "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-native-common@sha256:54bc0fa1197f3498da5ad4c7a93e3302a6a44e700989a6081280178909b3a00f"
-    },
-    "dade13f64969dceb38e89a62b5c3d5da1b64e5dec86c4c82611233ded8b832d8": {
-      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-pi-stock@sha256:b2545380b1b55cb40c1e42c65ce6be4269f1f6f9ee877db73065ef9adec7b1a3"
     },
     "ed69af5ef23ac2f675caaf443b6dcebb2040b1294c9376f668a45617a8444d7e": {
       "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-inference@sha256:6a73cfe1daa997bb11ea69e333ab8d98799469560b96951a25ef0542115c0ad8"
