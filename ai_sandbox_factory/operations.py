@@ -70,10 +70,14 @@ def load_defaults():
     path = defaults_path()
     if not path.exists():
         return {**DEFAULT_SETTINGS, 'options': options()}
-    value = json.loads(path.read_text())
-    if not isinstance(value, dict) or set(value) - DEFAULT_SETTINGS.keys():
-        raise ValueError('Invalid cockpit defaults file')
-    return validate_defaults({**DEFAULT_SETTINGS, **value})
+    try:
+        value = json.loads(path.read_text())
+        if not isinstance(value, dict) or set(value) - DEFAULT_SETTINGS.keys():
+            raise ValueError('Invalid cockpit defaults file')
+        return validate_defaults({**DEFAULT_SETTINGS, **value})
+    except (OSError, ValueError) as error:
+        raise ValueError(f'Cannot read saved defaults at {path}: {error}. '
+                         'Correct that file or move it aside to use Factory defaults.') from None
 
 
 def validate_defaults(value):

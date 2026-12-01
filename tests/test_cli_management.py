@@ -384,6 +384,22 @@ class DefaultsCommands(CliCase):
         self.assertFalse(saved['options']['web_access']['providers']['brave']['has_key'])
         self.assertEqual(json.loads(files()[1]), {})
 
+    def test_bad_saved_search_defaults_identify_file_and_recovery(self):
+        self.json_ok('defaults', 'set', '--settings-file', self.file('defaults.json', {}))
+        path = operations.defaults_path()
+        value = json.loads(path.read_text())
+        value['options']['web_access']['providers']['searxng'] = {'has_key': True}
+        path.write_text(json.dumps(value))
+        before = path.read_bytes()
+        error = self.fails('defaults', 'show')
+        self.assertIn(str(path), error)
+        self.assertIn('SearXNG does not use an API key', error)
+        self.assertIn('Correct that file or move it aside', error)
+        self.assertEqual(path.read_bytes(), before)
+        path.rename(path.with_suffix('.invalid'))
+        recovered, _ = self.json_ok('defaults', 'show')
+        self.assertEqual(list(recovered['options']['web_access']['providers']), ['exa'])
+
     def test_unknown_field_is_named_in_the_error(self):
         err = self.fails('defaults', 'set', '--settings-file', self.file('d.json', {'memmory': '12g'}))
         self.assertIn('memmory', err)
