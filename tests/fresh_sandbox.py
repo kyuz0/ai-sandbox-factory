@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 from frostpi_editor import check
-from ai_sandbox_factory import browser_editor, sandbox, image_sources
+from ai_sandbox_factory import browser_editor, editor_assets, sandbox, image_sources
 
 
 def main():
@@ -47,6 +47,7 @@ def main():
             archive = browser_editor.checked_archive(root, arch=platform.machine())
             subprocess.run(['tar', '-xzf', str(archive), '-C', str(root)], check=True)
             code_server = root / archive.name.removesuffix('.tar.gz')
+            editor_assets.prepare_extracted_editor(code_server)
         check(image, code_server, output / 'automatic-startup', args.chromium,
               'automatic', False, False, False, full_width=True)
         print('PASS FrostPi maximizes to the available editor width and restores its panel.')

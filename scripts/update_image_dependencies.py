@@ -1,18 +1,27 @@
 """Check or update the declared inputs of Factory's public container images."""
 import argparse
 from datetime import datetime, timezone
+import gzip
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import sys
+import tarfile
 import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from ai_sandbox_factory.editor_assets import WORKSPACE_PATCH, verify_archive
+
 AGENTS = 'ai_sandbox_factory/containers/primary/agent-versions.json'
 CLAUDE = 'https://downloads.claude.ai/claude-code-releases'
 AGY = 'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests'
@@ -222,6 +231,45 @@ def refresh_os_cache(edits):
             edits.write(name,after)
 
 
+def verify_editor_release(version, filename, checksum):
+    url = f'https://github.com/coder/code-server/releases/download/v{version}/{filename}'
+    try:
+        with tempfile.TemporaryDirectory(prefix='factory-editor-release-') as temporary:
+            root = Path(temporary)
+            path = root / filename
+            with urllib.request.urlopen(url, timeout=60) as response, path.open('xb') as output:
+                shutil.copyfileobj(response, output)
+            verify_archive(path, checksum)
+
+            install = root / filename.removesuffix('.tar.gz')
+            workbench = install / 'lib/vscode/out/vs/code/browser/workbench'
+            workbench.mkdir(parents=True)
+            files = {target.relative_to(root).as_posix(): target
+                     for target in (workbench / 'workbench.js', workbench / 'workbench.html')}
+            with gzip.open(path, 'rb') as data, tarfile.open(fileobj=data, mode='r|') as archive:
+                for member in archive:
+                    target = files.get(member.name)
+                    if target is None:
+                        continue
+                    if not member.isfile() or target.exists():
+                        raise ValueError(f'{member.name} must appear once as a regular file')
+                    with archive.extractfile(member) as source, target.open('xb') as output:
+                        shutil.copyfileobj(source, output)
+                # Tar stops at its end marker. Read through the gzip trailer to detect a truncated release.
+                while data.read(1024 * 1024):
+                    pass
+            for member_name, target in files.items():
+                if not target.is_file():
+                    raise ValueError(f'missing workbench file {member_name}')
+
+            result = subprocess.run([sys.executable, WORKSPACE_PATCH, '--check', install], capture_output=True, text=True)
+            if result.returncode:
+                raise ValueError(f'workspace compatibility check exited {result.returncode}: '
+                                 f'{(result.stderr or result.stdout).strip()}')
+    except (OSError, ValueError, EOFError, tarfile.TarError, zlib.error, http.client.HTTPException) as error:
+        raise ValueError(f'Check code-server archive {filename} before retrying the editor update: {error}') from error
+
+
 def editor(edits):
     name = 'ai_sandbox_factory/browser_editor.py'
     old = re.search(r"^VERSION = '([^']+)'", edits.read(name), re.M).group(1)
@@ -230,15 +278,20 @@ def editor(edits):
         raise ValueError('code-server latest release is not a stable published release')
     latest = stable(release['tag_name'].removeprefix('v'))
     if newer(latest, old):
-        checksums = {}
+        archives = {}
         for arch, field in [('amd64', 'SHA256'), ('arm64', 'ARM64_SHA256')]:
-            asset = next(asset for asset in release['assets'] if asset['name'] == f'code-server-{latest}-linux-{arch}.tar.gz')
+            filename = f'code-server-{latest}-linux-{arch}.tar.gz'
+            asset = next((asset for asset in release['assets'] if asset['name'] == filename), None)
+            if asset is None:
+                raise ValueError(f'code-server {latest}: GitHub did not publish {filename}. Check the release and retry.')
             checksum = asset.get('digest', '')
-            if not re.fullmatch('sha256:[a-f0-9]{64}', checksum):
+            if not isinstance(checksum, str) or not re.fullmatch('sha256:[a-f0-9]{64}', checksum):
                 raise ValueError(f'code-server {latest} {arch}: GitHub did not publish the archive SHA-256')
-            checksums[field] = checksum.split(':')[1]
+            archives[field] = (filename, checksum.removeprefix('sha256:'))
+        for filename, checksum in archives.values():
+            verify_editor_release(latest, filename, checksum)
         edits.replace(name, r"^VERSION = '[^']+'$", f"VERSION = '{latest}'")
-        for field, checksum in checksums.items():
+        for field, (_, checksum) in archives.items():
             edits.replace(name, rf"^{field} = '[^']+'$", f"{field} = '{checksum}'")
     return {'current': old, 'available': latest, 'changed': newer(latest, old)}
 

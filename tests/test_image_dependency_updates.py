@@ -1,10 +1,12 @@
 """Update discovery must change complete, explicit pins or leave them intact."""
 import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -270,6 +272,132 @@ class DependencyUpdates(unittest.TestCase):
         self.assertEqual(result['bases']['status'],'failed')
         self.assertIn('FACTORY_APT_REFRESH=123-2',docker.read_text())
         self.assertIn('FROM debian:trixie@sha256:'+digest,docker.read_text())
+
+
+class EditorArchiveUpdates(unittest.TestCase):
+    version = '99.0.0'
+    workbench = 'lib/vscode/out/vs/code/browser/workbench'
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.editor = self.root / 'ai_sandbox_factory/browser_editor.py'
+        self.editor.parent.mkdir()
+        shutil.copyfile(ROOT / self.editor.relative_to(self.root), self.editor)
+        self.original = self.editor.read_bytes()
+        checker = self.root / 'verify-workspace.py'
+        checker.write_text("""import sys
+from pathlib import Path
+assert sys.argv[1] == '--check'
+files = {path.name: path.read_bytes() for path in Path(sys.argv[2]).rglob('*') if path.is_file()}
+if files != {'workbench.js': b'known JS', 'workbench.html': b'known HTML'}:
+    sys.exit('unrecognized workbench assets')
+""")
+        self.enterContext(patch.object(updates, 'WORKSPACE_PATCH', checker))
+        self.assets = {}
+        for arch in ('amd64', 'arm64'):
+            self.make_archive(arch)
+
+    def make_archive(self, arch, *, js=b'known JS', html=True, link=None, duplicate_js=False):
+        stem = f'code-server-{self.version}-linux-{arch}'
+        content = io.BytesIO()
+        with tarfile.open(fileobj=content, mode='w:gz') as archive:
+            for name, data in [('unrelated.txt', b'ignore'), (f'{self.workbench}/workbench.js', js),
+                               (f'{self.workbench}/workbench.html', b'known HTML')]:
+                if not html and name.endswith('.html'):
+                    continue
+                member = tarfile.TarInfo(f'{stem}/{name}')
+                if link and name.endswith('.js'):
+                    member.type = link
+                    member.linkname = '../unrelated.txt'
+                    archive.addfile(member)
+                else:
+                    member.size = len(data)
+                    archive.addfile(member, io.BytesIO(data))
+                    if duplicate_js and name.endswith('.js'):
+                        archive.addfile(member, io.BytesIO(data))
+        self.assets[stem + '.tar.gz'] = content.getvalue()
+
+    def resolve(self, *, components=('editor',), checksums=None, apply=True):
+        release = {'tag_name': 'v' + self.version, 'assets': [
+            {'name': name, 'digest': 'sha256:' + (checksums or {}).get(name, hashlib.sha256(data).hexdigest())}
+            for name, data in self.assets.items()]}
+        def download(url, **kwargs):
+            expected = f'https://github.com/coder/code-server/releases/download/v{self.version}/'
+            self.assertTrue(url.startswith(expected))
+            return io.BytesIO(self.assets[url.removeprefix(expected)])
+        def metadata(url):
+            return release if '/coder/code-server/' in url else {'version': '98.0.0'}
+        with patch.object(updates, 'request', side_effect=metadata), \
+                patch.object(updates.urllib.request, 'urlopen', side_effect=download) as opened:
+            result = updates.update(self.root, components=components, apply=apply)
+        return result, opened
+
+    def test_verified_archives_update_both_checksums_and_the_version_together(self):
+        result, opened = self.resolve()
+        self.assertEqual(result['editor']['status'], 'updated')
+        self.assertEqual(opened.call_count, 2)
+        pins = self.editor.read_text()
+        self.assertIn(f"VERSION = '{self.version}'", pins)
+        for field, name in zip(('SHA256', 'ARM64_SHA256'), self.assets):
+            self.assertIn(f"{field} = '{hashlib.sha256(self.assets[name]).hexdigest()}'", pins.splitlines())
+
+    def test_bad_arm64_workbench_preserves_editor_pins_and_allows_pi_and_codex_updates(self):
+        self.make_archive('arm64', js=b'unknown JS')
+        agents = self.root / updates.AGENTS
+        agents.parent.mkdir(parents=True)
+        shutil.copyfile(ROOT / updates.AGENTS, agents)
+        for name in ('ai_sandbox_factory/sandbox.py', 'ai_sandbox_factory/containers/dev/Dockerfile'):
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, path)
+        result, opened = self.resolve(components=('pi', 'editor', 'codex'))
+        self.assertEqual(opened.call_count, 2)
+        self.assertEqual(result['editor']['status'], 'failed')
+        self.assertIn('linux-arm64.tar.gz', result['editor']['error'])
+        self.assertIn('workspace compatibility check exited 1: unrecognized workbench assets', result['editor']['error'])
+        self.assertEqual(self.editor.read_bytes(), self.original)
+        self.assertEqual(result['pi']['status'], 'updated')
+        self.assertIn("PI_VERSION = '98.0.0'", (self.root / 'ai_sandbox_factory/sandbox.py').read_text())
+        self.assertEqual(result['codex']['status'], 'updated')
+        self.assertEqual(json.loads(agents.read_text())['codex']['version'], '98.0.0')
+
+    def test_invalid_checksum_and_tar_layout_report_the_rejected_asset(self):
+        name = next(iter(self.assets))
+        for case, reason in [('checksum', 'expected ' + '0' * 64), ('corrupt', 'gzip'), ('truncated', 'end-of-stream'),
+                             ('missing', 'missing workbench file'), ('duplicate', 'must appear once'),
+                             ('symlink', 'regular file'), ('hardlink', 'regular file')]:
+            with self.subTest(case=case):
+                self.make_archive('amd64', html=case != 'missing', duplicate_js=case == 'duplicate',
+                                  link={'symlink': tarfile.SYMTYPE, 'hardlink': tarfile.LNKTYPE}.get(case))
+                if case == 'corrupt':
+                    self.assets[name] = b'not an archive'
+                elif case == 'truncated':
+                    self.assets[name] = self.assets[name][:-5]
+                result, opened = self.resolve(checksums={name: '0' * 64} if case == 'checksum' else None)
+                self.assertEqual(opened.call_count, 1)
+                self.assertEqual(result['editor']['status'], 'failed')
+                self.assertIn(name, result['editor']['error'])
+                self.assertIn(reason, result['editor']['error'])
+                self.assertEqual(self.editor.read_bytes(), self.original)
+
+    def test_truncated_network_response_preserves_the_pins_and_transport_error(self):
+        name = next(iter(self.assets))
+        release = {'tag_name': 'v' + self.version, 'assets': [
+            {'name': filename, 'digest': 'sha256:' + 'a' * 64} for filename in self.assets]}
+        with patch.object(updates, 'request', return_value=release), \
+                patch.object(updates.urllib.request, 'urlopen', side_effect=updates.http.client.IncompleteRead(b'x', 5)):
+            result = updates.update(self.root, apply=True, components=('editor',))
+        self.assertEqual(result['editor']['status'], 'failed')
+        self.assertIn(name, result['editor']['error'])
+        self.assertIn('IncompleteRead', result['editor']['error'])
+        self.assertEqual(self.editor.read_bytes(), self.original)
+
+    def test_unchanged_release_skips_archive_downloads(self):
+        self.version = self.editor.read_text().split("VERSION = '", 1)[1].split("'", 1)[0]
+        result, opened = self.resolve()
+        self.assertEqual(result['editor']['status'], 'current')
+        opened.assert_not_called()
+        self.assertEqual(self.editor.read_bytes(), self.original)
 
 
 class AgentInstaller(unittest.TestCase):

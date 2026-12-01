@@ -34,6 +34,7 @@ SMOKE = {
     'pi-common': [('pi', '--version'), ('python3', '/opt/cli-tools/check.py')],
     'pi-stock': [
         ('pi', '--version'), sdk_check(), (browser_editor.INSTALL + '/bin/code-server', '--version'),
+        ('python3', '/usr/local/lib/patch-code-server-workspace.py', '--verify', browser_editor.INSTALL),
         ('/opt/betterwright/chromium', '--version'),
         ('python3', '/opt/sandbox/profile-check.py'), ('aws', '--version'),
         ('node', '-e', """

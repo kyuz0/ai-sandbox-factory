@@ -659,18 +659,29 @@ fills the available width, then restores the panel. The screenshot and measured
 widths are saved under `automatic-startup/maximized-frostpi.*`.
 The same gate runs the file-reference, clipboard, model-inheritance and queued-message checks below.
 
-Build the Factory image from the current checkout in a disposable sandbox.
-Use the code-server archive pinned in `ai_sandbox_factory/browser_editor.py`.
-Extract it before the test. The browser check needs Podman, socat, Playwright,
-and its Chromium installation.
+Use the published Pi stock image to test its bundled editor. The browser check
+needs Podman, socat, Playwright and its Chromium installation.
 
 ```sh
 .venv/bin/pip install playwright
 .venv/bin/python -m playwright install chromium
 .venv/bin/python tests/frostpi_editor.py \
-  --image FACTORY_IMAGE --code-server /path/to/code-server-4.146.0-linux-amd64 \
+  --image PI_STOCK_IMAGE \
   --output /tmp/factory-frostpi
 ```
+
+For an image without a bundled editor, extract the archive pinned in
+`ai_sandbox_factory/browser_editor.py` into a test-owned directory. Prepare that
+copy once, then add `--code-server` with the same directory to the browser checks:
+
+```sh
+.venv/bin/python ai_sandbox_factory/containers/dev/patch-code-server-workspace.py \
+  /path/to/code-server-4.146.0-linux-amd64
+```
+
+The `--code-server` examples below use this prepared extraction. Fixtures verify
+it without modifying it. The fresh-sandbox gate prepares its own temporary
+extraction automatically when it needs one.
 
 The test uses a network-disabled disposable container and synthetic local
 inference. It opens the installed editor on a fresh workspace, checks the
@@ -730,6 +741,10 @@ Use `--session-controls` to check that saved and temporary editor tabs inherit t
 source tab’s model in a two-folder workspace while the sidebar keeps its selection. The same check edits,
 reorders, removes and steers queued messages during a held response. It verifies
 the delivered order and the original queued image bytes at the synthetic provider.
+The workspace check gates the real renderer's cached and live configuration reads
+so the live folder list arrives before the first workspace assignment. The test
+requires both named folders in Explorer and records that ordering in
+`workspace-order.json`.
 
 Use `--scheduled-tasks` to check that the list appears with pending jobs, survives
 a session restart, and shows a named delivery once. A second restart preserves

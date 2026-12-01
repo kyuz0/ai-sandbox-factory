@@ -17,7 +17,7 @@ import subprocess
 import urllib.request
 from urllib.parse import urlsplit
 
-from . import editor_settings, host_platform, operation_locks
+from . import editor_assets, editor_settings, host_platform, operation_locks
 from .sandbox_options import write_json
 
 VERSION = '4.146.0'
@@ -72,12 +72,40 @@ def checked_archive(cache, supplied=None, arch='x86_64'):
 
 
 def verify_archive(path, checksum=None):
-    digest = hashlib.sha256()
-    with path.open('rb') as source:
-        while block := source.read(1024 * 1024):
-            digest.update(block)
-    if digest.hexdigest() != (checksum or SHA256):
-        raise ValueError('Browser editor archive checksum does not match the pinned release')
+    editor_assets.verify_archive(path, checksum or SHA256)
+
+
+def prepare_installation(container, installation):
+    """Apply the shared editor correction before starting a new editor process."""
+    result = subprocess.run(['podman', 'exec', '-i', '--user', '0', container,
+                             'python3', '-', installation],
+                            input=editor_assets.WORKSPACE_PATCH.read_text(), text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if result.returncode:
+        raise ValueError(f'Could not prepare browser editor {installation} in container '
+                         f'{container} (exit {result.returncode}):\n{result.stdout}')
+
+
+def ensure_installation(container, cache, archive=None, arch='x86_64'):
+    binary = INSTALL + '/bin/code-server'
+    if not subprocess.run(['podman', 'exec', container, 'test', '-x', binary]).returncode:
+        prepare_installation(container, INSTALL)
+        return
+    path = checked_archive(cache, archive, arch)
+    staging = INSTALL + '.install-' + secrets.token_hex(8)
+    subprocess.run(['podman', 'exec', '--user', '0', container,
+                    'mkdir', '-m', '755', staging], check=True)
+    try:
+        with path.open('rb') as source:
+            subprocess.run(['podman', 'exec', '-i', '--user', '0', container,
+                            'tar', '-xz', '--no-same-owner', '--strip-components=1', '-C', staging],
+                           stdin=source, check=True)
+        prepare_installation(container, staging)
+        subprocess.run(['podman', 'exec', '--user', '0', container,
+                        'mv', '-T', staging, INSTALL], check=True)
+    finally:
+        subprocess.run(['podman', 'exec', '--user', '0', container, 'rm', '-rf', staging],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def validate_head(head, host, scheme="http", *, embedded_navigation=False, toolbar_navigation=False):
@@ -534,22 +562,7 @@ def open_browser_editor(config, state, archive=None, background=False, open_tab=
             raise ValueError('The browser editor requires rootless Podman')
         arch = subprocess.check_output(['podman', 'exec', container, 'uname', '-m'], text=True).strip()
         release(arch)
-        binary = INSTALL + '/bin/code-server'
-        if subprocess.run(['podman', 'exec', container, 'test', '-x', binary]).returncode:
-            path = checked_archive(state.parent / '.browser-editor-downloads', archive, arch)
-            staging = INSTALL + '.install-' + secrets.token_hex(8)
-            subprocess.run(['podman', 'exec', '--user', '0', container,
-                            'mkdir', '-m', '755', staging], check=True)
-            try:
-                with path.open('rb') as source:
-                    subprocess.run(['podman', 'exec', '-i', '--user', '0', container,
-                        'tar', '-xz', '--no-same-owner', '--strip-components=1', '-C', staging],
-                        stdin=source, check=True)
-                subprocess.run(['podman', 'exec', '--user', '0', container,
-                                'mv', '-T', staging, INSTALL], check=True)
-            finally:
-                subprocess.run(['podman', 'exec', '--user', '0', container, 'rm', '-rf', staging],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        ensure_installation(container, state.parent / '.browser-editor-downloads', archive, arch)
         from . import primary_workspace, native_editor
         if primary_workspace.agent(config) != 'pi':
             native_editor.install(config, container, arch)

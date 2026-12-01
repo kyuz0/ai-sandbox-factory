@@ -160,6 +160,10 @@ Do not solve VM mount failures with recursive ownership changes or wider host mo
 
 ## Async work and test isolation
 
+- If initialization can finish before its initial snapshot is published, adopt
+  the current authoritative values before marking it ready. A readiness flag
+  alone does not reconcile stale data. Force both callback orders in regression
+  tests and assert the state received by the actual client.
 - Publish model-visible settings only after the owning change succeeds. Test
   resumed conversations with the pinned clients' actual model requests, not
   just generated hook files. Cached instructions must not contradict current

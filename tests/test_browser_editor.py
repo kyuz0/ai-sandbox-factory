@@ -146,6 +146,65 @@ class Requests(unittest.TestCase):
             with patch.object(editor, 'SHA256', hashlib.sha256(b'fixture').hexdigest()):
                 self.assertEqual(editor.checked_archive(Path(folder), str(file)), file)
 
+    def test_existing_editor_is_prepared_without_downloading_an_archive(self):
+        with patch.object(editor.subprocess, 'run', return_value=Mock(returncode=0, stdout='')) as run, \
+                patch.object(editor, 'checked_archive') as archive:
+            editor.ensure_installation('fixture-container', Path('/unused-cache'))
+        archive.assert_not_called()
+        self.assertEqual(run.call_count, 2)
+        command = run.call_args.args[0]
+        self.assertEqual(command, ['podman', 'exec', '-i', '--user', '0', 'fixture-container',
+                                   'python3', '-', editor.INSTALL])
+        self.assertEqual(run.call_args.kwargs['input'], editor.editor_assets.WORKSPACE_PATCH.read_text())
+
+    def test_installation_does_not_publish_a_stage_that_fails_preparation(self):
+        commands = []
+        def run(command, **kwargs):
+            commands.append(command)
+            return Mock(returncode=1 if command[3:5] == ['test', '-x'] else 0)
+        with tempfile.TemporaryDirectory() as folder:
+            archive = Path(folder) / 'code-server.tar.gz'
+            archive.write_bytes(b'archive fixture')
+            with patch.object(editor.subprocess, 'run', side_effect=run), \
+                    patch.object(editor, 'checked_archive', return_value=archive), \
+                    patch.object(editor.secrets, 'token_hex', return_value='fixture'), \
+                    patch.object(editor, 'prepare_installation', side_effect=ValueError('Unrecognized editor assets')) as prepare:
+                with self.assertRaisesRegex(ValueError, 'Unrecognized editor assets'):
+                    editor.ensure_installation('fixture-container', Path(folder))
+                prepare.assert_called_once_with('fixture-container', editor.INSTALL + '.install-fixture')
+        self.assertFalse(any('mv' in command for command in commands), commands)
+        self.assertEqual(commands[-1][-3:], ['rm', '-rf', editor.INSTALL + '.install-fixture'])
+
+    def test_preparation_error_retains_the_operation_container_path_and_diagnostic(self):
+        detail = 'workbench.js has SHA-256 unexpected; review the upstream correction'
+        with patch.object(editor.subprocess, 'run', return_value=Mock(returncode=41, stdout=detail)):
+            with self.assertRaises(ValueError) as result:
+                editor.prepare_installation('fixture-container', '/opt/test-editor')
+        message = str(result.exception)
+        for value in ('prepare browser editor', 'fixture-container', '/opt/test-editor', 'exit 41', detail):
+            self.assertIn(value, message)
+
+    def test_reopening_an_active_editor_does_not_change_its_installed_assets(self):
+        from ai_sandbox_factory import sandbox
+        import fcntl
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            current = {'Id': 'a' * 64, 'State': {'Running': True}}
+            preferences = editor.editor_settings.validate({'mode': 'browser'})
+            info = {'container': current['Id'], 'preferences': preferences, 'url': 'http://127.0.0.1:1'}
+            with patch.object(editor.host_platform, 'check_engine'), \
+                    patch.object(sandbox, 'inspect', return_value=current), \
+                    patch.object(sandbox, 'names', return_value=('fixture', 'gateway')), \
+                    patch.object(editor, 'runtime', return_value=info), \
+                    patch.object(editor, 'show_url') as show, \
+                    patch.object(editor, 'ensure_installation') as install, \
+                    (state / 'browser-editor.lock').open('a+') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                editor.open_browser_editor({'engine': 'podman'}, state, background=True,
+                                           recover=False, preferences=preferences)
+                install.assert_not_called()
+                show.assert_called_once_with(info['url'], True)
+
     def test_running_retired_client_requires_explicit_stop(self):
         from ai_sandbox_factory import sandbox
         import fcntl

@@ -94,6 +94,7 @@ COPY local-knowledge-status.mjs /opt/sandbox/local-knowledge-status.mjs
 COPY profile-guide.mjs /opt/sandbox/profile-guide.mjs
 RUN rm -rf /opt/pi-security/node_modules/pi-goal
 COPY bootstrap.py /usr/local/lib/sandbox-bootstrap.py
+COPY patch-code-server-workspace.py /usr/local/lib/patch-code-server-workspace.py
 COPY ssh-status.py /usr/local/bin/sandbox-ssh-status
 COPY communications-config.py /usr/local/lib/sandbox-communications.py
 COPY web-access-config.py /usr/local/lib/sandbox-web-access.py

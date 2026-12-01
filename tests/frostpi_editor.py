@@ -1282,6 +1282,13 @@ p.write_text(json.dumps(v))
                 port.bind(('127.0.0.1', 0))
                 address = f'127.0.0.1:{port.getsockname()[1]}'
             editor_dir = '/opt/test-code-server' if code_server else browser_editor.INSTALL
+            if code_server:
+                from ai_sandbox_factory import editor_assets
+                editor_assets.prepare_extracted_editor(code_server, verify_only=True)
+            elif subprocess.run(['podman', 'exec', name, 'test', '-x', editor_dir + '/bin/code-server']).returncode:
+                raise ValueError(f'Image {image} has no bundled browser editor at {editor_dir}. '
+                                 'Use the published Pi stock image or provide --code-server '
+                                 'with a prepared copy of the pinned editor.')
             settings = {'binary': editor_dir + '/bin/code-server', 'cwd': cwd,
                         'authority': address, 'password_hash': '', 'watch_fallback': (EDITOR / 'watch-fallback.cjs').read_text()}
             with (output / 'editor.log').open('w') as log, sync_playwright() as playwright:
@@ -1299,7 +1306,13 @@ p.write_text(json.dumps(v))
                 page = browser.new_page(viewport={'width': 1440, 'height': 960})
                 errors = []
                 page.on('pageerror', lambda error: errors.append(str(error)))
+                verify_workspace_order = None
+                if session_controls:
+                    from frostpi_workspace_race import gate_workspace_initialization
+                    verify_workspace_order = gate_workspace_initialization(page)
                 page.goto(f'http://{address}/?{editor_target}')
+                if verify_workspace_order:
+                    (output / 'workspace-order.json').write_text(json.dumps(verify_workspace_order()))
                 page.locator('.monaco-workbench').wait_for(timeout=60000)
                 deadline = time.monotonic() + 40
                 while time.monotonic() < deadline:
@@ -1682,8 +1695,6 @@ if __name__ == '__main__':
         parser.error('--subagent-case requires --subagents')
     if args.subagent_client and not (args.subagents or args.subagent_compaction):
         parser.error('--subagent-client requires --subagents or --subagent-compaction')
-    if not args.code_server:
-        parser.error('--code-server is required for VS Code browser checks')
     check(args.image, args.code_server.resolve() if args.code_server else None, args.output.resolve(), args.chromium,
           args.startup_only, args.chat_workflows, args.session_naming, args.tool_images, args.folder_access,
           args.streaming_metrics, args.profile_prompt, args.subagents, args.subagent_case, args.subagent_client,
