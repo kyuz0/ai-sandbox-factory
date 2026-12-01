@@ -484,6 +484,7 @@ class FactoryImagePublication(unittest.TestCase):
 
     def test_prebuilt_lifecycle_has_a_separate_runner_and_is_required(self):
         workflow = yaml.load((CHECKOUT / '.github/workflows/checks.yml').read_text(), Loader=yaml.BaseLoader)
+        self.assertIn('tests/**', workflow['on']['push']['paths'])
         jobs = workflow['jobs']
         prebuilt = jobs['prebuilt-images']
         commands = [step.get('run', '') for step in prebuilt['steps']]
