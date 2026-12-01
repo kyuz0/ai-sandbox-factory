@@ -2013,6 +2013,7 @@ class ModelsScreen(Screen):
                 service.assign_provider_key(name, provider, choice, log)
 
         app = self.app
+        target = ('plugin', name, provider)
         def completed(job):
             # Read the current assignment even when setup stopped after changing it.
             if live_ui_owner(self):
@@ -2020,12 +2021,14 @@ class ModelsScreen(Screen):
                 self.refresh_approval_models()
 
         def continue_setup(_):
-            if choose_model:
+            if choose_model and app.latest_connection_jobs.get(target) is job:
                 app.push_screen(ModelDialog(name, provider, plugin_label=label or provider, optional=True))
 
-        app.start_task(name, 'API key · ' + (label or provider), task,
-                       on_complete=completed, on_success=continue_setup,
-                       followup_label='Choose a model' if choose_model else 'View model settings')
+        job = app.start_task(name, 'API key · ' + (label or provider), task,
+                             on_complete=completed, on_success=continue_setup,
+                             followup_label='Choose a model' if choose_model else 'View model settings')
+        if job is not None:
+            app.latest_connection_jobs[target] = job
 
     def open_plugin_model(self, provider, *, optional=False):
         label = self.providers[provider].get('description') or provider
@@ -4822,6 +4825,8 @@ class Cockpit(App):
         self.records = []
         self.jobs = []
         self.job_completions = {}
+        # Setup follow-ups can outlive their settings screen.
+        self.latest_connection_jobs = {}
         self._dashboard_jobs = ()
         self.upgrade_job = None
         self.sort_field = "started"

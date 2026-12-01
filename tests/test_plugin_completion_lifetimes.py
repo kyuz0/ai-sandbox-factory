@@ -10,6 +10,7 @@ from unittest.mock import patch
 from textual.screen import Screen
 from textual.widgets import Button
 
+from ai_sandbox_factory.models_ui import ModelDialog
 from ai_sandbox_factory.sandbox_tui import Cockpit, ModelsScreen
 from test_document_search_ui import embedding_provider_fixture
 from test_hosted_models_ui import ModelService
@@ -21,7 +22,7 @@ class PluginCompletionLifetimes(unittest.IsolatedAsyncioTestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch('ai_sandbox_factory.updates.available_update', return_value=None))
         service = ModelService([])
-        status = {'configured': ['example'], 'assignments': {'example': {'label': 'Original key'}}}
+        status = {'configured': [], 'assignments': {}}
         lookups = []
         def key_status(name):
             lookups.append(name)
@@ -34,7 +35,7 @@ class PluginCompletionLifetimes(unittest.IsolatedAsyncioTestCase):
             await app.push_screen(form)
             await wait_for(pilot, lambda: form.key_status == status)
             first_job = None
-            for disconnect, partial_failure in ((False, False), (True, True), (True, False)):
+            for disconnect, partial_failure in ((False, False), (True, True), (True, False), (False, False)):
                 with self.subTest(disconnect=disconnect, partial_failure=partial_failure):
                     started, release = Event(), Event()
                     def change(*args):
@@ -62,14 +63,25 @@ class PluginCompletionLifetimes(unittest.IsolatedAsyncioTestCase):
                     caption = str(form.query_one('#assigned-provider-key').render())
                     self.assertIn('None assigned' if disconnect else 'Updated key', caption)
                     self.assertEqual(job.result, 'Failed' if partial_failure else 'Complete')
+                    await app.pop_screen()
                     if first_job is None:
                         first_job = job
-                    await app.pop_screen()
-            lookups_before = len(lookups)
-            app.show_job(first_job)
+                        self.assertEqual(first_job.followup[0], 'Choose a model')
+                        await app.pop_screen()
+                        form = ModelsScreen(record)
+                        await app.push_screen(form)
+                        await wait_for(pilot, lambda: form.key_status == status)
+                    elif disconnect and not partial_failure:
+                        lookups_before = len(lookups)
+                        app.show_job(first_job)
+                        await pilot.pause()
+                        app.screen.query_one('#job-continue', Button).press()
+                        await wait_for(pilot, lambda: first_job.followup is None)
+                        self.assertIs(app.screen, form)
+                        self.assertEqual(len(lookups), lookups_before)
+                        self.assertIn('None assigned', str(form.query_one('#assigned-provider-key').render()))
+            app.show_job(job)
             await pilot.pause()
             app.screen.query_one('#job-continue', Button).press()
-            await wait_for(pilot, lambda: first_job.followup is None)
-            self.assertIs(app.screen, form)
-            self.assertEqual(len(lookups), lookups_before)
-            self.assertIn('None assigned', str(form.query_one('#assigned-provider-key').render()))
+            await wait_for(pilot, lambda: isinstance(app.screen, ModelDialog))
+            self.assertEqual(app.screen.provider, 'example')

@@ -208,6 +208,9 @@ Do not solve VM mount failures with recursive ownership changes or wider host mo
   `start_task(on_complete=...)` callback for current facts and errors; queue owned
   async rendering with `call_later`. Success/failure follow-ups are user actions,
   not completion delivery. Test the real hidden-job path as well.
+  Setup actions retained in Jobs must match the latest change to that sandbox
+  and connection, including changes from a reopened Settings screen. Test an
+  obsolete action alongside a current action that still opens its setup form.
   When a test expects a genuinely asynchronous change, wait for that specific result instead of
   assuming a timer ran during `pilot.pause()`. Screen-stack insertion precedes
   completed mounting; await the mounted view before a test tears it down. Test

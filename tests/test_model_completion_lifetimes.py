@@ -75,6 +75,16 @@ class HiddenModelJobs(unittest.IsolatedAsyncioTestCase):
                     await app.pop_screen()
                     await pilot.pause()
                     self.assertIs(app.screen, origin)
+                    if operation == 'save' and not fail:
+                        # The next settings screen reads the saved connection back.
+                        providers = list(fields.saved.values())
+                        await app.pop_screen()
+                        origin = ModelsScreen({'name': 'demo', 'config': {'model_providers': []}})
+                        with patch.object(self.service, 'hosted_request', return_value={'providers': providers}):
+                            await app.push_screen(origin)
+                            await app.workers.wait_for_complete()
+                        fields = origin.query_one(HostedProviders)
+                        self.assertIn('together', fields.saved)
 
             # A past save still has an optional model-selection follow-up in Jobs.
             app.show_job(saved_job)
@@ -83,6 +93,9 @@ class HiddenModelJobs(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
             self.assertIs(app.screen, origin)
             self.assertNotIn('together', fields.saved)
+            fields.save({'provider': 'together', 'key': 'synthetic-secret'})
+            await wait_for(pilot, lambda: isinstance(app.screen, ModelDialog))
+            self.assertEqual(app.screen.provider, 'together')
 
     async def test_hidden_catalogue_refresh_updates_live_picker_and_preserves_filter(self):
         app = Cockpit(self.root, self.service)

@@ -266,6 +266,7 @@ class HostedProviders(Vertical):
     def save(self,value):
         app, name = self.app, self.sandbox_name
         provider = value['provider']
+        target = ('hosted', name, provider)
         self.connection_revision += 1
         revision = self.connection_revision
         before = self.saved.get(provider)
@@ -279,8 +280,7 @@ class HostedProviders(Vertical):
             log(message)
             return reply, message
         def choose_model(_):
-            if (not credentials_only and app.is_running
-                    and revision >= self.applied_revisions.get(provider, 0)):
+            if not credentials_only and app.is_running and app.latest_connection_jobs.get(target) is job:
                 app.push_screen(ModelDialog(name, provider))
         job = app.start_task(name, 'Save ' + hosted_models.PROVIDERS[provider] + ' connection', save,
                              working='Saving connection', on_success=choose_model,
@@ -288,6 +288,8 @@ class HostedProviders(Vertical):
                              followup_label='Return to connections' if credentials_only else 'Choose a chat model')
         if job is None:
             self.connection_revision -= 1
+        else:
+            app.latest_connection_jobs[target] = job
 
     def connection_completed(self, provider, revision, job):
         if not live_ui_owner(self) or revision < self.applied_revisions.get(provider, 0):
@@ -323,6 +325,8 @@ class HostedProviders(Vertical):
                              followup_label='Return to connections')
         if job is None:
             self.connection_revision -= 1
+        else:
+            app.latest_connection_jobs['hosted', name, provider] = job
 
 
 class ModelDialog(EntryDialog):
