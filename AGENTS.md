@@ -160,6 +160,14 @@ Do not solve VM mount failures with recursive ownership changes or wider host mo
 
 ## Async work and test isolation
 
+- Test optional client features when disabled, empty or missing required settings,
+  and after removal and restoration. Load the generated configuration with the
+  pinned client; JSON assertions alone do not prove that startup works. Never
+  enable an unselected provider to make an incomplete configuration valid.
+- Keep previous resource ownership until the corresponding client settings are
+  written successfully. Test removing optional declarations and failing before
+  commit, then retrying, while preserving unrelated user registrations.
+
 - If initialization can finish before its initial snapshot is published, adopt
   the current authoritative values before marking it ready. A readiness flag
   alone does not reconcile stale data. Force both callback orders in regression

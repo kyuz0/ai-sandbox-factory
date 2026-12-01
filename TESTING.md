@@ -1401,6 +1401,9 @@ changes. Documentation, tests and workflows alone must not trigger a release.
 
 ## Web Search
 
+`test_web_access` checks missing-provider settings, both credential-publication
+stages, provider removal and restoration, and unchanged advanced settings.
+
 Run `PYTHONPATH=tests .venv/bin/python -m unittest test_curlie_catalog test_web_access test_tui.WebAccessUITests`
 to check the first Curlie download, reuse of the saved copy, and updates to one
 sandbox at a time. The tests also check that an invalid download leaves the
@@ -1714,6 +1717,8 @@ Model replies in these checks came from synthetic fixtures.
 
 Run `tests/test_packages_ui.py` and the registry and bootstrap suites. Check all three
 Library tabs and the read-only profile details at the three terminal review sizes.
+`test_bootstrap_resources` checks omitted prompt declarations and failed
+initialization followed by retry, preserving the user's own registrations.
 Run `tests/frostpi_editor.py --profile-prompt examples/profile` with the image and
 code-server arguments from the [FrostPi check](#frostpi-editor-and-shared-pi-goals).
 The synthetic model verifies that Pi CLI and FrostPi send the addendum once after
@@ -2270,6 +2275,10 @@ The real `--features-only` fixture saves and clears a category group through the
 network worker without replacing the editor. `--categories-only` runs that flow alone.
 The `--features-only` fixture checks Pi search providers, endpoint-bound keys,
 masked review, key-write failure and retry, and key rotation without replacement.
+It removes and restores the key in Only-provider mode, checks that search stays
+disabled without a ready provider, and opens FrostPi after both changes.
+An installed Pi CLI session reports its actual tools and commands in both states
+without sending a model request.
 It discovers, imports, updates and removes a real skill, verifies its installed
 files and checks FrostPi after each change. It also tests the toolbar tab's
 hover and keyboard feedback at desktop and narrow widths.

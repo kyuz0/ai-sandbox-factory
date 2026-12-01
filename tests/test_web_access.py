@@ -8,6 +8,20 @@ from ai_sandbox_factory import network_groups as groups, web_access, sandbox
 from ai_sandbox_factory.sandbox_options import options
 
 
+def project_search(root, selection, changes=None):
+    import runpy
+    configure = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+        'ai_sandbox_factory/containers/dev/web-access-config.py'))['configure']
+    agent = Path(root) / 'agent'
+    runtime = Path(root) / 'runtime'
+    agent.mkdir(exist_ok=True)
+    runtime.mkdir(exist_ok=True)
+    (runtime / 'web-providers.json').write_text(json.dumps(selection))
+    (runtime / 'web-search.json').write_text(json.dumps(web_access.extension_config(selection)))
+    statuses = configure(agent, runtime, changes)
+    return statuses, json.loads((agent / 'web-search.json').read_text())
+
+
 class WebAccessTests(unittest.TestCase):
     def test_service_permissions_follow_selection(self):
         exa = {'enabled': True}
@@ -93,6 +107,14 @@ class WebAccessTests(unittest.TestCase):
             config = json.loads((agent / 'web-search.json').read_text())
             self.assertEqual(config['webSearch'], {'enabled': False})
             self.assertEqual(config['commands']['websearch'], {'enabled': False})
+            self.assertFalse({'braveApiKey', 'exaApiKey', 'openaiApiKey'} & config.keys())
+            self.assertTrue(configure(agent, runtime, status_only=True)['brave'])
+            self.assertEqual(web_access.guidance(value), '')
+            value['enabled'] = True; save(); configure(agent, runtime)
+            config = json.loads((agent / 'web-search.json').read_text())
+            self.assertEqual(config['webSearch'], {'allowedProviders': ['exa', 'brave']})
+            self.assertEqual(config['braveApiKey'], 'saved-for-later')
+            self.assertNotIn('commands', config)
             with self.assertRaises(ValueError):
                 configure(agent, runtime, {'unknown': 'key'})
 
@@ -147,6 +169,51 @@ class WebAccessTests(unittest.TestCase):
             self.assertNotIn('commands', config())
             self.assertEqual(config()['braveApiKey'], 'synthetic-restored')
             self.assertNotIn('exaApiKey', config())
+
+    def test_auto_keeps_remaining_provider_until_last_private_key_is_removed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            value = web_access.settings({'enabled': True, 'mode': 'auto', 'providers': {
+                'brave': {'has_key': True}, 'tavily': {'has_key': True}}})
+            def remove_key(name):
+                nonlocal value
+                changes = {name: ''}
+                statuses, immediate = project_search(temp, value, changes)
+                value = web_access.update_key_status(value, statuses, changes)
+                _, settled = project_search(temp, value)
+                self.assertEqual(settled, immediate)
+                return settled
+
+            _, both = project_search(temp, value, {'brave': 'synthetic-brave', 'tavily': 'synthetic-tavily'})
+            self.assertEqual(both['webSearch'], {'allowedProviders': ['brave', 'tavily']})
+            partial = remove_key('brave')
+            self.assertEqual(partial['webSearch'], {'allowedProviders': ['tavily']})
+            self.assertNotIn('commands', partial)
+            self.assertNotIn('braveApiKey', partial)
+            self.assertEqual(partial['tavilyApiKey'], 'synthetic-tavily')
+            empty = remove_key('tavily')
+            self.assertEqual(empty['provider'], 'auto')
+            self.assertEqual(empty['webSearch'], {'enabled': False})
+            self.assertEqual(empty['commands']['websearch'], {'enabled': False})
+            self.assertNotIn('tavilyApiKey', empty)
+
+    def test_saved_only_searxng_becomes_ready_when_its_endpoint_is_set(self):
+        with tempfile.TemporaryDirectory() as temp:
+            value = web_access.settings({'enabled': True, 'mode': 'searxng',
+                                         'providers': {'exa': {}, 'searxng': {}}})
+            _, missing = project_search(temp, value)
+            self.assertEqual(missing, web_access.extension_config(value))
+            self.assertEqual(missing['provider'], 'searxng')
+            self.assertEqual(missing['webSearch'], {'enabled': False})
+            self.assertEqual(missing['commands']['websearch'], {'enabled': False})
+            self.assertNotIn('searxngBaseUrl', missing)
+            self.assertEqual(web_access.destinations(value), [])
+            value['providers']['searxng']['endpoint'] = 'https://search.example.org'
+            _, ready = project_search(temp, value)
+            self.assertEqual(ready, web_access.extension_config(value))
+            self.assertEqual(ready['webSearch'], {'allowedProviders': ['searxng']})
+            self.assertEqual(ready['searxngBaseUrl'], 'https://search.example.org')
+            self.assertNotIn('commands', ready)
+            self.assertEqual(web_access.destinations(value), [('search.example.org', 443)])
 
     def test_ready_provider_keeps_previous_fingerprint_and_manual_settings(self):
         import hashlib

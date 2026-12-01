@@ -145,6 +145,7 @@ image_resources = {
                    '/opt/pi-security/packages/pi-session-schedule/index.mjs']
                   + (subagent_extensions if subagents_enabled else []),
     'skills': [],
+    'prompts': [],
 }
 # Profiles may register image-local resources without carrying user configuration.
 profile_resources = Path('/opt/sandbox/resources.json')
@@ -156,7 +157,7 @@ for resource_file in (profile_resources, Path('/opt/sandbox/extra-resources.json
             raise ValueError('Invalid profile resource declaration')
         for resource in resources:
             path = Path(resource)
-            if not path.is_absolute() or not path.resolve().is_relative_to('/opt'):
+            if not path.is_absolute() or not path.resolve().is_relative_to(Path('/opt')):
                 raise ValueError('Profile resources must live under /opt')
         image_resources.setdefault(key, []).extend(resources)
 settings['skills'] = [p for p in settings.get('skills', []) if not isinstance(p, str) or not p.startswith('/opt/extra-skills/')]
@@ -168,8 +169,7 @@ managed = {key: set(values) | set(previous.get(key, [])) for key, values in imag
 managed['extensions'].add('/opt/pi-local-model-manager/extensions/local-models.js')
 if not Path('/opt/sandbox/provider-resources.json').exists():
     image_resources['extensions'].append('/opt/pi-local-model-manager/extensions/local-models.js')
-resource_state.write_text(json.dumps(image_resources))
-resource_state.chmod(0o600)
+profile_registrations = json.dumps(image_resources)
 managed['extensions'].add('/opt/pi-security/node_modules/pi-goal/.pi/extensions/pi-goal/index.ts')
 managed['skills'].add('/opt/pi-security/node_modules/pi-goal/skills')
 goal_extension = '/opt/pi-goal/index.js'
@@ -241,6 +241,9 @@ if subagents_enabled and Path(subagent_extensions[-1]).exists():
     if '/opt/pi-security/agents' not in scan_dirs:
         scan_dirs.append('/opt/pi-security/agents')
 settings_file.write_text(json.dumps(settings, indent=2) + '\n')
+# A failed registration must retain the previous ownership record for retry.
+resource_state.write_text(profile_registrations)
+resource_state.chmod(0o600)
 
 # Pi natively reads this file; preserve user instructions around the managed block.
 profile_text = profile_instructions()
