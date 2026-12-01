@@ -1,14 +1,14 @@
 {
-  "checked_at": "2026-12-01T14:23:56.336468+00:00",
-  "candidate_run": "46664817780",
+  "checked_at": "2026-12-01T15:48:44.121836+00:00",
+  "candidate_run": 46678472245,
   "components": {
     "Pi reviewer": {
-      "current": "22143d5",
-      "available": "5790939",
+      "current": "5790939",
+      "available": "957eeda",
       "changed": true,
       "status": "updated"
     }
   },
-  "base_commit": "e8f06cf4bb7ff19b28254ccac0e4d8311d86d971",
+  "base_commit": "4edbfd9966a99e17400599147fcbc14dcbdd8a72",
   "review_head": ""
 }
