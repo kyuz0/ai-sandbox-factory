@@ -162,11 +162,13 @@ class CredentialFields(Vertical):
         def forget(log):
             provider_credentials.forget(ref)
             log('Forgot saved key “' + label + '”. Existing sandbox connections keep their keys.')
-        def forgotten(_):
-            if live_ui_owner(self):
-                self.refresh_choices()
+        def forgotten(job):
+            if job.result == 'Complete' and live_ui_owner(self) and ref in self.saved:
+                selected = self.query_one('#saved-key', Select).value
+                replacement = self.query_one('#replace-key', Select).value
+                self.refresh_choices(selected, replacement)
         app.start_task('Saved API keys', 'Forget saved key “' + label + '”', forget,
-                       working='Forgetting saved key', on_success=forgotten,
+                       working='Forgetting saved key', on_complete=forgotten, on_success=lambda _: None,
                        followup_label='Return to saved keys')
 
 

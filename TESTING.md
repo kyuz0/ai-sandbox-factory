@@ -12,7 +12,7 @@ python3 -m venv .venv
 .venv/bin/pip install -e .
 .venv/bin/python -m unittest discover -s tests -p 'test_*.py'
 npm ci --prefix ai_sandbox_factory/containers/inference --ignore-scripts
-node --test tests/test_knowledge_policy.mjs tests/test_provider_runtime.mjs tests/test_web_search_policy.mjs tests/test_inference_broker.mjs tests/test_editor_watch_fallback.cjs tests/test_sandbox_context.mjs
+node --test tests/test_knowledge_policy.mjs tests/test_provider_runtime.mjs tests/test_web_search_policy.mjs tests/test_inference_broker.mjs tests/test_editor_watch_fallback.cjs tests/test_sandbox_context.mjs tests/test_reviewed_actions.mjs
 ```
 
 These suites use fixtures without account credentials. For macOS, put fixtures
@@ -46,8 +46,11 @@ and after newer requests. They also check that live views still update, accepted
 jobs retain their results and abandoned staging is closed:
 
 ```sh
-PYTHONPATH=.:tests .venv/bin/python -m unittest test_cockpit_lifetimes test_queued_ui_lifetimes test_model_worker_lifetimes test_settings_worker_lifetimes test_sandbox_settings_lifetimes
+PYTHONPATH=.:tests .venv/bin/python -m unittest discover -s tests -p 'test_*lifetimes.py'
 ```
+
+The job cases exercise hidden jobs through completion and retry. They preserve
+newer screens and selections and retain completed results.
 
 The browser toolbar and remote-desktop fixtures also reverse HTTP/clipboard
 completion order and check that newer drafts and accepted updates survive.

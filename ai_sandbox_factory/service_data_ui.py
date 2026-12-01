@@ -9,7 +9,7 @@ from textual.widgets import Button, Footer, Header, Input, Label, Select, Static
 
 from . import profile_edit, profile_runtime, profile_services, service_data
 from .file_browser import PathField
-from .tui_widgets import Bullet, Details, Feedback
+from .tui_widgets import Bullet, Details, Feedback, active_ui_owner, live_event_control, live_ui_owner
 
 
 def saved_label(row):
@@ -73,6 +73,8 @@ class SavedServiceData(Screen):
         return next(row for row in self.saved if row['id'] == value)
 
     def on_mount(self):
+        if not live_ui_owner(self):
+            return
         if self.saved:
             self.refresh_details()
             self.query_one('#saved-data-set').focus()
@@ -81,7 +83,7 @@ class SavedServiceData(Screen):
 
     @on(Select.Changed, '#saved-data-set')
     def changed(self, event):
-        if self.is_mounted and event.value == event.select.value:
+        if live_event_control(self, event.select) and event.value == event.select.value:
             self.refresh_details()
 
     def refresh_details(self):
@@ -102,15 +104,20 @@ class SavedServiceData(Screen):
 
     @on(Button.Pressed, '#saved-data-export')
     def export_data(self):
+        if not active_ui_owner(self):
+            return
         self.app.push_screen(ExportServiceData(self.record, self.selected()))
 
     @on(Button.Pressed, '#saved-data-restore')
     def restore_data(self):
+        if not active_ui_owner(self):
+            return
         self.app.push_screen(RestoreServiceData(self.record, self.selected()))
 
     @on(Button.Pressed, '#saved-data-back')
     def action_back(self):
-        self.app.pop_screen()
+        if active_ui_owner(self):
+            self.app.pop_screen()
 
 
 class ExportServiceData(Screen):
@@ -148,17 +155,21 @@ class ExportServiceData(Screen):
         yield Footer()
 
     def on_mount(self):
+        if not live_ui_owner(self):
+            return
         self.query_one('#service-export-path', Input).focus()
 
     @on(Select.Changed, '#service-export-volume')
     def volume_changed(self, event):
-        if self.is_mounted and event.value == event.select.value and event.value != Select.BLANK:
+        if live_event_control(self, event.select) and event.value == event.select.value and event.value is not Select.NULL:
             field = self.query_one('#service-export-path', Input)
             if field.value in [self.default_path(key) for key in self.saved['volumes']]:
                 field.value = self.default_path(event.value)
 
     @on(Button.Pressed, '#service-export-go')
     def export_data(self):
+        if not active_ui_owner(self):
+            return
         path = self.query_one('#service-export-path', Input).value.strip()
         if not path:
             self.query_one('#service-export-error', Feedback).update('Enter a new archive file on this computer.')
@@ -168,14 +179,16 @@ class ExportServiceData(Screen):
         app, name = self.app, self.record['name']
         args = ['service-data-export', name, '--saved', self.saved['id'], '--volume', volume, '--output', path]
         app.pop_screen()
-        app.pop_screen()
+        if isinstance(app.screen, SavedServiceData) and app.screen.record['name'] == name:
+            app.pop_screen()
         app.start_settings_job(name, 'Export service data · ' + name,
             lambda log, update: app.service.run_update(args, log, update), cooperative=True,
             success_message='Service data exported to ' + path + '.')
 
     @on(Button.Pressed, '#service-export-back')
     def action_back(self):
-        self.app.pop_screen()
+        if active_ui_owner(self):
+            self.app.pop_screen()
 
 
 class RestoreServiceData(Screen):
@@ -224,6 +237,8 @@ class RestoreServiceData(Screen):
         yield Footer()
 
     def on_mount(self):
+        if not live_ui_owner(self):
+            return
         if self.targets:
             self.refresh_mapping()
             self.query_one('#service-restore-target').focus()
@@ -232,7 +247,7 @@ class RestoreServiceData(Screen):
 
     @on(Select.Changed, '#service-restore-target')
     def target_changed(self, event):
-        if self.is_mounted and event.value == event.select.value:
+        if live_event_control(self, event.select) and event.value == event.select.value:
             self.refresh_mapping()
 
     def refresh_mapping(self):
@@ -249,13 +264,16 @@ class RestoreServiceData(Screen):
 
     @on(Button.Pressed, '#service-restore-go')
     def restore_data(self):
+        if not active_ui_owner(self):
+            return
         from .sandbox_tui import Confirm
         app, name = self.app, self.record['name']
         target = self.query_one('#service-restore-target', Select).value
         def confirmed(yes):
-            if yes:
+            if yes and active_ui_owner(self):
                 app.pop_screen()
-                app.pop_screen()
+                if isinstance(app.screen, SavedServiceData) and app.screen.record['name'] == name:
+                    app.pop_screen()
                 args = ['service-data-restore', name, '--saved', self.saved['id'], '--service', target]
                 app.start_settings_job(name, 'Restore service data · ' + name,
                     lambda log, update: app.service.run_update(args, log, update), cooperative=True,
@@ -270,4 +288,5 @@ class RestoreServiceData(Screen):
 
     @on(Button.Pressed, '#service-restore-back')
     def action_back(self):
-        self.app.pop_screen()
+        if active_ui_owner(self):
+            self.app.pop_screen()

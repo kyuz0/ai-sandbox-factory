@@ -110,6 +110,13 @@ review and later user clarification; never substitute a blanket credential-use
 deny. Test legitimate authentication alongside unrelated harvesting, printing
 and exfiltration denials.
 
+Check the complete guidance chain: generated agent instructions, tool guidance,
+reviewer policy and displayed decision. A later explicit clarification remains
+user evidence after an earlier denial. Preserve the reviewer’s outcome and
+reason; needing more information is not a policy denial. Pair each credential
+matcher regression with permitted authentication or public metadata and actual
+secret disclosure. Quoted documentation is not an executed upload.
+
 Search defaults and sandbox copies must keep credentials separate from options.
 Match keys to both provider and endpoint; a copy without keys must not inherit
 workstation defaults. Full configuration copies reuse package snapshots, with fresh
@@ -166,15 +173,18 @@ Do not solve VM mount failures with recursive ownership changes or wider host mo
   in that reference, and test prompt size, readable access and credential exclusion.
 
 - Give every queued UI event, including Mount and control changes, timer and
-  worker result an owner. Resolve widgets on the UI thread. Check that the app
-  is running, the owning widget is running
-  and attached, and its screen is still on the stack before rendering. In Textual, shutdown
+  worker result an owner. Resolve widgets on the UI thread. Use `live_ui_owner`
+  to check the app, widget and owning screen are running and the screen is still
+  on the stack. Use `live_event_control` for a queued event’s source. Shutdown
   starts before children are removed; `is_mounted` can remain true after removal,
   and one attached sibling does not prove the rest of a view exists.
   Check request identity on success and failure so an older result cannot
-  overwrite a newer one. When a list has changed, verify the option itself
-  before using a queued event’s index.
-  Handle queued menu, Back and Cancel input only while its screen is active.
+  overwrite a newer one. Invalidate a request when leaving its choice even if
+  no replacement request starts. Keep independent load and save state separate.
+  When a list has changed, verify the option itself before using a queued
+  event’s index.
+  Covered live views may accept their own results. Navigation, new actions and
+  modal dialogs require `active_ui_owner`; they must not act on a newer screen.
   Hand accepted choices to their caller before another screen can open, and
   give nested confirmation results a caller that survives the menu's dismissal.
 - Every async UI failure requires a root-cause and pattern review. Audit the
@@ -185,16 +195,23 @@ Do not solve VM mount failures with recursive ownership changes or wider host mo
   replacement or application exit as applicable, plus failure and retry.
   Use a gate or event to force the ordering and assert which screen, data and
   feedback remain after both callbacks finish. Include delivery during partial
-  widget removal and old success/failure after a newer request. Preserve completed
+  widget removal, with the popped screen’s children still attached, and old
+  success/failure after a newer request. Post-prune checks alone are insufficient.
+  Preserve completed
   jobs and saved results when their originating view closes; navigation and
   toasts must still belong to the active interaction. Keep a permitted live-owner
   case alongside each discarded-callback test.
 - Acknowledge accepted actions in their handler. Update buttons and status when
   the action changes their state. Deliver known worker results to any open
   details view. Polling can read ongoing progress. Tests for these transitions
-  should pause the poll and assert the visible state. When a test expects a
-  genuinely asynchronous change, wait for that specific result instead of
-  assuming a timer ran during `pilot.pause()`. For real subprocesses, wait for
+  should pause the poll and assert the visible state. Use a synchronous
+  `start_task(on_complete=...)` callback for current facts and errors; queue owned
+  async rendering with `call_later`. Success/failure follow-ups are user actions,
+  not completion delivery. Test the real hidden-job path as well.
+  When a test expects a genuinely asynchronous change, wait for that specific result instead of
+  assuming a timer ran during `pilot.pause()`. Screen-stack insertion precedes
+  completed mounting; await the mounted view before a test tears it down. Test
+  real Q/Ctrl+Q dispatch separately from forced task cancellation. For real subprocesses, wait for
   a worker milestone and include its status and recent output on timeout.
 - Give tests that mock lifecycle work a private lock directory and pass the same
   directory to their subprocesses. Real-engine tests use production lock paths

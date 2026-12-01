@@ -49,7 +49,7 @@ from .credentials_ui import (CredentialDialog, LocalKeysDialog, LOCAL_KEYS_LABEL
 from .repository_ui import SSHDestinationFields
 from .connector_fields import ConnectorFields, connector_summary
 from . import hosted_models, inference, provider_credentials
-from .tui_widgets import WrappingCollapsible, Bullet, ChoiceDialog, ChoiceMenu, Command, Details, EntryDialog, Checkbox, Feedback, live_ui_owner
+from .tui_widgets import WrappingCollapsible, Bullet, ChoiceDialog, ChoiceMenu, Command, Details, EntryDialog, Checkbox, Feedback, active_ui_owner, live_event_control, live_ui_owner
 from .aws_ui import AWSAccessDialog, AWSProfileChoices, AWSProfilePicker
 from .document_search_ui import CUSTOM, DocumentSearchDialog, DocumentSearchHelp, search_description, search_summary
 from . import embedding_models
@@ -223,7 +223,7 @@ class WebsiteGroups(Vertical):
     def check_curlie(self, event):
         event.stop()
         button = event.button
-        if button.disabled or self.screen is not self.app.screen:
+        if not active_ui_owner(self) or not live_event_control(self, button) or button.disabled:
             return
         self.query_one('#curlie-error', Feedback).update('')
         if self.available_list:
@@ -257,6 +257,8 @@ class WebsiteGroups(Vertical):
                 self.show_curlie_status()
 
     def confirm_curlie_download(self, size=curlie_catalog.DOWNLOAD_SIZE):
+        if not active_ui_owner(self):
+            return
         latest = self.available_list
         message = (f'Curlie has a newer list. Download it ({size})?' if latest else
                    f'Download the Curlie website list ({size})?')
@@ -269,16 +271,28 @@ class WebsiteGroups(Vertical):
             on_choice=lambda yes: self.download_curlie() if yes else None))
 
     def download_curlie(self):
-        app, owner = self.app, self.screen
+        if not active_ui_owner(self):
+            return
+        app = self.app
 
         def loaded(version):
-            if live_ui_owner(self) and app.screen is owner:
-                self.available_list = version
+            if not live_ui_owner(self):
+                return
+            current = self.available_list
+            if current and version['downloaded_at'] < current['downloaded_at']:
+                return
+            self.available_list = version
+            if not current or current['revision'] != version['revision']:
                 self.query_one('#use-newer-curlie', Checkbox).value = False
-                self.show_curlie_status()
+            self.show_curlie_status()
+
+        def completed(job):
+            if job.result == 'Complete':
+                loaded(job.value)
 
         app.start_task(None, 'Download Curlie website list', lambda log: curlie_catalog.refresh(force=True, log=log),
-                       working='Downloading website list', on_success=loaded, followup_label='Return to website groups',
+                       working='Downloading website list', on_complete=completed, on_success=loaded,
+                       followup_label='Return to website groups',
                        targets=('factory:curlie',), success_message='The saved list is ready for new sandboxes.')
 
     def curlie_revision(self):
@@ -297,7 +311,7 @@ class WebsiteGroups(Vertical):
 
     @on(Checkbox.Changed)
     def selection_changed(self, event):
-        if not live_ui_owner(self):
+        if not live_event_control(self, event.checkbox) or event.value != event.checkbox.value:
             return
         control = event.checkbox
         if control.id == 'use-newer-curlie':
@@ -1999,15 +2013,19 @@ class ModelsScreen(Screen):
                 service.assign_provider_key(name, provider, choice, log)
 
         app = self.app
-        def saved(_):
-            if app.screen is self:
+        def completed(job):
+            # Read the current assignment even when setup stopped after changing it.
+            if live_ui_owner(self):
                 self.load_key_status()
                 self.refresh_approval_models()
+
+        def continue_setup(_):
             if choose_model:
                 app.push_screen(ModelDialog(name, provider, plugin_label=label or provider, optional=True))
 
         app.start_task(name, 'API key · ' + (label or provider), task,
-                       on_success=saved, followup_label='Choose a model' if choose_model else 'View model settings')
+                       on_complete=completed, on_success=continue_setup,
+                       followup_label='Choose a model' if choose_model else 'View model settings')
 
     def open_plugin_model(self, provider, *, optional=False):
         label = self.providers[provider].get('description') or provider
@@ -3354,11 +3372,15 @@ class SettingsForm(Screen):
     @on(Button.Pressed, '#document-search-help')
     def document_search_help(self, event):
         event.stop()
+        if not active_ui_owner(self):
+            return
         self.app.push_screen(DocumentSearchHelp())
 
     @on(Button.Pressed, '#configure-document-search')
     def configure_document_search(self, event):
         event.stop()
+        if not active_ui_owner(self):
+            return
         rows = [{'name': name, 'manifest': manifest} for name, manifest in self.provider_forms.items()
                 if self.query_one('#source-' + name, Checkbox).value]
         hosted = dict(self.draft.get('hosted_connections', {}))
@@ -3374,7 +3396,7 @@ class SettingsForm(Screen):
         self.app.push_screen(dialog, self.document_search_saved)
 
     def document_search_saved(self, values):
-        if values is not None:
+        if values is not None and live_ui_owner(self):
             self.document_search = values
             self.query_one('#document-search-effect', Static).update(search_description(values, self.document_search_sources))
             mode = self.document_search_summary()
@@ -3471,6 +3493,8 @@ class SettingsForm(Screen):
             SYSTEM_PROMPT_LABEL + ' · ' + (value['name'] if value else NO_SYSTEM_PROMPT_ADD_ON))
 
     def on_mount(self):
+        if not live_ui_owner(self):
+            return
         if self.setting == 'resources':
             self.resource_fields_changed()
         if self.native:
@@ -3668,6 +3692,8 @@ class SettingsForm(Screen):
     @on(Checkbox.Changed, '#agy-web-search')
     @on(Checkbox.Changed, '#web-enabled')
     def network_changed(self):
+        if not live_ui_owner(self):
+            return
         mode = self.query_one('#network', Select).value
         self.update_curlie_download_notice()
         if self.native:
@@ -3685,6 +3711,8 @@ class SettingsForm(Screen):
         self.query_one('#network-rules-setting').display = mode == 'allowlist'
 
     def update_curlie_download_notice(self):
+        if not live_ui_owner(self):
+            return
         notice = self.query_one('#curlie-download-notice', Static)
         websites = next(iter(self.query(WebsiteGroups)), None)
         notice.display = bool(websites and not self.defaults_mode and self.query_one('#network', Select).value == 'allowlist'
@@ -5268,7 +5296,8 @@ class Cockpit(App):
 
     def start_task(self, name, title, task, *, working='Working', on_success=None,
                    followup_label='Continue', on_failure=None, failure_label='Try again', targets=None,
-                   success_message='', cli_recipe=None):
+                   success_message='', cli_recipe=None, on_complete=None):
+        """Deliver synchronous completion facts separately from optional navigation."""
         job = Job(name, title, working)
         job.cli_recipe = cli_recipe
         if targets is not None:
@@ -5277,6 +5306,9 @@ class Cockpit(App):
         def completed(finished):
             if finished.result == 'Complete':
                 finished.notice = success_message(finished.value) if callable(success_message) else success_message
+            # Deliver the result on the UI thread, independently of navigation.
+            if on_complete:
+                on_complete(finished)
             if finished.result == 'Complete' and on_success:
                 async def resume():
                     result = on_success(finished.value)

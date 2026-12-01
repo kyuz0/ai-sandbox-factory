@@ -130,7 +130,7 @@ class DedicatedJobTests(unittest.TestCase):
         fields = {'#model-results': SimpleNamespace(highlighted=0),
                   '#model-deployment': SimpleNamespace(value='deployment-name')}
         widget = SimpleNamespace(app=app, sandbox_name='alpha', provider='azure',
-                                 plugin_label=None, filtered=[{'id': 'chat-model'}],
+                                 plugin_label=None, apply_request=None, filtered=[{'id': 'chat-model'}],
                                  query_one=lambda selector, *_: fields[selector], is_mounted=False)
         ModelDialog.apply(widget, True)
         app.service.hosted_test.assert_not_called()
@@ -142,7 +142,7 @@ class DedicatedJobTests(unittest.TestCase):
 
 
 class DedicatedJobUITests(unittest.IsolatedAsyncioTestCase):
-    async def test_reviewer_save_preserves_selection_until_followup(self):
+    async def test_reviewer_save_publishes_completion_before_followup(self):
         from tui_geometry import StyledApp
         from ai_sandbox_factory.reviewer_ui import ReviewerFields
 
@@ -152,18 +152,24 @@ class DedicatedJobUITests(unittest.IsolatedAsyncioTestCase):
         async with app.run_test():
             fields = ReviewerFields('alpha', 'current', save_on_choice=True)
             await app.screen.mount(fields)
-            await fields.select_model('openrouter/model')
+            fields.select_model('openrouter/model')
             self.assertEqual(fields.selected, 'current')
             app.service.save_approval_model.assert_not_called()
             task = app.start_task.call_args.args[2]
             result = task(lambda line: None)
             app.service.save_approval_model.assert_called_once()
             self.assertEqual(fields.selected, 'current')
-            app.start_task.call_args.kwargs['on_success'](result)
+            callbacks = app.start_task.call_args.kwargs
+            callbacks['on_complete'](SimpleNamespace(result='Complete', value=result))
             self.assertEqual(fields.selected, 'openrouter/model')
+            fields.status = 'New catalogue diagnostic'
+            fields.update_controls()
+            callbacks['on_success'](result)
+            self.assertIn('New catalogue diagnostic', str(fields.query_one('#review-status').render()))
 
-            await fields.select_model('openrouter/another-model')
-            app.start_task.call_args.kwargs['on_failure']('Provider rejected model: HTTP 404')
+            fields.select_model('openrouter/another-model')
+            app.start_task.call_args.kwargs['on_complete'](SimpleNamespace(
+                result='Failed', error='Provider rejected model: HTTP 404'))
             self.assertEqual(fields.selected, 'openrouter/model')
             self.assertIn('Provider rejected model: HTTP 404', str(fields.query_one('#review-status').render()))
 

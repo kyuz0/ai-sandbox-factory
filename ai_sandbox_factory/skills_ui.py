@@ -9,7 +9,7 @@ from textual.screen import Screen
 from textual.message import Message
 from textual.widgets import Button, Footer, Header, Input, Label, Static
 
-from . import skill_library
+from . import registry, skill_library
 from .file_browser import PathField
 from .tui_widgets import Checkbox, Feedback, live_ui_owner
 
@@ -147,8 +147,8 @@ class SkillLibrary(Vertical):
     def compose(self):
         yield Static('Skills give coding agents reusable instructions for specific tasks. Import and validate a skill once, '
                      'then select it for any sandbox.', classes='section-intro')
-        yield Vertical(id='library-list')
         yield Feedback('', id='library-error', markup=False)
+        yield Vertical(id='library-list')
 
     def add_skills(self):
         self.app.push_screen(ImportSkills())
@@ -158,10 +158,19 @@ class SkillLibrary(Vertical):
             return
         listing = self.query_one('#library-list', Vertical)
         request = self._row_refresh = object()
+        feedback = self.query_one('#library-error', Feedback)
+        try:
+            rows = skill_library.entries()
+        except (OSError, ValueError) as error:
+            listing.disabled = True
+            feedback.update(f'Could not read the skill library. {error}\nCheck {registry.root() / "skills.json"} and reopen Skills.')
+            feedback.scroll_visible(animate=False)
+            return
+        listing.disabled = False
+        feedback.update('')
         await listing.remove_children()
         if self._row_refresh is not request or not live_ui_owner(listing):
             return
-        rows = skill_library.entries()
         widgets = []
         for key, row in sorted(rows.items(), key=lambda pair: pair[1]['name']):
             folder = 'Source root' if row['folder'] == '.' else row['folder']
@@ -204,7 +213,8 @@ class SkillLibrary(Vertical):
             if live_ui_owner(self):
                 self.call_later(self.refresh_library)
         app.start_task('Skill library', 'Remove library skill', remove,
-                       working='Removing skill', on_success=refreshed, followup_label='Return to skill library')
+                       working='Removing skill', on_complete=refreshed, on_success=lambda _: None,
+                       followup_label='Return to skill library')
 
 
 class ImportSkills(Screen):

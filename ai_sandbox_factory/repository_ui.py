@@ -8,7 +8,7 @@ from textual.widgets import Button, Collapsible, Input, Label, Select, Static, T
 
 from . import host_platform, sandbox_ssh, git_settings
 from .file_browser import PathField
-from .tui_widgets import EntryDialog, Feedback, Checkbox, live_ui_owner
+from .tui_widgets import EntryDialog, Feedback, Checkbox, active_ui_owner, live_ui_owner
 
 
 class GitIdentityFields(Vertical):
@@ -354,9 +354,10 @@ class PublicKey(ModalScreen):
     PublicKey .dialog-actions { height: auto; margin-top: 1; }
     """
 
-    def __init__(self, name, generate=False):
+    def __init__(self, name, generate=False, *, result=None):
         super().__init__()
         self.sandbox_name, self.generate = name, generate
+        self.result_to_show = result
         self.public_key = ''
         self.busy = True
 
@@ -383,25 +384,26 @@ class PublicKey(ModalScreen):
                 public = app.service.ssh_key(name, True)
                 log(public)
                 return public
-            def generated(public):
-                if self.is_mounted and app.screen is self:
-                    self.loaded(public, '')
+            def completed(job):
+                if job.result == 'Complete':
+                    self.loaded(job.value, '')
+                elif job.result == 'Failed':
+                    self.loaded('', job.error)
+            def show_result(public, error):
+                if active_ui_owner(self):
+                    self.query_one('#key-copy' if public else '#key-close', Button).focus()
                 else:
-                    screen = PublicKey(name)
-                    screen.preloaded_key = public
-                    app.push_screen(screen)
-            def failed(error):
-                if self.is_mounted and app.screen is self:
-                    self.loaded('', error)
+                    app.push_screen(PublicKey(name, result=(public, error)))
             job = app.start_task(name, 'Generate SSH key', generate, working='Generating SSH key',
-                                 on_success=generated, followup_label='Show public key',
-                                 on_failure=failed, failure_label='Return to SSH key')
+                                 on_success=lambda public: show_result(public, ''), followup_label='Show public key',
+                                 on_failure=lambda error: show_result('', error), failure_label='Return to SSH key',
+                                 on_complete=completed)
             self.busy = False
             self.query_one('#key-close', Button).disabled = False
             if job is None:
                 self.loaded('', 'SSH key generation did not start. Open Jobs to check this sandbox’s current operation.')
-        elif hasattr(self, 'preloaded_key'):
-            self.loaded(self.preloaded_key, '')
+        elif self.result_to_show is not None:
+            self.loaded(*self.result_to_show)
         else:
             self.read_key()
 
@@ -427,7 +429,8 @@ class PublicKey(ModalScreen):
         copy = self.query_one('#key-copy', Button)
         close.disabled = False
         copy.disabled = not bool(public)
-        (copy if public else close).focus()
+        if active_ui_owner(self):
+            (copy if public else close).focus()
 
     @on(Button.Pressed)
     def pressed(self, event):

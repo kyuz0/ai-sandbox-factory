@@ -237,7 +237,7 @@ class AWSProfileChoices(Vertical):
                         self.show_profile()
                 self.app.start_task('AWS access profiles', 'Update AWS access', apply,
                                     working='Updating AWS access', targets=set(selected),
-                                    on_success=refreshed, followup_label='Return to AWS profiles')
+                                    on_complete=refreshed, on_success=lambda _: None, followup_label='Return to AWS profiles')
 
         self.app.push_screen(AWSProfileTargets(profile, targets), chosen)
 

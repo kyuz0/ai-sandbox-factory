@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from textual.screen import Screen
 from textual.widgets import Button, Input, Select
 
 from ai_sandbox_factory.chat_history_ui import ChatTransfer, DeleteSandbox
@@ -210,6 +211,47 @@ class ChatJobTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn('Created a new chat', str(app.screen.query_one('#copy-preview').render()))
             finally:
                 Snapshot.preview_release.set()
+
+    async def test_queued_copy_actions_preserve_the_cover_and_snapshot(self):
+        app = Cockpit(self.root, self.service)
+        async with app.run_test() as pilot:
+            await self.ready(app, pilot)
+            await self.choose_copy(app, pilot)
+            selection = app.screen
+            snapshot = selection.transfer
+            selection.query_one('#copy-next', Button).press()
+            cover = Screen()
+            app.push_screen(cover)
+            await self.ready(app, pilot)
+            self.assertIs(app.screen, cover)
+            self.assertIs(selection.transfer, snapshot)
+            self.assertEqual(len(app.jobs), 1)
+            self.assertEqual(snapshot.closed, 0)
+            await app.pop_screen()
+
+            selection.query_one('#copy-next', Button).press()
+            await self.ready(app, pilot)
+            preview = app.screen
+            self.assertTrue(preview.previewed)
+            preview.query_one('#copy-back', Button).press()
+            preview.query_one('#copy-cancel', Button).press()
+            cover = Screen()
+            app.push_screen(cover)
+            await pilot.pause()
+            self.assertIs(app.screen, cover)
+            self.assertTrue(preview.previewed)
+            self.assertEqual(snapshot.closed, 0)
+            await app.pop_screen()
+            preview.query_one('#copy-back', Button).press()
+            await pilot.pause()
+            self.assertFalse(preview.previewed)
+            preview.query_one('#copy-cancel', Button).press()
+            await pilot.pause()
+            self.assertNotIn(preview, app.screen_stack)
+            preview.on_mount()
+            self.assertEqual(len(app.jobs), 2)
+            self.assertEqual(snapshot.closed, 1)
+            self.assertEqual(snapshot.applied, 0)
 
     async def test_pending_preview_cleanup_on_app_close_and_dialog_cancel(self):
         app = Cockpit(self.root, self.service)

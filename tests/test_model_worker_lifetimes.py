@@ -204,7 +204,7 @@ class ModelWorkerLifetimes(unittest.IsolatedAsyncioTestCase):
                     await app.workers.wait_for_complete()
                     fields = dialog.query_one(ReviewerFields)
                     try:
-                        await fields.select_model('openrouter/first')
+                        fields.select_model('openrouter/first')
                         self.assertTrue(await asyncio.to_thread(entered.wait, 10))
                         await pilot.pause()
                         await pilot.click('#job-hide')
@@ -214,7 +214,7 @@ class ModelWorkerLifetimes(unittest.IsolatedAsyncioTestCase):
                     await pilot.pause()
                     earlier = app.jobs[-1]
                     self.assertIsNotNone(earlier.followup)
-                    await fields.select_model('openrouter/current')
+                    fields.select_model('openrouter/current')
                     await app.workers.wait_for_complete()
                     await pilot.pause()
                     self.assertEqual(fields.selected, 'openrouter/current')
@@ -266,7 +266,7 @@ class ModelWorkerLifetimes(unittest.IsolatedAsyncioTestCase):
                                 origin = ModelDialog('demo', 'openrouter', approval_model='current')
                                 await app.push_screen(origin)
                                 await app.workers.wait_for_complete()
-                                await origin.query_one(ReviewerFields).select_model('openrouter/fixture')
+                                origin.query_one(ReviewerFields).select_model('openrouter/fixture')
                             elif operation == 'forget':
                                 origin = CredentialDialog('Fixture provider', None)
                                 await app.push_screen(origin)

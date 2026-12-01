@@ -14,7 +14,19 @@ from textual.widgets import Checkbox as TextualCheckbox, Input, Select, Static, 
 
 def live_ui_owner(owner):
     """A queued update may run while a popped screen still has attached children."""
-    return owner.is_attached and owner.is_running and owner.app.is_running and owner.screen in owner.app.screen_stack
+    return (owner.is_attached and owner.is_running and owner.app.is_running
+            and owner.screen in owner.app.screen_stack and owner.screen.is_running)
+
+
+def active_ui_owner(owner):
+    """Navigation and new actions belong to the currently visible screen."""
+    return live_ui_owner(owner) and owner.screen.is_active
+
+
+def live_event_control(owner, control):
+    """Ignore queued events from controls removed with an older view."""
+    return (live_ui_owner(owner) and control.is_attached and control.is_running
+            and control.screen is owner.screen and owner in control.ancestors)
 
 
 Choice = TypeVar('Choice')
@@ -50,6 +62,8 @@ class EntryDialog(ModalScreen):
     """Start at the first available field after the dialog configures its controls."""
 
     def on_mount(self):
+        if not live_ui_owner(self):
+            return
         for field in self.focus_chain:
             if isinstance(field, (Input, Select, TextArea)):
                 self.set_focus(field)

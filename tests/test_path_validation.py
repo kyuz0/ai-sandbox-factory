@@ -1,4 +1,5 @@
 """Malformed paths stay editable and never escape as UI or CLI tracebacks."""
+import asyncio
 import copy
 import os
 from pathlib import Path
@@ -136,7 +137,9 @@ class PathFormTests(unittest.IsolatedAsyncioTestCase):
                         self.assertFalse(error.display)
                         form.query_one('#continue', Button).press()
                         await self.ready(app, pilot)
-                        self.assertIsInstance(app.screen, SettingsForm)
+                        async with asyncio.timeout(20):
+                            while not (isinstance(app.screen, SettingsForm) and app.screen.is_mounted):
+                                await pilot.pause()
                         self.assertEqual(app.screen.draft['workspace'], str(self.workspace))
                         self.assertFalse(app.jobs)
 

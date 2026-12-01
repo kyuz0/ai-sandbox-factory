@@ -11,7 +11,7 @@ from textual.widgets import Button, Input, Label, Select, Static
 from . import embedding_models
 from .sandbox_options import embedding_model, embedding_url
 from .settings_catalog import CATEGORIES
-from .tui_widgets import Feedback, live_ui_owner
+from .tui_widgets import Feedback, active_ui_owner, live_event_control, live_ui_owner
 
 DOCUMENT_SEARCH_MODES = {'off': 'Keyword search', 'endpoint': 'Semantic search', 'local': 'Existing offline model'}
 CUSTOM = '@custom'
@@ -54,14 +54,17 @@ class DocumentSearchHelp(ModalScreen):
                 yield Button('Close', id='close-document-search-help', variant='primary')
 
     def on_mount(self):
-        self.call_after_refresh(fit_dialog_fields, self)
+        if live_ui_owner(self):
+            self.call_after_refresh(fit_dialog_fields, self)
 
     def on_resize(self):
-        self.call_after_refresh(fit_dialog_fields, self)
+        if live_ui_owner(self):
+            self.call_after_refresh(fit_dialog_fields, self)
 
     @on(Button.Pressed, '#close-document-search-help')
     def action_close(self):
-        self.dismiss()
+        if active_ui_owner(self):
+            self.dismiss()
 
 
 def search_summary(selected, sources):
@@ -101,6 +104,7 @@ class DocumentSearchDialog(ModalScreen[Optional[dict]]):
             provider = matches[0] if len(matches) == 1 else CUSTOM
         self.initial_provider = provider or next(iter(self.sources), CUSTOM)
         self.active_provider = None
+        self.catalogue_request = None
         self.catalogues = {}
         self.model_choices = {self.initial_provider: current['knowledge_embedding_model']}
         self.missing_provider = self.initial_provider != CUSTOM and self.initial_provider not in self.sources
@@ -148,17 +152,22 @@ class DocumentSearchDialog(ModalScreen[Optional[dict]]):
                 yield Button('Save', id='save-document-search', variant='primary')
 
     def on_mount(self):
+        if not live_ui_owner(self):
+            return
         self.configure_mode()
         self.query_one('#knowledge-embedding').focus()
         self.call_after_refresh(fit_dialog_fields, self)
 
     @on(Button.Pressed, '#cancel-document-search')
     def action_cancel(self):
-        self.dismiss(None)
+        if active_ui_owner(self):
+            self.dismiss(None)
 
     @on(Select.Changed, '#knowledge-embedding')
     @on(Select.Changed, '#embedding-provider')
     def configure_mode(self):
+        if not live_ui_owner(self):
+            return
         mode = self.query_one('#knowledge-embedding', Select).value
         self.set_class(mode != 'endpoint', '-simple-mode')
         self.query_one('#embedding-server-fields').display = mode == 'endpoint'
@@ -188,6 +197,7 @@ class DocumentSearchDialog(ModalScreen[Optional[dict]]):
             if self.active_provider is not None:
                 self.model_choices[self.active_provider] = self.model_id()
             self.active_provider = active
+            self.catalogue_request = None
             self.query_one('#embedding-url-error', Feedback).update('')
             self.query_one('#embedding-model-error', Feedback).update('')
             self.show_models(self.catalogues.get(active, []), self.model_choices.get(active, ''))
@@ -196,11 +206,12 @@ class DocumentSearchDialog(ModalScreen[Optional[dict]]):
             else:
                 self.status('')
                 if active in self.sources and active not in self.catalogues:
-                    self.load_catalogue(active)
+                    self.request_catalogue(active)
         self.validate_save()
 
     def on_resize(self):
-        self.call_after_refresh(fit_dialog_fields, self)
+        if live_ui_owner(self):
+            self.call_after_refresh(fit_dialog_fields, self)
 
     def model_id(self):
         picker = self.query_one('#embedding-catalogue', Select)
@@ -222,6 +233,8 @@ class DocumentSearchDialog(ModalScreen[Optional[dict]]):
 
     @on(Select.Changed, '#embedding-catalogue')
     def model_selection_changed(self):
+        if not live_ui_owner(self):
+            return
         picker = self.query_one('#embedding-catalogue', Select)
         manual = not self.query_one('#embedding-catalogue-setting').display or picker.value == TYPED
         self.query_one('#embedding-model-setting').display = manual and (
@@ -238,22 +251,26 @@ class DocumentSearchDialog(ModalScreen[Optional[dict]]):
 
     @on(Button.Pressed, '#retry-embedding-catalogue')
     def retry(self):
-        if self.active_provider in self.sources:
-            self.load_catalogue(self.active_provider)
+        if active_ui_owner(self) and self.active_provider in self.sources:
+            self.request_catalogue(self.active_provider)
+
+    def request_catalogue(self, provider):
+        self.catalogue_request = object()
+        self.load_catalogue(provider, self.catalogue_request)
 
     @work(exclusive=True, group='embedding-catalogue')
-    async def load_catalogue(self, provider):
-        if not live_ui_owner(self) or provider != self.active_provider:
+    async def load_catalogue(self, provider, request):
+        if not live_ui_owner(self) or request is not self.catalogue_request:
             return
         self.status('Loading embedding models…')
         try:
             models = await asyncio.to_thread(embedding_models.catalogue, self.config, provider,
                                             choice=self.credentials.get(provider), saved_config=self.saved_config)
         except (OSError, ValueError, subprocess.SubprocessError):
-            if live_ui_owner(self) and provider == self.active_provider:
+            if live_ui_owner(self) and request is self.catalogue_request:
                 self.status('Could not load models. Enter an embedding model ID or retry.', retry=True)
             return
-        if not live_ui_owner(self) or provider != self.active_provider:
+        if not live_ui_owner(self) or request is not self.catalogue_request:
             return
         self.catalogues[provider] = models
         typed = self.model_id()
@@ -269,12 +286,14 @@ class DocumentSearchDialog(ModalScreen[Optional[dict]]):
     @on(Input.Changed, '#embedding-url')
     @on(Input.Changed, '#embedding-model')
     def field_changed(self, event):
-        self.validate_save(field=event.input if event.input.value else None)
+        if live_event_control(self, event.input):
+            self.validate_save(field=event.input if event.input.value else None)
 
     @on(events.DescendantBlur, '#embedding-url')
     @on(events.DescendantBlur, '#embedding-model')
     def field_blurred(self, event):
-        self.validate_save(field=event.widget)
+        if live_event_control(self, event.widget):
+            self.validate_save(field=event.widget)
 
     def set_focus(self, widget, scroll_visible=True, from_app_focus=False):
         # Textual centers the input on a later frame. Keep its label and
@@ -285,7 +304,7 @@ class DocumentSearchDialog(ModalScreen[Optional[dict]]):
             self.call_after_refresh(self.reveal_field, widget)
 
     def reveal_field(self, field):
-        if not live_ui_owner(self) or not field.is_attached or field.screen is not self:
+        if not live_event_control(self, field):
             return
         viewport = self.query_one('#document-search-fields', VerticalScroll)
         # The model is the final field. Anchor to its end so the validation
@@ -299,7 +318,7 @@ class DocumentSearchDialog(ModalScreen[Optional[dict]]):
         provider = self.query_one('#embedding-provider', Select).value
         valid = mode in DOCUMENT_SEARCH_MODES
         if mode == 'endpoint':
-            valid = provider == CUSTOM or provider in self.sources
+            valid = self.active_provider == provider and (provider == CUSTOM or provider in self.sources)
             checks = [('model', self.model_id(), embedding_model)]
             if provider == CUSTOM:
                 checks.append(('url', self.query_one('#embedding-url', Input).value.strip(), embedding_url))
@@ -319,18 +338,17 @@ class DocumentSearchDialog(ModalScreen[Optional[dict]]):
         self.set_class(any(feedback.display and all(parent.display for parent in feedback.ancestors)
                            for feedback in self.query(Feedback)), '-field-error')
         self.query_one('#save-document-search', Button).disabled = not valid
+        return valid
 
     @on(Button.Pressed, '#save-document-search')
     def save(self):
-        mode = self.query_one('#knowledge-embedding', Select).value
-        if mode not in DOCUMENT_SEARCH_MODES:
+        if not active_ui_owner(self) or not self.validate_save():
             return
+        mode = self.query_one('#knowledge-embedding', Select).value
         values = dict(knowledge_embedding=mode, knowledge_embedding_provider='',
                       knowledge_embedding_url='', knowledge_embedding_model='')
         if mode == 'endpoint':
             provider = self.query_one('#embedding-provider', Select).value
-            if provider != CUSTOM and provider not in self.sources:
-                return
             url = self.query_one('#embedding-url', Input).value if provider == CUSTOM else self.sources[provider]['url']
             values.update(knowledge_embedding_provider=provider, knowledge_embedding_url=embedding_url(url.strip()),
                           knowledge_embedding_model=embedding_model(self.model_id()))

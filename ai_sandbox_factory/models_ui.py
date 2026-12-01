@@ -181,7 +181,7 @@ class HostedProviders(Vertical):
         try:
             reply = await asyncio.to_thread(self.app.service.hosted_request, self.sandbox_name, 'status')
         except (ValueError, OSError, subprocess.SubprocessError) as error:
-            if live_ui_owner(self) and not self.applied_revisions:
+            if live_ui_owner(self) and not self.connection_revision:
                 self.show_message(str(error))
             return
         if not live_ui_owner(self):
@@ -278,21 +278,34 @@ class HostedProviders(Vertical):
                 settings_effects.bullets(['Connection saved.', settings_effects.reconnect(mode)[0], 'Choose a model for the chat.']))
             log(message)
             return reply, message
-        async def saved(result):
-            reply, message = result
-            if not app.is_running or revision < self.applied_revisions.get(provider, 0):
-                return
-            context = app.screen
-            self.applied_revisions[provider] = revision
-            if live_ui_owner(self):
-                self.saved[provider] = reply
-                self.show_message(message)
-                await self.render_rows()
-            if not credentials_only and app.is_running and app.screen is context:
+        def choose_model(_):
+            if (not credentials_only and app.is_running
+                    and revision >= self.applied_revisions.get(provider, 0)):
                 app.push_screen(ModelDialog(name, provider))
-        app.start_task(name, 'Save ' + hosted_models.PROVIDERS[value['provider']] + ' connection', save,
-                       working='Saving connection', on_success=saved,
-                       followup_label='Choose a chat model' if not credentials_only else 'Return to connections')
+        job = app.start_task(name, 'Save ' + hosted_models.PROVIDERS[provider] + ' connection', save,
+                             working='Saving connection', on_success=choose_model,
+                             on_complete=lambda job: self.connection_completed(provider, revision, job),
+                             followup_label='Return to connections' if credentials_only else 'Choose a chat model')
+        if job is None:
+            self.connection_revision -= 1
+
+    def connection_completed(self, provider, revision, job):
+        if not live_ui_owner(self) or revision < self.applied_revisions.get(provider, 0):
+            return
+        if job.result == 'Complete':
+            connection, message = job.value
+            self.applied_revisions[provider] = revision
+            if connection is None:
+                self.saved.pop(provider, None)
+            else:
+                self.saved[provider] = connection
+            self.call_later(self.render_rows)
+        elif job.result == 'Failed':
+            message = job.error
+        else:
+            return
+        if revision == self.connection_revision:
+            self.show_message(message)
 
     def remove(self,provider):
         app, name = self.app, self.sandbox_name
@@ -303,18 +316,13 @@ class HostedProviders(Vertical):
             mode = editor_settings.load(app.state_root / name)['mode']
             message = settings_effects.bullets(['Connection removed.', settings_effects.reconnect(mode)[0], 'Select another model in affected chats.'])
             log(message)
-            return message
-        async def removed(message):
-            if revision < self.applied_revisions.get(provider, 0):
-                return
-            self.applied_revisions[provider] = revision
-            if live_ui_owner(self):
-                self.saved.pop(provider, None)
-                self.show_message(message)
-                await self.render_rows()
-        app.start_task(name, 'Remove ' + hosted_models.PROVIDERS[provider] + ' connection', remove,
-                       working='Removing connection', on_success=removed,
-                       followup_label='Return to connections')
+            return None, message
+        job = app.start_task(name, 'Remove ' + hosted_models.PROVIDERS[provider] + ' connection', remove,
+                             working='Removing connection', on_success=lambda _: None,
+                             on_complete=lambda job: self.connection_completed(provider, revision, job),
+                             followup_label='Return to connections')
+        if job is None:
+            self.connection_revision -= 1
 
 
 class ModelDialog(EntryDialog):
@@ -337,6 +345,7 @@ class ModelDialog(EntryDialog):
         self.plugin_label, self.optional = plugin_label, optional
         self.offer_later = offer_later
         self.catalogue_request = None
+        self.apply_request = None
         self.approval_model = approval_model
         self.models = []; self.filtered = []; self.busy = False
 
@@ -403,40 +412,50 @@ class ModelDialog(EntryDialog):
             if reply.get('warning'):
                 log(reply['warning'])
             return reply
-        def refreshed(reply):
-            if not app.is_running or self.catalogue_request is not generation:
+        def completed(job):
+            if not live_ui_owner(self) or self.catalogue_request is not generation:
                 return
-            if live_ui_owner(self) and self.is_active:
-                self.show_catalogue(reply)
-            else:
+            if job.result == 'Complete':
+                self.show_catalogue(job.value)
+            elif job.result == 'Failed':
+                self.show_model_status(job.error, error=True)
+        def review(_):
+            if app.is_running and self.catalogue_request is generation and not (
+                    live_ui_owner(self) and self.is_active):
                 app.push_screen(ModelDialog(name, provider, plugin_label=plugin))
-        if app.start_task(name, 'Refresh model catalogue', refresh, working='Refreshing catalogue',
-                          on_success=refreshed, followup_label='Review model catalogue') is not None:
-            self.catalogue_request = generation
-            # The job displays refresh progress and any failure.
-            self.query_one('#model-error', Static).update('')
+        previous = self.catalogue_request
+        self.catalogue_request = generation
+        job = app.start_task(name, 'Refresh model catalogue', refresh, working='Refreshing catalogue',
+                             on_complete=completed, on_success=review, followup_label='Review model catalogue')
+        if job is None:
+            self.catalogue_request = previous
 
     def show_catalogue(self, reply):
+        results = self.query_one('#model-results', OptionList)
+        index = results.highlighted
+        selected = self.filtered[index]['id'] if index is not None else None
         self.models = reply['models']
         self.filter_models()
+        if selected is not None:
+            results.highlighted = next((i for i, model in enumerate(self.filtered) if model['id'] == selected), None)
+        self.show_model_status(reply.get('warning', ''))
+
+    def show_model_status(self, message, *, error=False):
         status = self.query_one('#model-error', Static)
-        status.remove_class('error')
-        status.update(reply.get('warning', ''))
+        status.set_class(error, 'error')
+        status.update(message)
 
     @work(exclusive=True,group='catalogue')
     async def load(self, generation, refresh=False):
         if not live_ui_owner(self) or generation is not self.catalogue_request:
             return
-        status = self.query_one('#model-error', Static)
-        status.remove_class('error')
-        status.update('Refreshing catalogue…' if refresh else 'Loading catalogue…')
+        self.show_model_status('Refreshing catalogue…' if refresh else 'Loading catalogue…')
         try:
             request = self.app.service.plugin_model if self.plugin_label else self.app.service.hosted_request
             reply = await asyncio.to_thread(request, self.sandbox_name, 'catalogue', provider=self.provider, refresh=refresh)
         except (ValueError, OSError, subprocess.SubprocessError) as error:
             if live_ui_owner(self) and generation is self.catalogue_request:
-                status.add_class('error')
-                status.update(str(error))
+                self.show_model_status(str(error), error=True)
             return
         if live_ui_owner(self) and generation is self.catalogue_request:
             self.show_catalogue(reply)
@@ -489,11 +508,14 @@ class ModelDialog(EntryDialog):
         app, name, provider = self.app, self.sandbox_name, self.provider
         model = self.filtered[index]['id']
         plugin = self.plugin_label
-        fields = {}
-        if not plugin and provider == 'azure':
-            fields['deployment'] = self.query_one('#model-deployment',Input).value.strip()
-        if not plugin and provider == 'amazon-bedrock':
-            fields['profile_id'] = self.query_one('#model-profile',Input).value.strip()
+        def target_fields():
+            if not plugin and provider == 'azure':
+                return {'deployment': self.query_one('#model-deployment', Input).value.strip()}
+            if not plugin and provider == 'amazon-bedrock':
+                return {'profile_id': self.query_one('#model-profile', Input).value.strip()}
+            return {}
+
+        fields = target_fields()
         def apply(log):
             if test:
                 app.service.hosted_test(name, provider, model, **fields)
@@ -505,14 +527,26 @@ class ModelDialog(EntryDialog):
                 app.service.hosted_select(name, provider, model, **fields)
                 log('Selected chat model: ' + model)
             return model
+        generation = object()
+        def completed(job):
+            if not live_ui_owner(self) or self.apply_request is not generation:
+                return
+            if job.result == 'Complete':
+                message = f'{model} responded successfully.' if test else f'Selected chat model: {model}'
+                self.show_model_status(message)
+            elif job.result == 'Failed':
+                self.show_model_status(job.error, error=True)
         def applied(value):
-            if self.is_mounted and app.screen is self:
-                if test:
-                    status = self.query_one('#model-error', Static)
-                    status.remove_class('error')
-                    status.update('The model responded successfully.')
-                else:
-                    self.dismiss(value)
-        app.start_task(name, ('Test ' if test else 'Select ') + model, apply,
-                       working='Testing model' if test else 'Selecting model',
-                       on_success=applied, followup_label='Return to model selection')
+            if test or not live_ui_owner(self) or not self.is_active or self.apply_request is not generation:
+                return
+            highlighted = self.query_one('#model-results', OptionList).highlighted
+            if (highlighted is not None and self.filtered[highlighted]['id'] == value
+                    and target_fields() == fields):
+                self.dismiss(value)
+        previous = self.apply_request
+        self.apply_request = generation
+        job = app.start_task(name, ('Test ' if test else 'Select ') + model, apply,
+                             working='Testing model' if test else 'Selecting model', on_complete=completed,
+                             on_success=applied, followup_label='Return to model selection')
+        if job is None:
+            self.apply_request = previous

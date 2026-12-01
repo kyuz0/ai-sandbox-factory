@@ -9,7 +9,7 @@ from textual.widgets import Button, Label, Select, Static
 
 from . import primary_workspace, session_transfer
 from .chat_history_ui import transfer_error
-from .tui_widgets import Feedback, live_ui_owner
+from .tui_widgets import Feedback, active_ui_owner, live_ui_owner
 
 
 def conversion_change(key, count):
@@ -100,6 +100,8 @@ class ContinueChat(ModalScreen):
                 yield Button('Preview copy', id='copy-next', variant='primary', disabled=True)
 
     def on_mount(self):
+        if not live_ui_owner(self):
+            return
         self.query_one('#copy-back').display = False
         self.query_one('#copy-preview').display = False
         if self.transfer is None and self.initial_result is None and self.initial_error is None:
@@ -137,7 +139,7 @@ class ContinueChat(ModalScreen):
     @on(Button.Pressed, '#copy-back')
     def back_pressed(self, event):
         event.stop()
-        if self.busy:
+        if self.busy or not active_ui_owner(self):
             return
         self.show_selection(True)
         self.changed()
@@ -149,7 +151,7 @@ class ContinueChat(ModalScreen):
         self.query_one('#copy-back').display = not visible
 
     def action_cancel(self):
-        if not self.busy:
+        if not self.busy and active_ui_owner(self):
             self.dismiss()
 
     @on(Button.Pressed, '#copy-cancel')
@@ -257,7 +259,7 @@ class ContinueChat(ModalScreen):
     @on(Button.Pressed, '#copy-next')
     def next_pressed(self, event):
         event.stop()
-        if self.busy:
+        if self.busy or not active_ui_owner(self):
             return
         if self.transfer is None:
             self.load_chats()

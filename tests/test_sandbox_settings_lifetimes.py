@@ -6,7 +6,7 @@ from threading import Event
 from unittest.mock import patch
 
 from textual.screen import Screen
-from textual.widgets import Button, Select, Static
+from textual.widgets import Button, Input, Select, Static
 
 from ai_sandbox_factory import creation
 from ai_sandbox_factory.connector_dialogs import ConnectorSettings
@@ -303,7 +303,7 @@ class SandboxSettingsLifetimes(unittest.IsolatedAsyncioTestCase):
                 await first.wait()
                 self.assertEqual(str(page.query_one('#profile-information-error').render()), message)
 
-    async def test_category_callbacks_ignore_a_removed_settings_screen(self):
+    async def test_removed_category_actions_do_not_start_a_download(self):
         app = Cockpit(self.root, FakeService([]))
         async with app.run_test() as pilot:
             draft = preset('base', DEFAULT_SETTINGS)
@@ -312,28 +312,55 @@ class SandboxSettingsLifetimes(unittest.IsolatedAsyncioTestCase):
             await app.push_screen(form)
             await pilot.pause()
             groups = form.query_one(WebsiteGroups)
-            checkbox = groups.query_one('#category-dev-github', Checkbox)
-            checkbox.value = True
+            button = groups.query_one('#refresh-curlie', Button)
+            await app.pop_screen()
             await pilot.pause()
-            self.assertIn('dev-github', groups.selected())
-            entered, release = asyncio.Event(), asyncio.Event()
+            underlying = app.screen
+            stack = tuple(app.screen_stack)
+            with patch.object(app, 'start_task') as start:
+                groups.check_curlie(Button.Pressed(button))
+                groups.confirm_curlie_download()
+                groups.download_curlie()
+            start.assert_not_called()
+            self.assertIs(app.screen, underlying)
+            self.assertEqual(tuple(app.screen_stack), stack)
 
-            async def delayed_callbacks():
-                entered.set()
-                await release.wait()
-                groups.on_mount()
-                groups.selection_changed(Checkbox.Changed(checkbox, False))
-
-            pending = asyncio.create_task(delayed_callbacks())
-            try:
-                await asyncio.wait_for(entered.wait(), 10)
-                await app.pop_screen()
-                await pilot.pause()
-                self.assertFalse(groups.is_attached)
-            finally:
-                release.set()
-                await pending
-            self.assertIsNot(app.screen, form)
+    async def test_document_search_actions_and_results_keep_their_own_settings_form(self):
+        app = Cockpit(self.root, FakeService([]))
+        async with app.run_test() as pilot:
+            draft = preset('base', DEFAULT_SETTINGS)
+            draft.update(name='example', workspace=str(self.root))
+            form = SettingsForm(draft, editing=True, setting='document-search')
+            await app.push_screen(form)
+            await pilot.pause()
+            configure = form.query_one('#configure-document-search', Button)
+            help_button = form.query_one('#document-search-help', Button)
+            form.configure_document_search(Button.Pressed(configure))
+            await pilot.pause()
+            dialog = app.screen
+            dialog.query_one('#knowledge-embedding', Select).value = 'endpoint'
+            dialog.query_one('#embedding-provider', Select).value = '@custom'
+            await pilot.pause()
+            dialog.query_one('#embedding-url', Input).value = 'https://models.example.test/v1'
+            dialog.query_one('#embedding-model', Input).value = 'embedding-first'
+            await pilot.pause()
+            self.assertFalse(dialog.query_one('#save-document-search', Button).disabled)
+            dialog.save()
+            cover = Screen()
+            await app.push_screen(cover)
+            await pilot.pause()
+            self.assertIs(app.screen, cover)
+            self.assertEqual(form.document_search['knowledge_embedding_model'], 'embedding-first')
+            self.assertIn('embedding-first', str(form.query_one('#document-search-effect').render()))
+            accepted = dict(form.document_search)
+            form.configure_document_search(Button.Pressed(configure))
+            form.document_search_help(Button.Pressed(help_button))
+            self.assertIs(app.screen, cover)
+            await app.pop_screen()
+            await app.pop_screen()
+            await pilot.pause()
+            form.document_search_saved({**accepted, 'knowledge_embedding_model': 'embedding-later'})
+            self.assertEqual(form.document_search, accepted)
 
     async def test_curlie_check_does_not_notify_an_unrelated_screen(self):
         started, release = Event(), Event()
