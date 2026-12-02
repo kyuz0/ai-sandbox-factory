@@ -163,6 +163,9 @@ Do not solve VM mount failures with recursive ownership changes or wider host mo
 - Verify changed test harnesses on the declared minimum and latest stable Python before publishing.
   Scope filesystem substitutions to the program under test; do not replace
   standard-library factories globally.
+- Keep fault injection out of shared interpreter caches. Launch file-size-limit
+  subprocesses with `-B`, assert that bytecode writes are disabled before applying
+  the limit, and exercise cold imports with a private cache directory.
 - Test optional client features when disabled, empty or missing required settings,
   and after removal and restoration. Load the generated configuration with the
   pinned client; JSON assertions alone do not prove that startup works. Never

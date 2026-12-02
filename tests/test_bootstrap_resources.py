@@ -123,8 +123,12 @@ class BootstrapResourcesTest(unittest.TestCase):
         # The ownership record includes all managed extensions and is larger.
         cutoff = len(before_settings) if ownership else 16
         self.assertGreater(len(before_record), cutoff)
-        subprocess.run([sys.executable, '-W', 'error::ResourceWarning', __file__,
-                        '--short-write', str(self.root), str(cutoff)], check=True)
+        # The write limit also applies to bytecode produced by lazy stdlib imports.
+        cache = self.root / 'fault-bytecode'
+        subprocess.run([sys.executable, '-B', '-X', f'pycache_prefix={cache}',
+                        '-W', 'error::ResourceWarning', __file__, '--short-write',
+                        str(self.root), str(cutoff)], check=True)
+        self.assertFalse(cache.exists())
         if ownership:
             self.assertEqual(self.prompts(), [self.personal])
         else:
@@ -149,6 +153,8 @@ if __name__ == '__main__':
         case = BootstrapResourcesTest()
         case.root = Path(sys.argv[2])
         case.bootstrap = compile(BOOTSTRAP.read_bytes(), str(BOOTSTRAP), 'exec')
+        case.assertTrue(sys.dont_write_bytecode)
+        case.assertEqual(sys.pycache_prefix, str(case.root / 'fault-bytecode'))
         signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
         _, hard_limit = resource.getrlimit(resource.RLIMIT_FSIZE)
         resource.setrlimit(resource.RLIMIT_FSIZE, (int(sys.argv[3]), hard_limit))
