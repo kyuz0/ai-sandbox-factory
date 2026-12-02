@@ -158,7 +158,7 @@ def creation(draft, state_root, *, web_keys=None, optional_credentials=()):
     value = {}
     for key in ('workspace', 'profile', 'engine', 'primary_agent', 'primary_auth', 'network',
                 'memory', 'subagents', 'allowlist', 'working_directory', 'extra_folders', 'model_providers',
-                'local_model_ports', 'ssh', 'aws_access', 'advisors', 'library_skills',
+                'local_model_ports', 'repositories', 'ssh', 'aws_access', 'advisors', 'library_skills',
                 'skill_repo', 'skill_path', 'system_prompt', 'env_file', 'pi_config', 'image_source'):
         if key in draft:
             value[key] = copy.deepcopy(draft[key])
@@ -172,11 +172,16 @@ def creation(draft, state_root, *, web_keys=None, optional_credentials=()):
     baseline = options()
     value['options'] = {key: setting for key, setting in selected_options.items() if setting != baseline[key]}
     prompts, refs = [], {}
-    for group, field in (('_provider_keys', 'provider_keys'), ('_communication_keys', 'communication_keys')):
+    for group, field in (('_provider_keys', 'provider_keys'), ('_communication_keys', 'communication_keys'), ('_repository_tokens', 'repository_tokens')):
         for identifier, secret in draft.get(group, {}).items():
             if secret:
-                prompts.append(_prompt((field, identifier),
-                    f'{identifier} API key' if field == 'provider_keys' else f'Slack {identifier}'))
+                if field == 'repository_tokens':
+                    from . import repositories
+                    repository = repositories.public_connections(draft).get(identifier) or repositories.find(draft, identifier)
+                    prompts.append(_prompt((field, repository['url']), 'Repository token · ' + repositories.label(repository)))
+                else:
+                    prompts.append(_prompt((field, identifier),
+                        f'{identifier} API key' if field == 'provider_keys' else f'Slack {identifier}'))
     for field, group in (('_provider_credential_choices', 'provider_credentials'), ('_local_model_keys', 'local_model_keys')):
         for identifier, choice in draft.get(field, {}).items():
             if choice.get('ref'):
@@ -240,7 +245,7 @@ def creation(draft, state_root, *, web_keys=None, optional_credentials=()):
             value.pop('profile')
         value.update(options=selected_options, editor=selected_editor, hosted_connections=hosted,
                      connectors=value.get('connectors', []), advisors=draft.get('advisors') or {},
-                     ssh=draft.get('ssh') or {}, aws_access=draft.get('aws_access') or {})
+                     ssh=draft.get('ssh') or {}, repositories=draft.get('repositories') or [], aws_access=draft.get('aws_access') or {})
         if original := archive.get('settings'):
             from . import settings_transfer
             baseline = settings_transfer.import_baseline(original, value)
@@ -288,7 +293,7 @@ def creation(draft, state_root, *, web_keys=None, optional_credentials=()):
     if draft.get('open_editor'):
         argv.append('--open')
     for field in ('allowlist', 'extra_folders', 'model_providers', 'local_model_ports', 'advisors',
-                  'library_skills', 'skill_repo', 'skill_path', 'env_file', 'pi_config', 'ssh', 'aws_access'):
+                  'library_skills', 'skill_repo', 'skill_path', 'env_file', 'pi_config', 'ssh', 'repositories', 'aws_access'):
         if value.get(field) in (None, '', [], {}):
             value.pop(field, None)
     if value.get('working_directory') == '.':

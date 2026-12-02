@@ -170,6 +170,15 @@ jobs:
         run: |
           python tests/browser_category_hierarchy.py --output /tmp/factory-fresh-sandbox/category-hierarchy
           python tests/browser_toolbar.py --features-only --output /tmp/factory-fresh-sandbox/browser-features
+      - name: Verify repository credentials and installed workspace access
+        if: ${{ !cancelled() && steps.fresh.outcome == 'success' }}
+        shell: bash
+        run: |
+          image=$(cat /tmp/factory-fresh-sandbox/image-reference.txt)
+          index="${CANDIDATE_INDEX_FILE:-ai_sandbox_factory/images.lock.json}"
+          python tests/repository_credentials_container.py --candidate-index "$index" --client-image "$image" 2>&1 | tee /tmp/factory-fresh-sandbox/repository-credentials.log
+          python tests/browser_repositories.py --output /tmp/factory-fresh-sandbox/repository-controls
+          python tests/browser_toolbar.py --connectors-only --output /tmp/factory-fresh-sandbox/repository-live
       - name: Require fresh creation with a model provider and verify lifecycle locks
         if: ${{ !cancelled() && steps.fresh.outcome == 'success' }}
         shell: bash

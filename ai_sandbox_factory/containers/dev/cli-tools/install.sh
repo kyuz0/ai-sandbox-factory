@@ -20,3 +20,8 @@ ln -sf /usr/share/man/man1/fdfind.1.gz /usr/local/share/man/man1/fd.1.gz
 python3 -c 'import os; p="/usr/bin/ping"; os.removexattr(p, "security.capability") if "security.capability" in os.listxattr(p) else None'
 chmod u-s /usr/bin/ping
 rm -rf /var/lib/apt/lists/*
+
+# Both transports use isolated Python and image-owned code; no token enters Git.
+printf '#!/bin/sh\nexec python3 -I /opt/cli-tools/repository_client.py git "$@"\n' > /usr/local/bin/git-remote-factory
+printf '#!/bin/sh\nexec python3 -I /opt/cli-tools/repository_client.py api "$@"\n' > /usr/local/bin/sandbox-repo
+chmod 755 /usr/local/bin/git-remote-factory /usr/local/bin/sandbox-repo

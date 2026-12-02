@@ -23,6 +23,9 @@ class LifecycleTestCase(unittest.TestCase):
             for name in ('check_ownership', 'down', 'delete_volumes'):
                 patcher=patch.object(module,name)
                 patcher.start();self.addCleanup(patcher.stop)
+        for name in ('check_ownership', 'up', 'down', 'delete_volume'):
+            patcher = patch.object(sandbox.repository_access, name)
+            patcher.start(); self.addCleanup(patcher.stop)
 
 
 class PolicyTests(unittest.TestCase):

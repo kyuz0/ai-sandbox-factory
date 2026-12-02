@@ -9,3 +9,5 @@ global-exclude __pycache__ *.py[cod]
 
 prune ai_sandbox_factory/containers/inference/node_modules
 recursive-include ai_sandbox_factory/browser_assets *.html *.css *.js
+
+include ai_sandbox_factory/repository-access.md

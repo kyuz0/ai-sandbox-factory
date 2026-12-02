@@ -64,7 +64,7 @@ review and apply them. Custom profiles are maintained by their owner.
 
 ![Built-in SSH and Git and AWS connectors in sandbox settings](docs/connectors.png)
 
-SSH & Git and AWS are built in. [Connectors](docs/connectors.md) explains how to configure them and install an HTTPS connector for another service.
+Connect GitHub or GitLab repositories with a token, or use SSH keys. [Repository access](docs/repository-access.md) covers setup, permissions and branch protection. AWS is also built in. [Connectors](docs/connectors.md) explains how to configure them and install an HTTPS connector for another service.
 
 If a hosted-only setup hits a `pasta` error on Linux or WSL, turn off
 **Connect to models on this computer**. [Linux local model requirements](docs/platforms.md#linux-local-models)

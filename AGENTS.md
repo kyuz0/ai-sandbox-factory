@@ -58,6 +58,9 @@ Implementation and shipped assets live in `ai_sandbox_factory/`:
 - `connector_fields.py` provides the shared list for creation and Settings. `connector_dialogs.py` edits installed service grants. `connector_settings.py` applies changes. See [the connector author guide](docs/connectors.md).
 - `sandbox_advisors.py`, `sandbox_ssh.py` and `aws_access.py` manage their credential companions.
 - `repository_ui.py`: SSH repository setup and public-key controls; repository permissions are enforced by the Git server.
+- `repositories.py` and `repositories_ui.py`: shared GitHub/GitLab declarations and terminal controls.
+  `repository_access.py` manages their credential companion; its Git transport and finite API
+  live in `connectors/companion/`, with the workspace client in `containers/dev/cli-tools/`.
 - `advisor_credentials.py`, `advisors_ui.py`: explicit host sign-in copies and advisor selection.
 - `containers/`: images, bootstrap and extension pins; `profiles/base/`: generic profile.
 
@@ -83,6 +86,13 @@ Keep private providers and specialist profiles outside this application. A plugi
 repository can contain several packages, each installed with `--subdir`.
 
 Keep service-specific options together under Connectors during creation and in Settings. For example, the Git commit author belongs with SSH & Git even when no SSH destinations are configured. Derive agent instructions from the saved grants. Never include tokens, private keys or host sign-in paths. Test the enforced permissions separately from the prompt.
+
+Repository tokens stay in each sandbox's private companion volume. Bind Git and
+API requests to its configured project; never expose a credential-forwarding proxy.
+Read-only grants reject writes in the companion. Branch prefixes are agent guidance;
+branch/tag protection and bypass rights are enforced by the hosting service.
+Test authenticated actions through the installed client and actual companion as
+well as transport tests; opening token setup or listing saved tokens is insufficient.
 
 Git authentication happens on the host. Managed inference credentials stay in a
 separate companion volume; never send them to provider adapters, Pi configuration,

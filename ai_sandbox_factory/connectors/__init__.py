@@ -195,3 +195,7 @@ def for_sandbox(config, state):
 SSH_GIT_LABEL = json.loads((BUILTIN_DIR / 'ssh/connector.json').read_text())['title']
 
 from .runtime import build, client_socket, configure_running, down, has_token, prepare, require_tokens, store_token, up, worker_name
+
+
+def enabled(config):
+    return bool(config.get('connector_ids') or config.get('repositories'))

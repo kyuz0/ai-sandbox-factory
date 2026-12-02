@@ -84,6 +84,7 @@ class SSHDestinationFields(Vertical):
         self.original = self.format_hosts(self.settings)
         self.imported = None
         self.creating = creating
+        self.references = list(self.settings.get('repositories', []))
 
     @staticmethod
     def format_hosts(settings):
@@ -97,7 +98,7 @@ class SSHDestinationFields(Vertical):
             if not self.creating:
                 yield Static('Apply destinations before generating or importing a key.', classes='setting-help')
         with Vertical(classes='setting'):
-            yield Button('Add repository…', id='ssh-repository')
+            yield Button('Add SSH repository…', id='ssh-repository')
         with Collapsible(title='Import host SSH aliases', collapsed=True):
             with Vertical(classes='setting'):
                 yield Label('Aliases from ~/.ssh/config · separated by spaces')
@@ -144,9 +145,13 @@ class SSHDestinationFields(Vertical):
         if existing and [row.split() for row in existing] != [value['line'].split()]:
             self.notify('The repository alias already points elsewhere. Edit Destinations to change it.', severity='error')
         elif existing:
-            self.notify('Destination already present.')
+            reference = {'alias': 'repository', 'url': value['url']}
+            if reference not in self.references:
+                self.references.append(reference)
+            self.notify('Repository reference added.')
         else:
             field.load_text('\n'.join(rows + [value['line']]))
+            self.references.append({'alias': 'repository', 'url': value['url']})
 
     def collect(self):
         text = self.query_one('#ssh-hosts', TextArea).text
@@ -154,10 +159,14 @@ class SSHDestinationFields(Vertical):
         feedback.update('')
         try:
             if self.imported and self.imported[0] == text:
-                return self.imported[1]
-            if text == self.original:
-                return self.settings
-            return sandbox_ssh.parse_hosts(text, self.query_one('#ssh-known-hosts', Input).value)
+                settings = self.imported[1]
+            elif text == self.original:
+                settings = self.settings
+            else:
+                settings = sandbox_ssh.parse_hosts(text, self.query_one('#ssh-known-hosts', Input).value)
+            aliases = {host['alias'] for host in settings['hosts']}
+            references = [row for row in self.references if row['alias'] in aliases]
+            return sandbox_ssh.validate({**settings, 'repositories': references})
         except (ValueError, OSError) as error:
             feedback.update(str(error))
             raise
@@ -223,6 +232,9 @@ class CreateSSHFields(Vertical):
             feedback_id = 'ssh-destinations-error' if field.id == 'ssh-hosts' else f'{field.id}-error'
             message = self.query_one('#' + feedback_id, Feedback)
             message.update(str(error))
+            for ancestor in field.ancestors:
+                if isinstance(ancestor, Collapsible):
+                    ancestor.collapsed = False
             field.focus(scroll_visible=False)
             group = next(node for node in field.ancestors if node.has_class('setting'))
             target = group if group in message.ancestors else message
@@ -232,7 +244,7 @@ class CreateSSHFields(Vertical):
 
 class CreateSSHDialog(EntryDialog):
     BINDINGS = [('escape', 'cancel', 'Cancel')]
-    AUTO_FOCUS = '#ssh-hosts'
+    AUTO_FOCUS = '#repository-add'
     DEFAULT_CSS = """
     CreateSSHDialog { align: center middle; background: #000000 70%; }
     CreateSSHDialog > Vertical { width: 82; max-width: 95%; height: 32; max-height: 95%;
@@ -251,15 +263,19 @@ class CreateSSHDialog(EntryDialog):
         with Vertical():
             yield Label(self.title_text, classes='title')
             with VerticalScroll(classes='spaced-form-fields'):
-                yield CreateSSHFields(self.draft)
-                with Collapsible(title='Git commit identity', collapsed=True, id='git-identity-section'):
+                from .repositories_ui import RepositoryFields
+                yield RepositoryFields(self.draft)
+                with Collapsible(title='SSH destinations · ' + str(len(self.draft.get('ssh', {}).get('hosts', []))),
+                                 collapsed=not bool(self.draft.get('ssh', {}).get('hosts'))):
+                    yield CreateSSHFields(self.draft)
+                with Collapsible(title='Git commit identity · ' + ('set' if identity else 'not set'), collapsed=True, id='git-identity-section'):
                     yield GitIdentityFields(identity)
             with Horizontal(classes='dialog-actions'):
                 yield Button('Cancel', id='create-ssh-cancel')
                 yield Button('Save', id='create-ssh-save', variant='primary')
 
     def on_mount(self):
-        self.set_focus(self.query_one('#ssh-hosts', TextArea), scroll_visible=False)
+        self.set_focus(self.query_one('#repository-add', Button), scroll_visible=False)
         self.call_after_refresh(self.query_one(VerticalScroll).scroll_home, animate=False)
 
     @on(Button.Pressed, '#create-ssh-cancel')
@@ -269,7 +285,9 @@ class CreateSSHDialog(EntryDialog):
     @on(Button.Pressed, '#create-ssh-save')
     def save(self):
         try:
+            from .repositories_ui import RepositoryFields
             values = self.query_one(CreateSSHFields).collect(self.draft)
+            values['repositories'] = self.query_one(RepositoryFields).collect()
             identity = self.query_one(GitIdentityFields).collect()
         except (OSError, ValueError):
             return  # The field that failed validation displays the error.

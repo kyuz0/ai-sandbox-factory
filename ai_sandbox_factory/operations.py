@@ -379,6 +379,9 @@ class Service:
             raise ValueError('Network must be allowlist or unrestricted.')
         if 'ssh' in changes:
             candidate['ssh'] = sandbox_ssh.validate(changes['ssh'])
+        if 'repositories' in changes:
+            from . import repositories
+            candidate['repositories'] = repositories.settings(changes['repositories'])
         if 'advisors' in changes:
             sandbox_advisors.validate(changes['advisors'])
         if {'network', 'allowlist', 'local_model_ports'} & changes.keys():
@@ -435,6 +438,14 @@ class Service:
                 effect, notes = 'connectors', ['Updates connector services and grants. Required mounts are checked before applying.']
             else:
                 effect, notes = 'none', ['No connector settings changed.']
+        elif set(changes) <= {'repositories', 'ssh', 'options'} and ('repositories' in changes or 'ssh' in changes) and (
+                candidate.get('ssh', {}).get('hosts', []) == config.get('ssh', {}).get('hosts', []) and
+                options(candidate.get('options')) == options(config.get('options'))):
+            if (candidate.get('repositories', []) == config.get('repositories', []) and
+                    candidate.get('ssh', {'hosts': []}) == config.get('ssh', {'hosts': []})):
+                effect, notes = 'none', ['No repository settings changed.']
+            else:
+                effect, notes = 'connectors', ['Updates Git repository access without replacing the main agent sandbox.']
         elif ('ssh' in changes and changes.keys() <= {'ssh', 'options'}
               and candidate['ssh'] == config.get('ssh', {'hosts': []})
               and options(candidate.get('options')) == options(config.get('options'))):
@@ -581,6 +592,10 @@ class Service:
                 ssh_file = Path(temp) / 'ssh.json'
                 write_json(ssh_file, draft['ssh'])
                 args += ['--ssh-file', str(ssh_file)]
+            if draft.get('repositories'):
+                repository_file = Path(temp) / 'repositories.json'
+                write_json(repository_file, draft['repositories'])
+                args += ['--repositories-file', str(repository_file)]
             if draft.get('connector_ids'):
                 reviewed_choices = '_connector_routes' in draft or '_connector_instructions' in draft
                 for identifier in draft['connector_ids']:
@@ -818,6 +833,17 @@ class Service:
                     raise ValueError(f'Could not refresh provider {provider} for {name}: {cause}') from None
 
     def setup(self, name, draft, key, log, *, runtime_ready=False):
+        if draft.get('_repository_tokens'):
+            from . import repository_access
+            from .cli_support import remember_secret
+            from .connectors.companion.repository_store import validate_token
+            config = self.config(name)
+            for identifier, token in draft['_repository_tokens'].items():
+                remember_secret(token)
+                validate_token(token)
+                repository_access.private_operation(config, self.state / name,
+                    {'operation': 'save-token', 'repository': identifier, 'token': token})
+            log('Repository tokens saved.')
         if coding_agent(draft) != 'pi':
             return
         if runtime_ready:
@@ -925,6 +951,32 @@ class Service:
             if revision is not None:
                 args += ['--revision', revision]
             self.run_update(args, log, update)
+
+    def repository_token(self, name, repository, token, *, forget=False):
+        from . import repository_access
+        from .cli_support import remember_secret
+        remember_secret(token)
+        with self.changing(name, 'set up repository access in'):
+            config = self.config(name)
+            return repository_access.login(config, self.state / name, repository['url'], forget=forget, token=token)
+
+    def repository_token_status(self, name):
+        from . import repository_access, sandbox
+        config = self.config(name)
+        exists = repository_access.private_exists(config)
+        current = sandbox.inspect(config, repository_access.names(config)[0])
+        tokens = (repository_access.deliver(config, current['Id'], {'operation': 'metadata'})
+                  if current and current['State']['Running'] else {} if not exists else None)
+        return {'volume': exists, 'tokens': tokens}
+
+    def repository_tokens(self, name, *, forget=None):
+        from . import repository_access
+        with self.changing(name, 'inspect repository tokens in' if forget is None else 'forget a repository token in'):
+            config = self.config(name)
+            if forget is None and not repository_access.private_exists(config):
+                return {}
+            return repository_access.private_operation(config, self.state / name,
+                {'operation': 'metadata'} if forget is None else {'operation': 'forget-token', 'repository': forget})
 
     def ssh_settings(self, name, settings, log, git_identity, update=None):
         with tempfile.TemporaryDirectory(prefix='sandbox-ssh-') as temp:

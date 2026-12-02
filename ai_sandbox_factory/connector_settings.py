@@ -103,14 +103,17 @@ def restore_start(config, previous, new_workers):
                          ', '.join(failures))
 
 
-def check_sockets(config, workspace, identifiers):
-    from . import sandbox
+def check_sockets(config, workspace, identifiers, *, repositories=None):
+    from . import sandbox, repository_access
     # A bind can appear correct in engine inspect yet fail to carry a Unix
     # socket through a VM filesystem. Test from the actual workspace user.
     probe = 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.close()'
-    for identifier in identifiers:
+    sockets = [(identifier, connectors.client_socket(config, identifier)) for identifier in identifiers]
+    if bool(config.get('repositories')) if repositories is None else repositories:
+        sockets.append(('Git repositories', repository_access.client_socket(config)))
+    for identifier, socket in sockets:
         result = sandbox.run([config['engine'], 'exec', '--user', f'{config["uid"]}:{config["gid"]}',
-                              workspace, 'python3', '-c', probe, connectors.client_socket(config, identifier)],
+                              workspace, 'python3', '-c', probe, socket],
                              capture=True, check=False, stderr=subprocess.DEVNULL)
         if result.returncode:
             raise ValueError(f'The workspace could not open the socket for {identifier}. Its runtime folder must '
@@ -226,21 +229,21 @@ def apply(config, state, changes, apply_gate):
     running = workspace and workspace['State']['Running']
     try:
         if running and added:
-            connectors.up({**updated, 'connector_ids': added}, state)
-            check_sockets(updated, workspace['Id'], added)
+            connectors.up({**updated, 'connector_ids': added}, state, include_repositories=False)
+            check_sockets(updated, workspace['Id'], added, repositories=False)
         if running and changed:
             connectors.configure_running({**updated, 'connector_ids': changed}, state)
         if removed:
-            connectors.down({**config, 'connector_ids': removed})
+            connectors.down({**config, 'connector_ids': removed}, include_repositories=False)
         refresh_agent_context(updated, state)
         activity.save_config(state, updated)
     except Exception:
         if added:
-            connectors.down({**updated, 'connector_ids': added})
+            connectors.down({**updated, 'connector_ids': added}, include_repositories=False)
         if running and changed:
             connectors.configure_running({**config, 'connector_ids': changed}, state)
         if running and removed:
-            connectors.up({**config, 'connector_ids': removed}, state)
+            connectors.up({**config, 'connector_ids': removed}, state, include_repositories=False)
         refresh_agent_context(config, state)
         discard_snapshots(added, state)
         raise

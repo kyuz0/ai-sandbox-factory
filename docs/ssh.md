@@ -24,7 +24,9 @@ Enable **GitHub** under **Settings → Network and Web Search → Network → We
 browsing, API requests, clones and release downloads over HTTPS.
 For Codex, Claude Code and Antigravity, use **Settings → Network → Website categories**.
 
-For authenticated Git operations with an isolated private key, use SSH.
+For authenticated Git and repository API operations with an isolated token, use
+[repository connections](repository-access.md). SSH remains available for account
+and deploy keys.
 
 ## SSH setup
 

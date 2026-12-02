@@ -848,6 +848,11 @@ class TUILayoutTests(unittest.TestCase):
                 await app.push_screen(SSHScreen(self.record))
                 await pilot.pause()
                 button = app.screen.query_one('#ssh-repository', Button)
+                for ancestor in button.ancestors:
+                    if isinstance(ancestor, Collapsible):
+                        ancestor.collapsed = False
+                button.scroll_visible(animate=False)
+                await pilot.pause()
                 self.assertGreaterEqual(button.styles.padding.left + button.styles.line_pad, 2)
                 self.assertGreaterEqual(button.styles.padding.right + button.styles.line_pad, 2)
                 self.assertGreater(button.region.y, app.screen.query_one('#ssh-hosts').region.bottom)

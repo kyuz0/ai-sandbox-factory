@@ -63,7 +63,7 @@ def render(config, state):
     path = '/opt/pi-security/config/connectors.md' if pi else '/run/primary-runtime/connectors.md'
     introduction = ['# Configured connectors', '', f'Read {path} in the workspace for the full connector reference.']
     options = config.get('options', {})
-    if pi and options.get('inner_sandbox', True) and (config.get('ssh', {}).get('hosts') or config.get('connector_ids')):
+    if pi and options.get('inner_sandbox', True) and (config.get('ssh', {}).get('hosts') or config.get('connector_ids') or config.get('repositories')):
         if options.get('approval', 'automatic') == 'off':
             introduction.append('The inner shell blocks SSH and HTTPS connector sockets. To use a socket, ask the user to enable approvals.')
         else:
@@ -72,6 +72,8 @@ def render(config, state):
                 commands.extend(['ssh', 'SSH-backed git', 'sandbox-ssh-status'])
             if config.get('connector_ids'):
                 commands.append('curl --unix-socket')
+            if config.get('repositories'):
+                commands.append('Git factory:: remotes and sandbox-repo')
             introduction.append('Use bash_escalate with the exact command and justification for ' +
                                 ', '.join(commands) + '.')
     summary = introduction.copy()
@@ -106,6 +108,8 @@ def write_text(path, text):
 
 
 def write(config, state):
+    from .. import repository_access
+    repository_access.write_manifest(config, state)
     summary, details = render(config, state)
     root = Path(state) / ('runtime-config' if config.get('primary_agent', 'pi') == 'pi' else 'primary-runtime')
     write_text(root / 'connectors.md', details)

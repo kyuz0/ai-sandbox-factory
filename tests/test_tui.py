@@ -19,6 +19,12 @@ from tui_geometry import check_table_layout
 
 class FakeService:
     def __init__(self,records): self.records=records;self.calls=[]
+    def repository_token_status(self, name):
+        return {'volume': False, 'tokens': {}}
+
+    def repository_tokens(self, name, **kwargs):
+        return {}
+
     def approval_models(self, name):
         return []
 
@@ -509,6 +515,10 @@ class TUITests(unittest.TestCase):
                 await app.push_screen(SSHScreen(self.records[0]))
                 self.assertTrue(app.screen.query_one('#ssh-generate-key', Button).disabled)
                 repository = app.screen.query_one('#ssh-repository', Button)
+                for ancestor in repository.ancestors:
+                    if isinstance(ancestor, Collapsible):
+                        ancestor.collapsed = False
+                await pilot.pause()
                 repository.scroll_visible(animate=False)
                 await pilot.pause()
                 await pilot.click('#ssh-repository')
@@ -800,7 +810,7 @@ class TUITests(unittest.TestCase):
         from textual.widgets import Collapsible
         for size in ((80, 24), (120, 40), (220, 50)):
             service = FakeService(self.records)
-            service.ssh_settings = lambda name, settings, log, identity, update=None: service.calls.append(['ssh-git', identity])
+            service.update_settings = lambda name, changes, log, update=None: service.calls.append(['ssh-git', changes['options']['git_identity']])
             app = Cockpit(self.root, service)
             async with app.run_test(size=size) as pilot:
                 await self.ready(app, pilot)

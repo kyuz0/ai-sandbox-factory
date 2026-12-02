@@ -94,7 +94,7 @@ def recipe_inputs(config, role):
         'ssh': [root / 'containers/ssh-access'],
         'aws': [root / 'containers/aws-access/Dockerfile',
                 root / 'containers/aws-access/signer.py', root / 'containers/aws-access/receive.py'],
-        'connector': [root / 'connectors/companion'],
+        'connector': [root / 'connectors/companion', root / 'containers/dev/cli-tools/factory_http.py'],
         'advisor': [root / 'containers/advisor', root / 'containers/primary/agent-versions.json',
                     root / 'containers/primary/install-agent.py', extensions],
         'pi-common': [common, assembly, extensions],

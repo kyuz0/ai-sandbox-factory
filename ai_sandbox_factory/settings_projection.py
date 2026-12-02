@@ -11,7 +11,7 @@ from .sandbox_options import memory_limit, options
 FIELD_POLICY = {
     'choice': frozenset({'engine', 'network', 'memory', 'subagents', 'local_model_ports', 'advisors'}),
     'project': frozenset({'workspace', 'working_directory', 'extra_folders'}),
-    'connection': frozenset({'ssh', 'aws_access', 'connector_ids', 'connector_operations', 'hosted_connections'}),
+    'connection': frozenset({'ssh', 'repositories', 'aws_access', 'connector_ids', 'connector_operations', 'hosted_connections'}),
     'options': frozenset({'primary_agent', 'primary_auth', 'image_source', 'options'}),
     'package': frozenset({'profile', 'model_providers', 'extra_skills', 'website_groups'}),
     'local': frozenset({'editable_profile', 'env_file', 'pi_config'}),
@@ -43,7 +43,7 @@ LOCAL_FIELDS = tuple(sorted(FIELD_POLICY['project'] | (FIELD_POLICY['connection'
 PORTABLE_FIELDS = {'engine', 'network', 'memory', 'subagents', 'local_model_ports', 'advisors',
                    'primary_agent', 'primary_auth', 'image_source', 'options', 'editor',
                    'allowlist', 'system_prompt', 'model_providers', 'working_directory',
-                   'ssh', 'aws_access', 'hosted_connections', 'connectors', 'connector_review'}
+                   'ssh', 'repositories', 'aws_access', 'hosted_connections', 'connectors', 'connector_review'}
 
 
 def saved(config, state):
@@ -63,7 +63,7 @@ def local_copy(config, state):
     """Keep the established copy wizard's choices and fresh sign-in behavior."""
     value = saved(config, state)
     value['primary_auth'] = primary_workspace.DEFAULT_AUTH
-    for key in ('ssh', 'aws_access', 'connector_ids', 'connector_operations'):
+    for key in ('ssh', 'repositories', 'aws_access', 'connector_ids', 'connector_operations'):
         value.pop(key, None)
     # The copy wizard preserves provider records for its source-snapshot controls.
     if 'model_providers' in config:
@@ -158,6 +158,9 @@ def validate_portable(value, requirements, inputs=None):
     sandbox.parse_rules(value.get('allowlist', ''))
     if 'system_prompt' in value:
         prompt_library.prompt(value['system_prompt'])
+    if 'repositories' in value:
+        from . import repositories
+        repositories.settings(value['repositories'])
     if 'ssh' in value:
         sandbox_ssh.validate(value['ssh'])
     if 'advisors' in value:

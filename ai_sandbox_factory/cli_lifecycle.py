@@ -20,7 +20,7 @@ GATED = ('update-containers', 'update', 'recreate', 'install-system-packages', '
          'service-data-export', 'service-data-restore')
 REQUEST_FIELDS = {'profile', 'workspace', 'primary_agent', 'primary_auth', 'network', 'memory',
                   'options', 'editor', 'working_directory', 'extra_folders', 'model_providers',
-                  'local_model_ports', 'ssh', 'aws_access', 'advisors', 'library_skills',
+                  'local_model_ports', 'repositories', 'ssh', 'aws_access', 'advisors', 'library_skills',
                   'skill_repo', 'skill_path', 'system_prompt', 'connectors', 'allowlist',
                   'subagents', 'env_file', 'pi_config', 'hosted_connections', 'credential_refs', 'engine',
                   'advisor_imports', 'image_source', 'credential_prompts', 'connector_review', 'curlie_list'}
@@ -106,12 +106,12 @@ def secrets(args, value=None):
     if value is None:
         value = read_json('-') if getattr(args, 'secrets_stdin', False) else {}
     if not isinstance(value, dict) or set(value) - SECRET_FIELDS:
-        raise ValueError('Creation secrets must use provider_keys, provider_credentials, local_model_keys, hosted, communication_keys, web_keys or editor.')
+        raise ValueError('Creation secrets must use provider_keys, provider_credentials, local_model_keys, hosted, communication_keys, web_keys, repository_tokens or editor.')
     for field, rows in value.items():
         if not isinstance(rows, dict):
             raise ValueError(f'Creation secrets field {field} must be a JSON object keyed by provider.')
         for provider, choice in rows.items():
-            if field in ('provider_keys', 'communication_keys', 'web_keys', 'editor'):
+            if field in ('provider_keys', 'communication_keys', 'web_keys', 'editor', 'repository_tokens'):
                 if not isinstance(choice, str):
                     raise ValueError(f'Creation secrets field {field}.{provider} must be a string.')
                 if field == 'editor' and provider != 'password':
@@ -135,7 +135,7 @@ def secrets(args, value=None):
                             raise ValueError(f'Hosted credential choices for {provider} must be strings.')
                     elif not isinstance(item, str):
                         raise ValueError(f'Hosted credential field {provider}.{name} must be a string.')
-    for key in ('provider_keys', 'communication_keys', 'web_keys', 'editor'):
+    for key in ('provider_keys', 'communication_keys', 'web_keys', 'editor', 'repository_tokens'):
         for secret in value.get(key, {}).values():
             remember_secret(secret)
     def register_fields(choice):
@@ -166,7 +166,7 @@ def complete_draft(value, args, *, staged_inputs=None):
     for field in ('model_providers', 'hosted_connections', 'credential_refs', 'ssh', 'advisors', 'aws_access'):
         if field in value and not isinstance(value[field], dict):
             raise ValueError(f'Creation field {field} must be a JSON object.')
-    for field in ('library_skills', 'extra_folders', 'connectors', 'advisor_imports'):
+    for field in ('library_skills', 'extra_folders', 'connectors', 'advisor_imports', 'repositories'):
         if field in value and not isinstance(value[field], list):
             raise ValueError(f'Creation field {field} must be a JSON list.')
     if 'profile' in value and not isinstance(value['profile'], str):
@@ -309,6 +309,8 @@ def validate_draft(draft, state_root=None):
     if primary_workspace.agent(draft) != 'pi':
         primary_workspace.validate_mounts(draft, state_root)
     sandbox.validate_env(draft.get('env_file'))
+    from . import repositories
+    repositories.settings(draft.get('repositories'))
     if draft.get('ssh'):
         sandbox_ssh.validate(draft['ssh'])
     if draft.get('advisors'):
@@ -344,7 +346,7 @@ def from_arguments(args, *, opened=None):
     # Resolve engine precedence separately from the other saved creation choices.
     engine = value.pop('engine', args.engine if opened is None and (not args.use_defaults or '--engine' in supplied) else None)
     for field, attribute in (('options','options_file'),('extra_folders','folders_file'),
-                             ('model_providers','providers_file'),('ssh','ssh_file'),
+                             ('model_providers','providers_file'),('ssh','ssh_file'),('repositories','repositories_file'),
                              ('aws_access','aws_access_file'),('system_prompt','system_prompt_file')):
         path = getattr(args, attribute, None)
         if path:
@@ -431,7 +433,8 @@ def from_arguments(args, *, opened=None):
 
 def attach_secrets(draft, value):
     for public, internal in (('provider_keys','_provider_keys'),('provider_credentials','_provider_credential_choices'),
-                             ('local_model_keys','_local_model_keys'),('communication_keys','_communication_keys')):
+                             ('local_model_keys','_local_model_keys'),('communication_keys','_communication_keys'),
+                             ('repository_tokens','_repository_tokens')):
         if public in value:
             draft[internal] = {**draft.get(internal, {}), **value[public]}
     if value.get('hosted'):
@@ -455,9 +458,19 @@ def start_creation(args, draft, secret_values=None):
     values = secret_values if secret_values is not None else getattr(args, '_creation_secrets', None)
     if values is None:
         values = secrets(args)
-    if primary_workspace.agent(draft) != 'pi' and any(value for field, value in values.items() if field != 'editor'):
+    if primary_workspace.agent(draft) != 'pi' and any(value for field, value in values.items() if field not in ('editor', 'repository_tokens')):
         raise ValueError('Pi model, Web Search and Slack credentials apply only to Pi sandboxes. Use primary-login for this coding agent.')
     keys = attach_secrets(draft, values)
+    from . import repositories
+    configured = repositories.public_connections(draft)
+    normalized_tokens = {}
+    from .connectors.companion.repository_store import validate_token
+    for project, token in draft.get('_repository_tokens', {}).items():
+        identifier = project if project in configured else repositories.identifier(repositories.find(draft, project))
+        validate_token(token)
+        normalized_tokens[identifier] = token
+    if normalized_tokens:
+        draft['_repository_tokens'] = normalized_tokens
     if archive := draft.get('_settings_archive'):
         from . import settings_transfer
         settings_transfer.check_start(draft, archive['path'])
@@ -592,6 +605,7 @@ def inspect_settings(args):
     for label, names in (('Services', result['services']), ('Skills', result['skills']),
                          ('Model providers', settings.get('model_providers')),
                          ('Hosted connections', settings.get('hosted_connections')),
+                         ('Git repositories', [row['url'] for row in settings.get('repositories', [])]),
                          ('Connectors', settings.get('connectors'))):
         if names:
             print(f'{label}: {", ".join(names)}')

@@ -9,7 +9,7 @@ adds it to both interfaces without changing browser code.
 
 | Connector | What the sandbox can do | Where the credentials stay |
 | --- | --- | --- |
-| SSH & Git | Connect to the SSH users and hosts you select. The server controls shell, repository and branch permissions. You can set a Git commit author here even if you grant no SSH access. | A separate SSH container holds the private key. [SSH setup](ssh.md) · [Git repository access](repository-access.md) |
+| SSH & Git | Use configured GitHub/GitLab repositories or connect to the SSH users and hosts you select. The server controls shell, repository and branch permissions. You can set a Git commit author here even if you grant no SSH access. | Separate companions hold repository tokens and the SSH private key. [SSH setup](ssh.md) · [Git repository access](repository-access.md) |
 | AWS | Use the AWS CLI or Boto3 with the actions and resources in a saved access profile. AWS also enforces the role’s permissions. | Your sign-in stays on your computer. A separate container signs requests with a temporary role session. [AWS setup](aws-access.md) |
 | Installed HTTPS connectors | Make the requests you select for this sandbox, such as reading a build result. | Your computer’s keyring stores the service token. A separate container sends it to the service. |
 
@@ -25,9 +25,9 @@ Open **SSH & Git…**. Add the SSH destinations this sandbox may reach and suppl
 
 ## Give the agent Git access
 
-In **SSH & Git…**, choose **Add repository…** and enter its GitHub or GitLab URL. Register the sandbox's public key as a deploy key on that repository. The Git server controls whether it can read or push. Open **Git commit identity** in the same form to choose the author name and email. [Repository setup](repository-access.md) · [Commit identity](ssh.md#commit-identity)
+In **SSH & Git…**, choose **Add repository…**, enter its GitHub or GitLab URL and select Read only or Contribute. Save the connection, then use **Token…** to supply a token. Configure branch protection on the Git host. For SSH keys, use **Add SSH repository…** and register the public key on the server. Open **Git commit identity** in the same form to choose the author name and email. [Repository setup](repository-access.md) · [Commit identity](ssh.md#commit-identity)
 
-![Adding a Git repository to the SSH connector](git-repository.png)
+![Choosing repository access in SSH & Git](git-repositories.png)
 
 ## Give the agent AWS access
 
@@ -71,7 +71,7 @@ For a saved sandbox, run `ai-sandbox-factory update research --settings-file gra
 
 ### What the agent sees
 
-The agent gets a short description of the access you granted. SSH lists destination aliases, users, hosts and ports. AWS lists the role, region, actions and resources. An HTTPS connector lists commands for the selected requests. A Git commit author on its own adds no connector instructions.
+The agent gets a short description of the access you granted. Repository connections list project URLs, Git remotes and the supported API commands. SSH lists destination aliases, users, hosts, ports and any added repository references. AWS lists the role, region, actions and resources. An HTTPS connector lists commands for the selected requests. A Git commit author on its own adds no connector instructions.
 
 The full list of commands and any longer plugin instructions are in `/opt/pi-security/config/connectors.md` for Pi, or `/run/primary-runtime/connectors.md` for Codex, Claude Code and Antigravity. For example, a Pi sandbox with **latest** enabled can run:
 

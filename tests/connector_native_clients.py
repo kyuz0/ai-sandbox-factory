@@ -40,6 +40,8 @@ try:
             assert 'localhost/report' in context, agent + ': native instructions omitted the granted report operation'
             assert 'localhost/private' not in context, agent + ': native instructions exposed an ungranted operation'
             assert 'fixture-only-token' not in context, agent + ': native instructions exposed a connector credential'
+            assert 'factory::https://github.com/example/project.git' in context, agent + ': repository transport guidance is missing'
+            assert 'Topic branch prefix: ai-' in context, agent + ': repository branch guidance is missing'
             assert server.auth_requests, agent + ': native client did not request synthetic authentication state'
             break
         time.sleep(.02)
@@ -77,6 +79,8 @@ def observe_codex(workspace):
         assert 'localhost/report' in context, 'Codex effective instructions omitted the granted report operation'
         assert 'localhost/private' not in context, 'Codex effective instructions exposed an ungranted operation'
         assert 'fixture-only-token' not in context, 'Codex effective instructions exposed a connector credential'
+        assert 'factory::https://github.com/example/project.git' in context, 'Codex effective instructions omitted the repository transport'
+        assert 'Topic branch prefix: ai-' in context, 'Codex effective instructions omitted the repository branch guidance'
     finally:
         if server is not None:
             server.close()
@@ -93,7 +97,9 @@ def check(agent, root, image=None):
     runtime.mkdir(parents=True)
     controller_inputs.mkdir()
     config = {'name': name, 'engine': 'podman', 'uid': 1000, 'gid': 1000, 'primary_agent': agent,
-              'workspace': str(root / 'project'), 'options': {'browser': False}}
+              'workspace': str(root / 'project'), 'options': {'browser': False},
+              'repositories': [{'url':'https://github.com/example/project', 'forge':'github',
+                                'mode':'read', 'branch_prefix':'ai-', 'issues':False}]}
     write_json(state / 'config.json', config)
     write_json(controller_inputs / 'settings.json', {'agent': agent, 'browser': False, 'working_directory': '/workspace'})
     primary_agents.prepare_workspace(config, state)

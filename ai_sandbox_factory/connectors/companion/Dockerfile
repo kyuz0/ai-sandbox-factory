@@ -7,5 +7,5 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-ins
     && python3 -m pip uninstall --yes pip \
     && python3 -c 'import ensurepip, pathlib, shutil; shutil.rmtree(pathlib.Path(ensurepip.__file__).parent)'
 WORKDIR /app
-COPY broker.py receive.py ./
+COPY *.py ./
 ENTRYPOINT ["python3", "-B", "/app/broker.py"]

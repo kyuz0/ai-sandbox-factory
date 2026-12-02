@@ -7,7 +7,7 @@ from . import frozen_inputs, sandbox_skills
 from . import sandbox_extensions
 from . import sandbox_advisors
 from . import sandbox_ssh
-from . import inference, aws_access, primary_workspace, connectors, connector_settings
+from . import inference, aws_access, primary_workspace, connectors, connector_settings, repositories, repository_access
 from . import registry, model_providers, browser_viewer, folders, host_platform, updating, prompt_library
 from . import editor_settings, operation_locks, system_packages, profile_runtime, profile_spec, profile_services, profile_edit, service_data, image_sources, image_builds
 from contextlib import contextmanager
@@ -35,11 +35,11 @@ from .sandbox_options import (MAIN_AGENT_SANDBOX, RESOURCE_PREFIX, SANDBOX_NAME,
 
 ROOT = Path(__file__).resolve().parent
 LABEL = 'io.pi-sandbox-factory.name'
-EDITABLE_SETTINGS = frozenset({'image_source', 'aws_access', 'working_directory', 'extra_folders', 'ssh', 'advisors', 'network', 'allowlist', 'memory', 'subagents', 'env_file', 'options', 'skill_source', 'skill_path', 'remove_skills', 'library_skills', 'local_model_ports', 'model_providers', 'curlie_list'})
+EDITABLE_SETTINGS = frozenset({'image_source', 'repositories', 'aws_access', 'working_directory', 'extra_folders', 'ssh', 'advisors', 'network', 'allowlist', 'memory', 'subagents', 'env_file', 'options', 'skill_source', 'skill_path', 'remove_skills', 'library_skills', 'local_model_ports', 'model_providers', 'curlie_list'})
 PI_VERSION = '1.7.0'
 LIFECYCLE_COMMANDS = ('update-containers', 'service-data-export', 'service-data-restore', 'profile-fork', 'profile-review', 'profile-apply', 'create', 'build', 'up', 'down',
                       'delete', 'update', 'recreate', 'network', 'policy', 'install-system-packages',
-                      'configure', 'primary-login', 'primary-import')
+                      'configure', 'primary-login', 'primary-import', 'repository-login', 'repository-tokens')
 LOOPBACK_ENV = {'NO_PROXY': 'localhost,127.0.0.1,::1', 'no_proxy': 'localhost,127.0.0.1,::1'}
 RUNTIME_ENV = {
     'HTTP_PROXY': 'http://127.0.0.1:3128', 'HTTPS_PROXY': 'http://127.0.0.1:3128',
@@ -508,7 +508,7 @@ def _build(config):
         if part in config and tree_digest(Path(config[part]['path'])) != config[part]['digest']:
             raise ValueError(f'The saved {part} sources were modified. Select the profile again before building.')
     profile_services.build(config)
-    if config.get('connector_ids'):
+    if connectors.enabled(config):
         connectors.build(config)
     dev, proxy = image_names(config)
     native = primary_workspace.agent(config) != 'pi'
@@ -625,6 +625,8 @@ def describe_containers(config, states, state=None):
         advisor: ('Advisors', 'Runs advisor tools and keeps their sign-ins separate from the main agent sandbox.'),
         advisor_gateway: ('Advisor network gateway', 'Lets the advisor container reach only allowed destinations.'),
     }
+    if config.get('repositories'):
+        roles[repository_access.names(config)[0]] = ('Git repositories', 'Authenticates Git and repository API requests without exposing tokens to the workspace.')
     for identifier in config.get('connector_ids', []):
         title = identifier
         if state:
@@ -909,6 +911,8 @@ def _up(config, state, *, prepare_sign_in=True, workspace_only=False):
     sandbox_advisors.check_ownership(config)
     sandbox_ssh.check_ownership(config)
     inference.check_ownership(config)
+    if config.get('repositories'):
+        repository_access.check_ownership(config)
     # Verify both ownership labels before starting or recovering either one.
     current = {name: inspect(config, name) for name in (proxy, dev)}
     profile_runtime.select(config, state, current[dev])
@@ -943,7 +947,7 @@ def _up(config, state, *, prepare_sign_in=True, workspace_only=False):
             prepare_options(config, state)
         host_platform.check_mounts(config, state, image_names(config)[0])
     prepared_connectors = {}
-    if config.get('connector_ids') and not workspace_only:
+    if connectors.enabled(config) and not workspace_only:
         connector_settings.check_mount(config, state, current[dev])
         prepared_connectors = connectors.prepare(config, state)
         prior_connector_start = {**connector_settings.helper_states(config), **{name: current[name] for name in active}}
@@ -1002,7 +1006,7 @@ def _up(config, state, *, prepare_sign_in=True, workspace_only=False):
             if not native and 'options' in config:
                 prepare_options(config, state)
                 # The connector socket directories are also mounted in their credential containers.
-                mode = 'ro,z' if config.get('connector_ids') and not host_platform.is_mac() else host_platform.bind_mode()
+                mode = 'ro,z' if connectors.enabled(config) and not host_platform.is_mac() else host_platform.bind_mode()
                 args += ['-v', f'{state / "runtime-config"}:/opt/pi-security/config:{mode}',
                          '-v', f'{state / "options.json"}:/opt/sandbox/options.json:{host_platform.bind_mode()}',
                          '-v', f'{state / "git-identity.gitconfig"}:/opt/sandbox/git-identity.gitconfig:{host_platform.bind_mode()}']
@@ -1063,20 +1067,22 @@ def _up(config, state, *, prepare_sign_in=True, workspace_only=False):
                 browser_viewer.ensure_viewer(engine, inspect(config, dev)['Id'])
             if native and prepare_sign_in:
                 primary_workspace.initial_sign_in(config, state)
-            if workspace_only and config.get('connector_ids'):
+            if workspace_only and connectors.enabled(config):
                 workspace = inspect(config, dev)
                 connector_settings.check_mount(config, state, workspace)
-                live_ids = [identifier for identifier in config['connector_ids']
+                live_ids = [identifier for identifier in config.get('connector_ids', [])
                             if (inspect(config, connectors.worker_name(config, identifier)) or {}).get('State', {}).get('Running')]
-                if live_ids:
-                    connector_settings.check_sockets(config, workspace['Id'], live_ids)
-            elif config.get('connector_ids'):
+                repository_running = bool(config.get('repositories') and
+                    (inspect(config, repository_access.names(config)[0]) or {}).get('State', {}).get('Running'))
+                if live_ids or repository_running:
+                    connector_settings.check_sockets(config, workspace['Id'], live_ids, repositories=repository_running)
+            elif connectors.enabled(config):
                 connector_workers = []
                 try:
                     workspace = inspect(config, dev)
                     connector_settings.check_mount(config, state, workspace)
                     connector_workers = connectors.up(config, state, prepared=prepared_connectors)
-                    connector_settings.check_sockets(config, workspace['Id'], config['connector_ids'])
+                    connector_settings.check_sockets(config, workspace['Id'], config.get('connector_ids', []))
                 except (OSError, ValueError, subprocess.SubprocessError):
                     connector_settings.restore_start(config, prior_connector_start, connector_workers)
                     raise
@@ -1121,8 +1127,9 @@ def down(config, remove=False):
         from . import primary_agents
         primary_agents.check_ownership(config)
         primary_agents.down(config, remove=remove)
+    repository_access.down(config)
     if config.get('connector_ids'):
-        connectors.down(config)
+        connectors.down(config, include_repositories=False)
     if config.get('aws_access'):
         aws_access.down(config)
     sandbox_advisors.down(config, remove=remove)
@@ -1150,6 +1157,7 @@ def _delete(config, state):
     sandbox_advisors.check_ownership(config)
     sandbox_ssh.check_ownership(config)
     inference.check_ownership(config)
+    repository_access.check_ownership(config)
     # Verify ownership of both containers before removing either one.
     for name in names(config)[:2]:
         inspect(config, name)
@@ -1165,6 +1173,7 @@ def _delete(config, state):
     sandbox_advisors.delete_volumes(config)
     sandbox_ssh.delete_volumes(config)
     inference.delete_volumes(config)
+    repository_access.delete_volume(config)
     if primary_workspace.agent(config) != 'pi':
         from . import primary_agents
         primary_agents.delete_volumes(config)
@@ -1376,6 +1385,8 @@ def _create(args, state):
         config['options'] = options({**config.get('options', {}), 'browser': args.browser})
     if getattr(args, 'aws_access_file', None):
         config['aws_access'] = aws_access.settings(json.loads(Path(args.aws_access_file).read_text()))
+    if getattr(args, 'repositories_file', None):
+        config['repositories'] = repositories.settings(json.loads(Path(args.repositories_file).read_text()))
     if getattr(args, 'ssh_file', None):
         config['ssh'] = sandbox_ssh.validate(json.loads(Path(args.ssh_file).read_text()))
     ids, grants = connector_settings.parse_cli_grants(getattr(args, 'connector', None) or [])
@@ -1819,6 +1830,16 @@ def apply_settings(config, state, changes, *, apply_gate=None, revision=None):
             # A saved profile rollout only changes permissions on prepared sandboxes.
             aws_install_approval = 'ready'
         changes = {'aws_access': changes['aws_access']}
+    if isinstance(changes, dict) and changes.keys() <= {'repositories', 'ssh', 'options'}:
+        selected_repositories = repositories.settings(changes.get('repositories', config.get('repositories')))
+        selected_ssh = sandbox_ssh.validate(changes.get('ssh', config.get('ssh', {'hosts': []})))
+        if ('repositories' in changes or selected_ssh != config.get('ssh', {'hosts': []})) and (
+                selected_ssh['hosts'] == config.get('ssh', {}).get('hosts', []) and
+                options(changes.get('options', config.get('options'))) == options(config.get('options'))):
+            repository_access.apply(config, state, selected_repositories, ssh=selected_ssh, apply_gate=apply_gate)
+            return
+    if isinstance(changes, dict) and 'repositories' in changes:
+        changes = {**changes, 'repositories': repositories.settings(changes['repositories'])}
     allowed = EDITABLE_SETTINGS | {'expected_library_skills'}
     if not isinstance(changes, dict) or set(changes) - allowed:
         raise ValueError('Unknown editable sandbox setting')
@@ -2120,6 +2141,7 @@ def main(*, startup_notice=''):
                      help='Grant all requests from an installed HTTPS connector, or list the allowed requests, '
                           'for example build-status:latest,test-results. Repeat for another connector.')
     new.add_argument('--connector-review-file', help=argparse.SUPPRESS)
+    new.add_argument('--repositories-file', help='JSON list of GitHub/GitLab repository connections; tokens are supplied separately')
     new.add_argument('--ssh-file', help='JSON SSH destinations and trusted host public keys')
     new.add_argument('--options-file', help='JSON agent, skill and MCP settings')
     new.add_argument('--curlie-list', help=argparse.SUPPRESS)
@@ -2139,8 +2161,10 @@ def main(*, startup_notice=''):
         'advisor-import': 'Copy a host sign-in into the advisor container',
         'ssh-generate-key': 'Generate a repository key inside the SSH companion',
         'ssh-public-key': 'Show the unlocked SSH public key',
+        'repository-login': 'Save or forget a private token for a configured Git repository',
+        'repository-tokens': 'List saved repository tokens or forget one by ID',
     }
-    for command in ('update-containers', 'service-data-list', 'service-data-export', 'service-data-restore', 'profile-fork', 'profile-review', 'profile-apply', 'update', 'install-system-packages', 'build', 'up', 'down', 'delete', 'recreate', 'open', 'configure', 'shell', 'pi', 'exec', 'check', 'policy', 'network', 'web-key', 'communication-key', 'advisor-login', 'advisor-import', 'advisor-check', 'primary-login', 'primary-import', 'ssh-import-key', 'ssh-unlock', 'ssh-generate-key', 'ssh-public-key', 'browser-editor'):
+    for command in ('update-containers', 'service-data-list', 'service-data-export', 'service-data-restore', 'profile-fork', 'profile-review', 'profile-apply', 'update', 'install-system-packages', 'build', 'up', 'down', 'delete', 'recreate', 'open', 'configure', 'shell', 'pi', 'exec', 'check', 'policy', 'network', 'web-key', 'communication-key', 'advisor-login', 'advisor-import', 'advisor-check', 'primary-login', 'primary-import', 'ssh-import-key', 'ssh-unlock', 'ssh-generate-key', 'ssh-public-key', 'repository-login', 'repository-tokens', 'browser-editor'):
         cmd = sub.add_parser(command, **({'help': descriptions[command]} if command in descriptions else {}))
         cmd.add_argument('name')
         if command in ('build', 'recreate'):
@@ -2177,6 +2201,13 @@ def main(*, startup_notice=''):
             cmd.add_argument('--stop', action='store_true', help='Stop only the browser editor')
         if command == 'open':
             cmd.add_argument('--editor', choices=('browser', 'cli', 'pi'), help='Open with browser or the selected agent’s cli')
+        if command == 'repository-login':
+            cmd.add_argument('url', help='Configured HTTPS project URL')
+            token = cmd.add_mutually_exclusive_group()
+            token.add_argument('--token-stdin', action='store_true', help='Read the token from stdin instead of a masked prompt')
+            token.add_argument('--forget', action='store_true', help='Forget this sandbox’s token for the project')
+        if command == 'repository-tokens':
+            cmd.add_argument('--forget', metavar='ID', help='Forget a saved token, including a removed repository')
         if command == 'ssh-import-key':
             cmd.add_argument('--key-file', required=True)
         if command in ('ssh-import-key', 'ssh-unlock'):
@@ -2444,6 +2475,12 @@ def sandbox_command(args, state, parser):
         with image_sources.override(args.image_source):
             build(config, state)
         activity.save_config(state, config)
+    elif args.command == 'repository-login':
+        repository_access.login(config, state, args.url, forget=args.forget,
+                                token=sys.stdin.read().rstrip('\r\n') if args.token_stdin else None)
+    elif args.command == 'repository-tokens':
+        payload = ({'operation': 'forget-token', 'repository': args.forget} if args.forget else {'operation': 'metadata'})
+        print(json.dumps(repository_access.private_operation(config, state, payload), indent=2))
     elif args.command == 'ssh-import-key':
         sandbox_ssh.import_key(config, state, args.key_file, args.duration)
         activity.record(state, 'edited')
