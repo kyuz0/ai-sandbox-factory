@@ -19,7 +19,8 @@ RUN npm install --global --engine-strict "npm@${NPM_VERSION}" && npm cache clean
     && /opt/${AGENT}-proxy/bin/python -m pip install --no-cache-dir "pip==${PIP_VERSION}" \
     && /opt/${AGENT}-proxy/bin/pip install --no-cache-dir 'mitmproxy==12.3.1' \
     && /opt/${AGENT}-proxy/bin/python -m pip uninstall --yes pip \
-    && python3 /opt/primary/install-agent.py "$AGENT" /usr/local/bin/factory-agent
+    && python3 /opt/primary/install-agent.py "$AGENT" /usr/local/bin/factory-agent \
+    && rm -rf /root/.npm /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 COPY entrypoint.sh /opt/primary/
 COPY codex_auth.py codex_auth_proxy.py codex_connect.py codex_network.json /opt/primary/
 COPY claude_auth.py claude_auth_proxy.py /opt/primary/

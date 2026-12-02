@@ -14,7 +14,8 @@ COPY primary/agent-versions.json primary/install-agent.py /opt/agent-install/
 RUN npm install --global --engine-strict "npm@${NPM_VERSION}" && npm cache clean --force \
     && python3 /opt/agent-install/install-agent.py codex /usr/local/bin/advisor-codex \
     && python3 /opt/agent-install/install-agent.py claude /usr/local/bin/advisor-claude \
-    && python3 /opt/agent-install/install-agent.py agy /usr/local/bin/agy
+    && python3 /opt/agent-install/install-agent.py agy /usr/local/bin/agy \
+    && rm -rf /root/.npm /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 COPY --from=pi-advisor / /opt/advisor/
 COPY advisor/login.sh advisor/entrypoint.sh /opt/advisor/
 RUN mkdir -p /work /run/advisor /run/egress /run/advisor-bus \

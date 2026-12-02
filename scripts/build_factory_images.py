@@ -61,11 +61,20 @@ SMOKE = {
 
 NPM_DOCKERFILES = {
     'pi-common':'dev', 'pi-stock':'dev', 'native-common':'primary-worker',
-    'advisor':'advisor', 'inference':'inference',
-    **{f'controller-{agent}':'primary' for agent in ('codex','claude','agy')},
 }
 for role in NPM_DOCKERFILES:
     SMOKE[role].append(('npm','--version'))
+
+NPM_ABSENT = ('sh', '-ec', '''
+    for tool in npm npx; do
+        if command -v "$tool"; then echo "Unexpected runtime command: $tool" >&2; exit 1; fi
+    done
+    for path do
+        if [ -e "$path" ] || [ -L "$path" ]; then echo "Build-only npm path remains: $path" >&2; exit 1; fi
+    done
+''', 'check-npm', '/usr/local/bin/npm', '/usr/local/bin/npx', '/usr/local/lib/node_modules/npm')
+for role in ('controller-codex', 'controller-claude', 'controller-agy', 'advisor', 'inference'):
+    SMOKE[role].append(NPM_ABSENT)
 
 
 def public_config():

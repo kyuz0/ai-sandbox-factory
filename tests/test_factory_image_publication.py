@@ -27,6 +27,52 @@ spec.loader.exec_module(integration)
 
 
 class PublishedStockToolWiring(unittest.TestCase):
+    def test_credential_image_recipes_and_smokes_cover_npm_removal(self):
+        config = publisher.public_config()
+        for role, directory in (('controller-codex', 'primary'), ('controller-claude', 'primary'),
+                                ('controller-agy', 'primary'), ('advisor', 'advisor'), ('inference', 'inference')):
+            with self.subTest(role=role):
+                recipe = publisher.sandbox.ROOT / 'containers' / directory / 'Dockerfile'
+                inputs = publisher.image_sources.recipe_inputs(config, role)
+                self.assertTrue(any(item == recipe or item in recipe.parents for item in inputs))
+                self.assertIn(publisher.NPM_ABSENT, publisher.SMOKE[role])
+                self.assertNotIn(('npm', '--version'), publisher.SMOKE[role])
+        for role in ('pi-common', 'pi-stock', 'native-common'):
+            with self.subTest(role=role):
+                self.assertIn(('npm', '--version'), publisher.SMOKE[role])
+                self.assertNotIn(publisher.NPM_ABSENT, publisher.SMOKE[role])
+
+    def test_npm_absence_smoke_rejects_commands_package_tree_and_dangling_links(self):
+        shell, flags, script, label, *installed = publisher.NPM_ABSENT
+        self.assertEqual(installed, ['/usr/local/bin/npm', '/usr/local/bin/npx', '/usr/local/lib/node_modules/npm'])
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            paths = [root / path.lstrip('/') for path in installed]
+            for path in paths:
+                path.parent.mkdir(parents=True, exist_ok=True)
+            command = ['/bin/' + shell, flags, script, label, *paths]
+            def smoke():
+                return subprocess.run(command, env={'PATH': temp}, capture_output=True, text=True)
+            self.assertEqual(smoke().returncode, 0)
+            for path in paths:
+                with self.subTest(path=path.name):
+                    path.symlink_to(root / 'missing')
+                    result = smoke()
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(str(path), result.stderr)
+                    path.unlink()
+            paths[-1].mkdir()
+            self.assertNotEqual(smoke().returncode, 0)
+            paths[-1].rmdir()
+            for name in ('npm', 'npx'):
+                with self.subTest(command=name):
+                    executable = root / name
+                    executable.touch(mode=0o755)
+                    result = smoke()
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(name, result.stderr)
+                    executable.unlink()
+
     def test_published_stock_mode_runs_knowledge_and_real_browser_checks(self):
         for enabled in (False,True):
             with self.subTest(enabled=enabled),tempfile.TemporaryDirectory() as temporary:
