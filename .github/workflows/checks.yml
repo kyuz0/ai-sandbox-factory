@@ -128,7 +128,9 @@ jobs:
           sudo apt-get install -y podman socat
           podman version
           python -m pip install -e . playwright
-          python -m playwright install --with-deps chromium
+          python -m playwright install --with-deps chromium firefox
+      - name: Check toolbar editor navigation in Chromium and Firefox
+        run: python tests/browser_editor_navigation.py
       - &dockerhub-pulls
         name: Sign in to Docker Hub for image pulls
         if: >-

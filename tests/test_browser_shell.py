@@ -523,10 +523,10 @@ class Framing(unittest.TestCase):
             for dest in ('iframe', 'document'):
                 head = f'GET {path} HTTP/1.1\r\nHost: localhost:123\r\nSec-Fetch-Site: same-site\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: {dest}\r\n\r\n'.encode()
                 if dest == 'iframe' and path != '/other':
-                    browser_editor.validate_head(head, 'localhost:123', toolbar_navigation=True)
+                    browser_editor.validate_head(head, 'localhost:123', toolbar_origin='http://localhost:456')
                 else:
                     with self.assertRaises(ValueError):
-                        browser_editor.validate_head(head, 'localhost:123', toolbar_navigation=True)
+                        browser_editor.validate_head(head, 'localhost:123', toolbar_origin='http://localhost:456')
 
     def test_csp_keeps_other_directives_and_http_delimiters(self):
         result = browser_editor.frame_ancestors(['HTTP/1.1 200 OK', 'X-Frame-Options: SAMEORIGIN',
