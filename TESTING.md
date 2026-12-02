@@ -2277,8 +2277,8 @@ network worker without replacing the editor. `--categories-only` runs that flow 
 The `--features-only` fixture checks Pi search providers, endpoint-bound keys,
 masked review, key-write failure and retry, and key rotation without replacement.
 It removes and restores the key in Only-provider mode, checks that search stays
-disabled without a ready provider, and opens FrostPi after both changes.
-An installed Pi CLI session reports its actual tools and commands in both states
+disabled without a ready provider, and reloads the actual editor after each change. Pi CLI
+sessions report their tools and commands with the feature off, keyless and ready,
 without sending a model request.
 It discovers, imports, updates and removes a real skill, verifies its installed
 files and checks FrostPi after each change. It also tests the toolbar tab's

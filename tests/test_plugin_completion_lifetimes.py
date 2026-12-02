@@ -5,10 +5,10 @@ from pathlib import Path
 import tempfile
 from threading import Event
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from textual.screen import Screen
-from textual.widgets import Button
+from textual.widgets import Button, OptionList
 
 from ai_sandbox_factory.models_ui import ModelDialog
 from ai_sandbox_factory.sandbox_tui import Cockpit, ModelsScreen
@@ -22,6 +22,7 @@ class PluginCompletionLifetimes(unittest.IsolatedAsyncioTestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch('ai_sandbox_factory.updates.available_update', return_value=None))
         service = ModelService([])
+        service.plugin_model = Mock(side_effect=service.hosted_request)
         status = {'configured': [], 'assignments': {}}
         lookups = []
         def key_status(name):
@@ -84,4 +85,10 @@ class PluginCompletionLifetimes(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
             app.screen.query_one('#job-continue', Button).press()
             await wait_for(pilot, lambda: isinstance(app.screen, ModelDialog))
-            self.assertEqual(app.screen.provider, 'example')
+            dialog = app.screen
+            self.assertEqual(dialog.provider, 'example')
+            await wait_for(pilot, lambda: bool(dialog.models))
+            await app.workers.wait_for_complete()
+            models = dialog.query_one('#model-results', OptionList)
+            self.assertEqual(models.get_option_at_index(0).prompt.plain, 'Example model · model-1')
+            service.plugin_model.assert_called_once_with('example', 'catalogue', provider='example', refresh=False)
