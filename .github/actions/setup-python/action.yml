@@ -1,0 +1,43 @@
+name: Set up Factory Python
+description: Install the latest stable compatible Python or the declared minimum minor.
+inputs:
+  minimum:
+    description: Use the minimum supported Python minor.
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Read the minimum supported minor
+      if: inputs.minimum == 'true'
+      id: minimum
+      shell: bash
+      run: |
+        python3 - <<'PY'
+        import os
+        from pathlib import Path
+        import re
+        import tomllib
+
+        with Path('pyproject.toml').open('rb') as source:
+            requirement = tomllib.load(source)['project']['requires-python']
+        # Upper bounds affect the latest lane. The floor needs one explicit lower bound.
+        lower = [part.strip() for part in requirement.split(',') if not part.strip().startswith('<')]
+        match = re.fullmatch(r'>=\s*(\d+\.\d+)', lower[0]) if len(lower) == 1 else None
+        if not match:
+            raise SystemExit(f'Cannot derive the minimum Python minor from requires-python={requirement!r}. '
+                             'Update the CI floor selector for this version range.')
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+            print('version=' + match[1], file=output)
+        PY
+    - name: Install the minimum supported Python minor
+      if: inputs.minimum == 'true'
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ steps.minimum.outputs.version }}
+        check-latest: true
+    - name: Install the latest stable compatible Python
+      if: inputs.minimum != 'true'
+      uses: actions/setup-python@v5
+      with:
+        python-version-file: pyproject.toml
+        check-latest: true

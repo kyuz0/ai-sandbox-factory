@@ -75,9 +75,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
+      - uses: ./.github/actions/setup-python
       - name: Install update inspection tools
         run: sudo apt-get update && sudo apt-get install -y skopeo
       - &dockerhub-pulls
@@ -178,6 +176,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      # pip-compile resolves document packages for the Debian Trixie image.
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -239,9 +238,7 @@ jobs:
         with:
           name: candidate-image-index
           path: /tmp/factory-index
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
+      - uses: ./.github/actions/setup-python
       - run: python -m pip install -e .
       - name: Commit the exact published candidate set for testing
         id: index

@@ -17,7 +17,7 @@ can read its applied profile recipes separately from project files. See
 
 ## Install
 
-Requires **rootless Podman**, **Python 3.10+**, **Git**, and **pipx**. Use WSL2
+Requires **rootless Podman**, **Python 3.11+**, **Git**, and **pipx**. Use WSL2
 on Windows or a rootless Podman Machine on macOS. Linux also supports Docker for
 Pi CLI. [Platform setup](docs/platforms.md)
 
@@ -26,6 +26,10 @@ pipx ensurepath
 pipx install git+https://github.com/kyuz0/ai-sandbox-factory.git
 ai-sandbox-factory
 ```
+
+If your current Factory installation uses Python 3.10, install Python 3.11 or newer
+and use its executable to reinstall Factory, for example
+`pipx reinstall --python python3.11 ai-sandbox-factory`.
 
 Open a new terminal if `ai-sandbox-factory` is not found.
 

@@ -228,7 +228,6 @@ PYTHONPATH=. .venv/bin/python tests/render_sandbox_jobs.py /tmp/factory-apt-revi
 Build the wheel from a clean copy of the revision you plan to ship. Build output
 left by older runs can contain files that have since been deleted. Install the
 wheel outside the checkout and create a sandbox to verify its bundled assets.
-Check Python 3.10 syntax compatibility when changing Python code.
 The wheel installs the `ai-sandbox-factory` command and `ai_sandbox_factory`
 module. See [migration tests](#ai-sandbox-factory-migration) for the old command.
 
@@ -1498,7 +1497,12 @@ Node runtime, which Pendant uses. Check both when updating this package.
 
 ## Terminal layout
 
-CI divides the Python tests across eight runners. Run the whole suite locally with
+CI runs the complete Python suite in eight groups on each of two interpreters, the minimum
+minor declared in `pyproject.toml` and the latest stable compatible Python available
+to GitHub Actions. Package and integration checks run once on the latest interpreter.
+The weekly document dependency lock uses the Python minor installed in the target container.
+
+Run the whole suite locally with
 `python tests/check_button_heights.py discover -s tests`. To repeat one CI
 group, use its command from the log, for example `python tests/check_button_heights.py --shard 3 8`.
 The check fails if a rendered button requests or occupies more than one terminal
