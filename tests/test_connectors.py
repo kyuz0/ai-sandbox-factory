@@ -217,10 +217,17 @@ class BrokerTests(unittest.TestCase):
                     tls.assert_called_once_with('status.example.test', None)
                     upstream.request.assert_called_once_with('GET', '/v1/summary?format=text',
                                                            headers={'Authorization': 'Bearer service-secret'})
-                    for method, route, kwargs in [('POST', '/summary', {}), ('GET', '/unknown', {}),
-                                                   ('GET', '/summary?url=https://other.test', {}),
-                                                   ('GET', '/summary', {'body': 'custom'})]:
-                        self.assertGreaterEqual(request(method, route, **kwargs)[0], 400)
+                    for method, route in [('POST', '/summary'), ('GET', '/unknown'),
+                                          ('GET', '/summary?url=https://other.test')]:
+                        self.assertGreaterEqual(request(method, route)[0], 400)
+                    # Read the denial while the rest of the declared body is still pending.
+                    with socket.socket(socket.AF_UNIX) as sock:
+                        sock.settimeout(10)
+                        sock.connect(path)
+                        sock.sendall(b'GET /summary HTTP/1.1\r\nHost: unused\r\nContent-Length: 6\r\n\r\nc')
+                        with http.client.HTTPResponse(sock) as response:
+                            response.begin()
+                            self.assertEqual(response.status, 404, response.read())
                     self.assertEqual(upstream.request.call_count, 1)
                     reply.status = 302
                     code, message = request('GET', '/summary')
