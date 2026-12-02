@@ -1170,6 +1170,20 @@ def check(image, code_server, output, chromium, startup_only, chat_workflows, se
         if provider_connection_check:
             mounts.append((provider_socket, '/run/inference', 'ro'))
         if folder_access:
+            seed = root / 'seed-instructions.md'
+            seed_text = 'FACTORY SHARED INSTRUCTIONS MARKER\n'
+            seed.write_bytes(seed_text.encode())
+            mounts.append((seed, '/pi-config/AGENTS.md', 'ro'))
+
+            def check_seed_instructions():
+                private = '/home/node/.pi/agent/AGENTS.md'
+                assert seed.read_bytes() == seed_text.encode(), 'Bootstrap changed the shared instructions seed'
+                inside('test', '!', '-L', private)
+                assert seed_text.rstrip() in inside('cat', private), 'Private Pi instructions lost the seed'
+
+            prompt_manifest = root / 'prompt-resources.json'
+            prompt_manifest.write_text('{}')
+            mounts.append((prompt_manifest, '/opt/sandbox/extra-resources.json', 'ro'))
             mounts.append((Path(__file__).with_name('folder_access_cases.json').resolve(),
                            '/tmp/folder-access-cases.json', 'ro'))
         args = ['run', '-d', '--pull=never', '--name', name, '--network', 'none', '--userns', 'keep-id:uid=1000,gid=1000',
@@ -1208,6 +1222,8 @@ def check(image, code_server, output, chromium, startup_only, chat_workflows, se
         supervisor = relay = None
         try:
             inside('python3', '/usr/local/lib/sandbox-bootstrap.py')
+            if folder_access:
+                check_seed_instructions()
             if provider_connection_check:
                 for filename in ('sandbox-web-keys.json', 'web-search.json'):
                     inside('tee', '/home/node/.pi/agent/' + filename, input='{"key":"FACTORY_PRIVATE_PROVIDER_TEST_KEY"}')
@@ -1470,6 +1486,9 @@ p.write_text(json.dumps(v))
                     check_folder_access(frame, send, inside, name)
                     assert not errors, errors
                     browser.close()
+                    from frostpi_profile_prompts import check_profile_prompts
+                    check_profile_prompts(inside, root, prompt_manifest)
+                    check_seed_instructions()
                     return
                 if profile_prompt:
                     guide = root / 'runtime-config/profile-guide.json'

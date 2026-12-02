@@ -16,11 +16,35 @@ def exercise_features(state,page,section,apply,editor,cookie,output,chat,passed)
         return browser_editor.runtime(state)['container']
     def read(path):
         return subprocess.check_output(['podman','exec',sandbox.names(saved())[0],'cat',path],text=True)
-    def connected():
+    def check_search_tools(enabled, *, installed=True):
+        container = current_container()
+        fixture = Path(__file__).with_name('check_pi_web_tools.mjs')
+        target = '/tmp/check_pi_web_tools.mjs'
+        subprocess.run(['podman','exec','-i','--user','node',container,'tee',target],
+            input=fixture.read_text(),text=True,stdout=subprocess.DEVNULL,check=True)
+        result = subprocess.run(['podman','exec','--user','node','--env','HOME=/home/node',
+            '--workdir','/workspace',container,'pi','--mode','rpc','--no-session','-e',target],
+            stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=60)
+        assert result.returncode == 0,result.stdout
+        inventories = [json.loads(line) for line in result.stdout.splitlines() if line.startswith('{"webTools":')]
+        tools = (['fetch_content','get_search_content'] if installed else []) + (['source_check','web_search'] if enabled else [])
+        assert inventories == [{'webTools':tools,'websearch':enabled}],result.stdout
+    def connected(*, reload_client=False):
         assert browser_editor.runtime(state)['url'] == editor
         assert request(editor,headers={'Cookie':cookie})[0] == 200
         page.frame_locator('#editor').locator('.monaco-workbench').wait_for(timeout=120000)
         if page.locator('#close').is_visible():page.locator('#close').click()
+        if reload_client:
+            # Key-only updates preserve the container. Reload the actual editor
+            # to prove FrostPi can start Pi with the newly generated settings.
+            frame = page.frame_locator('#editor')
+            previous = page.frames[1].evaluate('performance.timeOrigin')
+            frame.locator('.monaco-workbench').click(position={'x':600,'y':400})
+            page.keyboard.press('Control+Shift+p')
+            frame.locator('.quick-input-widget input').fill('>Developer: Reload Window')
+            frame.locator('.quick-input-widget').get_by_text('Developer: Reload Window',exact=True).click()
+            page.frames[1].wait_for_function('value => performance.timeOrigin !== value',arg=previous,timeout=120000)
+            frame.locator('.monaco-workbench').wait_for(timeout=120000)
         chat()
     def provider(name):
         section('web-search')
@@ -29,6 +53,7 @@ def exercise_features(state,page,section,apply,editor,cookie,output,chat,passed)
         page.locator(f'[data-connector="search-provider:{name}"]').click()
     section('web-search')
     expect(page.locator('#enabled')).not_to_be_checked()
+    check_search_tools(False,installed=False)
     page.locator('#enabled').check()
     page.screenshot(path=str(output/'web-search-draft.png'))
     apply('Web Search updated.')
@@ -83,12 +108,22 @@ def exercise_features(state,page,section,apply,editor,cookie,output,chat,passed)
     assert current_container() == before
     assert not saved()['options']['web_access']['providers']['brave']['has_key']
     assert 'synthetic-brave-two' not in read('/home/node/.pi/agent/web-search.json')
-    connected()
+    assert 'synthetic-brave-two' not in read('/home/node/.pi/agent/sandbox-web-keys.json')
+    runtime=json.loads(read('/home/node/.pi/agent/web-search.json'))
+    assert runtime['webSearch'] == {'enabled':False},runtime
+    assert runtime['commands']['websearch'] == {'enabled':False},runtime
+    assert saved()['options']['web_access']['mode'] == 'brave'
+    check_search_tools(False)
+    connected(reload_client=True)
     provider('brave')
     page.locator('#api_key').fill('synthetic-brave-remove')
     apply('Web Search updated.')
     assert current_container() == before
-    connected()
+    runtime=json.loads(read('/home/node/.pi/agent/web-search.json'))
+    assert runtime['webSearch'] == {'allowedProviders':['brave']},runtime
+    assert 'commands' not in runtime,runtime
+    check_search_tools(True)
+    connected(reload_client=True)
     provider('brave')
     page.locator('#included').uncheck()
     apply('Web Search updated.')
@@ -125,7 +160,6 @@ def exercise_features(state,page,section,apply,editor,cookie,output,chat,passed)
     assert [row['name'] for row in saved()['extra_skills']] == ['toolbar-example']
     assert 'Use this example skill.' in read('/opt/extra-skills/toolbar-example/SKILL.md')
     assert 'toolbar-example' in read('/opt/sandbox/extra-resources.json')
-    chat()
     section('skills')
     page.screenshot(path=str(output/'skills-installed.png'))
     (source / 'SKILL.md').write_text((source / 'SKILL.md').read_text() + 'Updated example skill.\n')

@@ -52,38 +52,55 @@ def exercise(state, output, *, headed=False, connectors_only=False, features_onl
         page.on('pageerror', page_error)
         frame = page.frame_locator('#editor')
         last_editor_document = None
+        last_editor_container = None
         def chat():
-            nonlocal last_editor_document
-            if replacing and last_editor_document is not None:
+            nonlocal last_editor_document, last_editor_container
+            container = browser_editor.runtime(state)['container']
+            if last_editor_document is not None and (replacing or container != last_editor_container):
                 # Apply publishes its result in the same event that reloads
                 # the iframe. Wait for that navigation before using its editor.
                 page.frames[1].wait_for_function('previous => performance.timeOrigin !== previous',arg=last_editor_document,timeout=120000)
             frame.locator('.monaco-workbench').wait_for(timeout=120000)
-            frame.locator('.monaco-workbench').click(position={'x':600,'y':400})
-            page.keyboard.press('Control+Shift+p')
-            frame.locator('.quick-input-widget input').fill('>FrostPi: Focus Chat')
-            frame.locator('.quick-input-widget').get_by_text('FrostPi: Focus Chat',exact=True).click()
-            deadline = time.monotonic()+90
             last_error = None
-            while time.monotonic()<deadline:
+            def composer(*, focused=False):
+                nonlocal last_error
                 for child in page.frames[1:]:
                     try:
                         field = child.get_by_label('Message Pi',exact=True)
-                        visible = field.count() and field.is_visible()
-                        if not visible:
-                            new_session = child.locator('.onboarding-actions button').filter(has_text='New session')
-                            if new_session.count() and new_session.is_visible(): new_session.click()
+                        if field.count() and field.is_visible() and (not focused or field.evaluate(
+                                'node => node.ownerDocument.hasFocus() && node.ownerDocument.activeElement === node')):
+                            return field
                     except Exception as error:
                         last_error = str(error)
-                        continue
-                    if visible:
-                        field.fill('Toolbar compatibility draft — not sent')
-                        actual = field.evaluate('(node) => node.value ?? node.textContent')
-                        assert actual.strip() == 'Toolbar compatibility draft — not sent',repr(actual)
-                        last_editor_document = page.frames[1].evaluate('performance.timeOrigin')
-                        return
-                page.wait_for_timeout(100)
-            raise AssertionError('Shipped FrostPi composer did not appear: '+str(last_error))
+                return None
+
+            # Editing an existing draft does not need another asynchronous native
+            # focus command, which could move focus after the toolbar is opened.
+            field = composer()
+            if field is None:
+                frame.locator('.monaco-workbench').click(position={'x':600,'y':400})
+                page.keyboard.press('Control+Shift+p')
+                frame.locator('.quick-input-widget input').fill('>FrostPi: Focus Chat')
+                frame.locator('.quick-input-widget').get_by_text('FrostPi: Focus Chat',exact=True).click()
+                deadline = time.monotonic()+90
+                while time.monotonic()<deadline:
+                    field = composer(focused=True)
+                    if field is not None:
+                        break
+                    for child in page.frames[1:]:
+                        try:
+                            new_session = child.locator('.onboarding-actions button').filter(has_text='New session')
+                            if new_session.count() and new_session.is_visible(): new_session.click()
+                        except Exception as error:
+                            last_error = str(error)
+                    page.wait_for_timeout(100)
+            if field is None:
+                raise AssertionError('Shipped FrostPi composer did not become visible and focused: '+str(last_error))
+            field.fill('Toolbar compatibility draft — not sent')
+            actual = field.evaluate('(node) => node.value ?? node.textContent')
+            assert actual.strip() == 'Toolbar compatibility draft — not sent',repr(actual)
+            last_editor_document = page.frames[1].evaluate('performance.timeOrigin')
+            last_editor_container = container
         def section(name):
             if page.locator('#drawer').is_hidden():
                 if page.locator('#toolbar').is_hidden(): page.locator('#handle').click()

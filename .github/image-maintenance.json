@@ -1,6 +1,6 @@
 {
-  "checked_at": "2026-12-01T19:32:52.242512+00:00",
-  "candidate_run": 46725165819,
+  "checked_at": "2026-12-02T07:09:18.760452+00:00",
+  "candidate_run": 46747011616,
   "components": {
     "FrostPi": {
       "current": "0702a8503dee13eb77a92e50c322d45a5ee2f54c",
