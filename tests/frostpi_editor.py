@@ -321,50 +321,120 @@ def check_session_naming(page, frame, send, inside, output):
 
 
 def check_tool_images(page, frame, send, inside, output):
-    thumbnails = frame.locator('button.image-thumb')
+    prompts = {'read': 'Read the Factory image fixture.', 'browser': 'Capture the Factory browser fixture.'}
+    receipt = frame.get_by_text('FACTORY TOOL IMAGE REACHED MODEL', exact=True)
+    previews = frame.locator('.image-preview img')
+    lightbox = frame.locator('.image-lightbox img')
+    # The webview CSP allows blob: for images but forbids fetch(blobUrl). Observe the
+    # exact Blob passed to the browser and keep only its digest until the URL is revoked.
+    blobs = frame.evaluate_handle("""() => {
+        const active = new Map();
+        const create = URL.createObjectURL.bind(URL);
+        const revoke = URL.revokeObjectURL.bind(URL);
+        URL.createObjectURL = blob => {
+            const url = create(blob);
+            if (blob.type?.startsWith('image/')) {
+                active.set(url, blob.arrayBuffer().then(bytes => crypto.subtle.digest('SHA-256', bytes))
+                    .then(hash => Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('')));
+            }
+            return url;
+        };
+        URL.revokeObjectURL = url => { revoke(url); active.delete(url); };
+        return active;
+    }""")
 
-    def image_digest(locator):
-        image = locator.get_attribute('src')
-        assert image and image.startswith('data:image/'), image
-        assert locator.evaluate('async image => { await image.decode(); return image.naturalWidth > 0; }')
-        return hashlib.sha256(base64.b64decode(image.split(',', 1)[1])).hexdigest()
-
-    for index, prompt in enumerate(('Read the Factory image fixture.', 'Capture the Factory browser fixture.')):
+    for index, prompt in enumerate(prompts.values()):
         send(prompt)
-        frame.get_by_text('FACTORY TOOL IMAGE REACHED MODEL', exact=True).nth(index).wait_for(timeout=60000)
+        receipt.nth(index).wait_for(timeout=60000)
         frame.get_by_role('button', name='Send to Pi', exact=True).wait_for(timeout=15000)
     logs = inside('cat', '/tmp/fixture.log').splitlines()
-    expected = [next(line.split()[3] for line in logs if line.startswith('TOOL IMAGE factory-' + name + '-'))
-                for name in ('read', 'browser')]
-    for index, digest in enumerate(expected):
-        thumbnail = thumbnails.nth(index)
-        thumbnail.wait_for(timeout=15000)
-        assert image_digest(thumbnail.locator('img')) == digest
-        thumbnail.click()
-        lightbox = frame.locator('.image-lightbox img')
-        lightbox.wait_for()
-        assert image_digest(lightbox) == digest
-        assert lightbox.evaluate('''image => {
-            const pane = image.closest('.image-lightbox').getBoundingClientRect();
-            const picture = image.getBoundingClientRect();
-            const left = picture.left - pane.left;
-            const right = pane.right - picture.right;
-            return left >= 7 && right >= 7 && Math.abs(left - right) < 2;
-        }'''), 'The lightbox should center the entire image inside the sidebar padding'
-        page.screenshot(path=str(output / f'tool-image-{index + 1}.png'))
-        page.keyboard.press('Escape')
-        lightbox.wait_for(state='hidden')
-    assert thumbnails.count() == len(expected)
+    expected = {}
+    for tool in prompts:
+        matches = [line.split()[3:] for line in logs if line.startswith(f'TOOL IMAGE factory-{tool}-')]
+        assert len(matches) == 1 and len(matches[0]) == 1, f'Expected one model image receipt for {tool}: {matches}'
+        expected[tool] = matches[0][0]
 
+    def check_cards(restored=False):
+        for index, tool in enumerate(prompts):
+            turn = frame.locator('.agent-turn').filter(has=receipt).nth(index)
+            worked = turn.get_by_role('button', name=re.compile(r'^Expand work trace:'))
+            if worked.count():
+                worked.click()
+            for group in turn.locator('.turn-step-group button[aria-expanded="false"]').all():
+                group.click()
+            card = turn.locator('.activity-row').filter(
+                has=frame.locator('.tool-activity-name', has_text=re.compile(f'^{tool}$')))
+            trigger = card.locator('button.activity-trigger')
+            expect(trigger).to_have_attribute('aria-expanded', 'false')
+            expect(trigger.locator('.tool-image-count')).to_have_text(re.compile(r'×\s*1'))
+            expect(previews).to_have_count(0)
+            assert blobs.evaluate('map => map.size') == 0, 'A closed tool retained an image Blob'
+
+            trigger.click()
+            expect(card.get_by_role('tab', name='Images', exact=True)).to_have_attribute('aria-selected', 'true')
+            expect(previews).to_have_count(1)
+            preview = card.locator('.image-preview img')
+            assert preview.evaluate('async img => { await img.decode(); return img.naturalWidth > 0; }')
+            url = preview.get_attribute('src')
+            assert url.startswith('blob:') and blobs.evaluate('map => [...map.keys()]') == [url]
+            assert blobs.evaluate('(map, url) => map.get(url)', url) == expected[tool], f'Wrong {tool} image'
+
+            card.locator('button.image-preview').click()
+            expect(lightbox).to_have_attribute('src', url)
+            assert lightbox.evaluate("""async image => {
+                await image.decode();
+                const pane = image.closest('.image-lightbox').getBoundingClientRect();
+                const picture = image.getBoundingClientRect();
+                const left = picture.left - pane.left;
+                const right = pane.right - picture.right;
+                return left >= 7 && right >= 7 && Math.abs(left - right) < 2;
+            }"""), 'The enlarged image should be centered inside the sidebar padding'
+            assert blobs.evaluate('map => [...map.keys()]') == [url], 'Enlargement allocated another image'
+            if not restored:
+                page.screenshot(path=str(output / f'tool-image-{index + 1}.png'))
+            elif tool == 'browser':
+                page.screenshot(path=str(output / 'restored-tool-images.png'))
+            page.keyboard.press('Escape')
+            expect(lightbox).to_have_count(0)
+
+            card.get_by_role('tab', name='Input', exact=True).click()
+            expect(previews).to_have_count(0)
+            assert blobs.evaluate('map => map.size') == 0, 'Leaving Images did not revoke the preview'
+            output_tab = card.get_by_role('tab', name='Output', exact=True)
+            if output_tab.count():
+                output_tab.click()
+                expect(previews).to_have_count(0)
+                assert blobs.evaluate('map => map.size') == 0
+            card.get_by_role('tab', name='Images', exact=True).click()
+            expect(preview).to_be_visible()
+            new_url = preview.get_attribute('src')
+            assert new_url != url and blobs.evaluate('(map, url) => map.get(url)', new_url) == expected[tool]
+            trigger.click()
+            expect(previews).to_have_count(0)
+            assert blobs.evaluate('map => map.size') == 0, 'Collapsing the tool did not revoke the preview'
+
+    def pi_pids():
+        return {int(line.split()[0]) for line in inside('ps', '-eo', 'pid=,comm=,args=').splitlines()
+                if line.split()[1] == 'pi' or '--mode rpc' in line}
+
+    check_cards()
+    before = pi_pids()
+    assert before, 'No Pi RPC process found in the fixture container before restart'
     frame.get_by_role('button', name='Session actions', exact=True).click()
-    frame.locator('button').filter(has_text=re.compile(r'^\s*Restart Pi process\s*$')).click()
-    frame.get_by_text('FACTORY TOOL IMAGE REACHED MODEL', exact=True).nth(1).wait_for(timeout=30000)
-    for index, digest in enumerate(expected):
-        thumbnail = thumbnails.nth(index)
-        thumbnail.wait_for(timeout=15000)
-        assert image_digest(thumbnail.locator('img')) == digest
-    page.screenshot(path=str(output / 'restored-tool-images.png'))
-    print('PASS Pi read and Betterwright screenshots match what the model received, open in FrostPi, and survive session restart.')
+    frame.locator('.session-menu button').filter(has_text='Restart Pi process').click()
+    deadline = time.monotonic() + 40
+    while time.monotonic() < deadline:
+        after = pi_pids()
+        if after and before.isdisjoint(after):
+            break
+        time.sleep(0.2)
+    else:
+        raise AssertionError(f'Pi did not restart in the fixture container: old={before}, current={after}')
+    expect(frame.locator('.session-heading .session-inline-status')).to_have_text(re.compile(r'· ready\s*$'), timeout=30000)
+    expect(receipt).to_have_count(len(prompts), timeout=30000)
+    check_cards(restored=True)
+    print('PASS Live and restored Pi read and Betterwright tool cards show the exact model-received bytes, '
+          'enlarge the selected image and release it on tab changes and collapse.')
 
 
 def check_folder_access(frame, send, inside, container):

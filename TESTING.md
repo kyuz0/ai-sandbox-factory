@@ -755,7 +755,9 @@ in FrostPi and in standalone Pi and confirms a later turn keeps the original nam
 
 With a Betterwright-enabled image, use `--tool-images` to verify that Pi's
 `read` tool and Betterwright deliver the same image bytes to the model and
-FrostPi. The check opens both thumbnails and reopens them after a session restart.
+FrostPi. The check hashes each selected image in the tool card, verifies enlargement
+and release when leaving Images or collapsing the card, then repeats those checks
+from saved history after restarting the fixture’s Pi process.
 
 Use `--streaming-metrics` to verify the compact badge and its details during
 reasoning and answer generation while the provider repeats an initial count of
