@@ -406,6 +406,68 @@ class DefaultsCommands(CliCase):
         self.assertFalse(operations.defaults_path().exists())
 
 
+class WebKeyCommands(CliCase):
+    def setUp(self):
+        super().setUp()
+        self.sandbox()
+        inspect = patch.object(sandbox, 'inspect', return_value={'State': {'Running': True}})
+        inspect.start()
+        self.addCleanup(inspect.stop)
+
+    def test_invalid_bulk_keys_are_rejected_before_running_the_helper(self):
+        cases = [
+            ('{"exa":"synthetic-private"', 'invalid JSON at line 1, column'),
+            ('["synthetic-private"]', 'mapping provider names to API key strings'),
+            ('{"exa": ["synthetic-private"]}', 'mapping provider names to API key strings'),
+            ('{"exa": 23}', 'mapping provider names to API key strings'),
+            ('null', 'mapping provider names to API key strings'),
+        ]
+        with patch.object(sandbox.subprocess, 'run') as helper:
+            for payload, expected in cases:
+                with self.subTest(payload_type=expected):
+                    error = self.fails('web-key', 'demo', '--keys-stdin', stdin=payload)
+                    self.assertIn('Web Search keys', error)
+                    self.assertIn(expected, error)
+                    self.assertNotIn('synthetic-private', error)
+                    helper.assert_not_called()
+
+    def test_helper_failures_keep_the_cause_and_redact_supplied_keys(self):
+        key = 'synthetic-private'
+        cases = [
+            (17, '', 'credential store is read-only: ' + key, 'exited with status 17', 'credential store is read-only'),
+            (0, 'unexpected status for ' + key, '', 'returned invalid JSON at line 1', 'unexpected status'),
+        ]
+        for code, stdout, stderr, expected, cause in cases:
+            result = subprocess.CompletedProcess([], code, stdout, stderr)
+            with self.subTest(expected=expected), patch.object(sandbox.subprocess, 'run', return_value=result) as helper:
+                error = self.fails('web-key', 'demo', '--keys-stdin', stdin=json.dumps({'exa': key}))
+                self.assertEqual(json.loads(helper.call_args.kwargs['input']), {'exa': key})
+                self.assertIn('pi-sandbox-factory-demo', error)
+                self.assertIn(expected, error)
+                self.assertIn(cause, error)
+                self.assertIn('[redacted]', error)
+                self.assertNotIn(key, error)
+
+    def test_export_errors_never_print_partial_credentials_from_stdout(self):
+        for code in (0, 17):
+            result = subprocess.CompletedProcess([], code, '{"exa":{"key":"synthetic-export', '')
+            with self.subTest(code=code), patch.object(sandbox.subprocess, 'run', return_value=result):
+                error = self.fails('web-key', 'demo', '--export-keys')
+                self.assertIn('returned invalid JSON' if code == 0 else 'exited with status 17', error)
+                self.assertNotIn('synthetic-export', error)
+
+    def test_refresh_failure_after_saving_keys_preserves_redacted_diagnostic(self):
+        key = 'synthetic-saved'
+        replies = [subprocess.CompletedProcess([], 0, '{"exa":true}', ''),
+                   subprocess.CompletedProcess([], 19, '', 'Cannot refresh search configuration: ' + key)]
+        with patch.object(sandbox.subprocess, 'run', side_effect=replies), \
+             patch.object(sandbox, 'update_network'), patch.object(sandbox, 'prepare_options'):
+            error = self.fails('web-key', 'demo', '--keys-stdin', stdin=json.dumps({'exa': key}))
+        self.assertIn('Web Search key saved', error)
+        self.assertIn('exited with status 19: Cannot refresh search configuration: [redacted]', error)
+        self.assertNotIn(key, error)
+
+
 class ShowCommand(CliCase):
     def setUp(self):
         super().setUp()

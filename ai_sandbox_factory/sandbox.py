@@ -2599,11 +2599,25 @@ def sandbox_command(args, state, parser):
         search = selected['web_access']
         command = [config['engine'], 'exec', '-i', names(config)[0], 'python3',
                    '/usr/local/lib/sandbox-web-access.py']
+        changed = {}
+        def credential_diagnostic(result):
+            # Even a truncated export on stdout can contain private keys.
+            detail = result.stderr or ('' if args.export_keys else result.stdout)
+            for key in sorted(changed.values(), key=len, reverse=True):
+                detail = model_providers.diagnostic(detail, key)
+            return model_providers.diagnostic(detail)
+
         if args.status or args.export_keys:
             result = subprocess.run(command + ['--export-keys' if args.export_keys else '--status'], text=True, capture_output=True)
         else:
             if args.keys_stdin:
-                payload = sys.stdin.read()
+                try:
+                    changed = json.load(sys.stdin)
+                except json.JSONDecodeError as error:
+                    raise ValueError(f'Cannot read Web Search keys from stdin: invalid JSON at line {error.lineno}, '
+                                     f'column {error.colno}: {error.msg}. Supply a JSON object mapping provider names to API key strings.') from None
+                if not isinstance(changed, dict) or any(not isinstance(key, str) for key in changed.values()):
+                    raise ValueError('Web Search keys on stdin must be a JSON object mapping provider names to API key strings.')
             elif args.prompt_provider or args.clear_provider:
                 requested = set(args.prompt_provider) | set(args.clear_provider)
                 if requested - set(search['providers']) or 'searxng' in requested:
@@ -2614,7 +2628,6 @@ def sandbox_command(args, state, parser):
                 changed = {provider: '' for provider in args.clear_provider}
                 for provider in args.prompt_provider:
                     changed[provider] = prompt_secret(provider + ' Web Search API key').strip()
-                payload = json.dumps(changed)
             else:
                 provider = args.provider or (search['mode'] if search['mode'] != 'auto' else
                     next(iter(search['providers'])) if len(search['providers']) == 1 else None)
@@ -2622,27 +2635,21 @@ def sandbox_command(args, state, parser):
                     raise ValueError('Choose a configured search provider with --provider')
                 from .cli_support import read_secret
                 key = read_secret(args.key_stdin, 'Search API key (empty removes saved key)')
-                payload = json.dumps({provider: key.strip()})
-            result = subprocess.run(command + ['--keys-stdin'], input=payload, text=True, capture_output=True)
+                changed = {provider: key.strip()}
+            result = subprocess.run(command + ['--keys-stdin'], input=json.dumps(changed), text=True, capture_output=True)
         if result.returncode:
-            detail = model_providers.diagnostic(result.stderr or ('' if args.export_keys else result.stdout))
-            if not (args.status or args.export_keys):
-                for key in json.loads(payload).values():
-                    detail = model_providers.diagnostic(detail, key)
             raise ValueError(f'Web Search credential command in {names(config)[0]} exited with status {result.returncode}: '
-                             + (detail or 'No diagnostic output was returned.'))
+                             + (credential_diagnostic(result) or 'No diagnostic output was returned.'))
         try:
             statuses = json.loads(result.stdout)
         except json.JSONDecodeError as error:
-            # An exported document contains credentials, including when truncated.
-            detail = model_providers.diagnostic(result.stderr) if args.export_keys else model_providers.diagnostic(result.stderr or result.stdout)
             raise ValueError(f'Web Search credential command in {names(config)[0]} returned invalid JSON '
                              f'at line {error.lineno}, column {error.colno}: {error.msg}. '
-                             + detail + ' Check the private key store and retry.') from None
+                             + credential_diagnostic(result) + ' Check the private key store and retry.') from None
         if args.status or args.export_keys:
             print(json.dumps(statuses))
         else:
-            selected['web_access'] = web_access.update_key_status(search, statuses, json.loads(payload))
+            selected['web_access'] = web_access.update_key_status(search, statuses, changed)
             updated = dict(config, options=selected)
             if network_mode(config) == 'allowlist':
                 update_network(updated, state, (state / 'allowlist.txt').read_text(), refresh_categories=False)
@@ -2653,7 +2660,7 @@ def sandbox_command(args, state, parser):
             if result.returncode:
                 raise ValueError(f'Web Search key saved, but configuration refresh in {names(config)[0]} '
                                  f'exited with status {result.returncode}: '
-                                 + model_providers.diagnostic(result.stderr or result.stdout))
+                                 + credential_diagnostic(result))
             activity.record(state, 'edited')
             print('Search keys updated. Reload an open Pi or FrostPi session.')
     elif args.command == 'network':
