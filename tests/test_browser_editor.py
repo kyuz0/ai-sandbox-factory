@@ -137,6 +137,26 @@ class Requests(unittest.TestCase):
             with self.subTest(request=request), self.assertRaises(ValueError):
                 editor.validate_head(request, HOST)
 
+    def test_toolbar_redirect_requires_its_exact_origin_referrer(self):
+        toolbar = 'http://127.0.0.2:42000'
+        def navigation(target='/?folder=/workspace', *, referer=toolbar + '/', method='GET',
+                       mode='navigate', destination='iframe', site='cross-site', extra=''):
+            request = head(target, f'Sec-Fetch-Site: {site}\r\nSec-Fetch-Mode: {mode}\r\n'
+                           f'Sec-Fetch-Dest: {destination}\r\nReferer: {referer}\r\n{extra}')
+            return request.replace(b'GET ', method.encode() + b' ', 1)
+        for target in ('/', '/?folder=/workspace', '/?workspace=/workspace/example.code-workspace', '/login'):
+            editor.validate_head(navigation(target), HOST, toolbar_origin=toolbar)
+        for changes in ({'referer':''}, {'referer':toolbar + '.evil/'},
+                        {'referer':'http://127.0.0.2:42001/'}, {'referer':toolbar + '/other'},
+                        {'method':'POST'}, {'mode':'cors'}, {'destination':'document'},
+                        {'destination':'empty'}, {'target':'/proxy/40331/'},
+                        {'target':'/static/workbench.js'}, {'extra':'Origin: null\r\n'},
+                        {'extra':'Origin: http://foreign.test\r\n'}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                editor.validate_head(navigation(**changes), HOST, toolbar_origin=toolbar)
+        with self.assertRaises(ValueError):
+            editor.validate_head(navigation(), HOST)
+
     def test_archive_integrity(self):
         with tempfile.TemporaryDirectory() as folder:
             file = Path(folder) / 'archive'

@@ -2251,6 +2251,7 @@ establish an image-build result.
 ```sh
 PYTHONPATH=.:tests .venv/bin/python -m unittest test_browser_shell test_settings_controls
 PYTHONPATH=.:tests .venv/bin/python -m unittest test_browser_features test_skill_library test_web_access
+PYTHONPATH=. .venv/bin/python tests/browser_editor_navigation.py
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar_controls.py --output /tmp/factory-toolbar-controls
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar_visual.py --output /tmp/factory-toolbar-visual
 PYTHONPATH=.:tests .venv/bin/python tests/browser_category_hierarchy.py --output /tmp/factory-category-hierarchy
@@ -2260,6 +2261,12 @@ PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --features-only --o
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --agent codex --output /tmp/factory-toolbar-codex
 PYTHONPATH=.:tests .venv/bin/python tests/browser_editor_updates.py --image WORKSPACE_IMAGE --proxy-image PROXY_IMAGE
 ```
+
+The editor navigation fixture runs the shipped toolbar and relay against a temporary
+editor that redirects to a saved folder or workspace. Install the Playwright browsers
+with `.venv/bin/playwright install chromium firefox`. It runs both by default. Use
+`--browser firefox` or `--browser chromium` to select one.
+The fresh-sandbox CI job runs both before its container lifecycle checks.
 
 The visual fixture checks that the editor fills the viewport without outer scrolling
 when the notch is collapsed, hovered or expanded, including in full screen.

@@ -108,7 +108,7 @@ def ensure_installation(container, cache, archive=None, arch='x86_64'):
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def validate_head(head, host, scheme="http", *, embedded_navigation=False, toolbar_navigation=False):
+def validate_head(head, host, scheme="http", *, embedded_navigation=False, toolbar_origin=''):
     """Validate browser origin and authority before creating the fixed connector."""
     if len(head) > 16384:
         raise ValueError('Headers too large')
@@ -135,10 +135,15 @@ def validate_head(head, host, scheme="http", *, embedded_navigation=False, toolb
                        headers.get('sec-fetch-dest') in ('document', 'iframe') and
                        (target.split('?', 1)[0] == '/' or
                         re.fullmatch(r'/c/[0-9a-f-]{36}', target.split('?', 1)[0])))
-    safe_navigation = safe_navigation or (toolbar_navigation and method == 'GET' and
+    toolbar_navigation = (bool(toolbar_origin) and method == 'GET' and
         headers.get('sec-fetch-mode') == 'navigate' and headers.get('sec-fetch-dest') == 'iframe'
         and target.split('?', 1)[0] in ('/', '/login'))
-    if headers.get('sec-fetch-site') == 'cross-site' or (
+    safe_navigation = safe_navigation or toolbar_navigation
+    # Firefox marks a cross-origin iframe's redirect as cross-site even when
+    # both URLs use the same host. Its origin-only referrer still identifies
+    # the trusted toolbar; never extend this exception to other requests.
+    trusted_toolbar_navigation = toolbar_navigation and headers.get('referer') == toolbar_origin + '/'
+    if (headers.get('sec-fetch-site') == 'cross-site' and not trusted_toolbar_navigation) or (
             headers.get('sec-fetch-site') == 'same-site' and not safe_navigation):
         raise ValueError('Cross-site request')
     if 'expect' in headers or 'transfer-encoding' in headers or not headers.get('content-length', '0').isdigit():
@@ -181,7 +186,7 @@ class Relay:
         self.state = None
 
     def validate(self, head):
-        return validate_head(head, self.host, self.scheme, toolbar_navigation=bool(self.toolbar_origin()))
+        return validate_head(head, self.host, self.scheme, toolbar_origin=self.toolbar_origin())
 
     def toolbar_origin(self):
         from . import browser_shell
