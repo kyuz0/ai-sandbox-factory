@@ -242,6 +242,10 @@ Do not solve VM mount failures with recursive ownership changes or wider host mo
   Exercise affected tests alongside real jobs before calling the workflow finished.
 - When adding process supervision, check which process each interruption test
   targets. Test worker death separately from cancellation of its supervisor.
+- A child's ready marker does not prove the parent has finished subprocess
+  creation. Test cancellation during creation separately from cancellation while
+  communicating. Keep ownership of creation until its process can be reaped,
+  and finish owned process-group cleanup before deleting staging files.
 - Check the saved state and engine names before starting a creation job. Recheck
   under the lifecycle lock before allocating resources. Test stopped containers
   and volumes left after container deletion, including cancellation of either

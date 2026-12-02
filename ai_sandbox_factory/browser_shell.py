@@ -580,11 +580,20 @@ class Shell:
         if ref.strip():
             argv.extend(['--ref',ref.strip()])
         with tempfile.TemporaryDirectory(prefix='skill-discovery-',dir=directory(self.state)) as staging:
-            process = await asyncio.create_subprocess_exec(*argv,stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,start_new_session=True,env={**os.environ,'TMPDIR':staging})
+            spawn = asyncio.create_task(asyncio.create_subprocess_exec(*argv,stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,start_new_session=True,env={**os.environ,'TMPDIR':staging}))
             try:
+                process = await asyncio.shield(spawn)
                 stdout, stderr = await process.communicate()
             except asyncio.CancelledError:
+                # Git can already be running while asyncio is attaching the CLI's pipes.
+                # Keep the process handle so cancellation can stop their whole group.
+                while not spawn.done():
+                    try:
+                        await asyncio.shield(spawn)
+                    except asyncio.CancelledError:
+                        continue
+                process = spawn.result()
                 def kill(sig):
                     try:
                         os.killpg(process.pid,sig)

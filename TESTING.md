@@ -2310,6 +2310,8 @@ The HTTP tests reject foreign origins, missing authority, reused pairing links,
 unknown fields and superseded reviews. Browser checks exercise cross-origin
 editor access, inherited popup storage and fullscreen isolation. Worker-death
 checks distinguish a stopped supervisor from a still-running CLI child.
+Skills discovery checks cancellation during process creation and communication,
+including reaping Git helpers before removing staging files.
 The editor-update fixture verifies toolbar continuity during actual startup and
 editor failures, rollback, ordinary rebuilds, and stopped or unopened editors.
 All runtime fixtures remove their own containers, volumes and networks.

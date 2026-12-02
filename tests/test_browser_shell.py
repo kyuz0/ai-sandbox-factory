@@ -134,6 +134,78 @@ class ShellCase(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(cancelled.is_set())
         self.assertEqual(self.shell.skill_discovery['source'],'second')
 
+    def observe_discovery_communication(self):
+        entered = asyncio.Event()
+        communicate = asyncio.subprocess.Process.communicate
+
+        async def observed(process, *args, **kwargs):
+            entered.set()
+            return await communicate(process, *args, **kwargs)
+
+        self.enterContext(patch.object(asyncio.subprocess.Process, 'communicate', observed))
+        return entered
+
+    async def test_cancel_while_discovery_starts_reaps_its_git_helper(self):
+        marker = self.state / 'git-running'
+        stop = self.state / 'release-helper'
+        git = self.state / 'git'
+        git.write_text(f'''#!{sys.executable}
+import fcntl, os, time
+from pathlib import Path
+marker = Path({str(marker)!r})
+with marker.with_suffix('.starting').open('w') as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    lock.write(str(os.getppid()))
+    lock.flush()
+    Path(lock.name).replace(marker)
+    while not Path({str(stop)!r}).exists():
+        time.sleep(.02)
+''')
+        git.chmod(0o700)
+        loop = asyncio.get_running_loop()
+        connect = loop.connect_read_pipe
+        attaching, release = asyncio.Event(), asyncio.Event()
+
+        async def connect_pipe(factory, pipe):
+            result = await connect(factory, pipe)
+            attaching.set()
+            await release.wait()
+            return result
+
+        with patch.dict(os.environ, {'PATH': str(self.state) + os.pathsep + os.environ['PATH']}), \
+             patch.object(loop, 'connect_read_pipe', connect_pipe):
+            task = asyncio.create_task(self.shell.discover_skills('https://example.test/skills.git', ''))
+            try:
+                async with asyncio.timeout(10):
+                    await attaching.wait()
+                    while not marker.exists():
+                        if task.done():
+                            await task
+                        await asyncio.sleep(.02)
+                cli_pid = int(marker.read_text())
+                task.cancel()
+                await asyncio.sleep(0)  # Deliver each cancellation while pipe attachment is gated.
+                task.cancel()
+                await asyncio.sleep(0)
+                self.assertFalse(task.done())
+                self.assertTrue(list(browser_shell.directory(self.state).glob('skill-discovery-*')))
+                release.set()
+                done, _ = await asyncio.wait({task}, timeout=10)
+                self.assertIn(task, done, 'Cancellation did not release the Git helper and its inherited pipes')
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(cli_pid, 0)
+                with marker.open() as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.assertEqual(list(browser_shell.directory(self.state).glob('skill-discovery-*')), [])
+            finally:
+                stop.touch()
+                release.set()
+                if not task.done():
+                    task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
     async def test_discovery_cancellation_reaps_a_stubborn_process_and_its_staging(self):
         source = self.state.parent / 'source'; source.mkdir()
         marker = self.state / 'discovery-started'
@@ -141,10 +213,12 @@ class ShellCase(unittest.IsolatedAsyncioTestCase):
                 'signal.signal(signal.SIGTERM,signal.SIG_IGN); '
                 f'Path({str(marker)!r}).write_text(str(os.getpid())); '
                 'Path(os.environ["TMPDIR"],"staged-source").write_text("fixture"); time.sleep(120)')
+        communicating = self.observe_discovery_communication()
         with patch.object(browser_shell,'command',return_value=[sys.executable,'-c',code]):
             task = asyncio.create_task(self.shell.discover_skills(str(source),''))
             try:
                 async with asyncio.timeout(10):
+                    await communicating.wait()
                     while not marker.exists():
                         await asyncio.sleep(.02)
                 pid = int(marker.read_text())
@@ -165,10 +239,12 @@ class ShellCase(unittest.IsolatedAsyncioTestCase):
         code = ('import os,signal,time; from pathlib import Path; '
                 f'signal.signal(signal.SIGTERM,lambda *args:Path({str(terminated)!r}).touch()); '
                 f'Path({str(marker)!r}).write_text(str(os.getpid())); time.sleep(120)')
+        communicating = self.observe_discovery_communication()
         with patch.object(browser_shell,'command',return_value=[sys.executable,'-c',code]):
             task = asyncio.create_task(self.shell.discover_skills(str(source),''))
             try:
                 async with asyncio.timeout(10):
+                    await communicating.wait()
                     while not marker.exists():await asyncio.sleep(.02)
                 task.cancel()
                 async with asyncio.timeout(10):
