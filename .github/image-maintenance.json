@@ -1,6 +1,6 @@
 {
-  "checked_at": "2026-12-02T07:09:18.760452+00:00",
-  "candidate_run": 46747011616,
+  "checked_at": "2026-12-02T08:23:04.842521+00:00",
+  "candidate_run": 46839134042,
   "components": {
     "FrostPi": {
       "current": "0702a8503dee13eb77a92e50c322d45a5ee2f54c",
@@ -11,6 +11,12 @@
     "code-server workspace initialization": {
       "current": "4.146.0",
       "available": "4.146.0 with workspace initialization correction",
+      "changed": true,
+      "status": "updated"
+    },
+    "Credential container build tools": {
+      "current": "npm included at runtime",
+      "available": "npm used only during image builds",
       "changed": true,
       "status": "updated"
     }
