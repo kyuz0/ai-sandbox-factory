@@ -1,14 +1,14 @@
 {
-  "checked_at": "2026-12-02T21:15:22.822693+00:00",
-  "candidate_run": 46970119564,
+  "checked_at": "2026-12-02T23:07:41.538050+00:00",
+  "candidate_run": 46989138278,
   "components": {
-    "FrostPi": {
-      "current": "3dd230a7f0e2c940983369695e3e661a5d30ffd8",
-      "available": "1d13206ffa7450bd9036d390442f4593dd35d9f8",
+    "Repository access": {
+      "current": "d1bec4e6f281dabbc9058bb0472437314d6fa8cc",
+      "available": "e44f175aa45d61880c2f03b25cdea00f326a1c50",
       "changed": true,
       "status": "updated"
     }
   },
-  "base_commit": "b9f830a1e33d1a615822dbc7298cc2b0c28ad4ed",
+  "base_commit": "d1bec4e6f281dabbc9058bb0472437314d6fa8cc",
   "review_head": ""
 }
