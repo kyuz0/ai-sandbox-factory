@@ -1,4 +1,5 @@
 """Exercise profile resource changes against the executable Pi bootstrap."""
+import builtins
 import errno
 import json
 import os
@@ -8,6 +9,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -46,10 +48,19 @@ class BootstrapResourcesTest(unittest.TestCase):
         return path
 
     def launch(self):
-        with patch('pathlib.Path', self.container_path), patch.dict(os.environ, {}, clear=True):
+        # Redirect the bootstrap's own import without changing pathlib for its
+        # dependencies or other tests running in the same interpreter.
+        def bootstrap_import(name, globals=None, locals=None, fromlist=(), level=0):
+            if name == 'pathlib' and fromlist == ('Path',):
+                return SimpleNamespace(Path=self.container_path)
+            return builtins.__import__(name, globals, locals, fromlist, level)
+
+        namespace = {'__name__': '__main__',
+                     '__builtins__': {**vars(builtins), '__import__': bootstrap_import}}
+        with patch.dict(os.environ, {}, clear=True):
             previous_umask = os.umask(0o077)
             try:
-                exec(self.bootstrap, {'__name__': '__main__'})
+                exec(self.bootstrap, namespace)
             finally:
                 os.umask(previous_umask)
 

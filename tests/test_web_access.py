@@ -293,10 +293,12 @@ class WebAccessTests(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text()), {})
 
     def test_credential_helper_reads_escaped_json_and_validates_decoded_keys(self):
+        import builtins
         import io
         import os
         import runpy
         import sys
+        from types import SimpleNamespace
         from contextlib import redirect_stdout
         helper = Path(__file__).resolve().parents[1] / 'ai_sandbox_factory/containers/dev/web-access-config.py'
         with tempfile.TemporaryDirectory() as temp:
@@ -306,12 +308,18 @@ class WebAccessTests(unittest.TestCase):
             (runtime / 'web-providers.json').write_text(json.dumps(selection))
             (runtime / 'web-search.json').write_text(json.dumps(web_access.extension_config(selection)))
             paths = {'/home/node/.pi/agent': agent, '/opt/pi-security/config': runtime}
+            def helper_import(name, globals=None, locals=None, fromlist=(), level=0):
+                if name == 'pathlib' and fromlist == ('Path',):
+                    return SimpleNamespace(Path=paths.__getitem__)
+                return builtins.__import__(name, globals, locals, fromlist, level)
+
             def invoke(payload):
                 previous_umask = os.umask(0o077)
                 try:
-                    with patch('pathlib.Path', side_effect=paths.__getitem__), patch.object(sys, 'argv', [str(helper), '--keys-stdin']), \
+                    with patch.object(sys, 'argv', [str(helper), '--keys-stdin']), \
                          patch.object(sys, 'stdin', io.StringIO(payload)), redirect_stdout(io.StringIO()) as output:
-                        runpy.run_path(str(helper), run_name='__main__')
+                        runpy.run_path(str(helper), run_name='__main__', init_globals={
+                            '__builtins__': {**vars(builtins), '__import__': helper_import}})
                         return json.loads(output.getvalue())
                 finally:
                     os.umask(previous_umask)
