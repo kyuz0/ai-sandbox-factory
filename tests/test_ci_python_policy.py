@@ -2,9 +2,11 @@
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
+from unittest.mock import patch
 
 import yaml
 
@@ -23,6 +25,16 @@ class PythonPolicyTests(unittest.TestCase):
         read, minimum, latest = steps
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
+            tools = root / 'tools'
+            tools.mkdir()
+            (tools / 'python3').symlink_to(sys.executable)
+            ambient = root / 'ambient'
+            ambient.mkdir()
+            old_python = ambient / 'python3'
+            old_python.write_text('#!/bin/sh\necho "Unexpected system Python" >&2\nexit 99\n')
+            old_python.chmod(0o755)
+            self.enterContext(patch.dict(os.environ, {'PATH': str(ambient) + os.pathsep + os.environ['PATH']}))
+            environment = {**os.environ, 'PATH': str(tools) + os.pathsep + os.environ['PATH']}
             output = root / 'output'
             with (ROOT / 'pyproject.toml').open('rb') as source:
                 declared = tomllib.load(source)['project']['requires-python']
@@ -31,7 +43,7 @@ class PythonPolicyTests(unittest.TestCase):
                 (root / 'pyproject.toml').write_text(f'[project]\nrequires-python = "{requirement}"\n')
                 output.write_text('')
                 subprocess.run(['bash', '-e', '-c', read['run']], cwd=root, check=True,
-                               env={**os.environ, 'GITHUB_OUTPUT': str(output)})
+                               env={**environment, 'GITHUB_OUTPUT': str(output)})
                 version = output.read_text().strip().removeprefix('version=')
                 if minor is None:
                     self.assertIn(f'**Python {version}+**', (ROOT / 'README.md').read_text())
@@ -41,7 +53,7 @@ class PythonPolicyTests(unittest.TestCase):
                 (root / 'pyproject.toml').write_text(f'[project]\nrequires-python = "{requirement}"\n')
                 result = subprocess.run(['bash', '-e', '-c', read['run']], cwd=root,
                                         capture_output=True, text=True,
-                                        env={**os.environ, 'GITHUB_OUTPUT': str(output)})
+                                        env={**environment, 'GITHUB_OUTPUT': str(output)})
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(requirement, result.stderr)
         self.assertEqual(read['if'], minimum['if'])
