@@ -347,6 +347,48 @@ async def check(output):
                             await asyncio.sleep(1.1)
                             assert editor_loads[0] == before+1,(phase,editor_loads,before)
                         job[0] = None
+                        await page.locator('#close').click()
+                        store.submit(instance,{'version':1,'intent':{'type':contract.PACKAGES,'packages':['jq','poppler-utils']},
+                            'reason':'Extract text from the supplied PDFs and read JSON results.'})
+                        await expect(page.locator('#request-alert')).to_be_visible()
+                        await page.locator('#request-alert').click()
+                        await expect(page.locator('#request-refresh')).to_have_text('Review current request')
+                        await page.locator('#request-refresh').click()
+                        await expect(page.locator('#request-approve')).to_have_text('Approve installation')
+                        await expect(page.locator('#request-change-heading')).to_have_text('Packages to install')
+                        await expect(page.locator('#request-changes li')).to_have_text(['jq','poppler-utils'])
+                        await expect(page.locator('#request-effects')).to_contain_text('root inside this sandbox')
+                        await expect(page.locator('#request-effect-block h3')).to_have_text('What will happen')
+                        await expect(page.locator('#request-information ul')).to_be_hidden()
+                        await page.locator('#request-information summary').click()
+                        await expect(page.locator('#request-information ul')).to_contain_text('Edit the profile')
+                        await page.locator('#request-refresh').click()
+                        await expect(page.locator('#request-approve')).to_be_enabled()
+                        assert await page.locator('#request-information').evaluate('node=>node.open')
+                        await page.locator('#request-information summary').click()
+                        await expect(page.locator('#request-information ul')).to_be_hidden()
+                        await expect(page.locator('#request-changes li')).to_have_text(['jq','poppler-utils'])
+                        for width,height in ((1440,900),(390,844),(320,640)):
+                            await page.set_viewport_size({'width':width,'height':height})
+                            await shot(f'request-packages-{width}')
+                        assert launches[-1].get('operation') != 'install-system-packages'
+                        await page.locator('#request-approve').click()
+                        await expect(page.locator('#request-state')).to_contain_text('Applying')
+                        assert launches[-1]['operation']=='install-system-packages' and launches[-1]['packages']==['jq','poppler-utils']
+                        assert not launches[-1].get('changes')
+                        current=store.get(instance)
+                        store.settle(instance,current['id'],current['job_id'],'applied','Packages installed.')
+                        job[0]={**job[0],'status':'succeeded'}
+                        await expect(page.locator('#request-state')).to_contain_text('Applied')
+                        # Reused review panels keep help collapsed for a new
+                        # request even if it was open on an earlier request.
+                        await page.locator('#request-information').evaluate('node=>node.open=true')
+                        store.submit(instance,{'version':1,'intent':{'type':contract.PACKAGES,'packages':['hello']},'reason':'A separate package task.'})
+                        await expect(page.locator('#request-refresh')).to_have_text('Review current request')
+                        await page.locator('#request-refresh').click()
+                        await expect(page.locator('#request-approve')).to_be_enabled()
+                        assert not await page.locator('#request-information').evaluate('node=>node.open')
+                        print('PASS package review shows names and root/dependency/persistence effects at desktop and narrow widths; approval dispatches only the reviewed installation.')
                         print('PASS same-address editor restart/rollback, fast completion and job rotation reconnect once without changing the settings draft or focus.')
                         assert not errors, errors
                         # The trusted shell inserts an initially blank sandboxed

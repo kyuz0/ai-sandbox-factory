@@ -3,6 +3,7 @@ import re
 
 from . import job_progress, updating
 from .settings_catalog import NETWORK_PATH
+from .containers.dev.shared.debian_packages import package_names
 
 
 INSTALL = r'''
@@ -32,21 +33,20 @@ apt_get install -y --no-install-recommends --no-remove -o DPkg::Options::=--forc
 '''
 
 
-def package_names(values):
-    if not values:
-        raise ValueError('Enter at least one package name.')
-    # apt interprets a trailing '-' as a removal request, not a package name.
-    rejected = [name for name in values if not isinstance(name, str) or not re.fullmatch(r'[a-z0-9][a-z0-9+.-]+', name) or name.endswith('-')]
-    if rejected:
-        raise ValueError(f'Invalid Debian package names: {", ".join(repr(name) for name in rejected)}. '
-                         'Enter names such as jq. Leave out commands, versions, options, URLs and paths.')
-    return sorted(set(values))
-
-
 INSTALL_NOTES = (
     'Package scripts can run as root inside this sandbox.',
+    'APT installs the named packages and required dependencies from the configured repositories, and can upgrade installed packages. It cannot remove packages with this operation.',
     'Install only packages you trust. The sandbox stays running.',
     'Installed packages are kept until this container is replaced. Edit the profile to include them in future builds.',
+    'A failed or interrupted install can leave some packages installed. Review the diagnostic before retrying.',
+)
+
+REQUEST_NOTES = (
+    'Package scripts can run as root inside this sandbox.',
+    'APT uses the configured repositories and may install dependencies or upgrade existing packages.',
+    'The sandbox stays running during installation.',
+    'Packages remain until this container is replaced.',
+    'A failed install can leave some packages installed.',
 )
 
 

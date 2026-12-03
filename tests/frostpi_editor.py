@@ -1093,7 +1093,7 @@ def check(image, code_server, output, chromium, startup_only, chat_workflows, se
         profile_services_check = True
     output.mkdir(parents=True, exist_ok=True)
     name = 'factory-frostpi-check-' + uuid.uuid4().hex[:10]
-    if profile_services_check:
+    if profile_services_check or settings_requests_check:
         name = 'pi-sandbox-factory-' + name
     if subagent_compaction:
         subagents = 'automatic'
@@ -1267,7 +1267,7 @@ def check(image, code_server, output, chromium, startup_only, chat_workflows, se
         request_state, request_mounts = None, []
         if settings_requests_check:
             from frostpi_settings_requests import prepare
-            request_state, request_mounts = prepare(root, image, resources)
+            request_state, request_mounts = prepare(root, image, resources, name)
         runtime_context.publish_saved(root)
         if system_prompt or worker_prompt:
             os.environ['SANDBOX_REGISTRY_DIR'] = str(root / 'library')
@@ -1312,6 +1312,12 @@ def check(image, code_server, output, chromium, startup_only, chat_workflows, se
                 '--user', '1000:1000', '--security-opt', 'label=disable',
                 '-e', 'SANDBOX_APPROVAL_MODE=' + mode, '-e', 'SANDBOX_NETWORK_MODE=' + ('allowlist' if profile_services_check else 'unrestricted'), '--entrypoint', 'sleep']
         args += request_mounts
+        if settings_requests_check:
+            # APT uses ordinary Debian repositories; models remain synthetic.
+            index = args.index('--network')
+            del args[index:index + 2]
+            args += ['--cap-drop=ALL', '--security-opt=no-new-privileges']
+            args += ['--label', sandbox.LABEL + '=' + request_state.name]
         if profile_services_check:
             index = args.index('--network')
             args[index:index + 2] = profile_services.network_args(config)
@@ -1787,6 +1793,12 @@ p.write_text(json.dumps(v))
             check_cli_goal(name, sessions[0], usage, output)
             print('PASS Startup notice, question answers, full approval, deny and allow once in FrostPi, with revised goal restored and completed in the Pi CLI.')
         except Exception:
+            if settings_requests_check:
+                diagnostic = subprocess.run(['podman','exec',name,'python3','-c',
+                    'from pathlib import Path; root=Path("/home/node/.local/share/pi-browser-editor/data/logs"); '
+                    '[(print(str(path)+"\\n"+path.read_text(errors="replace"))) for path in root.rglob("*.log") if path.is_file()]'],
+                    text=True,capture_output=True)
+                (output/'extension-host.log').write_text(diagnostic.stdout+diagnostic.stderr)
             if not subagents:
                 log = subprocess.run(['podman', 'exec', name, 'cat', '/tmp/fixture.log'],
                                      text=True, capture_output=True)

@@ -1,5 +1,5 @@
 """Immutable host reviews, shared-job arbitration and trustworthy request outcomes."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import fcntl
 import hashlib
 import json
@@ -14,7 +14,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from ai_sandbox_factory import operation_locks, operations, request_access, settings_jobs, settings_requests, settings_plan
+from ai_sandbox_factory import operation_locks, operations, request_access, settings_jobs, settings_requests, settings_plan, system_packages
 from ai_sandbox_factory.connectors.companion.request_broker import Receiver
 from ai_sandbox_factory.connectors.companion.request_store import Store
 from ai_sandbox_factory.containers.dev.shared import request_contract as contract
@@ -53,6 +53,141 @@ class HostRequests(unittest.TestCase):
 
     def submit(self, request=None):
         return self.store.submit(self.instance, request or self.request)['id']
+
+    def packages(self, names=None):
+        return {'version': 1, 'intent': {'type': contract.PACKAGES, 'packages': names or ['hello']},
+                'reason': 'The task needs this command-line program.'}
+
+    def test_package_request_reviews_and_launches_only_the_exact_install(self):
+        identifier = self.submit(self.packages(['jq', 'hello', 'jq']))
+        with patch.object(system_packages, 'install') as install:
+            review = self.requests.review('example', identifier)
+            self.assertEqual(review['summary'], ['hello', 'jq'])
+            self.assertEqual(review['approve_label'], 'Approve installation')
+            self.assertEqual(review['runtime_effect'], 'install')
+            self.assertIn('root inside this sandbox', '\n'.join(review['notes']))
+            self.assertIn('upgrade existing packages', '\n'.join(review['notes']))
+            self.assertIn('failed install', '\n'.join(review['notes']))
+            self.assertEqual(review['information'],list(system_packages.INSTALL_NOTES))
+            self.assertEqual(self.requests.show('example')['summary'], review['summary'])
+            install.assert_not_called()
+            with patch.object(settings_jobs, 'start_job', return_value={'status': 'running'}) as launch:
+                result = self.requests.approve('example', review['review_id'])
+            self.assertEqual(result['state'], 'applying')
+            plan = launch.call_args.args[1]
+            self.assertEqual(plan['operation'], 'install-system-packages')
+            self.assertEqual(plan['packages'], ['hello', 'jq'])
+            self.assertNotIn('changes', plan)
+
+    def test_package_rejection_cancellation_and_stale_review_do_not_install(self):
+        with patch.object(system_packages, 'install') as install, patch.object(settings_jobs, 'start_job') as launch:
+            first = self.submit(self.packages())
+            self.requests.review('example', first)
+            self.requests.reject('example', first)
+            second = self.submit(self.packages())
+            review = self.requests.review('example', second)
+            self.store.decide(self.instance, second, 'cancelled')
+            with self.assertRaisesRegex(ValueError, 'no longer current'):
+                self.requests.approve('example', review['review_id'])
+            third = self.submit(self.packages())
+            review = self.requests.review('example', third)
+            (self.state / 'allowlist.txt').write_text('changed.example:443\n')
+            with self.assertRaisesRegex(ValueError, 'changed after review'):
+                self.requests.approve('example', review['review_id'])
+            install.assert_not_called()
+            launch.assert_not_called()
+
+    def test_package_worker_rejects_changes_and_other_work_before_any_effect(self):
+        from copy import deepcopy
+        request_id = self.submit(self.packages())
+        review = self.requests.review('example', request_id)
+        with patch.object(settings_jobs, 'start_job', return_value={'status':'running'}):
+            self.requests.approve('example', review['review_id'])
+        receipt_path = self.state / 'settings-requests/job.json'
+        original = json.loads(receipt_path.read_text())
+        binding = original['binding']
+        base = {'operation':'install-system-packages','packages':['hello'],'settings_request':binding}
+        mutations = [dict(base, packages=['curl']), dict(base, operation='update'),
+                     dict(base, skill_import={'rows':[]}), dict(base, destination='/tmp/unreviewed'),
+                     {k:v for k,v in base.items() if k!='settings_request'}]
+        for value, keys in [(value,{}) for value in mutations] + [(base,{'provider':'private-fixture'})]:
+            with self.subTest(value=value, keys=bool(keys)):
+                write_json(receipt_path, original)
+                directory = settings_jobs.directory(self.state)
+                write_json(directory/'request.json', deepcopy(value))
+                write_json(directory/'job.json', {'id':binding['job'],'request_id':request_id,
+                           'status':'running','title':'Install requested packages'})
+                (directory/'job.log').write_text('Fixture diagnostic from the owned worker.\n')
+                with (directory/'job.lock').open('a+') as lock, \
+                        patch.object(settings_jobs.subprocess,'run') as run, \
+                        patch.object(settings_jobs.browser_features,'import_skills') as skills, \
+                        patch.object(settings_jobs,'apply_search') as search:
+                    result = settings_jobs.run_job(self.state,review['revision'],os.dup(lock.fileno()),keys=keys)
+                run.assert_not_called(); skills.assert_not_called(); search.assert_not_called()
+                self.assertEqual(result,binding)
+                self.assertEqual(json.loads(receipt_path.read_text())['state'],'failed')
+        write_json(receipt_path,original)
+        directory = settings_jobs.directory(self.state)
+        write_json(directory/'request.json',base)
+        write_json(directory/'job.json',{'id':binding['job'],'request_id':request_id,'status':'running'})
+        with (directory/'job.lock').open('a+') as lock, \
+                patch.object(settings_jobs.subprocess,'run',return_value=subprocess.CompletedProcess([],0)) as run:
+            settings_jobs.run_job(self.state,review['revision'],os.dup(lock.fileno()))
+        self.assertEqual(run.call_args.args[0][-5:], ['install-system-packages','example','--revision',review['revision'],'hello'])
+        self.assertEqual(json.loads(receipt_path.read_text())['state'],'applied')
+
+    def test_missing_or_corrupt_receipt_stops_install_and_preserves_diagnostic(self):
+        for content in (None, '{broken', '[]', 'read-denied'):
+            with self.subTest(content=content):
+                request_id=self.submit(self.packages())
+                review=self.requests.review('example',request_id)
+                with patch.object(settings_jobs,'start_job',return_value={'status':'running'}):
+                    self.requests.approve('example',review['review_id'])
+                receipt_path=self.state/'settings-requests/job.json'
+                binding=json.loads(receipt_path.read_text())['binding']
+                if content is None:
+                    receipt_path.unlink()
+                elif content != 'read-denied':
+                    receipt_path.write_text(content)
+                directory=settings_jobs.directory(self.state)
+                write_json(directory/'request.json',{'operation':'install-system-packages','packages':['hello'],'settings_request':binding})
+                write_json(directory/'job.json',{'id':binding['job'],'request_id':request_id,'status':'running'})
+                (directory/'job.log').write_text('Owned package worker diagnostic.\n')
+                with (directory/'job.lock').open('a+') as lock, patch.object(settings_jobs.subprocess,'run') as run, \
+                        (patch.object(settings_requests,'worker_binding',side_effect=PermissionError('Receipt read denied'))
+                         if content=='read-denied' else nullcontext()):
+                    settings_jobs.run_job(self.state,review['revision'],os.dup(lock.fileno()))
+                run.assert_not_called()
+                self.assertEqual(json.loads((directory/'job.json').read_text())['status'],'failed')
+                result=self.requests.show('example',request_id)
+                self.assertEqual(result['state'],'interrupted')
+                self.assertIn('Owned package worker diagnostic',result['host_error'])
+                # A corrupt old receipt cannot disable an unrelated ordinary
+                # host-authorized install after the requested job is terminal.
+                receipt_path.write_text('{broken')
+                write_json(directory/'job.json',{'id':secrets.token_hex(16),'status':'running'})
+                write_json(directory/'request.json',{'operation':'install-system-packages','packages':['jq']})
+                with (directory/'job.lock').open('a+') as lock, \
+                        patch.object(settings_jobs.subprocess,'run',return_value=subprocess.CompletedProcess([],0)) as run:
+                    settings_jobs.run_job(self.state,review['revision'],os.dup(lock.fileno()))
+                self.assertEqual(run.call_args.args[0][-1],'jq')
+                self.assertEqual(json.loads((directory/'job.json').read_text())['status'],'succeeded')
+
+    def test_package_failure_keeps_repository_diagnostic_after_job_rotation(self):
+        request_id = self.submit(self.packages())
+        review = self.requests.review('example', request_id)
+        with patch.object(settings_jobs,'start_job',return_value={'status':'running'}):
+            self.requests.approve('example',review['review_id'])
+        receipt = json.loads((self.state/'settings-requests/job.json').read_text())
+        detail = 'APT HTTP 403 from deb.debian.org:80; repository access blocked.'
+        settings_requests.completed(self.state,receipt['binding'],{'id':receipt['binding']['job'],
+            'status':'failed','exit_code':100,'error':'APT could not install hello (exit 100).','output':detail})
+        write_json(settings_jobs.directory(self.state)/'job.json',{'id':secrets.token_hex(16),'status':'succeeded'})
+        host = self.requests.show('example',request_id)
+        self.assertIn(detail,host['host_error'])
+        public = json.dumps(self.store.public(self.store.get(self.instance)))
+        self.assertNotIn('deb.debian.org',public)
+        self.assertIn('exit 100',public)
 
     def save_config(self, **changes):
         self.config.update(changes)
@@ -193,6 +328,34 @@ class HostRequests(unittest.TestCase):
             status = self.requests.show('example')
         self.assertEqual(status['state'], 'applied')
         self.assertEqual(json.loads((request_access.directory(self.state) / 'job.json').read_text())['state'], 'applied')
+
+    def test_status_adopts_worker_completion_published_while_checking_job_lock(self):
+        identifier=self.submit(self.packages())
+        review=self.requests.review('example',identifier)
+        with patch.object(settings_jobs,'start_job',return_value={'status':'running'}):
+            self.requests.approve('example',review['review_id'])
+        binding=json.loads((self.state/'settings-requests/job.json').read_text())['binding']
+        write_json(settings_jobs.directory(self.state)/'job.json',{'id':binding['job'],'request_id':identifier,'status':'running'})
+        def complete_then_unlock(path):
+            settings_requests.completed(self.state,binding,{'id':binding['job'],'status':'failed','exit_code':100,
+                'error':'APT repository connection reset','output':'Exact APT diagnostic retained.'})
+            return False
+        with patch.object(settings_jobs,'locked',side_effect=complete_then_unlock):
+            result=self.requests.show('example',identifier)
+        self.assertEqual(result['state'],'failed')
+        self.assertIn('Exact APT diagnostic retained',result['host_error'])
+
+    def test_corrupt_job_recovery_excludes_unrelated_receipt_details(self):
+        identifier=self.submit(self.packages())
+        review=self.requests.review('example',identifier)
+        with patch.object(settings_jobs,'start_job',return_value={'status':'running'}):
+            self.requests.approve('example',review['review_id'])
+        write_json(self.state/'settings-requests/job.json',{'binding':{'id':'unrelated'},'host_error':'Unrelated prior error'})
+        (settings_jobs.directory(self.state)/'job.json').write_text('[]')
+        result=self.requests.show('example',identifier)
+        self.assertEqual(result['state'],'interrupted')
+        self.assertIn('JSON must be an object',result['host_error'])
+        self.assertNotIn('Unrelated prior error',result['host_error'])
 
     def test_same_visible_summary_with_changed_normalized_operation_requires_review(self):
         request_id = self.submit()
@@ -350,11 +513,6 @@ class HostRequests(unittest.TestCase):
                 self.assertIn('second.example:443' if kill_supervisor else 'first.example:443', (self.state / 'allowlist.txt').read_text())
 
 
-def primary_search_keys():
-    from ai_sandbox_factory.primary_workspace import WEB_SEARCH_OPTIONS
-    return WEB_SEARCH_OPTIONS.items()
-
-
     def test_terminal_receipts_cannot_execute_or_be_overwritten_by_stale_workers(self):
         request_id = self.submit()
         review = self.requests.review('example', request_id)
@@ -394,6 +552,11 @@ def primary_search_keys():
         request_access._write(path.with_name('availability.json'), {'available':False,'message':'Receiver startup: missing helper'})
         with self.assertRaisesRegex(ValueError, 'Receiver startup: missing helper'):
             self.requests.show('example')
+
+
+def primary_search_keys():
+    from ai_sandbox_factory.primary_workspace import WEB_SEARCH_OPTIONS
+    return WEB_SEARCH_OPTIONS.items()
 
 
 if __name__ == '__main__':

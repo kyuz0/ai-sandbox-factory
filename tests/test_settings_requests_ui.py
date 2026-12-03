@@ -68,6 +68,49 @@ class RequestUI(unittest.IsolatedAsyncioTestCase):
         await wait_for(pilot, lambda: screen.region.width > 0 and screen.query_one('#request-back', Button).region.height == 1)
         return screen
 
+    async def test_package_review_keeps_names_effects_and_approval_visible_at_small_size(self):
+        from ai_sandbox_factory.system_packages import INSTALL_NOTES, REQUEST_NOTES
+        manager=Manager()
+        manager.current['request']['intent']={'type':'install_system_packages','packages':['jq','poppler-utils']}
+        manager.current=settings_requests.presentation(manager.current)
+        manager.reviewed.update(summary=manager.current['summary'],notes=list(REQUEST_NOTES),information=list(INSTALL_NOTES),approve_label='Approve installation')
+        app=Cockpit(self.root,FakeService([]))
+        async with app.run_test(size=(80,24)) as pilot:
+            screen=await self.page(app,manager,pilot)
+            await pilot.pause()
+            self.assertEqual(str(screen.query_one('#request-approve',Button).label),'Approve installation')
+            self.assertGreaterEqual(screen.query_one('#request-approve',Button).content_region.width,len('Approve installation'))
+            text='\n'.join(str(widget.render()) for widget in screen.query_one('#request-changes').query(Static))
+            self.assertIn('jq',text)
+            self.assertIn('poppler-utils',text)
+            self.assertNotIn('Install ',text)
+            effects='\n'.join(str(widget.render()) for widget in screen.query_one('#request-effects').query(Static))
+            self.assertIn('root inside this sandbox',effects)
+            self.assertIn('failed install',effects)
+            information=screen.query_one('#request-information')
+            self.assertTrue(information.collapsed)
+            information.collapsed=False
+            await pilot.pause()
+            self.assertIn('Edit the profile','\n'.join(str(widget.render()) for widget in information.query(Static)))
+            screen.load()
+            await wait_for(pilot,lambda:screen.review is not None and screen._request_reading is None)
+            self.assertFalse(information.collapsed)
+            manager.current['id']='c'*32
+            manager.reviewed['id']='c'*32
+            screen.load()
+            await wait_for(pilot,lambda:screen.current['id']=='c'*32 and screen.review is not None and screen._request_reading is None)
+            self.assertTrue(information.collapsed)
+            self.assertEqual(screen.review['review_id'],REVIEW_ID)
+            approve=screen.query_one('#request-approve',Button)
+            self.assertTrue(approve.visible)
+            self.assertGreater(approve.region.width,0)
+            self.assertGreaterEqual(approve.content_region.width,len(str(approve.label)))
+            self.assertLessEqual(approve.region.bottom,24)
+            self.assertEqual(manager.calls,[])
+            await pilot.click('#request-approve')
+            await wait_for(pilot,lambda:bool(manager.calls))
+            self.assertEqual(manager.calls,[('approve','example',REVIEW_ID)])
+
     async def test_review_has_trusted_effects_plain_reason_visible_actions_and_safe_initial_focus(self):
         for size in ((80,24), (120,40), (220,50)):
             with self.subTest(size=size):

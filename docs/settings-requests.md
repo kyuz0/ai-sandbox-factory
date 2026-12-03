@@ -1,6 +1,7 @@
 # Sandbox settings requests
 
-An agent can request additional network destinations or turn Web Search on or off.
+An agent can request additional network destinations, turn Web Search on or off,
+or ask you to install Debian packages in its sandbox.
 You review the exact change and its effect before approving it. Applied settings
 remain in place until you change them again.
 
@@ -16,10 +17,15 @@ In the TUI,
 choose **Alerts → Review request…** beside the sandbox, or open **Settings → Settings request**.
 The indicator appears without opening a dialog or moving keyboard focus.
 
-Review the listed changes and runtime effects, then choose **Approve changes** or
-**Reject request**. **Confirm available** clears a request whose destinations or
-search setting are already available. An accepted update continues if you close
+Review the listed changes and runtime effects. Choose **Approve changes** or
+**Approve installation** to proceed, or **Reject request** to decline.
+**Confirm available** clears a request whose destinations or search setting are
+already available. An accepted update continues if you close
 the review. Open the request again to check its result and any diagnostic output.
+
+Package requests list the names under **Packages to install** and the immediate
+effects under **What will happen**. **More information** explains repository
+access, trust, future builds and recovery without filling the review with guidance.
 
 If Web Search needs setup, **Configure Web Search** opens the existing settings.
 Save that setup, return to the request and choose **Refresh request** to review it.
@@ -57,6 +63,16 @@ review instead of automatically repeating the change.
   sandbox. If setup is missing, configure Web Search and review the request again.
   For Codex, Claude Code and Antigravity, restart the selected agent to use the
   saved search setting.
+- **Install system packages:** installs the named Debian/APT packages and required
+  dependencies in the running sandbox. Package scripts can run as root inside the
+  sandbox, and APT can upgrade installed packages. This operation cannot remove
+  packages or change repositories or network access. If a repository is blocked,
+  review its hostname and port separately in Allowed destinations.
+
+Installed packages remain until the container is replaced. To include them in
+future builds, edit the container profile. A failed or interrupted install can
+leave some packages installed; inspect the diagnostic before submitting a fresh
+request. The editor and agent stay running during installation.
 
 Other settings remain available through Factory’s ordinary Settings controls.
 
@@ -83,6 +99,17 @@ Use `{"action":"status"}` to check the current result, or
 `{"action":"cancel","id":"REQUEST_ID"}` to cancel a pending request.
 Submitting the same request again while pending or applying returns its existing ID.
 
+To request a package, use the same `submit` envelope with this intent and a reason
+that explains why the task needs it:
+
+```json
+{"type":"install_system_packages","packages":["jq","poppler-utils"]}
+```
+
+Use package names only. Commands, version constraints, options, URLs and local
+package files are not accepted. A request contains one kind of change; request
+repository network access separately if needed.
+
 The tool works with the browser disabled. Call it directly; ordinary shell tools
 inside Pi’s inner sandbox cannot connect to the request socket. The installed
 `sandbox-request` command offers `schema`, `submit --stdin`, `status [ID]` and
@@ -95,11 +122,12 @@ request helper. An unavailable request service leaves the editor and agent runni
 ## Maintenance
 
 `containers/dev/shared/request_contract.py` defines the public intents and schema.
-`settings_requests.translate` converts them to existing Factory settings operations.
+`settings_requests` converts them to existing Factory settings or package-install operations.
 To add an intent, update the contract, host translation/presentation and
 `request_access.guidance`, then test its validation, exact reviewed operation, runtime effect and agent-visible result.
-Rebuild the workspace and connector images together. New-workspace enrollment
-checks the helper's schema; receiver startup checks the maintained connector
+Rebuild the workspace and connector images together. Enrollment checks the installed
+helper's schema and advertises only its supported requests, including when an older
+workspace shares an updated receiver. Receiver startup checks the maintained connector
 recipe and private control connection. The web and TUI reviews render the host
 summaries and effects. Host settings descriptors are
 separate from this finite agent API.

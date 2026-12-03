@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import secrets
 
-from . import operation_locks, primary_workspace, request_access, settings_jobs, settings_plan, web_access
+from . import operation_locks, primary_workspace, request_access, settings_jobs, settings_plan, system_packages, web_access
 from .containers.dev.shared import request_contract as contract
 from .sandbox_options import options
 
@@ -32,6 +32,9 @@ def presentation(value):
         result['summary'] = [f'Allow {row["host"]}:{row["port"]}' for row in intent['destinations']]
     elif isinstance(intent, dict) and kind == contract.SEARCH:
         result['summary'] = [f'Turn Web Search {"on" if intent["enabled"] else "off"}']
+    elif isinstance(intent, dict) and kind == contract.PACKAGES:
+        result['summary'] = list(intent['packages'])
+    result['change_heading'] = 'Packages to install' if kind == contract.PACKAGES else 'Requested change'
     result['attention'] = value.get('state') in ('pending', 'applying', 'failed', 'interrupted') or (
         value.get('state') == 'unavailable' and (value.get('previous') or {}).get('state') in ('pending', 'applying'))
     return result
@@ -47,6 +50,8 @@ def _read(path):
 def translate(config, state, request):
     """Compile only declared intents; keep all other saved choices intact."""
     intent = contract.validate(request)['intent']
+    if intent['type'] == contract.PACKAGES:
+        raise ValueError('Package installation uses its own reviewed operation, not a settings update.')
     selected = options(config.get('options'))
     if intent['type'] == contract.DESTINATIONS:
         mode = config.get('network', 'allowlist')
@@ -87,8 +92,36 @@ def _matches(receipt, binding):
     return receipt is not None and receipt.get('binding') == binding
 
 
+def _terminal(receipt, binding):
+    return _matches(receipt, binding) and receipt.get('state') in ('applied', 'failed', 'interrupted', 'already_satisfied')
+
+
 def operation_digest(changes):
     return hashlib.sha256(json.dumps(changes, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()).hexdigest()
+
+
+def worker_binding(state, job):
+    receipt = _read(Path(state) / 'settings-requests/job.json')
+    binding = (receipt or {}).get('binding')
+    return binding if isinstance(binding, dict) and binding.get('job') == job.get('id') else None
+
+
+def _receipt(state):
+    path = Path(state) / 'settings-requests/job.json'
+    try:
+        return _read(path), ''
+    except (OSError, ValueError) as error:
+        return None, f'Cannot read the settings-request receipt {path}: {error}. Review the current settings before submitting another request.'
+
+
+def execution(plan):
+    """The exact executable input covered by a request review and receipt."""
+    operation = plan.get('operation', 'update')
+    if operation == 'update':
+        return plan['changes']
+    if operation == 'install-system-packages':
+        return {'operation': operation, 'packages': system_packages.package_names(plan['packages'])}
+    raise ValueError(f'Settings requests cannot run operation {operation!r}. Review the request again.')
 
 
 def verify_worker(state, binding, changes, revision):
@@ -117,7 +150,7 @@ def completed(state, binding, job):
         + '. Ask the user to open this settings request in Factory for the diagnostic and review the current settings before retrying.')
     receipt.update(state='applied' if succeeded else 'interrupted' if type(code) is int and code < 0 else 'failed', message=public)
     if job.get('error'):
-        receipt['host_error'] = job['error']
+        receipt['host_error'] = job['error'] + ('\n' + job['output'] if job.get('output') else '')
     write_json(path, receipt)
     if not succeeded:
         # A failed supervisor may still have a gated child finishing its apply.
@@ -141,6 +174,17 @@ def _settle(state, receipt):
 class Requests:
     def __init__(self, service):
         self.service = service
+
+    def _plan(self, name, config, state, request):
+        intent = contract.validate(request)['intent']
+        if intent['type'] == contract.PACKAGES:
+            plan = {**system_packages.preview(intent['packages']), 'revision': settings_plan.revision(state)}
+            plan['information'] = plan['notes']
+            plan['notes'] = list(system_packages.REQUEST_NOTES)
+            return plan, list(plan['packages']), plan['notes'], True
+        changes, summary, notes = translate(config, state, request)
+        plan = self.service.preview_settings(name, changes)
+        return plan, summary, notes + (plan['notes'] if changes else []), bool(changes)
 
     def list(self):
         """One authoritative receiver snapshot per engine; never start a workspace."""
@@ -207,17 +251,28 @@ class Requests:
                 current = request_access.control(config, state.parent, frame)
                 if current and current['state'] == 'applying':
                     binding = _binding(value['instance'], current, current['job_id'])
-                    receipt = _read(request_access.directory(state) / 'job.json')
-                    if _matches(receipt, binding) and receipt['state'] in ('applied', 'failed', 'interrupted', 'already_satisfied'):
-                        _settle(state, receipt)
-                    else:
-                        job = _read(settings_jobs.directory(state) / 'job.json')
+                    receipt, receipt_error = _receipt(state)
+                    if not _terminal(receipt, binding):
+                        job_error = ''
+                        try:
+                            job = _read(settings_jobs.directory(state) / 'job.json')
+                        except (OSError, ValueError) as error:
+                            job, job_error = None, f'Cannot read the settings job for this request: {error}'
                         if job and job.get('id') == current['job_id'] and settings_jobs.locked(settings_jobs.directory(state) / 'job.lock'):
                             return state, config, value, current
-                        receipt = {**(receipt or {}), 'binding': binding, 'state': 'interrupted',
-                                   'message': 'The approved worker stopped without a verified result. Review the current settings before submitting another request.'}
-                        write_json(request_access.directory(state) / 'job.json', receipt)
-                        _settle(state, receipt)
+                        # A worker may have published its terminal receipt just
+                        # before releasing the job lock. Adopt it before recovery.
+                        receipt, receipt_error = _receipt(state)
+                        if not _terminal(receipt, binding):
+                            receipt = {**(receipt if _matches(receipt, binding) else {}), 'binding': binding, 'state': 'interrupted',
+                                       'message': 'The approved worker stopped without a verified result. Review the current settings before submitting another request.'}
+                            details = [receipt_error, job_error]
+                            if job and job.get('id') == current['job_id'] and job.get('request_id') == current['id']:
+                                details += [job.get('error', ''), settings_jobs.diagnostic_output(state)]
+                            if any(details):
+                                receipt['host_error'] = '\n'.join(detail for detail in details if detail)
+                            write_json(request_access.directory(state) / 'job.json', receipt)
+                    _settle(state, receipt)
                     current = request_access.control(config, state.parent, frame)
         if current and contract.digest(contract.validate(current['request'])) != current['hash']:
             raise ValueError('The saved settings request does not match its content digest. Reopen this sandbox’s request service in Factory before deciding.')
@@ -228,7 +283,9 @@ class Requests:
         if current is None:
             return presentation({'name': name, 'state': 'none'})
         result = {'name': name, **current, 'request': {**current['request'], 'reason': contract.visible_text(current['request']['reason'])}}
-        receipt = _read(state / 'settings-requests/job.json')
+        receipt, receipt_error = _receipt(state)
+        if receipt_error:
+            result['host_error'] = receipt_error
         if (receipt and receipt.get('binding', {}).get('id') == current['id']
                 and receipt.get('binding', {}).get('instance') == value['instance'] and receipt.get('host_error')):
             result['host_error'] = receipt['host_error']
@@ -241,7 +298,7 @@ class Requests:
             if not current or current['state'] != 'pending':
                 raise ValueError(f'Request {request_id} is no longer pending. Check its current status.')
             try:
-                changes, summary, notes = translate(config, state, current['request'])
+                plan, summary, notes, needed = self._plan(name, config, state, current['request'])
             except SetupNeeded as error:
                 (request_access.directory(state) / 'review.json').unlink(missing_ok=True)
                 return {'name': name, 'id': request_id, 'ready': False, 'message': str(error),
@@ -249,13 +306,12 @@ class Requests:
                         'setup_action': error.action,
                         'summary': ['Turn Web Search on'], 'notes': [],
                         'reason': contract.visible_text(current['request']['reason'])}
-            plan = self.service.preview_settings(name, changes)
             review = {'review_id': secrets.token_hex(32), 'instance': value['instance'], 'id': request_id,
                       'hash': current['hash'], 'revision': plan['revision'],
-                      'operation_digest': operation_digest(plan['changes']),
-                      'approve_label': 'Approve changes' if changes else 'Confirm available',
+                      'operation_digest': operation_digest(execution(plan)),
+                      'approve_label': 'Approve installation' if current['request']['intent']['type'] == contract.PACKAGES else 'Approve changes' if needed else 'Confirm available',
                       'intent': current['request']['intent'], 'summary': summary,
-                      'notes': notes + (plan['notes'] if changes else []),
+                      'notes': notes, 'information': plan.get('information', []),
                       'runtime_effect': plan['runtime_effect'], 'completion': plan.get('completion', 'Settings updated.')}
             write_json(request_access.directory(state) / 'review.json', review)
             return {'name': name, **review, 'ready': True, 'reason': contract.visible_text(current['request']['reason'])}
@@ -273,13 +329,13 @@ class Requests:
                     or current['id'] != review['id'] or current['hash'] != review['hash'] or current['state'] != 'pending'):
                 raise ValueError('This settings-request review is no longer current. Review the pending request again before approving.')
             settings_plan.check(state, review['revision'])
-            changes, summary, notes = translate(config, state, current['request'])
-            plan = self.service.preview_settings(name, changes)
+            plan, summary, notes, needed = self._plan(name, config, state, current['request'])
             if (summary != review['summary'] or plan['runtime_effect'] != review['runtime_effect']
-                    or operation_digest(plan['changes']) != review['operation_digest']
-                    or notes + (plan['notes'] if changes else []) != review['notes']):
+                    or operation_digest(execution(plan)) != review['operation_digest']
+                    or notes != review['notes'] or plan.get('information', []) != review.get('information', [])):
                 raise ValueError('The effects changed after review. Review the pending request again before approving.')
-            plan.update(title='Settings request', operation='update', completion=review['completion'])
+            plan.setdefault('operation', 'update')
+            plan.update(title='Settings request', completion=review['completion'])
             with settings_jobs.claim_slot(state) as lock_fd:
                 job = secrets.token_hex(16)
                 binding = _binding(value['instance'], current, job)
@@ -297,7 +353,7 @@ class Requests:
                     raise
                 # Remove the single-use review only after winning the CAS.
                 review_path.unlink()
-                if not changes:
+                if not needed:
                     receipt.update(state='already_satisfied', message=' '.join(notes))
                     write_json(receipt_path, receipt)
                     _settle(state, receipt)

@@ -105,7 +105,7 @@ def exercise(state, output, model, server, retry, fault, launcher):
             frame.locator('.monaco-workbench').wait_for(timeout=120000)
             assert probe('request-target.test').endswith('403')
             current=submit(destination('request-target.test'))
-            expect(page.locator('#request-dot')).to_be_visible(timeout=30000)
+            expect(page.locator('#request-alert')).to_be_visible(timeout=30000)
             page.locator('#handle').click(); page.locator('#request-open').click()
             expect(page.locator('#request-approve')).to_be_enabled()
             page.locator('#request-approve').click()

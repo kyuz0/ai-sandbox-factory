@@ -18,6 +18,7 @@ class SettingsRequest(Screen):
     SettingsRequest #request-diagnostic { margin: 0 0 1 0; }
     SettingsRequest #request-refresh { width: auto; padding: 0 2; margin: 0 0 1 0; }
     SettingsRequest #request-setup { width: auto; padding: 0 2; margin: 0 0 1 0; }
+    SettingsRequest #request-decision-buttons Button { width: auto; }
     '''
 
     def __init__(self, record, *, manager=None):
@@ -38,10 +39,13 @@ class SettingsRequest(Screen):
             with Vertical(classes='setting'):
                 yield Details([('Status', 'Loading request…')], id='request-details')
             with Vertical(classes='setting', id='request-change-block'):
-                yield Label('Requested change', classes='request-heading')
+                yield Label('Requested change', classes='request-heading', id='request-change-heading')
                 yield Vertical(id='request-changes')
             with Vertical(classes='setting', id='request-effect-block'):
+                yield Label('What will happen', classes='request-heading')
                 yield Vertical(id='request-effects')
+            with WrappingCollapsible(title='More information', collapsed=True, id='request-information'):
+                yield Vertical(id='request-information-content')
             with Vertical(classes='setting', id='request-reason-block'):
                 yield Label('Agent’s reason', classes='request-heading')
                 yield Static('', id='request-reason', markup=False)
@@ -76,22 +80,39 @@ class SettingsRequest(Screen):
             button = self.query_one('#' + identifier, Button)
             button.display = pending
             button.disabled = self.busy or self._request_reading is not None or (identifier == 'request-approve' and not (self.review or {}).get('ready'))
-        self.query_one('#request-approve', Button).label = (self.review or {}).get('approve_label', 'Approve changes')
+        approve = self.query_one('#request-approve', Button)
+        label = (self.review or {}).get('approve_label', 'Approve changes')
+        if str(approve.label) != label:
+            approve.label = label
+            approve.refresh(layout=True)
         self.query_one('#request-setup', Button).display = bool((self.review or {}).get('setup_section'))
         self.query_one('#request-setup-block').display = bool((self.review or {}).get('setup_section'))
         self.query_one('#request-setup', Button).disabled = self.busy
         self.query_one('#request-refresh', Button).disabled = self.busy or self._request_reading is not None
-        for identifier in ('request-change-block', 'request-effect-block', 'request-reason-block', 'request-diagnostic'):
+        for identifier in ('request-change-block', 'request-effect-block', 'request-reason-block', 'request-diagnostic', 'request-information'):
             if self.current is None:
                 self.query_one('#' + identifier).display = False
 
     async def render_result(self, current, reviewed=None, owner=None):
         if not live_ui_owner(self) or (owner is not None and self._request_owner is not owner):
             return
+        if (self.current or {}).get('id') != current.get('id'):
+            self.query_one('#request-information').collapsed = True
         self.current, self.review = current, None
         self.update_actions()
         self.query_one('#request-details', Details).set_rows([
             ('Request', current.get('label', 'Settings request')), ('Status', current['status_label'])])
+        self.query_one('#request-change-heading', Label).update(current.get('change_heading', 'Requested change'))
+        information = (reviewed or {}).get('information', [])
+        target = self.query_one('#request-information-content', Vertical)
+        await target.remove_children()
+        if not live_ui_owner(self) or (owner is not None and self._request_owner is not owner):
+            return
+        if information:
+            await target.mount(*(Bullet(line) for line in information))
+            if not live_ui_owner(self) or (owner is not None and self._request_owner is not owner):
+                return
+        self.query_one('#request-information').display = bool(information)
         for identifier, lines in (('request-changes', (reviewed or {}).get('summary', current.get('summary', []))),
                                   ('request-effects', (reviewed or {}).get('notes', []))):
             target = self.query_one('#' + identifier, Vertical)

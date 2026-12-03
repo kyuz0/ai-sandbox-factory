@@ -23,7 +23,21 @@ class UnsupportedHelper(ValueError):
 def guidance(config, state):
     if not (runtime(state, config) / 'settings-request.json').is_file():
         return []
-    return ['Use sandbox_request to ask for additional destination access or to turn Web Search on or off. '
+    try:
+        value = enrollment(config, state) or {}
+    except (OSError, ValueError):
+        # Optional request setup already reports this through availability.
+        # It must not prevent ordinary agent context from being published.
+        value = {}
+    capabilities = value.get('capabilities', [contract.DESTINATIONS, contract.SEARCH])
+    choices = [text for capability, text in (
+        (contract.DESTINATIONS, 'ask for additional destination access'),
+        (contract.SEARCH, 'turn Web Search on or off'),
+        (contract.PACKAGES, 'request installation of Debian packages')) if capability in capabilities]
+    if not choices:
+        return []
+    description = choices[0] if len(choices) == 1 else ', '.join(choices[:-1]) + ' or ' + choices[-1]
+    return ['Use sandbox_request to ' + description + '. '
             'Call action=schema for its fields, submit the smallest change with a task-specific reason, '
             'and wait for its status before relying on the change. One pending or applying request is shared '
             'by this sandbox’s sessions. Use status to check it; cancel requires its exact ID and works only while pending. '
@@ -56,7 +70,7 @@ def enrollment(config, state):
         value = contract.loads(path.read_bytes())
     except FileNotFoundError:
         return None
-    contract.exact(value, ('version', 'root', 'name', 'instance', 'token'), ('committed', 'registration_attempted'), label='Settings-request enrollment')
+    contract.exact(value, ('version', 'root', 'name', 'instance', 'token'), ('committed', 'registration_attempted', 'capabilities'), label='Settings-request enrollment')
     if value['root'] != identity(config, Path(state).parent) or value['name'] != config['name']:
         return None  # A manually copied/moved state folder gets a fresh identity.
     contract.identifier(value['instance'])
@@ -68,6 +82,9 @@ def enrollment(config, state):
     for field in ('committed', 'registration_attempted'):
         if field in value and type(value[field]) is not bool:
             raise ValueError(f'Settings-request enrollment {field} must be a boolean. Re-enroll this sandbox through Factory.')
+    if 'capabilities' in value and (not isinstance(value['capabilities'], list)
+            or any(not isinstance(name, str) or name not in contract.INTENTS for name in value['capabilities'])):
+        raise ValueError('Settings-request enrollment capabilities are not supported. Reopen this sandbox through Factory.')
     return value
 
 
@@ -271,25 +288,32 @@ def _prepare(config, state, workspace, image):
     if mount and (mount.get('Name') != names(config, state.parent)[1] or mount.get('RW') is not False):
         manifest.unlink(missing_ok=True)
         raise ValueError('The settings-request socket mount does not match this Factory state directory or is writable. Review Container updates to restore the managed read-only connection.')
-    if not workspace:
+    if workspace and workspace.get('State', {}).get('Running', True):
+        command = [config['engine'], 'exec', workspace.get('Id', sandbox.names(config)[0]),
+                   '/usr/bin/python3', '-I', '/opt/cli-tools/request_client.py', 'tool-schema']
+    else:
+        image = (workspace or {}).get('Image') or image
         command = [config['engine'], 'run', '--rm', '--network=none', '--cap-drop=ALL',
                    '--security-opt=no-new-privileges', '--entrypoint=/usr/bin/python3', image,
                    '-I', '/opt/cli-tools/request_client.py', 'tool-schema']
         if config['engine'] == 'podman':
             command.insert(3, '--http-proxy=false')
-        checked = sandbox.run(command, capture=True, check=False, stderr=subprocess.PIPE)
-        if checked.returncode:
-            manifest.unlink(missing_ok=True)
-            raise UnsupportedHelper(f'This container profile does not provide the Factory request helper (exit {checked.returncode}): '
-                             f'{checked.stderr or checked.stdout or "No diagnostic output."} '
-                             'For a built-in profile, review Container updates; for a custom profile, update its Factory base image.')
-        try:
-            matching = json.loads(checked.stdout) == contract.tool_schema()
-        except ValueError:
-            matching = False
-        if not matching:
-            manifest.unlink(missing_ok=True)
-            raise UnsupportedHelper('The workspace request helper does not match this Factory version. Review Container updates before enabling requests.')
+    checked = sandbox.run(command, capture=True, check=False, stderr=subprocess.PIPE)
+    if checked.returncode:
+        manifest.unlink(missing_ok=True)
+        raise UnsupportedHelper(f'This container profile does not provide the Factory request helper (exit {checked.returncode}): '
+                         f'{checked.stderr or checked.stdout or "No diagnostic output."} '
+                         'For a built-in profile, review Container updates; for a custom profile, update its Factory base image.')
+    try:
+        schema = json.loads(checked.stdout)
+        capabilities = [row['properties']['type']['const'] for row in schema['properties']['request']['properties']['intent']['oneOf']]
+        matching = (bool(capabilities) and len(capabilities) == len(set(capabilities))
+                    and set(capabilities) <= contract.INTENTS.keys() and schema == contract.tool_schema(capabilities))
+    except (ValueError, KeyError, TypeError):
+        matching = False
+    if not matching:
+        manifest.unlink(missing_ok=True)
+        raise UnsupportedHelper('The workspace request helper does not match a supported Factory schema. Review Container updates before enabling requests.')
     value = enrollment(config, state)
     if value is None:
         value = {'version': contract.VERSION, 'root': identity(config, state.parent), 'name': config['name'],
@@ -303,7 +327,8 @@ def _prepare(config, state, workspace, image):
         _write(directory(state) / 'enrollment.json', value)
         control(config, state.parent, {'operation': 'register', 'instance': value['instance'],
                                      'token_hash': hashlib.sha256(value['token'].encode()).hexdigest(),
-                                     'capabilities': list(contract.INTENTS)})
+                                     'capabilities': capabilities})
+        value = {**value, 'capabilities': capabilities}
         manifest.parent.mkdir(mode=0o700, exist_ok=True)
         _write(manifest, {'version': contract.VERSION, 'token': value['token']})
         _write(directory(state) / 'enrollment.json', {**value, 'committed': True})

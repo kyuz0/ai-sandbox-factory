@@ -235,11 +235,17 @@
     if (requestView) button.setAttribute('aria-current','page'); else button.removeAttribute('aria-current');
   }
   function renderRequest(current, reviewed = null) {
+    if (requestView?.id !== current.id) $('#request-information').open = false;
     requestView = current;
     requestReview = reviewed;
     $('#request-state').textContent = [current.label,current.status_label].filter(Boolean).join(' · ');
+    $('#request-change-heading').textContent = current.change_heading || 'Requested change';
+    $('#request-change-block').hidden = !(reviewed?.summary || current.summary || []).length;
+    $('#request-effect-block').hidden = !(reviewed?.notes || []).length;
     $('#request-changes').replaceChildren(...(reviewed?.summary || current.summary || []).map(line=>element('li',line)));
     $('#request-effects').replaceChildren(...(reviewed?.notes || []).map(line=>element('li',line)));
+    $('#request-information').hidden = !reviewed?.information?.length;
+    $('#request-information ul').replaceChildren(...(reviewed?.information || []).map(line=>element('li',line)));
     const reason = reviewed?.reason ?? current.request?.reason;
     $('#request-reason-block').hidden = !reason;
     $('#request-reason').textContent = reason || '';
@@ -255,6 +261,7 @@
     remember(); section = null; plan = null; pending = false;
     const owner = ++generation;
     requestReading = owner;
+    if (requestView?.id !== id) $('#request-information').open = false;
     requestView = {id, state:'loading'}; requestReview = null;
     $('#section').hidden = true; $('#review').hidden = true; $('#job-output').hidden = true;
     $('#request-panel').hidden = false; $('#drawer').hidden = false; view('request');

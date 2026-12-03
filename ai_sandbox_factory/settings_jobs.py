@@ -47,14 +47,18 @@ def job_status(state):
     if job.get('status') == 'failed' and operation_locks.in_use(Path(state).name):
         job['error'] += ' Factory is still finishing an operation for this sandbox. Wait for it before retrying.'
     if job['status'] in ('failed','interrupted'):
-        try:
-            with (path/'job.log').open('rb') as log:
-                size = log.seek(0,2)
-                log.seek(max(0,size-65536))
-                job['output'] = ('[Earlier output omitted]\n' if size>65536 else '') + log.read().decode(errors='replace')
-        except OSError:
-            pass
+        job['output'] = diagnostic_output(state)
     return job
+
+
+def diagnostic_output(state):
+    try:
+        with (directory(state) / 'job.log').open('rb') as log:
+            size = log.seek(0, 2)
+            log.seek(max(0, size - 65536))
+            return ('[Earlier output omitted]\n' if size > 65536 else '') + log.read().decode(errors='replace')
+    except OSError:
+        return ''
 
 
 @contextmanager
@@ -183,10 +187,27 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=()):
     with os.fdopen(lock_fd, 'a+'), ExitStack() as scope:
         job = json.loads((path / 'job.json').read_text())
         request = {}
+        from . import settings_requests
+        binding = None
         try:
             # The CLI also inherits the receipt lock: killing this runner cannot
             # falsely report completion while its lifecycle child still runs.
             request = json.loads((path / 'request.json').read_text())
+            try:
+                binding = settings_requests.worker_binding(state, job)
+            except (OSError, ValueError) as error:
+                if job.get('request_id') or request.get('settings_request'):
+                    raise ValueError(f'Cannot verify the approved settings-request receipt: {error}. Review the request again') from error
+            changes_file = path / 'changes.json'
+            changes = json.loads(changes_file.read_text()) if request.get('operation', 'update') == 'update' and changes_file.exists() else None
+            if binding or job.get('request_id') or request.get('settings_request'):
+                operation = request.get('operation', 'update')
+                allowed = {'operation', 'settings_request'} | ({'packages'} if operation == 'install-system-packages' else set())
+                if (not binding or request.get('settings_request') != binding or job.get('request_id') != binding.get('id')
+                        or job['id'] != binding.get('job') or set(request) != allowed or keys or clear_keys):
+                    raise ValueError('The settings-request worker input changed. Review the request again before applying it.')
+                settings_requests.verify_worker(state, binding,
+                    settings_requests.execution({**request, 'changes': changes}), revision)
             if request.get('skill_import'):
                 scope.enter_context(operation_locks.sandbox(state.name,'add skills to'))
                 settings_plan.check(state,revision)
@@ -208,11 +229,6 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=()):
                     argv.extend(['--revision', request['profile_revision']])
             else:
                 raise ValueError('Unknown browser operation. Review the requested action again.')
-            changes_file = path / 'changes.json'
-            changes = json.loads(changes_file.read_text()) if request.get('operation', 'update') == 'update' and changes_file.exists() else None
-            if request.get('settings_request'):
-                from . import settings_requests
-                settings_requests.verify_worker(state, request['settings_request'], changes, revision)
             child = operation_locks.factory_child(state.name)
             child['pass_fds'] = tuple(dict.fromkeys((*child.get('pass_fds',()),lock_fd)))
             result = (apply_search(state,argv,keys,revision,lock_fd,changes,clear_keys) if keys or clear_keys else
@@ -236,10 +252,11 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=()):
                 if secret:
                     detail = detail.replace(secret,'[redacted]')
             job.update(status='failed', error=f'Could not run {job.get("title", "the settings change")}: {detail}. See {path / "job.log"}.')
+        if job['status'] == 'failed':
+            job['output'] = diagnostic_output(state)
         write_json(path / 'job.json', job)
-        if request.get('settings_request'):
-            from . import settings_requests
-            settings_requests.completed(state, request['settings_request'], job)
+        if binding:
+            settings_requests.completed(state, binding, job)
             if job['status'] != 'succeeded':
-                return request['settings_request']
+                return binding
 

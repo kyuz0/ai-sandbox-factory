@@ -68,7 +68,7 @@ def call(action, body):
 def read_input():
     data = sys.stdin.buffer.read(contract.FRAME_BYTES + 1)
     if len(data) > contract.FRAME_BYTES:
-        raise ValueError(f'Settings-request input exceeds the {contract.FRAME_BYTES}-byte JSON frame. Submit fewer destinations.')
+        raise ValueError(f'Settings-request input exceeds the {contract.FRAME_BYTES}-byte JSON frame. Submit a smaller request.')
     return contract.loads(data)
 
 

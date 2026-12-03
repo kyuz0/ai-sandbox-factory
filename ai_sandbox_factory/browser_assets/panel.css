@@ -48,6 +48,10 @@ button:disabled { opacity:.5; cursor:default; }
 #request-effects { padding-left:20px; margin:16px 0; color:var(--brand-text-soft); font-size:13px; overflow-wrap:anywhere; }
 .request-changes:empty, #request-effects:empty { display:none; }
 #request-effects li + li { margin-top:8px; }
+#request-change-block, #request-effect-block { margin:20px 0; }
+#request-changes, #request-effects { margin:8px 0; }
+#request-information { margin:16px 0; }
+#request-information li + li { margin-top:8px; }
 .actions-primary:has(#request-approve:not([hidden])) { align-items:stretch; }
 #request-reason { white-space:pre-wrap; overflow-wrap:anywhere; color:var(--brand-text-soft); }
 #request-message { overflow-wrap:anywhere; }

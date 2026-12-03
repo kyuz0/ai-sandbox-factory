@@ -70,6 +70,26 @@ class RequestContract(unittest.TestCase):
             with self.subTest(extra=extra), self.assertRaises(ValueError):
                 contract.validate({**value, 'intent': {**value['intent'], **extra}})
 
+    def test_packages_are_literal_names_and_cannot_add_other_install_options(self):
+        value = {**self.request, 'intent': {'type': contract.PACKAGES, 'packages': ['jq', 'g++', 'jq']}}
+        self.assertEqual(contract.validate(value)['intent']['packages'], ['g++', 'jq'])
+        for packages in ([], 'jq', {'jq':True}, [True], [None], ['j'], ['jq-'], ['--yes'],
+                         ['jq=1'], ['jq:amd64'], ['/tmp/pkg.deb'], ['https://example.test/pkg.deb'],
+                         ['jq;id'], ['$(id)'], ['jq\nsh'], ['JQ'], ['pkg_name']):
+            with self.subTest(packages=packages), self.assertRaises(ValueError):
+                contract.validate({**value, 'intent': {'type':contract.PACKAGES,'packages':packages}})
+        for field in ('command', 'repositories', 'allow_unauthenticated', 'network', 'root', 'remove'):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                contract.validate({**value, 'intent': {**value['intent'],field:True}})
+
+    def test_schema_exposes_only_registered_capabilities(self):
+        for capabilities in ([contract.DESTINATIONS,contract.SEARCH], [contract.PACKAGES], []):
+            schema = contract.schema(capabilities)
+            intent = schema['properties']['intent']
+            kinds = [row['properties']['type']['const'] for row in intent['oneOf']] if intent else []
+            self.assertEqual(set(kinds),set(capabilities))
+            self.assertEqual(contract.tool_schema(capabilities)['properties']['request'],schema)
+
     def test_strict_json_and_action_specific_arguments(self):
         for data in ('{"version":1,"version":1}', '{"value":NaN}', '{} {}', '[' * 2000 + ']' * 2000, b'\xff'):
             with self.subTest(data=str(data)[:40]), self.assertRaises(ValueError):
@@ -102,7 +122,8 @@ class RequestContract(unittest.TestCase):
             installed.mkdir()
             for name, source in [('request_client.py', TOOLS / 'request_client.py'),
                                  ('request_contract.py', ROOT / 'ai_sandbox_factory/containers/dev/shared/request_contract.py'),
-                                 ('network_rules.py', ROOT / 'ai_sandbox_factory/containers/dev/shared/network_rules.py')]:
+                                 ('network_rules.py', ROOT / 'ai_sandbox_factory/containers/dev/shared/network_rules.py'),
+                                 ('debian_packages.py', ROOT / 'ai_sandbox_factory/containers/dev/shared/debian_packages.py')]:
                 (installed / name).write_bytes(source.read_bytes())
             marker = directory / 'workspace-imported'
             (directory / 'request_contract.py').write_text(f'from pathlib import Path;Path({str(marker)!r}).touch()')

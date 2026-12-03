@@ -161,7 +161,7 @@ def check(image, receiver_image, agent="pi", output=None):
         stage.mkdir()
         tools = stage / 'cli-tools'
         shutil.copytree(ROOT / 'ai_sandbox_factory/containers/dev/cli-tools', tools)
-        for filename in ('request_contract.py', 'network_rules.py'):
+        for filename in ('request_contract.py', 'network_rules.py', 'debian_packages.py'):
             shutil.copyfile(ROOT / 'ai_sandbox_factory/containers/dev/shared' / filename, tools / filename)
         for filename, source in [('request-tool.mjs','security/request-tool.mjs'), ('bootstrap.py','bootstrap.py')]:
             shutil.copyfile(ROOT / 'ai_sandbox_factory/containers/dev' / source, stage / filename)

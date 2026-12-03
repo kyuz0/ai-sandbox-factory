@@ -398,6 +398,12 @@ http.createServer((request, response) => {
     } else if (tools.length && userText === 'Factory burst token meter fixture') {
       await streamOutputBurst(response);
       return;
+    } else if (userText === 'Factory package request fixture') {
+      if (!tools.includes('sandbox_request')) throw new Error('Factory request tool missing');
+      delta = choice('sandbox_request', {action:'submit',request:{version:1,
+        intent:{type:'install_system_packages',packages:['hello']},reason:'The synthetic task needs the hello program.'}});
+    } else if (userText === 'Factory package request status fixture') {
+      delta = choice('sandbox_request',{action:'status'});
     } else if (userText === 'Factory settings request fixture') {
       if (!tools.includes('sandbox_request')) throw new Error('Factory request tool missing');
       if (!JSON.stringify(messages.filter(message=>message.role === 'system')).includes('Use sandbox_request'))
@@ -409,7 +415,9 @@ http.createServer((request, response) => {
       delta = choice('sandbox_request',{action:'status'});
     } else if (last.role === 'tool' && last.tool_call_id?.startsWith('factory-sandbox_request-')) {
       const result = JSON.parse(last.content);
-      if (result.state === 'pending' && result.id) delta = {content:'FACTORY SETTINGS REQUEST VERIFIED'};
+      if (result.state === 'pending' && result.id && context.includes('Factory package request fixture')) delta = {content:'FACTORY PACKAGE REQUEST VERIFIED'};
+      else if (result.state === 'applied' && result.id) delta = {content:'FACTORY PACKAGE STATUS VERIFIED'};
+      else if (result.state === 'pending' && result.id) delta = {content:'FACTORY SETTINGS REQUEST VERIFIED'};
       else if (result.state === 'already_satisfied' && result.id) delta = {content:'FACTORY SETTINGS STATUS VERIFIED'};
       else throw new Error('Unexpected request result: '+last.content);
     } else if (context.includes('RUN_FACTORY_FOLDER_ACCESS')) {

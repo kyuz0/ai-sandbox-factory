@@ -51,8 +51,9 @@
         <button id="request-back" class="text-button"><span data-icon="back"></span>All settings</button>
         <h2 id="request-title" tabindex="-1">Settings request</h2>
         <p id="request-state" class="secondary" role="status"></p>
-        <ul id="request-changes" class="request-changes"></ul>
-        <ul id="request-effects"></ul>
+        <section id="request-change-block"><h3 id="request-change-heading">Requested change</h3><ul id="request-changes" class="request-changes"></ul></section>
+        <section id="request-effect-block"><h3>What will happen</h3><ul id="request-effects"></ul></section>
+        <details id="request-information" hidden><summary>More information</summary><ul></ul></details>
         <div id="request-reason-block" hidden><h3>Agent’s reason</h3><p id="request-reason"></p></div>
         <p id="request-message" role="status"></p>
         <details id="request-diagnostic" hidden><summary>Diagnostic output</summary><pre></pre></details>

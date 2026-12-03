@@ -30,9 +30,14 @@ async def render(output, mono=False, png=False):
              patch.dict(os.environ,{'SANDBOX_REGISTRY_DIR': temporary + '/registry'}):
             app = Cockpit(Path(temporary), FakeService([]))
             async with app.run_test(size=size) as pilot:
-                for name in ('pending','setup','applying','failed'):
+                for name in ('pending','packages','setup','applying','failed'):
                     manager = Manager()
-                    if name == 'setup':
+                    if name == 'packages':
+                        from ai_sandbox_factory.system_packages import INSTALL_NOTES, REQUEST_NOTES
+                        manager.current['request']['intent'] = {'type':'install_system_packages','packages':['jq','poppler-utils']}
+                        manager.current = settings_requests.presentation(manager.current)
+                        manager.reviewed.update(summary=manager.current['summary'], notes=list(REQUEST_NOTES), information=list(INSTALL_NOTES), approve_label='Approve installation')
+                    elif name == 'setup':
                         manager.current['request']['intent'] = {'type':'set_web_search_enabled','enabled':True}
                         manager.current = settings_requests.presentation(manager.current)
                         manager.reviewed.update(ready=False, summary=['Turn Web Search on'], notes=[], setup_section='web-search',
@@ -44,7 +49,7 @@ async def render(output, mono=False, png=False):
                         if name == 'failed': manager.current['host_error'] = 'Podman could not restart the gateway (exit 125): connection reset by peer.'
                     screen = SettingsRequest(record(),manager=manager)
                     await app.push_screen(screen)
-                    await wait_for(pilot,lambda:screen.current is not None and screen.query_one('#request-back',Button).region.height == 1 and (name!='pending' or screen.review is not None))
+                    await wait_for(pilot,lambda:screen.current is not None and screen.query_one('#request-back',Button).region.height == 1 and (name not in ('pending','packages') or screen.review is not None))
                     await pilot.pause()
                     path = output / f'request-{name}-{size[0]}x{size[1]}.svg'
                     path.write_text(app.export_screenshot())

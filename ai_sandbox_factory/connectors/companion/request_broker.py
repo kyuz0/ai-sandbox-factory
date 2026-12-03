@@ -39,7 +39,8 @@ class Receiver:
         action, body = value['action'], value['body']
         if action == 'schema':
             contract.exact(body, (), label='Schema')
-            return {'version': contract.VERSION, 'capabilities': self.store.capabilities(instance), 'schema': contract.schema()}
+            capabilities = self.store.capabilities(instance)
+            return {'version': contract.VERSION, 'capabilities': capabilities, 'schema': contract.schema(capabilities)}
         if action == 'submit':
             return self.store.submit(instance, body)
         if action == 'status':
@@ -145,7 +146,7 @@ class Receiver:
                 asyncio.IncompleteReadError, asyncio.LimitOverrunError) as error:
             detail = str(error) or 'The request connection closed or exceeded its frame deadline.'
             if isinstance(error, asyncio.LimitOverrunError):
-                detail = f'Cannot read settings request: the JSON frame exceeds {contract.FRAME_BYTES} bytes. Submit fewer destinations.'
+                detail = f'Cannot read settings request: the JSON frame exceeds {contract.FRAME_BYTES} bytes. Submit a smaller request.'
             elif isinstance(error, asyncio.TimeoutError):
                 detail = f'Settings-request {stage} timed out after {READ_SECONDS} seconds. Check request status before submitting again.'
             if isinstance(error, sqlite3.Error):

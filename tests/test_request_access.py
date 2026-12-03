@@ -45,7 +45,7 @@ class RequestAccess(unittest.TestCase):
         pending = request_access.enrollment(self.config, self.state)
         self.assertFalse(pending['committed'])
         self.assertFalse((request_access.runtime(self.state, self.config) / 'settings-request.json').exists())
-        with patch.object(request_access, 'ensure'), patch.object(request_access, 'control') as control:
+        with patch.object(sandbox, 'run', side_effect=self.engine), patch.object(request_access, 'ensure'), patch.object(request_access, 'control') as control:
             request_access.prepare(self.config, self.state, self.mounted, None)
         committed = request_access.enrollment(self.config, self.state)
         self.assertEqual(committed['instance'], pending['instance'])
@@ -56,6 +56,56 @@ class RequestAccess(unittest.TestCase):
         self.assertEqual(manifest.stat().st_mode & 0o777, 0o600)
         self.assertEqual(set(json.loads(manifest.read_text())), {'version', 'token'})
         self.assertNotIn(pending['token'], json.dumps(json.loads((request_access.directory(self.state) / 'availability.json').read_text())))
+
+    def test_existing_older_helper_keeps_its_capabilities_until_updated(self):
+        older = [contract.DESTINATIONS, contract.SEARCH]
+        for capabilities in (older, list(contract.INTENTS)):
+            with self.subTest(capabilities=capabilities), \
+                    patch.object(sandbox, 'run', return_value=subprocess.CompletedProcess([],0,json.dumps(contract.tool_schema(capabilities)),'')) as run, \
+                    patch.object(request_access,'ensure'), patch.object(request_access,'control') as control:
+                request_access.prepare(self.config,self.state,self.mounted,None)
+                self.assertEqual(control.call_args.args[2]['capabilities'],capabilities)
+                self.assertEqual(request_access.enrollment(self.config,self.state)['capabilities'],capabilities)
+                self.assertEqual(run.call_args.args[0][1], 'exec')
+                self.assertEqual('Debian packages' in '\n'.join(request_access.guidance(self.config,self.state)),
+                                 contract.PACKAGES in capabilities)
+
+    def test_stopped_helper_is_checked_from_its_image_without_starting_workspace(self):
+        workspace={**self.mounted,'State':{'Running':False},'Image':'sha256:fixture-image'}
+        with patch.object(sandbox,'run',side_effect=self.engine) as run, \
+                patch.object(request_access,'ensure'), patch.object(request_access,'control'):
+            request_access.prepare(self.config,self.state,workspace,'newer-image-not-yet-applied')
+        command=run.call_args.args[0]
+        self.assertEqual(command[1], 'run')
+        self.assertIn('--rm', command)
+        self.assertIn('sha256:fixture-image', command)
+        self.assertNotIn('newer-image-not-yet-applied', command)
+        self.assertNotIn('start', command)
+
+    def test_failed_registration_keeps_confirmed_guidance_and_corrupt_enrollment_is_optional(self):
+        older = [contract.DESTINATIONS, contract.SEARCH]
+        with patch.object(sandbox,'run',return_value=subprocess.CompletedProcess([],0,json.dumps(contract.tool_schema(older)),'')), \
+                patch.object(request_access,'ensure'), patch.object(request_access,'control'):
+            request_access.prepare(self.config,self.state,self.mounted,None)
+        with patch.object(sandbox,'run',side_effect=self.engine), patch.object(request_access,'ensure'), \
+                patch.object(request_access,'control',side_effect=ValueError('Receiver connection reset')), redirect_stdout(io.StringIO()):
+            request_access.prepare(self.config,self.state,self.mounted,None)
+        self.assertEqual(request_access.enrollment(self.config,self.state)['capabilities'],older)
+        self.assertNotIn('Debian packages','\n'.join(request_access.guidance(self.config,self.state)))
+        (request_access.directory(self.state)/'enrollment.json').write_text('{broken')
+        self.assertIn('Use sandbox_request','\n'.join(request_access.guidance(self.config,self.state)))
+        self.assertNotIn('Debian packages','\n'.join(request_access.guidance(self.config,self.state)))
+
+    def test_guidance_matches_each_supported_capability_subset(self):
+        self.enroll()
+        manifest=request_access.runtime(self.state,self.config)/'settings-request.json'
+        request_access._write(manifest,{'version':1,'token':'fixture'})
+        for capabilities in ([contract.PACKAGES],[],[contract.SEARCH]):
+            with self.subTest(capabilities=capabilities), patch.object(request_access,'enrollment',return_value={'capabilities':capabilities}):
+                text='\n'.join(request_access.guidance(self.config,self.state))
+                self.assertEqual('Debian packages' in text,contract.PACKAGES in capabilities)
+                self.assertEqual('additional destination' in text,contract.DESTINATIONS in capabilities)
+                self.assertEqual('Web Search' in text,contract.SEARCH in capabilities)
 
     def test_unsupported_image_does_not_enroll_or_mount_even_if_other_sandboxes_use_receiver(self):
         with patch.object(sandbox, 'run', return_value=subprocess.CompletedProcess([], 2, '', 'Missing helper')), \
@@ -164,7 +214,7 @@ class RequestAccess(unittest.TestCase):
              patch.object(request_access, '_ledger_exists', return_value=True), patch.object(request_access, 'ensure') as repair:
             request_access.disable(self.config, self.state)
         repair.assert_not_called()
-        with patch.object(request_access, 'ensure'), \
+        with patch.object(sandbox, 'run', side_effect=self.engine), patch.object(request_access, 'ensure'), \
              patch.object(request_access, 'control', side_effect=ValueError('Register reply lost')), redirect_stdout(io.StringIO()):
             request_access.prepare(self.config, self.state, self.mounted, None)
         value = request_access.enrollment(self.config, self.state)

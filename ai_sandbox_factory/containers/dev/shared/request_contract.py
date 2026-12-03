@@ -5,8 +5,10 @@ import unicodedata
 
 if __package__:
     from .network_rules import parse_rules
+    from .debian_packages import PACKAGE_PATTERN, package_names
 else:  # The same maintained files are installed beside the isolated client/broker.
     from network_rules import parse_rules
+    from debian_packages import PACKAGE_PATTERN, package_names
 
 VERSION = 1
 # One JSON line uses the standard asyncio stream buffer budget. This is a wire
@@ -14,6 +16,7 @@ VERSION = 1
 FRAME_BYTES = 65536
 DESTINATIONS = 'add_destinations'
 SEARCH = 'set_web_search_enabled'
+PACKAGES = 'install_system_packages'
 INTENTS = {
     DESTINATIONS: {
         'title': 'Allowed destinations',
@@ -28,6 +31,13 @@ INTENTS = {
         'title': 'Web Search',
         'schema': {'type': 'object', 'properties': {'type': {'type': 'string', 'const': SEARCH}, 'enabled': {'type': 'boolean'}},
                    'required': ['type', 'enabled'], 'additionalProperties': False}},
+    PACKAGES: {
+        'title': 'Install system packages',
+        'schema': {'type': 'object', 'properties': {
+            'type': {'type': 'string', 'const': PACKAGES},
+            'packages': {'type': 'array', 'minItems': 1,
+                         'items': {'type': 'string', 'pattern': PACKAGE_PATTERN}}},
+            'required': ['type', 'packages'], 'additionalProperties': False}},
 }
 
 
@@ -66,7 +76,7 @@ def loads(data):
 def frame(value):
     data = (json.dumps(value, ensure_ascii=True, separators=(',', ':'), allow_nan=False) + '\n').encode()
     if len(data) > FRAME_BYTES:
-        raise ValueError(f'Settings request exceeds the {FRAME_BYTES}-byte JSON frame. Submit fewer destinations in one request.')
+        raise ValueError(f'Settings request exceeds the {FRAME_BYTES}-byte JSON frame. Submit a smaller request.')
     return data
 
 
@@ -104,6 +114,9 @@ def validate(value):
                 raise ValueError('Destination must contain exactly one DNS name and port.')
             normalized.add(rule)
         intent = {'type': DESTINATIONS, 'destinations': [{'host': host, 'port': port} for host, port in sorted(normalized)]}
+    elif intent['type'] == PACKAGES:
+        exact(intent, ('type', 'packages'), label='Install system packages')
+        intent = {'type': PACKAGES, 'packages': package_names(intent['packages'])}
     else:
         exact(intent, ('type', 'enabled'), label='Web Search')
         if type(intent['enabled']) is not bool:
@@ -118,18 +131,20 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(',', ':')).encode()).hexdigest()
 
 
-def schema():
+def schema(capabilities=None):
+    available = set(INTENTS if capabilities is None else capabilities)
+    intents = [row['schema'] for name, row in INTENTS.items() if name in available]
     return {'$schema': 'https://json-schema.org/draft/2020-12/schema', 'type': 'object',
             'properties': {'version': {'type': 'integer', 'const': VERSION},
-                           'intent': {'oneOf': [row['schema'] for row in INTENTS.values()]},
+                           'intent': {'oneOf': intents} if intents else False,
                            'reason': {'type': 'string', 'minLength': 1}},
             'required': ['version', 'intent', 'reason'], 'additionalProperties': False}
 
 
-def tool_schema():
+def tool_schema(capabilities=None):
     return {'type': 'object', 'properties': {
         'action': {'type': 'string', 'enum': ['schema', 'submit', 'status', 'cancel']},
-        'request': schema(), 'id': {'type': 'string'}}, 'required': ['action'], 'additionalProperties': False}
+        'request': schema(capabilities), 'id': {'type': 'string'}}, 'required': ['action'], 'additionalProperties': False}
 
 
 def tool_call(value):

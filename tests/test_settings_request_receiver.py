@@ -58,6 +58,22 @@ class RequestReceiver(unittest.IsolatedAsyncioTestCase):
     async def control(self, value):
         return await self.exchange(self.private, value)
 
+    async def test_shared_receiver_keeps_older_instance_schema_and_submission_limits(self):
+        older = [contract.DESTINATIONS, contract.SEARCH]
+        await self.control({'operation':'register','instance':self.instance,
+                           'token_hash':hashlib.sha256(self.token.encode()).hexdigest(),'capabilities':older})
+        schema = (await self.call('schema'))['result']
+        self.assertEqual(schema['capabilities'],older)
+        self.assertEqual(schema['schema'],contract.schema(older))
+        package = {'version':1,'intent':{'type':contract.PACKAGES,'packages':['hello']},'reason':'Use hello for the task.'}
+        self.assertFalse((await self.call('submit',package))['ok'])
+        self.assertTrue((await self.call('submit',self.request))['ok'])
+        current = (await self.call('status'))['result']
+        await self.call('cancel',{'id':current['id']})
+        await self.control({'operation':'register','instance':self.instance,
+                           'token_hash':hashlib.sha256(self.token.encode()).hexdigest(),'capabilities':list(contract.INTENTS)})
+        self.assertTrue((await self.call('submit',package))['ok'])
+
     async def test_submit_status_cancel_and_host_decision_use_separate_channels(self):
         submitted = await self.call('submit', self.request)
         request_id = submitted['result']['id']

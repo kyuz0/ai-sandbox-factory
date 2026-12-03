@@ -108,8 +108,8 @@ Change network rules, approvals, Web Search and Skills, or install packages,
 without returning to the terminal. Review the effect before applying.
 [Browser toolbar](docs/browser-editor.md#sandbox-toolbar)
 
-Agents can request additional destinations or a Web Search change for you to
-review. [Sandbox settings requests](docs/settings-requests.md)
+Agents can request additional destinations, a Web Search change or installation of
+Debian packages for you to review. [Sandbox settings requests](docs/settings-requests.md)
 
 Customize the container profile with **Settings → Container profile → Create editable copy…**.
 Factory creates a separate writable copy outside the project for you or your agent.

@@ -1522,10 +1522,21 @@ The client fixture also accepts `--native-image codex=IMAGE`, `claude=IMAGE` or
 `agy=IMAGE`; it uses synthetic model services and no account credentials.
 The FrostPi check uses the production receiver and real host CLI review/approval.
 It verifies that the model receives the tool guidance, submits with Browser off
-and observes the result of a request whose setting is already available.
+and observes the result of a request whose setting is already available. Pi and
+FrostPi then request a Debian package through their installed tools. A failing
+repository must retain its APT diagnostic; a fresh approved request installs
+`hello` from the ordinary Debian repositories while the same editor stays open.
+An inexact package name must fail instead of invoking APT’s regular-expression
+fallback and installing other packages.
+This check needs network access for Debian packages, but uses no external models
+or account credentials.
 
 Host tests force stale reviews, operation drift, cancellation and claim ordering,
-lost replies, receipt rotation and worker interruption. The real detached-worker
+lost replies, receipt rotation and worker interruption. Worker tests also reject
+altered package lists, unrelated operations and missing
+or corrupt approval receipts before installation. Older helpers keep their
+previous schema when sharing an updated receiver or when registration fails.
+The real detached-worker
 test kills the CLI supervisor while its gated child retains lifecycle ownership.
 HTTP tests pair authorized approval with rejected navigation, form, cross-origin
 and forged-control requests. Feed tests cover process creation, instance changes
@@ -1548,10 +1559,13 @@ drafts, stale reviews, late success/failure, accepted work after dismissal and
 setup at desktop and narrow sizes. Same-address editor revisions exercise
 replacement, rollback and job rotation without losing drafts or opening a panel;
 the host API check ensures its private control token is excluded. The TUI renderer
-covers pending, setup, applying, failed and Alerts states at 80×24, 120×40 and
+covers pending, package installation, setup, applying, failed and Alerts states at 80×24, 120×40 and
 220×50; add `--mono` for
 monochrome captures. Run `tests/check_button_heights.py test_settings_requests_ui`
 and inspect the rendered screens before committing.
+Package reviews separate the requested names from installation effects, keep
+longer guidance collapsed, preserve expanded help on refresh and reset it for a
+different request. Check the full approval label at 80×24.
 
 ## Terminal layout
 
