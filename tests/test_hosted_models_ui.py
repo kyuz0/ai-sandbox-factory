@@ -312,7 +312,7 @@ class HostedUITests(unittest.TestCase):
                     app.screen.query_one('#hosted-key',Input).value='fixture-key'
                     app.screen.query_one('#hosted-save',Button).focus();await pilot.press('enter');await pilot.pause()
                     self.assertEqual(form.changes['openrouter']['key'],'fixture-key')
-                    self.assertEqual(str(names.render()), 'Available to connect · Together, Azure / Foundry, AWS Bedrock')
+                    self.assertEqual(str(names.render()), 'Available to connect · Together, Hugging Face, Azure / Foundry, AWS Bedrock')
                     form.query_one('#hosted-add', Button).focus()
                     await pilot.press('enter')
                     await pilot.pause()

@@ -15,7 +15,7 @@ configureHttpDispatcher();
 const dir = process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), '.pi/agent');
 const authPath = path.join(dir, 'auth.json');
 const modelsPath = path.join(dir, 'models.json');
-const ids = ['openrouter', 'together', 'azure', 'amazon-bedrock'];
+const ids = ['openrouter', 'together', 'huggingface', 'azure', 'amazon-bedrock'];
 const read = (file, fallback = {}) => fs.existsSync(file) ? JSON.parse(stripJsonComments(fs.readFileSync(file, 'utf8'))) : fallback;
 const secretFields = new Set(['key', 'secret', 'apiKey', 'access_key', 'secret_key', 'session_token',
   'accessKeyId', 'secretAccessKey', 'sessionToken', 'accessToken', 'refreshToken']);

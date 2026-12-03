@@ -13,7 +13,7 @@ async function check() {
  assert(!JSON.stringify(credentials).includes('fixture-secret'));
  const core=await import(root+'/dist/core/model-runtime.js');
  const rt=await core.ModelRuntime.create({authPath:agent+'/auth.json',modelsPath:agent+'/models.json',modelsStorePath:agent+'/models-store.json',allowModelNetwork:false});
- for (const id of ['openrouter','together','azure','amazon-bedrock']) {
+ for (const id of ['openrouter','together','huggingface','azure','amazon-bedrock']) {
   const auth=await rt.getAuth(id);
   assert(auth,id+' native credentials resolve');
   assert.equal(auth.auth.apiKey,'factory-inference');
@@ -21,7 +21,7 @@ async function check() {
  }
  const model=rt.getModel(expected.defaultProvider,expected.defaultModel);
  assert(model);assert(model.contextWindow>1000);assert(model.api);
- for(const id of ['openrouter','together','azure','amazon-bedrock']) {
+ for(const id of ['openrouter','together','huggingface','azure','amazon-bedrock']) {
   const selected=id==='azure'?rt.getModel(id,'gpt-4o'):id==='amazon-bedrock'?model:rt.getModels(id).find(m=>id==='openrouter'?m.api==='anthropic-messages':m.api==='openai-completions');
   assert(selected,id+' fixture model');
   const reply=await rt.completeSimple(selected,{messages:[{role:'user',content:'test',timestamp:Date.now()}]},{maxTokens:16,signal:AbortSignal.timeout(15000)});

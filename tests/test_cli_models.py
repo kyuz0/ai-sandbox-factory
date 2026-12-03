@@ -87,7 +87,7 @@ class CliModelsTest(unittest.TestCase):
     def test_hosted_commands_reject_unknown_providers_with_the_supported_list(self):
         error = self.fails('models', 'disconnect', 'demo', '--provider', 'openai')
         self.assertIn('"openai" is not a hosted model connection', error)
-        self.assertIn('openrouter, together, azure, amazon-bedrock', error)
+        self.assertIn('openrouter, together, huggingface, azure, amazon-bedrock', error)
         self.assertIn('--plugin', error)
         self.service.hosted_remove.assert_not_called()
 

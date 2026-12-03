@@ -11,6 +11,7 @@ editor. In an existing sandbox you can choose the default model in
 | --- | --- | --- |
 | OpenRouter | API key | Refresh loads Pi’s catalogue and applies OpenRouter’s account model list. |
 | Together | API key | Choose a catalogue model available to your account. |
+| Hugging Face | Hugging Face token with Inference Providers permission | Choose a model served by Hugging Face Inference Providers. Requests use Hugging Face routing and billing. |
 | Azure / Foundry | API key and inference endpoint | Select the underlying model, then enter your Azure deployment name. Both native Azure Responses and Foundry Chat Completions models are supported. |
 | AWS Bedrock | Region and bearer token, or AWS access key and secret; session token for temporary credentials | Select the exact model/profile ID from the catalogue. For an account-specific inference profile, select its underlying model and enter the profile ID or ARN. |
 

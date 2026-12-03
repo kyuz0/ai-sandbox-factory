@@ -56,7 +56,7 @@ class HostedModelsTests(unittest.TestCase):
                 save_config.assert_not_called()
 
     def test_routing_and_secret_separation(self):
-        values = [dict(provider='openrouter',key='fixture'),dict(provider='together',key='fixture'),
+        values = [dict(provider='openrouter',key='fixture'),dict(provider='together',key='fixture'),dict(provider='huggingface',key='fixture'),
                   dict(provider='azure',endpoint='https://sample.services.ai.azure.com/openai/v1',key='fixture'),
                   dict(provider='amazon-bedrock',region='eu-west-1',method='iam',access_key='fixture',secret_key='fixture')]
         connections = {v['provider']:h.connection(v) for v in values}
@@ -65,12 +65,26 @@ class HostedModelsTests(unittest.TestCase):
         self.assertEqual(rules, [('pi.dev',443)])
         policy=sandbox.network_policy({'hosted_connections':connections},[('docs.example',443)])
         self.assertIn('docs.example',policy)
-        for host in ['openrouter.ai','api.together.xyz','sample.services.ai.azure.com','bedrock-runtime.eu-west-1.amazonaws.com']:
+        for host in ['openrouter.ai','api.together.xyz','router.huggingface.co','sample.services.ai.azure.com','bedrock-runtime.eu-west-1.amazonaws.com']:
             self.assertNotIn(host,policy)
         self.assertEqual(set(inference.routes({'hosted_connections':connections})),set(connections))
 
+    def test_huggingface_route_is_fixed_and_uses_only_chat_and_catalogue(self):
+        value = {'provider':'huggingface','key':'fixture-secret'}
+        connection = h.connection(value)
+        self.assertEqual(connection, {})
+        route = inference.routes({'hosted_connections':{'huggingface':connection}})['huggingface']
+        self.assertEqual(route['origin'], 'https://router.huggingface.co')
+        self.assertEqual(route['auth'], {'type':'bearer'})
+        self.assertEqual(route['operations'], [
+            {'method':'POST','path':'/v1/chat/completions'}, {'method':'GET','path':'/v1/models'}])
+        self.assertEqual(inference.client_url('huggingface', connection),
+                         'http://127.0.0.1:19431/r/huggingface/v1')
+        self.assertNotIn('fixture-secret', json.dumps(route))
+        self.assertEqual(h.PROVIDERS['huggingface'], 'Hugging Face')
+
     def test_validation(self):
-        invalid=[dict(provider='unknown'),dict(provider='openrouter',key='!cat secrets'),dict(provider='together',key='$KEY'),
+        invalid=[dict(provider='unknown'),dict(provider='openrouter',key='!cat secrets'),dict(provider='together',key='$KEY'),dict(provider='huggingface',key='$HF_TOKEN'),
                  dict(provider='azure',endpoint='https://user:key@azure.example'),dict(provider='azure',endpoint='http://azure.example'),
                  dict(provider='amazon-bedrock',region='eu-west-1',method='iam',access_key='alone'),
                  dict(provider='amazon-bedrock',region='bad host',method='bearer'),

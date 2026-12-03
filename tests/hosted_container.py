@@ -55,7 +55,8 @@ def check_editor(name, root, folder, output, call):
             together = call(action='catalogue',provider='together')['models']
             together_model = together[0]['id']
             model_pairs = [('amazon-bedrock',bedrock_model), ('azure','gpt-4o'),
-                           ('openrouter','anthropic/claude-haiku-4.5'), ('together',together_model)]
+                           ('openrouter','anthropic/claude-haiku-4.5'), ('together',together_model),
+                           ('huggingface',call(action='catalogue',provider='huggingface')['models'][0]['id'])]
             for index,(provider,model) in enumerate(model_pairs):
                 model_title=trigger.and_(frame.locator('[title='+json.dumps(provider+'/'+model)+']'))
                 if not model_title.is_visible():
@@ -106,7 +107,7 @@ def main():
     from ai_sandbox_factory import inference
     broker=name+'-inference';socket=broker+'-socket';keys=broker+'-keys'
     folder=Path(tempfile.mkdtemp(prefix='factory-native-inference-'))
-    config={'hosted_connections':{'openrouter':{},'together':{},'azure':{'endpoint':'https://fixture.openai.azure.com/openai/v1'},'amazon-bedrock':{'region':'eu-west-1','method':'iam'}}}
+    config={'hosted_connections':{'openrouter':{},'together':{},'huggingface':{},'azure':{'endpoint':'https://fixture.openai.azure.com/openai/v1'},'amazon-bedrock':{'region':'eu-west-1','method':'iam'}}}
     code = args.code_server.resolve() if args.code_server else None
     (folder/'editor').mkdir()
     (folder/'workspace').mkdir()
@@ -162,7 +163,7 @@ console.log(Buffer.concat(events.map(([type,body])=>Buffer.from(codec.encode({he
                        input=(root/'tests/check_hosted_runtime.cjs').read_text(), text=True, check=True, timeout=150)
         if not args.cli_only:
             check_editor(name, root, folder, args.output, call)
-        for provider in ['openrouter','together','azure','amazon-bedrock']:call(action='remove',provider=provider)
+        for provider in config['hosted_connections']:call(action='remove',provider=provider)
         assert not any(p['configured'] for p in call(action='status')['providers'])
         print('PASS connection removal')
     finally:

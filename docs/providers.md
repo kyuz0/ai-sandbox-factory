@@ -11,7 +11,7 @@ discovers models on the host ports you select. See [local setup](usage.md#local-
 
 ## Hosted services
 
-For OpenRouter, Together, Azure/Foundry and AWS Bedrock, choose **Connect hosted
+For OpenRouter, Together, Hugging Face, Azure/Foundry and AWS Bedrock, choose **Connect hosted
 provider…** under **Built-in hosted providers** in **Model Providers**. Factory
 keeps their keys in a separate inference container and configures Pi/FrostPi for you.
 See [hosted model setup](hosted-models.md) for deployment names and model selection.

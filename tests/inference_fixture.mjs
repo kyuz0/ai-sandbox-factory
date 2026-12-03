@@ -7,7 +7,7 @@ const sse = (res,event,data) => res.write(`${event?'event: '+event+'\n':''}data:
 const server=https.createServer({key:fs.readFileSync('/fixture/tls.key'),cert:fs.readFileSync('/fixture/tls.crt')},(req,res)=>{
  let text='';req.on('data',chunk=>text+=chunk);req.on('end',()=>{
   const path=req.url.split('?')[0],body=JSON.parse(text||'{}');
-  const provider=path.startsWith('/api/')?'openrouter':path.startsWith('/v1/')?'together':path.startsWith('/model/')?'amazon-bedrock':'azure';
+  const provider=path.startsWith('/api/')?'openrouter':path.startsWith('/v1/')?(req.headers.authorization==='Bearer private-fixture-huggingface'?'huggingface':'together'):path.startsWith('/model/')?'amazon-bedrock':'azure';
   const credentials=readCredentials('/private/credentials.json')[provider];
   const authorized=provider==='azure'?req.headers['api-key']===credentials.key:provider==='amazon-bedrock'?
     req.headers.authorization?.startsWith('AWS4-HMAC-SHA256 Credential=fixture-access/')&&req.headers['x-amz-security-token']==='fixture-session':

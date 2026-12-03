@@ -7,9 +7,10 @@ import re
 import subprocess
 from urllib.parse import urlsplit
 
-PROVIDERS = {'openrouter': 'OpenRouter', 'together': 'Together', 'azure': 'Azure / Foundry',
+PROVIDERS = {'openrouter': 'OpenRouter', 'together': 'Together', 'huggingface': 'Hugging Face', 'azure': 'Azure / Foundry',
              'amazon-bedrock': 'AWS Bedrock'}
-ENDPOINTS = {'openrouter': 'https://openrouter.ai/api/v1', 'together': 'https://api.together.xyz/v1'}
+ENDPOINTS = {'openrouter': 'https://openrouter.ai/api/v1', 'together': 'https://api.together.xyz/v1',
+             'huggingface': 'https://router.huggingface.co/v1'}
 
 
 def validate(value):

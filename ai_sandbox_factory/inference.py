@@ -54,6 +54,10 @@ def _provider_routes(config):
             origin = 'https://api.together.xyz'
             prefix = '/v1'
             operations = [op('POST', '/v1/chat/completions'), op('GET', '/v1/models')]
+        elif provider == 'huggingface':
+            origin = 'https://router.huggingface.co'
+            prefix = '/v1'
+            operations = [op('POST', '/v1/chat/completions'), op('GET', '/v1/models')]
         elif provider == 'azure':
             endpoint = urlsplit(value['endpoint'])
             origin = f'{endpoint.scheme}://{endpoint.netloc}'
@@ -328,7 +332,7 @@ def delete_volumes(config):
 
 
 def client_url(provider, connection):
-    prefix = {'openrouter': '/api/v1', 'together': '/v1', 'amazon-bedrock': ''}.get(provider)
+    prefix = {'openrouter': '/api/v1', 'together': '/v1', 'huggingface': '/v1', 'amazon-bedrock': ''}.get(provider)
     if provider == 'azure':
         prefix = urlsplit(connection['endpoint']).path.rstrip('/') or '/openai/v1'
     return f'http://127.0.0.1:{PORT}/r/{provider}' + prefix
