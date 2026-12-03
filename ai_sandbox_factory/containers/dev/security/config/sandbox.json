@@ -6,6 +6,7 @@
     "mode": "off"
   },
   "filesystem": {
+    "credentialRoots": [],
     "additionalAllowRead": [
       "/home/node/.local/share/pi-browser-editor/watch-fallback.cjs"
     ]

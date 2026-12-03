@@ -94,7 +94,8 @@ def recipe_inputs(config, role):
         'ssh': [root / 'containers/ssh-access'],
         'aws': [root / 'containers/aws-access/Dockerfile',
                 root / 'containers/aws-access/signer.py', root / 'containers/aws-access/receive.py'],
-        'connector': [root / 'connectors/companion', root / 'containers/dev/cli-tools/factory_http.py'],
+        'connector': [root / 'connectors/companion', root / 'containers/dev/cli-tools/factory_http.py',
+                      root / 'containers/dev/shared'],
         'advisor': [root / 'containers/advisor', root / 'containers/primary/agent-versions.json',
                     root / 'containers/primary/install-agent.py', extensions],
         'pi-common': [common, assembly, extensions],
@@ -102,7 +103,8 @@ def recipe_inputs(config, role):
                      root / 'containers/prebuilt', root / 'providers/provider-runner.mjs',
                      root / 'providers/provider-lock.mjs', assembly, extensions,
                      Path(__file__).with_name('model_providers.py')],
-        'native-common': [root / 'containers/primary-worker', root / 'containers/primary', common / 'cli-tools', assembly],
+        'native-common': [root / 'containers/primary-worker', root / 'containers/primary', common / 'cli-tools',
+                          common / 'shared', assembly],
     }
     if role.startswith('controller-') and role.removeprefix('controller-') in ('codex', 'claude', 'agy'):
         sources[role] = [root / 'containers/primary']

@@ -21,6 +21,22 @@ def service(args):
     return operations.Service(host_platform.resolve_path(args.state_dir))
 
 
+def requests(args):
+    from .settings_requests import Requests
+    manager = Requests(service(args))
+    if args.action == 'list':
+        value = manager.list()
+    elif args.action == 'show':
+        value = manager.show(args.name, args.id)
+    elif args.action == 'review':
+        value = manager.review(args.name, args.id)
+    elif args.action == 'approve':
+        value = manager.approve(args.name, args.review)
+    else:
+        value = manager.reject(args.name, args.id)
+    emit(args, value)
+
+
 def editor(args):
     manager = service(args)
     state = manager.state / args.name
@@ -262,6 +278,19 @@ def self_update(args):
 
 
 def register(sub):
+    group = sub.add_parser('requests', help='Review sandbox settings requests and their outcomes').add_subparsers(dest='action', required=True)
+    for action in ('list', 'show', 'review', 'approve', 'reject'):
+        p = group.add_parser(action)
+        p.add_argument('--json', action='store_true')
+        p.set_defaults(cli_handler=requests)
+        if action != 'list':
+            p.add_argument('name')
+        if action in ('review', 'reject'):
+            p.add_argument('id', help='Exact request ID returned by list or show')
+        elif action == 'show':
+            p.add_argument('id', nargs='?')
+        elif action == 'approve':
+            p.add_argument('--review', required=True, help='Host review_id returned by requests review')
     group = sub.add_parser('editor', help='Read or change saved editor settings').add_subparsers(dest='action', required=True)
     for action in ('show', 'set'):
         p = group.add_parser(action); p.add_argument('name'); p.add_argument('--json', action='store_true'); p.set_defaults(cli_handler=editor)

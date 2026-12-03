@@ -1,0 +1,180 @@
+"""Durable single slots and the receiver's atomic decision boundaries."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+import hashlib
+from pathlib import Path
+import secrets
+import sqlite3
+import tempfile
+from threading import Barrier
+import unittest
+
+from ai_sandbox_factory.connectors.companion.request_store import Store
+
+
+class RequestStore(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.path = Path(self.directory.name) / 'requests.sqlite'
+        self.store = Store(self.path)
+        self.addCleanup(lambda: self.store.close())
+        self.instance = secrets.token_hex(16)
+        self.token = secrets.token_urlsafe(32)
+        self.capabilities = ['add_destinations', 'set_web_search_enabled']
+        self.store.register(self.instance, hashlib.sha256(self.token.encode()).hexdigest(), self.capabilities)
+        self.request = {'version': 1, 'intent': {'type': 'add_destinations', 'destinations': [
+            {'host': 'docs.example.com', 'port': 443}]}, 'reason': 'Read documentation needed for the task.'}
+
+    def test_retry_conflict_cancel_and_latest_receipt(self):
+        first = self.store.submit(self.instance, self.request)
+        self.assertEqual(self.store.submit(self.instance, self.request), first)
+        other = {**self.request, 'reason': 'Another task.'}
+        with self.assertRaisesRegex(ValueError, first['id']):
+            self.store.submit(self.instance, other)
+        self.assertEqual(self.store.decide(self.instance, first['id'], 'cancelled')['state'], 'cancelled')
+        second = self.store.submit(self.instance, other)
+        self.assertNotEqual(first['id'], second['id'])
+        self.assertEqual(self.store.get(self.instance, first['id'])['state'], 'cancelled')
+        self.assertEqual(self.store.get(self.instance)['id'], second['id'])
+        with self.assertRaises(ValueError):
+            self.store.decide(self.instance, first['id'], 'rejected')
+        self.assertEqual(self.store.get(self.instance)['state'], 'pending')
+
+    def test_namespaces_tokens_and_rotation_do_not_mix_requests(self):
+        peer, peer_token = secrets.token_hex(16), secrets.token_urlsafe(32)
+        self.store.register(peer, hashlib.sha256(peer_token.encode()).hexdigest(), self.capabilities)
+        receipt = self.store.submit(self.instance, self.request)
+        self.assertEqual(self.store.authenticate(self.token), self.instance)
+        self.assertEqual(self.store.authenticate(peer_token), peer)
+        with self.assertRaises(ValueError):
+            self.store.get(peer, receipt['id'])
+        replacement_token = secrets.token_urlsafe(32)
+        self.store.register(self.instance, hashlib.sha256(replacement_token.encode()).hexdigest(), self.capabilities)
+        with self.assertRaises(PermissionError):
+            self.store.authenticate(self.token)
+        self.assertEqual(self.store.authenticate(replacement_token), self.instance)
+        self.assertEqual(self.store.get(self.instance)['id'], receipt['id'])
+        self.store.revoke(self.instance)
+        with self.assertRaises(PermissionError):
+            self.store.authenticate(replacement_token)
+        self.assertIsNone(self.store.get(peer))
+
+    def test_restart_keeps_registration_and_request_without_a_host_ui(self):
+        first = self.store.submit(self.instance, self.request)
+        self.store.close()
+        self.store = Store(self.path)
+        self.assertEqual(self.store.authenticate(self.token), self.instance)
+        self.assertEqual(self.store.public(self.store.get(self.instance)), first)
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
+    def test_teardown_disables_access_before_removal_and_failed_delete_retains_pending(self):
+        pending = self.store.submit(self.instance, self.request)
+        current = self.store.get(self.instance)
+        self.store.disable(self.instance)
+        self.store.close()
+        self.store = Store(self.path)
+        with self.assertRaises(PermissionError):
+            self.store.authenticate(self.token)
+        with self.assertRaises(ValueError):
+            self.store.claim(self.instance, pending['id'], current['hash'], secrets.token_hex(16))
+        with self.assertRaisesRegex(ValueError, 'being deleted'):
+            self.store.submit(self.instance, self.request)
+        self.store.register(self.instance, hashlib.sha256(self.token.encode()).hexdigest(), self.capabilities)
+        self.assertEqual(self.store.authenticate(self.token), self.instance)
+        self.assertEqual(self.store.get(self.instance)['id'], pending['id'])
+        self.assertEqual(self.store.get(self.instance)['state'], 'pending')
+        self.store.disable(self.instance)
+        self.store.revoke(self.instance)
+        with self.assertRaises(PermissionError):
+            self.store.authenticate(self.token)
+
+    def test_unknown_ledger_version_is_preserved_and_rejected(self):
+        path = Path(self.directory.name) / 'future.sqlite'
+        with closing(sqlite3.connect(path)) as future:
+            future.execute('PRAGMA user_version=2')
+        with self.assertRaisesRegex(ValueError, 'ledger uses version 2'):
+            Store(path)
+        with closing(sqlite3.connect(path)) as future:
+            self.assertEqual(future.execute('PRAGMA user_version').fetchone()[0], 2)
+
+    def test_competing_submissions_fill_only_one_slot(self):
+        gate = Barrier(10)
+
+        def submit(number):
+            gate.wait(timeout=30)
+            try:
+                return self.store.submit(self.instance, {**self.request, 'reason': f'Task {number}'})
+            except ValueError:
+                return None
+
+        with ThreadPoolExecutor(max_workers=10) as executor:
+            outcomes = list(executor.map(submit, range(10)))
+        self.assertEqual(sum(value is not None for value in outcomes), 1)
+        self.assertEqual(len(self.store.summaries()), 1)
+        self.assertEqual(self.store.get(self.instance)['state'], 'pending')
+
+    def test_cancel_and_claim_have_one_winner(self):
+        for first in ('cancel', 'claim'):
+            with self.subTest(first=first):
+                receipt = self.store.submit(self.instance, self.request)
+                current = self.store.get(self.instance)
+                job = secrets.token_hex(16)
+                if first == 'cancel':
+                    self.store.decide(self.instance, receipt['id'], 'cancelled')
+                    with self.assertRaises(ValueError):
+                        self.store.claim(self.instance, receipt['id'], current['hash'], job)
+                else:
+                    self.store.claim(self.instance, receipt['id'], current['hash'], job)
+                    with self.assertRaises(ValueError):
+                        self.store.decide(self.instance, receipt['id'], 'cancelled')
+                    with self.assertRaisesRegex(ValueError, 'applying'):
+                        self.store.submit(self.instance, {**self.request, 'reason': 'New request'})
+                    self.assertEqual(self.store.settle(self.instance, receipt['id'], job, 'applied'), {'settled': True})
+
+    def test_stale_or_replayed_settlement_cannot_replace_new_work(self):
+        receipt = self.store.submit(self.instance, self.request)
+        current = self.store.get(self.instance)
+        job = secrets.token_hex(16)
+        with self.assertRaisesRegex(ValueError, 'changed after review'):
+            self.store.claim(self.instance, receipt['id'], '0' * 64, job)
+        self.store.claim(self.instance, receipt['id'], current['hash'], job)
+        self.assertFalse(self.store.settle(self.instance, receipt['id'], secrets.token_hex(16), 'applied')['settled'])
+        self.store.settle(self.instance, receipt['id'], job, 'failed', 'The gateway rejected the update; the previous rules were restored.')
+        second = self.store.submit(self.instance, {**self.request, 'reason': 'Retry after repair.'})
+        self.assertTrue(self.store.settle(self.instance, receipt['id'], job, 'failed',
+                                        'The gateway rejected the update; the previous rules were restored.')['settled'])
+        self.assertEqual(self.store.get(self.instance)['id'], second['id'])
+        with self.assertRaisesRegex(ValueError, 'different terminal receipt'):
+            self.store.settle(self.instance, receipt['id'], job, 'applied')
+        self.store.revoke(self.instance)
+        self.assertFalse(self.store.settle(self.instance, receipt['id'], job, 'applied')['settled'])
+        self.store.register(self.instance, hashlib.sha256(self.token.encode()).hexdigest(), self.capabilities)
+        self.assertIsNone(self.store.get(self.instance))
+
+    def test_cancel_resubmit_does_not_accumulate_request_history(self):
+        for _ in range(100):
+            receipt = self.store.submit(self.instance, self.request)
+            self.store.decide(self.instance, receipt['id'], 'cancelled')
+        row = self.store.database.execute('SELECT active,latest FROM instances').fetchone()
+        self.assertIsNone(row['active'])
+        self.assertEqual(self.store.database.execute('SELECT count(*) FROM instances').fetchone()[0], 1)
+        self.assertEqual(self.store.get(self.instance)['id'], receipt['id'])
+
+    def test_database_space_failure_rolls_back_without_clearing_the_slot(self):
+        receipt = self.store.submit(self.instance, self.request)
+        original = self.store.get(self.instance)
+        pages = self.store.database.execute('PRAGMA page_count').fetchone()[0]
+        self.store.database.execute(f'PRAGMA max_page_count={pages}')
+        large = {**self.request, 'reason': 'x' * 50000}
+        self.store.decide(self.instance, receipt['id'], 'cancelled')
+        with self.assertRaises(sqlite3.DatabaseError):
+            self.store.submit(self.instance, large)
+        self.assertEqual(self.store.get(self.instance)['id'], original['id'])
+        self.assertEqual(self.store.get(self.instance)['state'], 'cancelled')
+        self.store.database.execute('PRAGMA max_page_count=2147483646')
+        self.assertEqual(self.store.submit(self.instance, large)['state'], 'pending')
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -2,6 +2,7 @@
 from . import activity
 from . import container_updates
 from .container_updates_ui import ContainerUpdates
+from .settings_requests_ui import SettingsRequest
 from . import cli_recipes
 from .cli_recipes_ui import CLICommands
 import json
@@ -1391,7 +1392,7 @@ class SettingsMenu(ChoiceMenu[Optional[str]]):
     ACTIONS = [(profile_edit.PROFILE_LABEL, 'profile-information'),
                *((category.label, action) for action, category in CATEGORIES.items())]
 
-    def __init__(self, name, config, editor_mode, system_prompt=None, *, state=None, on_choice=None):
+    def __init__(self, name, config, editor_mode, system_prompt=None, *, state=None, on_choice=None, request_status=None):
         super().__init__(on_choice=on_choice)
         self.sandbox_name = name
         agent = coding_agent(config)
@@ -1400,6 +1401,9 @@ class SettingsMenu(ChoiceMenu[Optional[str]]):
                         if agent != 'pi' else self.ACTIONS)
         self.set_class(agent != 'pi', 'native-settings-menu')
         self.summaries = {'editor-settings': editor_settings.modes(agent)[editor_mode], 'connectors': connector_summary(config, state)}
+        if request_status and (request_status.get('id') or request_status.get('attention')):
+            self.actions = [('Settings request', 'settings-request'), *self.actions]
+            self.summaries['settings-request'] = request_status.get('status_label', 'Review needed')
         if agent != 'pi':
             self.summaries['primary-sign-in'] = PRIMARY_AGENTS[agent]
             self.summaries['primary-approvals'] = ('Ask for approval' if options(config.get('options'))['native_approval'] == 'manual'
@@ -4501,7 +4505,7 @@ class Cockpit(App):
     Button.-primary { background: #f2b544; color: #171a1d; }
     Button:focus { text-style: bold; background: #f2b544; color: #171a1d; }
     #settings-cli:focus, #editor-cli:focus, #editor-back:focus, SettingsForm #back:focus,
-    JobDetails Button:focus, CLICommands Button:focus {
+    JobDetails Button:focus, CLICommands Button:focus, SettingsRequest Button:focus {
         background: #d4e0e7; color: #171a1d; text-style: bold underline;
     }
     .profile-edit-flow Button:focus { background: #d4e0e7; color: #171a1d; text-style: bold; }
@@ -5514,6 +5518,9 @@ class Cockpit(App):
                      and job.followup and job.followup[0] == CHOOSE_MODEL), None)
 
     def on_unmount(self):
+        close = getattr(self.service, 'close', None)
+        if close:
+            close()
         for job in self.jobs:
             if job.result:
                 job.close()
@@ -5644,7 +5651,7 @@ class Cockpit(App):
             return
         name, config = record['name'], record['config']
         running_job = self.active_job(name)
-        if running_job and action not in ('more', 'logs', 'containers', 'profile-guide', 'profile-information', 'alerts'):
+        if running_job and action not in ('more', 'logs', 'containers', 'profile-guide', 'profile-information', 'alerts', 'settings-request'):
             self.show_job(running_job)
             return
         if action == 'refresh-creation':
@@ -5687,6 +5694,8 @@ class Cockpit(App):
             self.push_screen(ProfileGuide(profile.get('description') or profile['name'], registry.profile_guide(profile['path'])))
         elif action == 'alerts' and sandbox_alerts(record):
             self.push_screen(SandboxAlerts(record, on_choice=lambda choice: self.perform(choice, record=record)))
+        elif action == 'settings-request':
+            self.push_screen(SettingsRequest(record))
         elif action == 'settings':
             state = self.state_root / name
             try:
@@ -5694,7 +5703,8 @@ class Cockpit(App):
             except (OSError, ValueError):
                 saved = {}
             self.push_screen(SettingsMenu(name, saved, editor_settings.load(state)['mode'], prompt_library.selection(state),
-                                          state=state, on_choice=lambda choice: self.perform(choice, record=record)))
+                                          state=state, request_status=record.get('settings_request'),
+                                          on_choice=lambda choice: self.perform(choice, record=record)))
         elif action == 'aws-access':
             saved_access = self.service.config(name).get('aws_access') or {}
 

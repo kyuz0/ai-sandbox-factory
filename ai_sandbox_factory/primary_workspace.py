@@ -99,6 +99,7 @@ def image(config):
     for filename in worker_files:
         digest.update((source / filename).read_bytes())
     digest.update(sandbox.tree_digest(Path(config.get('common', {}).get('path', sandbox.ROOT / 'containers/dev')) / 'cli-tools').encode())
+    digest.update(sandbox.tree_digest(Path(config.get('common', {}).get('path', sandbox.ROOT / 'containers/dev')) / 'shared').encode())
     worker_source = sandbox.tree_digest(sandbox.ROOT / 'containers/primary-worker')
     identity = f'{agent(config)}-{config["uid"]}-{config["gid"]}-{worker_source}-{digest.hexdigest()[:16]}'
     if config.get('profile'):

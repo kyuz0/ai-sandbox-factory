@@ -96,7 +96,7 @@ def _lock(key, *, busy, wait=False, cancelled=None):
 
 
 @contextmanager
-def sandbox(name, action):
+def sandbox(name, action, *, wait=False):
     held = getattr(_held, 'sandboxes', {})
     if name in held:
         yield
@@ -111,7 +111,7 @@ def sandbox(name, action):
             del held[name]
         return
     with _lock('sandbox:' + name, busy=f'Cannot {action} {name}: another Factory operation is using this sandbox. '
-                                     'Wait for it to finish or check Jobs in the terminal that started it.') as fd:
+                                     'Wait for it to finish or check Jobs in the terminal that started it.', wait=wait) as fd:
         held[name] = fd
         _held.sandboxes = held
         try:
@@ -145,3 +145,20 @@ def image_artifact(engine, reference, cancelled=None):
 
 def proxy_image(engine):
     return _lock(f'proxy-image:{engine}', busy='Waiting for the shared network gateway image…', wait=True)
+
+
+@contextmanager
+def request_receiver(key):
+    """Serialize a root's receiver, including nested enrollment and recovery."""
+    held = getattr(_held, 'request_receivers', set())
+    if key in held:
+        yield
+        return
+    with _lock('settings-requests:' + key,
+               busy='Factory is preparing the shared settings-request service.', wait=True):
+        held.add(key)
+        _held.request_receivers = held
+        try:
+            yield
+        finally:
+            held.remove(key)

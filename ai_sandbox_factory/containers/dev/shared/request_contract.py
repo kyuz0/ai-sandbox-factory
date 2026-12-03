@@ -1,0 +1,156 @@
+"""Versioned public settings-request contract; no host settings or credentials."""
+import hashlib
+import json
+import unicodedata
+
+if __package__:
+    from .network_rules import parse_rules
+else:  # The same maintained files are installed beside the isolated client/broker.
+    from network_rules import parse_rules
+
+VERSION = 1
+# One JSON line uses the standard asyncio stream buffer budget. This is a wire
+# format limit, not a limit on the sandbox's saved rules or available settings.
+FRAME_BYTES = 65536
+DESTINATIONS = 'add_destinations'
+SEARCH = 'set_web_search_enabled'
+INTENTS = {
+    DESTINATIONS: {
+        'title': 'Allowed destinations',
+        'schema': {'type': 'object', 'properties': {
+            'type': {'type': 'string', 'const': DESTINATIONS},
+            'destinations': {'type': 'array', 'minItems': 1, 'items': {
+                'type': 'object', 'properties': {'host': {'type': 'string'},
+                                               'port': {'type': 'integer', 'minimum': 1, 'maximum': 65535}},
+                'required': ['host', 'port'], 'additionalProperties': False}}},
+            'required': ['type', 'destinations'], 'additionalProperties': False}},
+    SEARCH: {
+        'title': 'Web Search',
+        'schema': {'type': 'object', 'properties': {'type': {'type': 'string', 'const': SEARCH}, 'enabled': {'type': 'boolean'}},
+                   'required': ['type', 'enabled'], 'additionalProperties': False}},
+}
+
+
+def exact(value, required, optional=(), *, label='Request'):
+    if not isinstance(value, dict) or not set(required) <= value.keys() or value.keys() - set(required) - set(optional):
+        raise ValueError(f'{label} requires {", ".join(required)}'
+                         + (f'; optional fields: {", ".join(optional)}' if optional else '') + '.')
+
+
+def identifier(value):
+    if not isinstance(value, str) or len(value) != 32 or any(c not in '0123456789abcdef' for c in value):
+        raise ValueError('Request ID must be the 32-character identifier returned by submit or status.')
+    return value
+
+
+def _pairs(items):
+    result = {}
+    for key, value in items:
+        if key in result:
+            raise ValueError(f'Duplicate JSON field {key!r}. Supply each field once.')
+        result[key] = value
+    return result
+
+
+def loads(data):
+    try:
+        value = json.loads(data, object_pairs_hook=_pairs,
+                           parse_constant=lambda value: (_ for _ in ()).throw(ValueError(f'JSON number {value!r} is not supported.')))
+    except (UnicodeError, RecursionError, json.JSONDecodeError) as error:
+        raise ValueError(f'Cannot read settings request JSON: {error}. Supply one complete JSON object.') from None
+    if not isinstance(value, dict):
+        raise ValueError('Settings-request JSON must be an object.')
+    return value
+
+
+def frame(value):
+    data = (json.dumps(value, ensure_ascii=True, separators=(',', ':'), allow_nan=False) + '\n').encode()
+    if len(data) > FRAME_BYTES:
+        raise ValueError(f'Settings request exceeds the {FRAME_BYTES}-byte JSON frame. Submit fewer destinations in one request.')
+    return data
+
+
+def validate(value):
+    exact(value, ('version', 'intent', 'reason'))
+    if type(value['version']) is not int or value['version'] != VERSION:
+        raise ValueError(f'Settings request version must be {VERSION}. Run sandbox-request schema for the current format.')
+    reason = value['reason']
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError('Explain why the task needs this settings change in reason.')
+    reason = unicodedata.normalize('NFC', reason.strip())
+    intent = value['intent']
+    if (not isinstance(intent, dict) or not isinstance(intent.get('type'), str)
+            or intent['type'] not in INTENTS):
+        raise ValueError('Choose an intent from sandbox-request schema: ' + ', '.join(INTENTS) + '.')
+    if intent['type'] == DESTINATIONS:
+        exact(intent, ('type', 'destinations'), label='Allowed destinations')
+        entries = intent['destinations']
+        if not isinstance(entries, list) or not entries:
+            raise ValueError('Allowed destinations needs at least one host and port.')
+        normalized = set()
+        for entry in entries:
+            exact(entry, ('host', 'port'), label='Each destination')
+            host, port = entry['host'], entry['port']
+            if not isinstance(host, str) or any(c.isspace() or c in '#:' for c in host):
+                raise ValueError('Destination host must be an exact DNS name without whitespace, comments or a port.')
+            if type(port) is not int or not 1 <= port <= 65535:
+                raise ValueError(f'Destination port {port!r} must be an integer from 1 to 65535.')
+            try:
+                rule, = parse_rules(f'{host}:{port}')
+            except ValueError as error:
+                raise ValueError(f'Cannot request destination {host!r}:{port}: {error}. '
+                                 'Use an exact DNS name such as docs.example.com and its port.') from None
+            if rule != (host.lower(), port):
+                raise ValueError('Destination must contain exactly one DNS name and port.')
+            normalized.add(rule)
+        intent = {'type': DESTINATIONS, 'destinations': [{'host': host, 'port': port} for host, port in sorted(normalized)]}
+    else:
+        exact(intent, ('type', 'enabled'), label='Web Search')
+        if type(intent['enabled']) is not bool:
+            raise ValueError('Web Search enabled must be true or false.')
+        intent = {'type': SEARCH, 'enabled': intent['enabled']}
+    result = {'version': VERSION, 'intent': intent, 'reason': reason}
+    frame(result)
+    return result
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def schema():
+    return {'$schema': 'https://json-schema.org/draft/2020-12/schema', 'type': 'object',
+            'properties': {'version': {'type': 'integer', 'const': VERSION},
+                           'intent': {'oneOf': [row['schema'] for row in INTENTS.values()]},
+                           'reason': {'type': 'string', 'minLength': 1}},
+            'required': ['version', 'intent', 'reason'], 'additionalProperties': False}
+
+
+def tool_schema():
+    return {'type': 'object', 'properties': {
+        'action': {'type': 'string', 'enum': ['schema', 'submit', 'status', 'cancel']},
+        'request': schema(), 'id': {'type': 'string'}}, 'required': ['action'], 'additionalProperties': False}
+
+
+def tool_call(value):
+    exact(value, ('action',), ('request', 'id'), label='sandbox_request')
+    action = value['action']
+    if action == 'submit':
+        exact(value, ('action', 'request'), label='Submit')
+        return action, validate(value['request'])
+    if action == 'cancel':
+        exact(value, ('action', 'id'), label='Cancel')
+        return action, {'id': identifier(value['id'])}
+    if action == 'status':
+        exact(value, ('action',), ('id',), label='Status')
+        return action, {'id': identifier(value['id'])} if 'id' in value else {}
+    if action == 'schema':
+        exact(value, ('action',), label='Schema')
+        return action, {}
+    raise ValueError('sandbox_request action must be schema, submit, status or cancel.')
+
+
+def visible_text(value):
+    """Render untrusted reasons without terminal/HTML direction-control effects."""
+    return ''.join(c if c in '\n\t' or not unicodedata.category(c).startswith('C') else f'\\u{ord(c):04x}'
+                   for c in unicodedata.normalize('NFC', value))

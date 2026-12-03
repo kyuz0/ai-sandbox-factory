@@ -76,15 +76,15 @@ def configure_search(home):
     atomic_write(path, json.dumps(hooks, indent=2).encode())
 
 
-def configure_browser(home, enabled):
+def configure_browser(home, enabled, requests=False):
     path = home / 'config/mcp_config.json'
     path.parent.mkdir(parents=True, exist_ok=True)
     config = read_configuration(path, optional=True)
     if not isinstance(config.get('mcpServers', {}), dict):
-        raise ValueError(f'Cannot configure the browser tool: {path} must contain a JSON object with an mcpServers object. Fix that file and reopen Antigravity.')
+        raise ValueError(f'Cannot configure workspace tools: {path} must contain a JSON object with an mcpServers object. Fix that file and reopen Antigravity.')
     servers = config.setdefault('mcpServers', {})
-    if enabled:
-        servers['factory_workspace'] = {'command': '/usr/bin/socat',
+    if enabled or requests:
+        servers['factory_workspace'] = {'command': '/usr/bin/socat', 'disabled': False,
             'args': ['STDIO', 'UNIX-CONNECT:/run/primary-workspace/tools.sock']}
     else:
         servers.pop('factory_workspace', None)
@@ -94,7 +94,8 @@ def configure_browser(home, enabled):
 def configure_hub_permissions(home, settings):
     """Apply the native App preset separately from CLI session settings."""
     selection = {'native_approval': settings.get('native_approval', 'automatic'),
-                 'browser': settings.get('browser', False)}
+                 'browser': settings.get('browser', False),
+                 'settings_requests': settings.get('settings_requests', False)}
     marker = home / '.factory-hub-settings.json'
     previous = read_configuration(marker, optional=True)
     if previous.get('selection') == selection:
@@ -114,6 +115,8 @@ def configure_hub_permissions(home, settings):
         desired = ['command(*)', 'read_file(*)', 'write_file(*)']
         if selection['browser']:
             desired.append('mcp(factory_workspace/browser)')
+    if selection['settings_requests']:
+        desired.append('mcp(factory_workspace/sandbox_request)')
     managed = [rule for rule in desired if rule not in allowed]
     grants['allow'] = allowed + managed
     if previous.get('selection', {}).get('native_approval') != selection['native_approval']:
@@ -138,6 +141,8 @@ def native_preferences(settings):
         if settings.get('browser', False):
             allowed.append('mcp(factory_workspace/browser)')
         result['permissions'] = {'allow': allowed}
+    if settings.get('settings_requests', False):
+        result.setdefault('permissions', {}).setdefault('allow', []).append('mcp(factory_workspace/sandbox_request)')
     return result
 
 
@@ -180,7 +185,7 @@ def prepare():
         keyring()
         configure_search(home)
         settings = read_configuration(Path('/run/primary-runtime/settings.json'))
-        configure_browser(home, settings.get('browser', False))
+        configure_browser(home, settings.get('browser', False), settings.get('settings_requests', False))
         configure_hub_permissions(home, settings)
         ca = home / 'factory-ca.pem'
         atomic_write(ca, Path('/etc/ssl/certs/ca-certificates.crt').read_bytes()

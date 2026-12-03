@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import time
+from threading import Thread
 from urllib.parse import urlsplit
 
 
@@ -27,6 +28,13 @@ def python_command(module, *args):
     bootstrap = (f"import sys; sys.path.insert(0, {package_root!r}); "
                  f"from runpy import run_module; run_module({module!r}, run_name='__main__')")
     return [sys.executable, '-I', '-c', bootstrap, *args]
+
+
+def reap_background(process):
+    """Retain and reap a detached child without blocking its launching UI."""
+    owner = Thread(target=process.wait, daemon=True)
+    owner.start()
+    return owner
 
 
 def stop_process_group(process, grace=5):
@@ -95,8 +103,9 @@ def open_url(url):
         command = ['xdg-open', url]
     else:
         return
-    subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, start_new_session=True)
+    process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, start_new_session=True)
+    reap_background(process)
 
 
 def local_path(value):

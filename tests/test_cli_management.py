@@ -639,5 +639,55 @@ class ContainerUpdateCommands(CliCase):
         apply.assert_not_called()
 
 
+class RequestCommands(CliCase):
+    def setUp(self):
+        super().setUp()
+        import hashlib
+        import secrets
+        from ai_sandbox_factory import request_access
+        from ai_sandbox_factory.connectors.companion.request_broker import Receiver
+        from ai_sandbox_factory.connectors.companion.request_store import Store
+        from ai_sandbox_factory.containers.dev.shared import request_contract as contract
+        self.location = self.sandbox()
+        value = json.loads((self.location / 'config.json').read_text())
+        value['model_providers'] = []
+        (self.location / 'config.json').write_text(json.dumps(value))
+        self.instance, self.token = secrets.token_hex(16), secrets.token_urlsafe(32)
+        request_access._write(request_access.directory(self.location) / 'enrollment.json', {
+            'version': 1, 'name': 'demo', 'root': request_access.identity(value, self.state),
+            'instance': self.instance, 'token': self.token})
+        self.store = Store(self.root / 'requests.sqlite')
+        self.addCleanup(self.store.close)
+        self.store.register(self.instance, hashlib.sha256(self.token.encode()).hexdigest(), list(contract.INTENTS))
+        receiver = Receiver(self.store)
+        self.enterContext(patch.object(request_access, 'control', side_effect=lambda config, root, value, **kw: receiver.control(value)))
+        self.pending = self.store.submit(self.instance, {'version': 1, 'intent': {'type': contract.DESTINATIONS,
+            'destinations': [{'host': 'docs.example', 'port': 443}]}, 'reason': 'Read the task documentation.'})
+
+    def test_list_show_review_approve_and_replay_through_public_parser(self):
+        from ai_sandbox_factory import settings_jobs
+        listed, _ = self.json_ok('requests', 'list')
+        self.assertEqual(listed[0]['id'], self.pending['id'])
+        shown, _ = self.json_ok('requests', 'show', 'demo', self.pending['id'])
+        self.assertEqual(shown['state'], 'pending')
+        reviewed, _ = self.json_ok('requests', 'review', 'demo', self.pending['id'])
+        self.assertEqual(reviewed['summary'], ['Allow docs.example:443'])
+        self.assertNotIn(self.token, json.dumps(reviewed))
+        with patch.object(settings_jobs, 'start_job', return_value={'id': 'fixture', 'status': 'running'}):
+            result, _ = self.json_ok('requests', 'approve', 'demo', '--review', reviewed['review_id'])
+        self.assertEqual(result['state'], 'applying')
+        self.fails('requests', 'approve', 'demo', '--review', reviewed['review_id'])
+
+    def test_reject_requires_exact_id_and_bad_names_never_escape_state_root(self):
+        self.fails('requests', 'reject', 'demo', 'f' * 32)
+        self.assertEqual(self.store.get(self.instance)['state'], 'pending')
+        result, _ = self.json_ok('requests', 'reject', 'demo', self.pending['id'])
+        self.assertEqual(result['state'], 'rejected')
+        error = self.fails('requests', 'show', '../demo', code=2)
+        self.assertIn('sandbox name', error)
+        error = self.fails('requests', 'approve', 'demo', '--review', 'invalid')
+        self.assertIn('Review ID', error)
+
+
 if __name__ == '__main__':
     unittest.main()

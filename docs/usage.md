@@ -433,6 +433,7 @@ Pi and FrostPi receive the container paths and access modes through managed
 context in their private `~/.pi/agent/AGENTS.md`. Project instructions remain in
 place. With the inner command sandbox enabled, ordinary Bash and Pi file tools
 can read the workspace and added folders without an approval prompt for the path.
+They can also list `/mnt` to discover the added folders.
 They can write to the workspace, folders mounted read/write, and the container's
 `/tmp`. Read-only mounts stay read-only even for approved commands, and
 configuration and credential files keep their usual protections.

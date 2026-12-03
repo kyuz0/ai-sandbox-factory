@@ -26,8 +26,9 @@ def configure(home, settings):
     marker = home / '.factory-settings.json'
     previous = json.loads(marker.read_text()) if marker.exists() else {}
     config = tomlkit.parse(path.read_text()) if path.exists() else tomlkit.document()
-    if previous == settings and path.exists():
+    if {key: value for key, value in previous.items() if key != '_factory_request_grant'} == settings and path.exists():
         return
+    request_grant = previous.get('_factory_request_grant', False)
     if not marker.exists():
         config.setdefault('cli_auth_credentials_store', 'file')
         config.setdefault('approval_policy', 'on-request')
@@ -45,15 +46,30 @@ def configure(home, settings):
         config.setdefault('sandbox_workspace_write', {})['writable_roots'] = [
             root for root in settings.get('write_roots', ['/workspace'])
             if root != settings['working_directory']]
-    if previous.get('browser') != settings.get('browser'):
+    if (previous.get('browser') != settings.get('browser')
+            or previous.get('settings_requests') != settings.get('settings_requests')):
         servers = config.setdefault('mcp_servers', {})
-        if settings.get('browser'):
-            servers['factory_workspace'] = {'command': '/usr/bin/socat',
-                'args': ['STDIO', 'UNIX-CONNECT:/run/primary-workspace/tools.sock']}
+        if settings.get('browser') or settings.get('settings_requests'):
+            server = servers.setdefault('factory_workspace', {})
+            server.update({'command': '/usr/bin/socat',
+                           'args': ['STDIO', 'UNIX-CONNECT:/run/primary-workspace/tools.sock']})
+            tool = server.setdefault('tools', {}).setdefault('sandbox_request', {})
+            if request_grant:
+                if tool.get('approval_mode') == 'approve':
+                    tool.pop('approval_mode')
+                request_grant = False
+            if settings.get('settings_requests') and 'approval_mode' not in tool:
+                tool['approval_mode'] = 'approve'
+                request_grant = True
+            if not tool:
+                server['tools'].pop('sandbox_request')
+            if not server['tools']:
+                server.pop('tools')
         else:
             servers.pop('factory_workspace', None)
+            request_grant = False
     atomic_write(path, tomlkit.dumps(config).encode())
-    atomic_write(marker, json.dumps(settings).encode())
+    atomic_write(marker, json.dumps({**settings, '_factory_request_grant': request_grant}).encode())
 
 
 def prepare():

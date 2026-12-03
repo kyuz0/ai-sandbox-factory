@@ -1,0 +1,109 @@
+# Sandbox settings requests
+
+An agent can request additional network destinations or turn Web Search on or off.
+You review the exact change and its effect before approving it. Applied settings
+remain in place until you change them again.
+
+Each sandbox has one pending or applying request, shared by its sessions and
+subagents. The agent can check its status and cancel it while pending.
+
+## Review in Factory
+
+In the browser, open the top toolbar and choose **Settings request**. In the TUI,
+choose **Alerts → Review request…** beside the sandbox, or open **Settings → Settings request**.
+The indicator appears without opening a dialog or moving keyboard focus.
+
+Review the listed changes and runtime effects, then choose **Approve changes** or
+**Reject request**. **Confirm available** clears a request whose destinations or
+search setting are already available. An accepted update continues if you close
+the review. Open the request again to check its result and any diagnostic output.
+
+If Web Search needs setup, **Configure Web Search** opens the existing settings.
+Save that setup, return to the request and choose **Refresh request** to review it.
+
+## Review from the CLI
+
+```sh
+ai-sandbox-factory requests list
+ai-sandbox-factory requests show demo
+ai-sandbox-factory requests review demo REQUEST_ID
+ai-sandbox-factory requests approve demo --review REVIEW_ID
+```
+
+Use the request ID shown by `list` or `show`, then the `review_id` returned by
+`review`. Add `--json` for structured output. A changed request or settings revision
+requires a fresh review.
+
+To reject a pending request:
+
+```sh
+ai-sandbox-factory requests reject demo REQUEST_ID
+```
+
+The result distinguishes applied settings, rejection, cancellation, failure and
+interruption. Detailed update errors are available to the user; the agent receives
+the operation, outcome and next step. Factory retains an interrupted result for
+review instead of automatically repeating the change.
+
+## Available changes
+
+- **Allowed destinations:** adds exact DNS names and ports, preserving existing
+  destinations and website categories. With Unrestricted networking selected,
+  these destinations are already accessible and no rules change.
+- **Web Search:** uses the provider and search mode already configured for this
+  sandbox. If setup is missing, configure Web Search and review the request again.
+  For Codex, Claude Code and Antigravity, restart the selected agent to use the
+  saved search setting.
+
+Other settings remain available through Factory’s ordinary Settings controls.
+
+## Agent tool
+
+Use the `sandbox_request` tool with `action: "schema"` to read the current fields.
+For example:
+
+```json
+{
+  "action": "submit",
+  "request": {
+    "version": 1,
+    "intent": {
+      "type": "add_destinations",
+      "destinations": [{"host": "docs.python.org", "port": 443}]
+    },
+    "reason": "Read the API documentation needed for this task."
+  }
+}
+```
+
+Use `{"action":"status"}` to check the current result, or
+`{"action":"cancel","id":"REQUEST_ID"}` to cancel a pending request.
+Submitting the same request again while pending or applying returns its existing ID.
+
+The tool works with the browser disabled. Call it directly; ordinary shell tools
+inside Pi’s inner sandbox cannot connect to the request socket. The installed
+`sandbox-request` command offers `schema`, `submit --stdin`, `status [ID]` and
+`cancel ID` from a workspace terminal.
+
+For an older built-in sandbox, review **Container updates…** to install the managed
+connection. Custom profiles need a compatible Factory base image containing the
+request helper. An unavailable request service leaves the editor and agent running.
+
+## Maintenance
+
+`containers/dev/shared/request_contract.py` defines the public intents and schema.
+`settings_requests.translate` converts them to existing Factory settings operations.
+To add an intent, update the contract, host translation/presentation and
+`request_access.guidance`, then test its validation, exact reviewed operation, runtime effect and agent-visible result.
+Rebuild the workspace and connector images together. New-workspace enrollment
+checks the helper's schema; receiver startup checks the maintained connector
+recipe and private control connection. The web and TUI reviews render the host
+summaries and effects. Host settings descriptors are
+separate from this finite agent API.
+
+The receiver stores one active request and the latest result per sandbox. Host
+reviews and job receipts stay in its private `settings-requests` state folder and
+are excluded from settings exports. Deleting the sandbox revokes its capability;
+deleting the last enrolled sandbox also removes the shared receiver and volumes
+when Factory can verify ownership of every enrolled sandbox.
+See [the request checks](../TESTING.md#sandbox-settings-requests).

@@ -1,0 +1,116 @@
+"""Hostile settings-request inputs and the shared destination policy."""
+import copy
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from ai_sandbox_factory import sandbox
+from ai_sandbox_factory.containers.dev.shared import request_contract as contract
+
+ROOT = Path(__file__).parents[1]
+TOOLS = ROOT / 'ai_sandbox_factory/containers/dev/cli-tools'
+
+
+class RequestContract(unittest.TestCase):
+    def setUp(self):
+        self.request = {'version': 1, 'intent': {'type': 'add_destinations', 'destinations': [
+            {'host': 'DOCS.Example.com', 'port': 443}]}, 'reason': 'Read the API documentation.'}
+
+    def test_additive_intent_uses_existing_destination_semantics(self):
+        self.request['intent']['destinations'] += [{'host': 'docs.example.com', 'port': 443},
+                                                   {'host': 'models.example.com', 'port': 8000}]
+        result = contract.validate(self.request)
+        self.assertEqual(result['intent']['destinations'], [
+            {'host': 'docs.example.com', 'port': 443}, {'host': 'models.example.com', 'port': 8000}])
+        for row in result['intent']['destinations']:
+            self.assertEqual(sandbox.parse_rules(f'{row["host"]}:{row["port"]}'), [(row['host'], row['port'])])
+
+    def test_parser_shortcuts_cannot_smuggle_extra_destinations(self):
+        for host in ('docs.example.com\nevil.example.com', 'docs.example.com #',
+                     'docs.example.com:80', 'docs.example.com private', '127.0.0.1',
+                     '*.example.com', 'https://example.com', 'example.com.', '', 'localhost'):
+            with self.subTest(host=host):
+                value = copy.deepcopy(self.request)
+                value['intent']['destinations'][0]['host'] = host
+                with self.assertRaises(ValueError):
+                    contract.validate(value)
+        for port in (True, False, '443', 0, 65536, 443.0, None, {'command': 'id'}):
+            with self.subTest(port=port):
+                value = copy.deepcopy(self.request)
+                value['intent']['destinations'][0]['port'] = port
+                with self.assertRaises(ValueError):
+                    contract.validate(value)
+        for port in (1, 65535):
+            value = copy.deepcopy(self.request)
+            value['intent']['destinations'][0]['port'] = port
+            self.assertEqual(contract.validate(value)['intent']['destinations'][0]['port'], port)
+
+    def test_type_confusion_and_arbitrary_operations_leave_valid_request_usable(self):
+        for discriminator in ([], {}, None, 1, 'run_command', 'set_network_mode'):
+            with self.subTest(discriminator=discriminator):
+                value = copy.deepcopy(self.request)
+                value['intent']['type'] = discriminator
+                with self.assertRaises(ValueError):
+                    contract.validate(value)
+                self.assertEqual(contract.validate(self.request)['version'], 1)
+        for key in ('sandbox', 'token', 'endpoint', 'command', 'path', 'settings'):
+            value = {**self.request, key: 'caller-supplied'}
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                contract.validate(value)
+        for version in (True, '1', 2):
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                contract.validate({**self.request, 'version': version})
+
+    def test_search_cannot_supply_provider_keys_or_extra_options(self):
+        value = {**self.request, 'intent': {'type': 'set_web_search_enabled', 'enabled': True}}
+        self.assertIs(contract.validate(value)['intent']['enabled'], True)
+        for extra in ({'enabled': 'yes'}, {'provider': 'new-provider'}, {'key': 'synthetic-secret'}):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                contract.validate({**value, 'intent': {**value['intent'], **extra}})
+
+    def test_strict_json_and_action_specific_arguments(self):
+        for data in ('{"version":1,"version":1}', '{"value":NaN}', '{} {}', '[' * 2000 + ']' * 2000, b'\xff'):
+            with self.subTest(data=str(data)[:40]), self.assertRaises(ValueError):
+                contract.loads(data)
+        for action in ('approve', 'reject', 'configure', 'exec'):
+            with self.subTest(action=action), self.assertRaises(ValueError):
+                contract.tool_call({'action': action})
+        for value in ({'action': 'schema', 'id': 'a' * 32}, {'action': 'status', 'token': 'fake'},
+                      {'action': 'submit'}, {'action': 'cancel'}, {'action': 'cancel', 'id': '../host'}):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                contract.tool_call(value)
+        self.assertEqual(contract.tool_call({'action': 'status', 'id': 'a' * 32}), ('status', {'id': 'a' * 32}))
+
+    def test_frame_budget_and_visible_untrusted_reason(self):
+        data = contract.frame({'text': 'x' * (contract.FRAME_BYTES - len(b'{"text":""}\n'))})
+        self.assertEqual(len(data), contract.FRAME_BYTES)
+        with self.assertRaisesRegex(ValueError, '65536-byte JSON frame'):
+            contract.frame({'text': 'x' * contract.FRAME_BYTES})
+        reason = '\x1b]8;;https://attacker.example\x07OPEN\x1b]8;;\x07\u202eApprove'
+        rendered = contract.visible_text(reason)
+        self.assertNotIn('\x1b', rendered)
+        self.assertNotIn('\x07', rendered)
+        self.assertNotIn('\u202e', rendered)
+        self.assertIn('\\u202e', rendered)
+
+    def test_isolated_installed_helper_ignores_workspace_modules(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            installed = directory / 'image'
+            installed.mkdir()
+            for name, source in [('request_client.py', TOOLS / 'request_client.py'),
+                                 ('request_contract.py', ROOT / 'ai_sandbox_factory/containers/dev/shared/request_contract.py'),
+                                 ('network_rules.py', ROOT / 'ai_sandbox_factory/containers/dev/shared/network_rules.py')]:
+                (installed / name).write_bytes(source.read_bytes())
+            marker = directory / 'workspace-imported'
+            (directory / 'request_contract.py').write_text(f'from pathlib import Path;Path({str(marker)!r}).touch()')
+            result = subprocess.run([__import__('sys').executable, '-I', str(installed / 'request_client.py'), 'tool-schema'],
+                                    cwd=directory, capture_output=True, text=True, check=True)
+            self.assertEqual(json.loads(result.stdout), contract.tool_schema())
+            self.assertFalse(marker.exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

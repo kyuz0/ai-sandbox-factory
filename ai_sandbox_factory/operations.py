@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from threading import Lock
 
 from . import (activity, chat_history, editor_settings, host_platform, hosted_models, image_sources,
                inference, model_providers, operation_locks, primary_workspace, profile_edit,
@@ -199,6 +200,38 @@ class Service:
     """Subprocess argument lists only; keys are sent to the container over stdin."""
     def __init__(self, state):
         self.state = Path(state)
+        self._request_feed = None
+        self._request_feed_guard = Lock()
+        self._closed = False
+
+    def request_status(self, config, state):
+        from .request_feed import Feed
+        with self._request_feed_guard:
+            if self._closed:
+                return {'state': 'none'}
+            if self._request_feed is None:
+                self._request_feed = Feed(self.state)
+            feed = self._request_feed
+        try:
+            value = feed.snapshot(config, state)
+            if value.get('state') == 'applying' and not operation_locks.in_use(config['name']):
+                # A live update owns the lifecycle lock. Once it releases that
+                # lock, recover a missed/crashed delivery through the same
+                # authoritative status path as CLI review. Ordinary UI refreshes
+                # still read the watch cache without per-sandbox engine execs.
+                from .settings_requests import Requests, presentation
+                requests = Requests(self)
+                return presentation(requests.store_summary(requests.show(config['name'], value['id'])))
+            return value
+        except (OSError, ValueError) as error:
+            return {'state': 'unavailable', 'message': str(error)}
+
+    def close(self):
+        with self._request_feed_guard:
+            self._closed = True
+            feed = self._request_feed
+        if feed:
+            feed.close()
 
     def command(self, *args):
         return host_platform.python_command('ai_sandbox_factory', '--state-dir', str(self.state), *args)
@@ -224,7 +257,17 @@ class Service:
 
     def inventory(self):
         result = subprocess.run(self.command('list', '--json'), capture_output=True, text=True, check=True)
-        return json.loads(result.stdout)
+        records = json.loads(result.stdout)
+        for row in records:
+            config = row.get('config', {})
+            if config.get('engine') in ('podman', 'docker'):
+                row['settings_request'] = self.request_status(config, self.state / row['name'])
+        with self._request_feed_guard:
+            feed = self._request_feed
+        if feed:
+            feed.retain((row['config'], self.state / row['name']) for row in records
+                        if row.get('config', {}).get('engine') in ('podman', 'docker'))
+        return records
 
     def capture(self, command, name, *args, payload=None):
         return subprocess.run(self.command(command, name, *args), input=payload, capture_output=True, text=True,
@@ -1031,6 +1074,11 @@ def sandbox_alerts(record):
             'Another Factory process is still creating this sandbox. Refresh to check it again.',
             'Refresh sandbox list', 'refresh-creation', True)]
     alerts = []
+    request = record.get('settings_request') or {}
+    if request.get('attention'):
+        alerts.append(SandboxAlert('Settings request',
+            request.get('label', 'Settings') + ' · ' + request.get('status_label', 'Review needed'),
+            'Review request…' if request.get('state') == 'pending' else 'View request…', 'settings-request'))
     ssh_alert = {
         'locked': SandboxAlert('SSH key locked',
             'Git over SSH is unavailable until this key is unlocked.',

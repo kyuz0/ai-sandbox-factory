@@ -511,7 +511,8 @@ def exercise_native(state,output,*,headed=False):
             browser.close()
 
 
-def _run(output, headed=False,agent='pi',connectors_only=False,features_only=False,categories_only=False,overlay_only=False):
+def _run(output, headed=False,agent='pi',connectors_only=False,features_only=False,categories_only=False,overlay_only=False,
+         *, exercise_check=None, create_options=None, create_configuration=None, expect_editor=True):
     output.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='factory-toolbar-test-') as temporary:
         root=Path(temporary)
@@ -522,7 +523,7 @@ def _run(output, headed=False,agent='pi',connectors_only=False,features_only=Fal
         request_file=root/'create.json'
         sandbox.write_json(request_file,{'profile':'base','workspace':str(project),'primary_agent':agent,'primary_auth':'login','engine':'podman',
             'network':'allowlist','image_source':'prebuilt','subagents':False,
-            'options':{'browser':False,'website_groups':[]},'editor':{'mode':'browser'}})
+            'options':{'browser':False,'website_groups':[],**(create_options or {})},'editor':{'mode':'browser'},**(create_configuration or {})})
         def cli(*args, **kwargs):
             return subprocess.run([sys.executable,'-m','ai_sandbox_factory','--state-dir',str(state.parent),*args],check=True,**kwargs)
         launcher = None
@@ -536,9 +537,11 @@ def _run(output, headed=False,agent='pi',connectors_only=False,features_only=Fal
             while not browser_editor.runtime(state) and launcher.poll() is None and time.monotonic()<deadline:
                 time.sleep(.1)
             assert browser_editor.runtime(state), (output/'launcher.log').read_text()
-            results=(exercise(state,output,headed=headed,connectors_only=connectors_only,features_only=features_only,categories_only=categories_only,overlay_only=overlay_only) if agent=='pi'
+            results=(exercise_check(state,output,launcher) if exercise_check else
+                     exercise(state,output,headed=headed,connectors_only=connectors_only,features_only=features_only,categories_only=categories_only,overlay_only=overlay_only) if agent=='pi'
                      else exercise_native(state,output,headed=headed))
-            assert launcher.poll() is None,'Foreground launcher exited during a settings replacement'
+            if expect_editor:
+                assert launcher.poll() is None,'Foreground launcher exited during a settings replacement'
             (output/'results.json').write_text(json.dumps(results,indent=2)+'\n')
             if agent!='pi': print('PASS '+results[0],flush=True)
         finally:

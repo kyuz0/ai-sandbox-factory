@@ -34,6 +34,17 @@ def configure(home, settings):
     # WebFetch remain unchanged. A disabled search choice wins over native
     # allow rules because Claude's deny rules take precedence.
     permissions = native.setdefault('permissions', {})
+    request_rule = 'mcp__factory_workspace__sandbox_request'
+    allowed = list(permissions.get('allow', []))
+    if previous.get('_factory_request_grant') and request_rule in allowed:
+        allowed.remove(request_rule)
+    request_grant = bool(settings.get('settings_requests') and request_rule not in allowed)
+    if request_grant:
+        allowed.append(request_rule)
+    if allowed:
+        permissions['allow'] = allowed
+    else:
+        permissions.pop('allow', None)
     denied = [rule for rule in permissions.get('deny', []) if rule != 'WebSearch']
     if not settings.get('claude_web_search', False):
         denied.append('WebSearch')
@@ -63,16 +74,17 @@ def configure(home, settings):
     config['hasCompletedOnboarding'] = True
     atomic_write(path, json.dumps(config).encode())
     mcp_path = path
-    if previous.get('browser') != settings.get('browser') or not marker.exists():
+    if (previous.get('browser') != settings.get('browser')
+            or previous.get('settings_requests') != settings.get('settings_requests')) or not marker.exists():
         config = json.loads(mcp_path.read_text())
         servers = config.setdefault('mcpServers', {})
-        if settings.get('browser'):
+        if settings.get('browser') or settings.get('settings_requests'):
             servers['factory_workspace'] = {'type': 'stdio', 'command': '/usr/bin/socat',
                 'args': ['STDIO', 'UNIX-CONNECT:/run/primary-workspace/tools.sock']}
         else:
             servers.pop('factory_workspace', None)
         atomic_write(mcp_path, json.dumps(config).encode())
-    atomic_write(marker, json.dumps(settings).encode())
+    atomic_write(marker, json.dumps({**settings, '_factory_request_grant': request_grant}).encode())
 
 
 def instructions(home, context):

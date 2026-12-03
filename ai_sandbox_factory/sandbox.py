@@ -3,6 +3,7 @@
 import argparse
 from . import activity, runtime_context
 from .cli import COMMAND
+from .containers.dev.shared.network_rules import parse_rules
 from . import frozen_inputs, sandbox_skills
 from . import sandbox_extensions
 from . import sandbox_advisors
@@ -14,7 +15,6 @@ from contextlib import contextmanager
 import errno
 import fcntl
 import hashlib
-import ipaddress
 import json
 from . import web_access, network_groups, communications
 import os
@@ -267,38 +267,6 @@ def directory(value):
     if any(c in str(path) for c in ':,\n\r'):
         raise ValueError('Mount paths must not contain colons, commas, or newlines')
     return path
-
-
-def parse_rules(text):
-    rules = []
-    seen = set()
-    for number, line in enumerate(text.splitlines(), 1):
-        words = line.split('#', 1)[0].split()
-        if not words:
-            continue
-        # Accept the old suffix for existing policy files; it no longer changes
-        # behavior. An explicitly allowed hostname may resolve to any address.
-        if len(words) > 2 or (len(words) == 2 and words[1] != 'private'):
-            raise ValueError(f'Allowlist line {number}: expected hostname:port')
-        match = re.fullmatch(r'([a-zA-Z0-9.-]+):([0-9]+)', words[0])
-        if not match:
-            raise ValueError(f'Allowlist line {number}: use an exact hostname:port')
-        host, port = match[1].lower(), int(match[2])
-        if (len(host) > 253 or '.' not in host or not 1 <= port <= 65535
-                or any(not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', p)
-                       for p in host.split('.'))):
-            raise ValueError(f'Allowlist line {number}: invalid hostname or port')
-        try:
-            ipaddress.ip_address(host)
-        except ValueError:
-            pass
-        else:
-            raise ValueError('Use DNS names, not literal IP addresses, in the allowlist')
-        rule = (host, port)
-        if rule not in seen:
-            seen.add(rule)
-            rules.append(rule)
-    return rules
 
 
 def squid_config(rules, groups=None):
@@ -896,7 +864,7 @@ def create_gateway(config, state, rules):
 
 
 def _up(config, state, *, prepare_sign_in=True, workspace_only=False):
-    from . import primary_agents
+    from . import primary_agents, request_access
 
     folders.validate_config(config, state.parent, saved=True)
     if config.get(profile_edit.EDIT):
@@ -952,6 +920,7 @@ def _up(config, state, *, prepare_sign_in=True, workspace_only=False):
         prepared_connectors = connectors.prepare(config, state)
         prior_connector_start = {**connector_settings.helper_states(config), **{name: current[name] for name in active}}
     connector_settings.refresh_agent_context(config, state)
+    request_mounts = request_access.prepare(config, state, current[dev], image_names(config)[0] if current[dev] is None else None)
     if not workspace_only:
         profile_services.up(config, state)
         sandbox_advisors.up(config, state)
@@ -987,6 +956,7 @@ def _up(config, state, *, prepare_sign_in=True, workspace_only=False):
                     '-v', f'{config["workspace"]}:/workspace:rw',
                     '-v', f'{home_volume}:/home/node']
             args += folders.mounts(config)
+            args += request_mounts
             args += profile_runtime.mounts(state)
             args += profile_edit.mounts(config)
             args += profile_services.mounts(config, state)
@@ -1062,7 +1032,7 @@ def _up(config, state, *, prepare_sign_in=True, workspace_only=False):
                      stderr=subprocess.DEVNULL)
         if result.returncode == 0:
             if native:
-                primary_agents.worker_start(config, dev)
+                primary_agents.worker_start(config, dev, settings_requests=(state / 'primary-runtime/settings-request.json').is_file())
             if options(config.get('options'))['browser']:
                 browser_viewer.ensure_viewer(engine, inspect(config, dev)['Id'])
             if native and prepare_sign_in:
@@ -1149,6 +1119,7 @@ def delete(config, state):
 
 
 def _delete(config, state):
+    from . import request_access
     if config['name'] != state.name:
         raise ValueError('Saved sandbox name does not match its state directory')
     workspace = Path(config['workspace']).resolve()
@@ -1164,6 +1135,7 @@ def _delete(config, state):
     # A checked listing also prevents discarding state when the engine is unavailable.
     volumes = set(run([config['engine'], 'volume', 'ls', '--format', '{{.Name}}'],
                       capture=True).stdout.splitlines())
+    request_access.disable(config, state)
     from . import browser_shell
     browser_shell.stop(state)
     down(config, remove=True)
@@ -1178,6 +1150,7 @@ def _delete(config, state):
         from . import primary_agents
         primary_agents.delete_volumes(config)
     profile_services.delete(config)
+    request_access.forget(config, state)
     remove_state(state)
     print(f'Deleted {config["name"]}: containers, private volumes, and saved state. Host workspace preserved.')
 
@@ -1562,6 +1535,9 @@ def prepare_options(config, state):
                 filesystem.setdefault('additionalAllowRead', []).append(profile_services.CLIENT)
             if profile_runtime.applied(state):
                 filesystem.setdefault('additionalAllowRead', []).append(profile_runtime.PATH)
+            # Saved snapshots retain their parser until the container update.
+            if 'credentialRoots' in filesystem:
+                filesystem['credentialRoots'] = [p for p, _ in folders.roots(config)]
             filesystem['additionalWriteRoots'] = [p for p, ro in folders.roots(config) + folders.scratch_roots() if not ro]
             value.setdefault('network', {}).update(shell_network_policy(config, state))
             filesystem['protectCommonCredentialFiles'] = selected['protect_credentials']

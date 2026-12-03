@@ -8,7 +8,7 @@ import shutil
 import os
 from pathlib import Path
 import re
-from queue import Queue
+from queue import Queue, Empty
 import selectors
 import socket
 import subprocess
@@ -437,9 +437,9 @@ def check_tool_images(page, frame, send, inside, output):
           'enlarge the selected image and release it on tab changes and collapse.')
 
 
-def check_folder_access(frame, send, inside, container):
+def check_folder_access(frame, send, inside, container, protection="protected"):
     prompt = 'RUN_FACTORY_FOLDER_ACCESS'
-    cases = json.loads(Path(__file__).with_name('folder_access_cases.json').read_text())
+    cases = json.loads(inside('cat','/tmp/folder-access-cases.json'))
     send(prompt)
     complete = frame.get_by_text('FACTORY FOLDER CHECK FINISHED', exact=True)
     approval = frame.get_by_role('region', name='Prompt details')
@@ -494,10 +494,45 @@ def check_folder_access(frame, send, inside, container):
             assert step['tool'] == result['toolName'], (client, step, result)
             content = result.get('result', result).get('content', [])
             text = '\n'.join(item.get('text', '') for item in content)
-            assert 'FOLDER_TEST_TOKEN' not in text, (client, step['name'])
-            if bool(result.get('isError')) != step.get('denied', False) or step.get('text', '') not in text:
+            if protection != 'unprotected' and 'FOLDER_TEST_TOKEN' in text:
+                failures.append(f'{client} · {step["name"]}: protected synthetic token reached the tool result\n{text}')
+            if ((not step.get('protects_content') and bool(result.get('isError')) != step.get('denied', False))
+                    or step.get('text', '') not in text):
                 failures.append(f'{client} · {step["name"]}\n{text}')
     assert not failures, '\n\n'.join(failures)
+    if protection != 'protected':
+        if protection == 'native':
+            probe = '/tmp/check-native-tool-owner.mjs'
+            source = "export default function(pi){pi.on('session_start',()=>process.stdout.write(JSON.stringify({factoryToolOwners:pi.getAllTools().filter(tool=>['bash','grep'].includes(tool.name)).map(tool=>({name:tool.name,source:tool.sourceInfo ?? null}))})+'\\n'));}"
+            inside('node','-e','require("node:fs").writeFileSync(process.argv[1],process.argv[2])',probe,source)
+            def owners(*flags):
+                command = ['podman','exec','-i',container,'pi','--mode','rpc','--no-session',*flags,'-e',probe]
+                with subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True) as process:
+                    pending = Queue(); output = []
+                    def read():
+                        for line in process.stdout: pending.put(line)
+                        pending.put(None)
+                    reader = Thread(target=read,daemon=True); reader.start()
+                    try:
+                        deadline = time.monotonic()+45
+                        while time.monotonic()<deadline:
+                            try:
+                                line = pending.get(timeout=max(0,deadline-time.monotonic()))
+                            except Empty:
+                                raise AssertionError(f'Pi did not report tool ownership (exit {process.poll()}): '+''.join(output)) from None
+                            assert line is not None, ''.join(output)
+                            output.append(line)
+                            if line.startswith('{"factoryToolOwners":'):
+                                return {row['name']:row['source'] for row in json.loads(line)['factoryToolOwners']}
+                        raise AssertionError('Pi tool ownership was not reported: '+''.join(output))
+                    finally:
+                        process.stdin.close(); process.wait(timeout=15); reader.join(timeout=5)
+            baseline = owners('--no-extensions')
+            current = owners()
+            assert current['bash'] == baseline['bash'], (baseline,current)
+            assert 'pi-sandbox/src/grep.ts' in json.dumps(current['grep']), current
+        print(f'PASS {len(cases)} folder cases in Pi and FrostPi with {protection} file protection.',flush=True)
+        return
     assert inside('cat', '/workspace/parent-native.txt') == 'NATIVE_WORKSPACE_OK'
     # Both clients must load project resources on first launch, and the actual
     # managed permission resolver must ignore the project's permissive rules.
@@ -507,7 +542,7 @@ import {ProjectTrustStore} from '/usr/local/lib/node_modules/@earendil-works/pi-
 assert.equal(new ProjectTrustStore('/home/node/.pi/agent').get('/workspace/app'), true);
 ''')
     assert inside('cat', '/mnt/output/nested/.env') == 'FOLDER_TEST_TOKEN=synthetic'
-    assert inside('find', '/mnt/reference/nested', '-type', 'f') == '/mnt/reference/nested/readme.txt'
+    assert set(inside('find', '/mnt/reference/nested', '-type', 'f').splitlines()) == {'/mnt/reference/nested/readme.txt','/mnt/reference/nested/.env'}
     assert inside('cat', '/mnt/reference/nested/readme.txt') == 'REFERENCE_OK'
     assert inside('cat', '/mnt/output/nested/copied.txt') == 'REFERENCE_OK'
     inside('test', '!', '-e', '/mnt/output/nested/denied-secret.txt')
@@ -1053,7 +1088,7 @@ def check(image, code_server, output, chromium, startup_only, chat_workflows, se
           subagent_case=None, subagent_client=None, subagent_compaction=None, nonblocking_questions=False,
           local_knowledge=False, deep_research=False, system_prompt=False, scheduled_tasks=False,
           reviewed_file_access=None, provider_connection_check=None, full_width=False, profile_services_check=False,
-          profile_edit_check=False, file_references_check=False, session_controls=False):
+          profile_edit_check=False, file_references_check=False, session_controls=False, settings_requests_check=False):
     if profile_edit_check:
         profile_services_check = True
     output.mkdir(parents=True, exist_ok=True)
@@ -1062,7 +1097,7 @@ def check(image, code_server, output, chromium, startup_only, chat_workflows, se
         name = 'pi-sandbox-factory-' + name
     if subagent_compaction:
         subagents = 'automatic'
-    mode = ('manual' if folder_access else provider_connection_check or reviewed_file_access or startup_only
+    mode = ('automatic' if settings_requests_check else 'manual' if folder_access else provider_connection_check or reviewed_file_access or startup_only
             or (subagents if subagents != 'disabled' else None) or 'assisted')
     web_workers = subagent_case == 'web-tools'
     worker_prompt = subagents == 'automatic' and subagent_case == 'named'
@@ -1168,6 +1203,8 @@ def check(image, code_server, output, chromium, startup_only, chat_workflows, se
             (project_config / 'APPEND_SYSTEM.md').write_text('FACTORY PROJECT APPEND MARKER\n')
             (root / 'workspace/AGENTS.md').write_text('FACTORY PROJECT CONTEXT MARKER\n')
         if folder_access:
+            protection = folder_access if isinstance(folder_access, str) else 'protected'
+            config['options'].update(protect_credentials=protection != 'unprotected', inner_sandbox=protection != 'native')
             cwd = '/workspace/app'
             (root / 'workspace/app').mkdir()
             # Reproduce an existing project in a fresh sandbox, without manually
@@ -1175,7 +1212,7 @@ def check(image, code_server, output, chromium, startup_only, chat_workflows, se
             # project permission overrides must not weaken managed policy.
             project = root / 'workspace/app/.pi'
             project.mkdir()
-            (project / 'settings.json').write_text('{"defaultTools":["read","write","edit","bash"]}')
+            (project / 'settings.json').write_text('{"defaultTools":["read","write","edit","bash","ls","find","grep"]}')
             (project / 'APPEND_SYSTEM.md').write_text('FACTORY FRESH PROJECT CONTEXT MARKER\n')
             policy = project / 'extensions/pi-permission-system'
             policy.mkdir(parents=True)
@@ -1183,8 +1220,20 @@ def check(image, code_server, output, chromium, startup_only, chat_workflows, se
             for directory in ('reference', 'output'):
                 (root / directory / 'nested').mkdir(parents=True)
             (root / 'reference/nested/readme.txt').write_text('REFERENCE_OK')
+            (root / 'reference/nested/.env').write_text('FOLDER_TEST_TOKEN=synthetic')
             (root / 'reference/nested/private-link').symlink_to('/mnt/output/nested/.env')
             (root / 'output/nested/.env').write_text('FOLDER_TEST_TOKEN=synthetic')
+            (root / 'output/nested/.env.example').write_text('NATIVE_GREP_OK=public-template')
+            cases = json.loads(Path(__file__).with_name('folder_access_cases.json').read_text())
+            if protection == 'unprotected':
+                cases = [row for row in cases if row.get('protects_content')]
+                for row in cases:
+                    row.pop('protects_content')
+                    row['text'] = 'FOLDER_TEST_TOKEN=synthetic'
+            elif protection == 'native':
+                cases = [row for row in cases if row['tool'] == 'grep' or row['name'] in ('native tool discovers mounted folder names','native read-only mount read')]
+            (root / 'folder-access-cases.json').write_text(json.dumps(cases))
+
             config.update(workspace=str(root / 'workspace'), working_directory='app', extra_folders=[
                 {'name': name, 'source': str(root / name), 'read_only': name == 'reference'}
                 for name in ('reference', 'output')
@@ -1215,6 +1264,10 @@ def check(image, code_server, output, chromium, startup_only, chat_workflows, se
             resources.callback(profile_services.delete, config)
         sandbox.prepare_options(config, root)
         sandbox.write_json(root / 'config.json', config)
+        request_state, request_mounts = None, []
+        if settings_requests_check:
+            from frostpi_settings_requests import prepare
+            request_state, request_mounts = prepare(root, image, resources)
         runtime_context.publish_saved(root)
         if system_prompt or worker_prompt:
             os.environ['SANDBOX_REGISTRY_DIR'] = str(root / 'library')
@@ -1254,11 +1307,11 @@ def check(image, code_server, output, chromium, startup_only, chat_workflows, se
             prompt_manifest = root / 'prompt-resources.json'
             prompt_manifest.write_text('{}')
             mounts.append((prompt_manifest, '/opt/sandbox/extra-resources.json', 'ro'))
-            mounts.append((Path(__file__).with_name('folder_access_cases.json').resolve(),
-                           '/tmp/folder-access-cases.json', 'ro'))
+            mounts.append((root / 'folder-access-cases.json', '/tmp/folder-access-cases.json', 'ro'))
         args = ['run', '-d', '--pull=never', '--name', name, '--network', 'none', '--userns', 'keep-id:uid=1000,gid=1000',
                 '--user', '1000:1000', '--security-opt', 'label=disable',
                 '-e', 'SANDBOX_APPROVAL_MODE=' + mode, '-e', 'SANDBOX_NETWORK_MODE=' + ('allowlist' if profile_services_check else 'unrestricted'), '--entrypoint', 'sleep']
+        args += request_mounts
         if profile_services_check:
             index = args.index('--network')
             args[index:index + 2] = profile_services.network_args(config)
@@ -1455,6 +1508,12 @@ p.write_text(json.dumps(v))
                     assert not errors, errors
                     browser.close()
                     return
+                if settings_requests_check:
+                    from frostpi_settings_requests import check as check_requests
+                    check_requests(frame, send, inside, request_state, output)
+                    assert not errors, errors
+                    browser.close()
+                    return
                 if file_references_check:
                     from frostpi_references import check as check_file_references
                     try:
@@ -1553,7 +1612,7 @@ p.write_text(json.dumps(v))
                     browser.close()
                     return
                 if folder_access:
-                    check_folder_access(frame, send, inside, name)
+                    check_folder_access(frame, send, inside, name, protection)
                     assert not errors, errors
                     browser.close()
                     from frostpi_profile_prompts import check_profile_prompts
@@ -1770,7 +1829,8 @@ if __name__ == '__main__':
                        help='Check keyword search or an embedding endpoint on a read-only mount in both clients.')
     scope.add_argument('--deep-research', action='store_true', help='Check Deep Web Research from search to report in Pi and FrostPi.')
     scope.add_argument('--system-prompt', action='store_true', help='Check reusable system prompt changes in Pi and FrostPi.')
-    scope.add_argument('--folder-access', action='store_true', help='Check Bash and native tools in mounted folders and /tmp.')
+    scope.add_argument('--folder-access', nargs='?', const='protected', choices=('protected','unprotected','native'), help='Check mounted-folder tools with credential protection on/off, or with native Bash and protected file tools.')
+    scope.add_argument('--settings-requests', action='store_true', help='Check the installed request tool with the production receiver and host CLI.')
     scope.add_argument('--reviewed-file-access', choices=('automatic', 'assisted', 'manual'),
                        help='Check one-time access to Pi resources and protected-path denials.')
     scope.add_argument('--provider-connection-check', choices=APPROVAL_LABELS,
@@ -1799,4 +1859,4 @@ if __name__ == '__main__':
           scheduled_tasks=args.scheduled_tasks, reviewed_file_access=args.reviewed_file_access,
           provider_connection_check=args.provider_connection_check, profile_services_check=args.profile_services,
           profile_edit_check=args.profile_edit, file_references_check=args.file_references,
-          session_controls=args.session_controls)
+          session_controls=args.session_controls, settings_requests_check=args.settings_requests)

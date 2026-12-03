@@ -11,6 +11,24 @@ from ai_sandbox_factory import host_platform as host, editor_settings, browser_e
 
 
 class HostTests(unittest.TestCase):
+    def test_detached_child_is_retained_and_reaped_without_blocking(self):
+        import sys
+        child = subprocess.Popen([sys.executable,'-c','print("ready",flush=True); input()'],
+                                 stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+        try:
+            self.assertEqual(child.stdout.readline().strip(),'ready')
+            owner = host.reap_background(child)
+            self.assertTrue(owner.is_alive())
+            self.assertIsNone(child.poll())
+            child.stdin.write('finish\n'); child.stdin.close()
+            owner.join(timeout=10)
+            self.assertFalse(owner.is_alive())
+            self.assertEqual(child.returncode,0)
+        finally:
+            if child.poll() is None: child.kill(); child.wait()
+            if not child.stdin.closed: child.stdin.close()
+            child.stdout.close()
+
     def test_isolated_names_and_bind_addresses(self):
         for system, release in [('Darwin', '25.0'), ('Linux', '6.6-microsoft-standard-WSL2')]:
             with patch('platform.system', return_value=system), patch('platform.release', return_value=release):

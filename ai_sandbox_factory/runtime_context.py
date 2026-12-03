@@ -28,8 +28,11 @@ def _switch(enabled):
     return 'On' if enabled else 'Off'
 
 
-def pi_security(config, selected, network):
-    return guidance(selected, config.get('subagents', False), network=network) + folders.guidance(config)
+def pi_security(config, selected, network, state=None):
+    from . import request_access
+    lines = guidance(selected, config.get('subagents', False), network=network) + folders.guidance(config)
+    extra = request_access.guidance(config, state) if state is not None else []
+    return lines + ('\n' + '\n'.join(extra) if extra else '')
 
 
 def snapshot(config, state):
@@ -95,7 +98,7 @@ def snapshot(config, state):
     values[label] = f'{custom["name"]} (revision {_digest(custom["text"])[:12]})' if custom else 'None'
     client_context = {}
     if agent == 'pi':
-        client_context['securityGuidance'] = pi_security(config, selected, mode)
+        client_context['securityGuidance'] = pi_security(config, selected, mode, state)
         values['Shell approval'] = APPROVAL_MODES[selected['approval']][0]
         values['Saved approval model'] = selected['approval_model']
         search = selected['web_access']

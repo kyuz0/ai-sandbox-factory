@@ -5,6 +5,7 @@ ARG USER_UID=1000
 ARG USER_GID=1000
 ARG NPM_VERSION=11.21.3
 COPY --from=primary-dev cli-tools/ /opt/cli-tools/
+COPY --from=primary-dev shared/ /opt/cli-tools/
 RUN sh /opt/cli-tools/install.sh \
     && npm install --global --engine-strict "npm@${NPM_VERSION}" && npm cache clean --force \
     && if [ "$USER_GID" != 1000 ]; then groupmod -g "$USER_GID" node; fi \

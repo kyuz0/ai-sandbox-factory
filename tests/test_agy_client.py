@@ -17,6 +17,25 @@ from agy_client import configure_browser, configure_hub_permissions, configure_s
 
 
 class AntigravityClientTests(unittest.TestCase):
+    def test_request_tool_has_independent_mcp_cli_and_hub_grants(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            for browser, requests in ((False, False), (False, True), (True, True), (True, False), (False, False)):
+                for mode in ('manual', 'automatic'):
+                    settings = {'browser': browser, 'settings_requests': requests,
+                                'working_directory': '/workspace', 'native_approval': mode}
+                    configure_browser(home, browser, requests)
+                    servers = json.loads((home / 'config/mcp_config.json').read_text())['mcpServers']
+                    self.assertEqual('factory_workspace' in servers, browser or requests)
+                    preferences = native_preferences(settings)
+                    grants = preferences.get('permissions', {}).get('allow', [])
+                    self.assertEqual('mcp(factory_workspace/sandbox_request)' in grants, requests)
+                    self.assertEqual('mcp(factory_workspace/browser)' in grants, browser and mode == 'automatic')
+                    configure_hub_permissions(home, settings)
+                    hub = json.loads((home / 'config/config.json').read_text())['userSettings']['globalPermissionGrants']['allow']
+                    self.assertEqual('mcp(factory_workspace/sandbox_request)' in hub, requests)
+                    self.assertEqual('mcp(factory_workspace/browser)' in hub, browser and mode == 'automatic')
+
     def test_app_setup_refreshes_native_instructions_without_removing_user_rules(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)

@@ -16,6 +16,26 @@ from unittest.mock import patch
 
 
 class ClientSettings(unittest.TestCase):
+    def test_request_tool_registration_and_exact_grant_preserve_customizations(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            path = home / 'config.toml'
+            path.write_text('[mcp_servers.user_server]\ncommand="user-service"\n')
+            for browser, requests in ((False, False), (False, True), (True, True), (True, False), (False, False)):
+                settings = {'browser': browser, 'settings_requests': requests, 'working_directory': '/workspace',
+                            'native_approval': 'automatic', 'write_roots': ['/workspace']}
+                configure(home, settings)
+                config = tomlkit.parse(path.read_text())
+                servers = config['mcp_servers']
+                self.assertEqual(servers['user_server']['command'], 'user-service')
+                self.assertEqual('factory_workspace' in servers, browser or requests)
+                if browser or requests:
+                    tool = servers['factory_workspace'].get('tools', {}).get('sandbox_request', {})
+                    self.assertEqual(tool.get('approval_mode'), 'approve' if requests else None)
+                before = path.read_bytes()
+                configure(home, settings)
+                self.assertEqual(path.read_bytes(), before)
+
     def test_full_profile_reaches_the_cli_override_with_valid_toml(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / 'context.md'

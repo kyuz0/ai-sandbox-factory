@@ -193,10 +193,15 @@ managed['extensions'].add('/opt/pi-advisor/extensions/advisor.js')
 managed['skills'].add('/opt/pi-advisor/skills/advisor')
 managed['extensions'].update(['/opt/pi-security/approval-mode.ts', '/opt/pi-security/packages/pi-auto-review/src/container-approval-mode.ts'])
 managed['extensions'].add('/opt/pi-security/reviewed-actions.mjs')
+managed['extensions'].add('/opt/pi-security/packages/pi-sandbox/src/grep.ts')
 managed['extensions'].add('/opt/betterwright/extension.mjs')
 managed['extensions'].add('/opt/pi-web-access/node_modules/pi-web-access/dist/index.js')
 web_extension = '/opt/pi-web-access/extension.mjs'
 managed['extensions'].add(web_extension)
+request_extension = '/opt/pi-security/request-tool.mjs'
+managed['extensions'].add(request_extension)
+if Path('/opt/pi-security/config/settings-request.json').is_file():
+    image_resources['extensions'].append(request_extension)
 communications_extension = '/opt/pi-communications/extension.mjs'
 managed['extensions'].add(communications_extension)
 knowledge_extension = '/opt/pi-knowledge/extension.mjs'
@@ -234,6 +239,7 @@ if approval not in ('automatic', 'assisted'):
     image_resources['extensions'].insert(0, '/opt/pi-security/packages/pi-auto-review/src/container-approval-mode.ts')
 if not inner_sandbox:
     image_resources['extensions'].remove('/opt/pi-security/packages/pi-sandbox/src/index.ts')
+    image_resources['extensions'].append('/opt/pi-security/packages/pi-sandbox/src/grep.ts')
 if not inner_sandbox or approval == 'off':
     image_resources['extensions'].remove('/opt/pi-security/packages/pi-reviewed-escalation/index.ts')
 else:

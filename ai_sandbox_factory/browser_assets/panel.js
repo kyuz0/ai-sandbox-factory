@@ -40,6 +40,7 @@
     search:['M11 3a8 8 0 1 0 0 16 8 8 0 0 0 0-16Zm6 14 4 4'],
     browser:['M3 4h18v16H3V4ZM3 9h18M7 6.5h.01M11 6.5h.01'],
     settings:['M4 7h16M4 17h16M8 4v6m8 4v6'],
+    request:['M8 4H5v17h14V4h-3M8 3h8v4H8V3Z','M8 12h8M8 16h5'],
     fullscreen:['M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5'],
     download:['M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4'],
     close:['m6 6 12 12M6 18 18 6'], back:['m14 5-7 7 7 7'], chevron:['m9 5 7 7-7 7']
@@ -56,8 +57,9 @@
   const drafts = new Map();
   const choiceViews = new Map();
   const view = name => { $('#drawer').dataset.view = name; $('#welcome').hidden = name !== 'categories'; };
-  let state, section, plan, pending = false, applying = false, submitting = false, exporting = false, generation = 0, displayedJob, categoryKey;
+  let state, section, plan, pending = false, applying = false, submitting = false, exporting = false, generation = 0, displayedJob, categoryKey, editorRevision;
   let stateRequest = 0;
+  let requestView = null, requestReview = null, requestBusy = false, requestReading = null;
   let discoveryRequest;
   const flatten = groups => groups.flatMap(group=>[group,...flatten(group.children || [])]);
   const sections = () => flatten(state?.controls || []);
@@ -79,7 +81,7 @@
   function toolbar(show) {
     $('#toolbar').hidden = !show;
     $('#handle').setAttribute('aria-expanded', String(show));
-    $('#handle').setAttribute('aria-label', `${show ? 'Hide' : 'Show'} sandbox toolbar`);
+    $('#handle').setAttribute('aria-label', `${show ? 'Hide' : 'Show'} sandbox toolbar${state?.settings_request?.attention ? ' · Settings request' : ''}`);
   }
   function values() {
     return Object.fromEntries((section?.fields || []).map(field => {
@@ -123,6 +125,14 @@
       if (edited) button?.append(element('span','Unsaved changes','visually-hidden unsaved'));
       if (button) button.title = edited ? 'Unsaved changes' : '';
     }
+    $('#request-approve').hidden = !requestView || requestView.state !== 'pending';
+    $('#request-reject').hidden = !requestView || requestView.state !== 'pending';
+    $('#request-approve').disabled = requestBusy || !requestReview?.ready || applying;
+    $('#request-reject').disabled = Boolean(requestBusy || requestReading);
+    $('#request-approve').textContent = requestBusy === 'approve' ? 'Approving…' : requestReview?.approve_label || 'Approve changes';
+    $('#request-reject').textContent = requestBusy === 'reject' ? 'Rejecting…' : 'Reject request';
+    $('#request-refresh').disabled = Boolean(requestBusy || requestReading);
+    if (requestView) { $('#apply').hidden = true; $('#discard').hidden = true; }
   }
   function dirty() {
     if (discoveryRequest) {
@@ -132,10 +142,13 @@
     generation++;
     pending = false;
     plan = null;
+    requestView = null; requestReview = null;
+    $('#request-panel').hidden = true;
     $('#review').hidden = true;
     $('#section').hidden = !section;
     view(section ? 'section' : 'categories');
     controls();
+    requestIndicator();
   }
   function remember() {
     if (!section) return;
@@ -184,6 +197,95 @@
     $('#section').hidden = true;
     navigation(); dirty();
   }
+  function requestIndicator() {
+    const current = state?.settings_request;
+    const shown = Boolean(current?.attention);
+    $('#request-open').hidden = !shown;
+    $('#request-dot').hidden = !shown;
+    $('#handle').setAttribute('aria-label', `${$('#toolbar').hidden ? 'Show' : 'Hide'} sandbox toolbar${shown ? ' · Settings request' : ''}`);
+    $('#request-refresh').textContent = current?.id && requestView?.id && current.id !== requestView.id ? 'Review current request' : 'Refresh request';
+    let button = $('#categories [data-request-nav]');
+    if (!shown && !current?.id && !requestView) { button?.remove(); return; }
+    if (!button) {
+      button = element('button',undefined,'request-navigation'); button.dataset.requestNav = '';
+      const copy = element('span',undefined,'nav-copy');
+      copy.append(element('span','Settings request','nav-label'),element('span','','nav-value'));
+      button.append(icon('request'),copy,icon('chevron')); button.onclick = () => openRequest();
+      $('#categories').prepend(button);
+    }
+    button.querySelector('.nav-value').textContent = current?.status_label || 'Review request';
+    if (requestView) button.setAttribute('aria-current','page'); else button.removeAttribute('aria-current');
+  }
+  function renderRequest(current, reviewed = null) {
+    requestView = current;
+    requestReview = reviewed;
+    $('#request-state').textContent = [current.label,current.status_label].filter(Boolean).join(' · ');
+    $('#request-changes').replaceChildren(...(reviewed?.summary || current.summary || []).map(line=>element('li',line)));
+    $('#request-effects').replaceChildren(...(reviewed?.notes || []).map(line=>element('li',line)));
+    const reason = reviewed?.reason ?? current.request?.reason;
+    $('#request-reason-block').hidden = !reason;
+    $('#request-reason').textContent = reason || '';
+    $('#request-message').textContent = reviewed?.message || current.message || '';
+    $('#request-diagnostic').hidden = !current.host_error;
+    $('#request-diagnostic pre').textContent = current.host_error || '';
+    $('#request-setup').hidden = !reviewed?.setup_section;
+    $('#request-refresh').textContent = state?.settings_request?.id && state.settings_request.id !== current.id ? 'Review current request' : 'Refresh request';
+    controls(); requestIndicator();
+  }
+  async function openRequest(id = state?.settings_request?.id, focus = true) {
+    if (requestBusy) return;
+    remember(); section = null; plan = null; pending = false;
+    const owner = ++generation;
+    requestReading = owner;
+    requestView = {id, state:'loading'}; requestReview = null;
+    $('#section').hidden = true; $('#review').hidden = true; $('#job-output').hidden = true;
+    $('#request-panel').hidden = false; $('#drawer').hidden = false; view('request');
+    $('#settings').setAttribute('aria-expanded','true'); toolbar(false); navigation();
+    renderRequest({id,state:'loading',status_label:'Loading request…'});
+    if (focus) $('#request-title').focus();
+    try {
+      const current = await request('/request-status',id ? {id} : {});
+      if (owner !== generation || !requestView) return;
+      renderRequest(current);
+      if (current.state === 'pending') {
+        const reviewed = await request('/request-review',{id:current.id});
+        if (owner !== generation || !requestView) return;
+        renderRequest(current,reviewed);
+      }
+    } catch (error) {
+      if (owner !== generation || !requestView) return;
+      requestReview = null;
+      renderRequest({...requestView,state:'unavailable',status_label:'Connection unavailable',message:error.message});
+    } finally {
+      if (requestReading === owner) { requestReading = null; controls(); }
+    }
+  }
+  async function decideRequest(action) {
+    const current = requestView, reviewed = requestReview;
+    if (!current || requestBusy || requestReading || (action === 'approve' && !reviewed?.ready)) return;
+    const owner = ++generation;
+    requestBusy = action; controls();
+    try {
+      const result = await request(`/request-${action}`,action === 'approve' ? {review_id:reviewed.review_id} : {id:current.id});
+      if (owner === generation && requestView) {
+        requestReview = null;
+        renderRequest({...current,...result,status_label:result.state === 'applying' ? 'Applying' : result.state === 'rejected' ? 'Rejected' : result.state === 'already_satisfied' ? 'Already available' : current.status_label});
+      }
+      if (result.job) state = {...state,job:result.job};
+    } catch (error) {
+      if (owner === generation && requestView) {
+        requestReview = null; $('#request-message').textContent = error.message;
+      }
+    } finally {
+      requestBusy = false; controls(); void pollState();
+    }
+  }
+  $('#request-open').onclick = () => openRequest();
+  $('#request-back').onclick = () => { categories(); $('#categories button')?.focus(); };
+  $('#request-refresh').onclick = () => openRequest();
+  $('#request-setup').onclick = () => { const target = requestReview?.setup_section; if (target) choose(target); };
+  $('#request-approve').onclick = () => decideRequest('approve');
+  $('#request-reject').onclick = () => decideRequest('reject');
   function multi(field) {
     const group = element('fieldset'); group.id = field.key;
     group.append(element('legend',field.label));
@@ -517,16 +619,21 @@
     const network = state.controls.find(group=>group.id === 'network').fields[0];
     $('#mode').textContent = network.choices.find(([,value])=>value === state.network)[0].split(' — ')[0];
     $('#mode').title = `${network.label}: ${$('#mode').textContent}`;
-    if (initial || (!section && categoryKey !== JSON.stringify(state.controls.map(({id,label})=>[id,label])))) categories();
+    if (initial || (!section && !requestView && categoryKey !== JSON.stringify(state.controls.map(({id,label})=>[id,label])))) categories();
     navigation();
+    requestIndicator();
     applying = state.job?.status === 'running';
-    const editorChanged = state.editor && $('#editor').getAttribute('src') !== state.editor;
+    // Track the ready editor's actual lifetime, independently of job feedback.
+    // A request, CLI job or rollback can replace it while keeping the same URL.
+    const editorChanged = state.editor && ($('#editor').getAttribute('src') !== state.editor ||
+      Boolean(editorRevision && state.editor_revision && editorRevision !== state.editor_revision));
     if (editorChanged) $('#editor').src = state.editor;
+    if (state.editor && state.editor_revision) editorRevision = state.editor_revision;
     $('#connection').textContent = state.editor || applying ? '' : 'The browser editor is not running. Open this sandbox from Factory to reconnect.';
-    if (applying) {
+    if (applying && !state.job.request_id) {
       sessionStorage.setItem('factory-watched-job',state.job.id);
       status(`${state.job.title || 'Settings'}: applying. You can close this panel; the operation will continue.`);
-    } else if (state.job && displayedJob !== state.job.id && sessionStorage.getItem('factory-watched-job') === state.job.id) {
+    } else if (state.job && !state.job.request_id && displayedJob !== state.job.id && sessionStorage.getItem('factory-watched-job') === state.job.id) {
       displayedJob = state.job.id;
       sessionStorage.removeItem('factory-watched-job');
       let selected = section?.id;
@@ -534,12 +641,6 @@
       const applied = ownership?.id === state.job.id ? ownership.section : null;
       if (selected && selected !== applied) remember();
       if (ownership?.id === state.job.id) sessionStorage.removeItem('factory-job-owner');
-      // Replacement failure can restore the previous editor. Reconnect after
-      // either outcome, without reloading for a live settings/package change.
-      if (state.job.effect === 'replace' && !editorChanged && state.editor && sessionStorage.getItem('factory-reloaded-job') !== state.job.id) {
-        $('#editor').src = state.editor;
-      }
-      sessionStorage.setItem('factory-reloaded-job',state.job.id);
       if (state.job.status === 'succeeded') {
         if (applied) drafts.delete(applied);
         if (selected === applied && ownership?.root &&
@@ -555,6 +656,14 @@
       }
       $('#job-output').hidden = !state.job.output;
       $('#job-output pre').textContent = state.job.output || '';
+    }
+    const watched = state.settings_request;
+    // A watch snapshot can lag a completed decision. Never move a locally
+    // acknowledged outcome back to pending. Shared host status reconciles a
+    // dead worker; UI refreshes use that result without extra engine calls.
+    if (requestView && !requestBusy && requestView.state !== 'loading' && requestView.id === watched?.id &&
+        requestView.state !== watched.state && (requestView.state === 'pending' || watched.state !== 'pending')) {
+      void openRequest(requestView.id,false);
     }
     if (section && !pending && !applying && !plan) {
       const nextSection = findSection(section.id);

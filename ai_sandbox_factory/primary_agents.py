@@ -119,11 +119,11 @@ def check_ownership(config):
 
 
 def guidance(config, state):
-    from . import sandbox as core
+    from . import request_access, sandbox as core
     from .connectors import context
     current = agent(config)
     selected = options(config.get('options'))
-    lines = access_guidance(core.network_mode(config)) + [
+    lines = access_guidance(core.network_mode(config)) + request_access.guidance(config, state) + [
         f'The starting directory in the workspace is {json.dumps(folders.container_cwd(config))}.',
         'Read relevant project instructions in the workspace before editing.',
         'Run shell commands and access files through the native tools, which run inside this main agent sandbox.',
@@ -195,6 +195,7 @@ def prepare_workspace(config, state):
             'working_directory': folders.container_cwd(config),
             'native_approval': options(config.get('options'))['native_approval'],
             'browser': options(config.get('options'))['browser'],
+            'settings_requests': (Path(state) / 'primary-runtime/settings-request.json').is_file(),
             'write_roots': [path for path, read_only in folders.roots(config) if not read_only],
         }
         key = agent(config) + '_web_search'
@@ -320,7 +321,7 @@ def mounts(config, state):
             '-v', f'{Path(state) / "primary-runtime"}:/run/primary-runtime:ro']
 
 
-def worker_start(config, container):
+def worker_start(config, container, *, settings_requests=False):
     if not enabled(config):
         return
     from . import sandbox as core
@@ -333,10 +334,12 @@ def worker_start(config, container):
     if current in ('codex', 'claude', 'agy'):
         _wait(config, container, "bash -c 'true </dev/tcp/127.0.0.1/3130'", f'The {AGENTS[current]} authentication connection did not start')
         core.run([engine, 'exec', container, 'python3', f'/opt/primary/{current}_client.py', '--factory-prepare'])
-    if current not in ('codex', 'claude', 'agy') or options(config.get('options'))['browser']:
+    tools_enabled = (current not in ('codex', 'claude', 'agy')
+                     or options(config.get('options'))['browser'] or settings_requests)
+    if tools_enabled:
         core.run([engine, 'exec', '-d', '-w', cwd, container, 'bash', '/opt/primary/worker.sh', current])
     sockets = []
-    if current not in ('codex', 'claude', 'agy') or options(config.get('options'))['browser']:
+    if tools_enabled:
         sockets.append('tools')
     ready = ' && '.join(f'socat -u /dev/null UNIX-CONNECT:/run/primary-workspace/{socket}.sock'
                         for socket in sockets)

@@ -201,6 +201,18 @@ class PrimaryAgentIsolation(unittest.TestCase):
                 self.assertEqual(bool(starts), browser)
                 self.assertIn('/dev/tcp/127.0.0.1/3130', wait.call_args_list[0].args[2])
 
+    def test_request_tool_service_starts_independently_of_browser_and_receiver(self):
+        for browser, requests in ((False, False), (False, True), (True, False), (True, True)):
+            with self.subTest(browser=browser, requests=requests), patch.object(sandbox, 'run') as run, \
+                    patch.object(primary_agents, '_wait') as wait, patch('ai_sandbox_factory.codex_history.migrate'):
+                config = {**self.config, 'options': {'browser': browser}}
+                primary_agents.worker_start(config, 'worker', settings_requests=requests)
+                starts = [call.args[0] for call in run.call_args_list if '-d' in call.args[0]]
+                self.assertEqual(bool(starts), browser or requests)
+                checks = [call.args[2] for call in wait.call_args_list]
+                self.assertEqual(any('tools.sock' in check for check in checks), browser or requests)
+                self.assertFalse(any('settings-requests/api.sock' in check for check in checks))
+
     def test_saving_native_approval_never_operates_on_containers(self):
         with TemporaryDirectory() as temp, patch.object(sandbox, 'run', side_effect=AssertionError('No runtime operation')):
             state = Path(temp)

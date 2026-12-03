@@ -166,7 +166,8 @@ def local_image():
     from .. import sandbox
     source = ROOT / 'companion'
     shared = ROOT.parent / 'containers/dev/cli-tools/factory_http.py'
-    digest = hashlib.sha256((sandbox.tree_digest(source) + shared.read_text()).encode()).hexdigest()[:16]
+    contract = ROOT.parent / 'containers/dev/shared'
+    digest = hashlib.sha256((sandbox.tree_digest(source) + shared.read_text() + sandbox.tree_digest(contract)).encode()).hexdigest()[:16]
     return 'localhost/pi-sandbox-factory-connector:' + digest
 
 
@@ -179,6 +180,8 @@ def build(config):
             with tempfile.TemporaryDirectory(prefix='factory-connector-build-') as temporary:
                 shutil.copytree(ROOT / 'companion', temporary, dirs_exist_ok=True)
                 shutil.copyfile(ROOT.parent / 'containers/dev/cli-tools/factory_http.py', Path(temporary) / 'factory_http.py')
+                for source in (ROOT.parent / 'containers/dev/shared').glob('*.py'):
+                    shutil.copyfile(source, Path(temporary) / source.name)
                 sandbox.run([config['engine'], 'build', '-t', local, temporary])
     return image_sources.ensure(config, 'connector', local, build_local)
 

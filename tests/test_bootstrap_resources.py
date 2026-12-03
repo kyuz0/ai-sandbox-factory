@@ -70,6 +70,19 @@ class BootstrapResourcesTest(unittest.TestCase):
     def prompts(self):
         return json.loads(self.settings.read_text())['prompts']
 
+    def test_file_protection_entry_tracks_bash_isolation_toggles(self):
+        full = '/opt/pi-security/packages/pi-sandbox/src/index.ts'
+        grep = '/opt/pi-security/packages/pi-sandbox/src/grep.ts'
+        for path in (full, grep):
+            self.container_path(path).parent.mkdir(parents=True, exist_ok=True)
+            self.container_path(path).touch()
+        for enabled in (True, False, True, False):
+            self.options.write_text(json.dumps({'compaction_recall': 'off', 'inner_sandbox':enabled}))
+            self.launch()
+            entries = json.loads(self.settings.read_text())['extensions']
+            self.assertEqual(full in entries, enabled)
+            self.assertEqual(grep in entries, not enabled)
+
     def test_omitted_prompts_remove_only_profile_registration(self):
         self.declare({'skills': []})
         self.launch()

@@ -152,12 +152,27 @@ class FolderTests(unittest.TestCase):
         template = json.loads((sandbox.ROOT / 'containers/dev/security/config/permissions.json').read_text())
         original = copy.deepcopy(template['permission']['path'])
         result = folders.permissions(template, config)['permission']
+        self.assertEqual(result['external_directory_read']['/mnt'], 'allow')
+        self.assertNotIn('/mnt/*', result['external_directory_read'])
+        self.assertNotIn('/mnt', result['external_directory_write'])
         self.assertEqual(result['external_directory_read']['/mnt/reference/*'], 'allow')
         self.assertEqual(result['external_directory_write']['/mnt/reference/*'], 'deny')
         self.assertEqual(result['external_directory_write']['/workspace/*'], 'allow')
         self.assertEqual(result['path'], original)
         self.assertNotIn('/mnt/reference2/*', result['external_directory_read'])
         self.assertNotIn(str(self.root), folders.guidance(config))
+
+    def test_old_snapshot_does_not_gain_parent_access_without_runtime_protection(self):
+        template = {'permission': {'path': {'*.env': 'deny'}}}
+        result = folders.permissions(template, self.config)['permission']
+        self.assertNotIn('/mnt', result['external_directory_read'])
+
+    def test_empty_mount_parent_is_discoverable_without_granting_child_paths(self):
+        template = json.loads((sandbox.ROOT / 'containers/dev/security/config/permissions.json').read_text())
+        result = folders.permissions(template, self.config)['permission']
+        self.assertEqual(result['external_directory_read']['/mnt'], 'allow')
+        self.assertFalse(any(path.startswith('/mnt/') for path in result['external_directory_read']))
+        self.assertFalse(any(path.startswith('/mnt') for path in result['external_directory_write']))
 
     def test_cwd_update_preserves_container_and_private_state(self):
         state = self.state / 'demo'; state.mkdir()

@@ -645,6 +645,7 @@ def start_background(container, cwd, preferences, state, open_tab, lock_fd, *, c
         if not url.startswith(('http://', 'https://')):
             process.wait(timeout=15)
             raise ValueError('Browser editor failed to start; see ' + str(state / 'browser-editor.log'))
+        host_platform.reap_background(process)
         show_url(url, open_tab)
     finally:
         os.close(read_fd)

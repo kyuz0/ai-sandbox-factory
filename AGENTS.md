@@ -14,6 +14,10 @@ and local commit. If blocked, state the specific blocker and what remains. Never
 report a diagnosis or proposed fix as completed implementation. Keep publication
 and user-environment changes subject to the user's current authorization.
 
+Before an experiment, identify the unresolved question and check the source,
+existing tests and retained results. Reuse evidence for unchanged behavior.
+Test the new integration boundary instead of rediscovering a known restriction.
+
 ## Public repository
 
 HARD GATE — this repository is public. Review every staged file and commit message
@@ -114,6 +118,19 @@ Keep the inner command sandbox, outer container, gateway and credential companio
 separate. Approval never grants host access. Automatic approval returns failures
 to Pi without a human dialog; assisted mode enables human fallback.
 `ask_user_question` goes directly to the user without reviewer authorization.
+Settings-request capabilities stay bound to the saved sandbox instance, engine
+and Factory state root. Keep approval authority on the host. Bind each approval
+to the exact request, normalized operation and reviewed settings revision; take
+lifecycle and job ownership before claiming it. Preserve a separate durable job
+receipt through worker failure and browser-job rotation. Treat the agent's reason
+as plain text and test a permitted request alongside forged decisions and stale reviews.
+Persist registration attempts before sending them: a lost reply or unfinished
+setup is not proof that no capability exists. Test deletion both before registration
+and after a registered token's reply is lost. An unreadable sibling makes shared
+ownership uncertain; preserve its records and shared storage while allowing
+healthy sandboxes and exact-instance revocation to work. Fsync private staged
+receipts before replacing the previous file. Test stale worker callbacks after a
+terminal result so they cannot overwrite it or repeat its operation.
 Necessary credential use for the user's requested service workflow is ordinary
 operation, including private same-service session handoff. Preserve contextual
 review and later user clarification; never substitute a blanket credential-use
@@ -149,6 +166,13 @@ Use container architecture for binary downloads, not the Python host architectur
 Browser supervisors must work without `fork`, `/proc` or Linux pidfds on the host.
 Keep generated browser origins separate per sandbox and validate Host and Origin.
 Do not solve VM mount failures with recursive ownership changes or wider host mounts.
+
+Recursive content searches must enforce protected-file rules for every file,
+not just the starting folder. Pair direct reads with Bash/native grep, context
+lines, hidden/deep files, aliases and public templates. Test protection enabled
+and disabled, and native file tools with Bash isolation disabled. A mounted
+read-only folder still needs the selected credential-file protection. Preserve
+native tool activation and formatting when wrapping execution.
 
 ### Trust boundaries for files
 
@@ -208,6 +232,10 @@ Do not solve VM mount failures with recursive ownership changes or wider host mo
   on the stack. Use `live_event_control` for a queued event’s source. Shutdown
   starts before children are removed; `is_mounted` can remain true after removal,
   and one attached sibling does not prove the rest of a view exists.
+  Give async bookkeeping private names and check the framework's base attributes
+  before adding them. Textual's `loading` reactive controls its loading overlay;
+  a request token must never be stored there. Exercise the rendered controls,
+  including their visibility and geometry, after asynchronous initialization.
   Check request identity on success and failure so an older result cannot
   overwrite a newer one. Invalidate a request when leaving its choice even if
   no replacement request starts. Keep independent load and save state separate.
@@ -250,6 +278,9 @@ Do not solve VM mount failures with recursive ownership changes or wider host mo
   directory to their subprocesses. Real-engine tests use production lock paths
   and unique sandbox names. Arrange contention explicitly when testing it.
   Exercise affected tests alongside real jobs before calling the workflow finished.
+- Keep detached `Popen` children owned until they are reaped. Use
+  `host_platform.reap_background` for successful background launches; startup
+  failure paths must also retain ownership.
 - When adding process supervision, check which process each interruption test
   targets. Test worker death separately from cancellation of its supervisor.
 - A child's ready marker does not prove the parent has finished subprocess
@@ -514,6 +545,12 @@ specificity. Put overrides at the appropriate stylesheet precedence and check
 rendered control text as well as widget bounds after a label changes.
 
 ### Browser controls
+
+Editor reconnection follows the ready editor's process identity, independently
+from job feedback or navigation. Keep the last valid identity across temporary
+unavailability. Test same-address replacement and rollback, completion between
+polls and unrelated job rotation; preserve host drafts and avoid extra reloads.
+Never expose the editor's private control token to the browser.
 
 HARD GATE — browser toolbars and notches overlay the editor. Never reserve
 blank space, margins or padding for them. Collapsing, expanding or hovering

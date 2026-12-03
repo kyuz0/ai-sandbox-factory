@@ -3,6 +3,7 @@ FROM docker.io/library/node:24-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7a
 ARG FACTORY_APT_REFRESH=46480320439-1
 ARG NPM_VERSION=11.21.3
 COPY cli-tools/ /opt/cli-tools/
+COPY shared/ /opt/cli-tools/
 RUN sh /opt/cli-tools/install.sh \
     && npm install --global --engine-strict "npm@${NPM_VERSION}" && npm cache clean --force
 USER node

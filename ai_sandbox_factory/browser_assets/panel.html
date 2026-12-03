@@ -9,12 +9,14 @@
   <header id="toolbar" hidden aria-label="Sandbox toolbar">
     <span class="sandbox-identity"><span data-icon="sandbox"></span><span id="sandbox-name"></span></span>
     <span class="network-status"><span data-icon="network"></span><span id="mode">Restricted</span></span>
+    <button id="request-open" hidden aria-label="Settings request" title="Settings request"><span data-icon="request"></span><span class="button-label">Settings request</span></button>
     <button id="settings" aria-expanded="false" aria-label="Settings" title="Settings"><span data-icon="settings"></span><span class="button-label">Settings</span></button>
     <button id="fullscreen" aria-label="Full screen" title="Full screen"><span data-icon="fullscreen"></span><span class="button-label">Full screen</span></button>
   </header>
   <button id="handle" aria-controls="toolbar" aria-expanded="false"
           aria-label="Show sandbox toolbar" title="Sandbox toolbar">
     <span class="grip" aria-hidden="true"></span>
+    <span id="request-dot" hidden aria-hidden="true"></span>
   </button>
 </div>
 <main>
@@ -41,6 +43,18 @@
         <button id="edit-change" class="text-button"><span data-icon="back"></span>Back to settings</button>
         <h2 tabindex="-1">Review changes</h2><div id="change"></div><ul id="effect"></ul><div id="review-files"></div>
       </div>
+      <div id="request-panel" hidden>
+        <button id="request-back" class="text-button"><span data-icon="back"></span>All settings</button>
+        <h2 id="request-title" tabindex="-1">Settings request</h2>
+        <p id="request-state" class="secondary" role="status"></p>
+        <ul id="request-changes" class="request-changes"></ul>
+        <ul id="request-effects"></ul>
+        <div id="request-reason-block" hidden><h3>Agent’s reason</h3><p id="request-reason"></p></div>
+        <p id="request-message" role="status"></p>
+        <details id="request-diagnostic" hidden><summary>Diagnostic output</summary><pre></pre></details>
+        <button id="request-setup" hidden>Configure Web Search</button>
+        <button id="request-refresh" class="text-button">Refresh request</button>
+      </div>
       <details id="job-output" hidden><summary>Diagnostic output</summary><pre></pre></details>
     </div>
   </div>
@@ -50,7 +64,7 @@
       <button id="export-settings" class="text-button" title="Download saved settings and the applied container profile"><span data-icon="download"></span><span>Export settings</span></button>
       <button id="discard" class="text-button" hidden>Discard edits</button>
     </div>
-    <div class="actions-primary"><button id="cancel">Close</button><button id="apply" class="primary" disabled>Review changes</button></div>
+    <div class="actions-primary"><button id="cancel">Close</button><button id="request-reject" hidden>Reject request</button><button id="request-approve" class="primary" hidden disabled>Approve changes</button><button id="apply" class="primary" disabled>Review changes</button></div>
   </div>
 </aside>
 <script src="/panel.js"></script>

@@ -1,0 +1,400 @@
+"""Immutable host reviews, shared-job arbitration and trustworthy request outcomes."""
+from contextlib import contextmanager
+import fcntl
+import hashlib
+import json
+from pathlib import Path
+import secrets
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+from ai_sandbox_factory import operation_locks, operations, request_access, settings_jobs, settings_requests, settings_plan
+from ai_sandbox_factory.connectors.companion.request_broker import Receiver
+from ai_sandbox_factory.connectors.companion.request_store import Store
+from ai_sandbox_factory.containers.dev.shared import request_contract as contract
+from ai_sandbox_factory.sandbox_options import write_json
+
+
+class HostRequests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.state = self.root / 'example'
+        self.state.mkdir()
+        self.locks = self.root / 'locks'
+        self.locks.mkdir()
+        lock_patch = patch.object(operation_locks, 'private_runtime_dir', return_value=self.locks)
+        lock_patch.start()
+        self.addCleanup(lock_patch.stop)
+        self.config = {'name': 'example', 'engine': 'podman', 'network': 'allowlist', 'options': {}, 'model_providers': []}
+        write_json(self.state / 'config.json', self.config)
+        (self.state / 'allowlist.txt').write_text('# Keep this comment\nexisting.example:443\n')
+        self.instance = secrets.token_hex(16)
+        self.token = secrets.token_urlsafe(32)
+        request_access._write(request_access.directory(self.state) / 'enrollment.json', {
+            'version': 1, 'root': request_access.identity(self.config, self.root), 'name': 'example',
+            'instance': self.instance, 'token': self.token})
+        self.store = Store(self.root / 'receiver.sqlite')
+        self.addCleanup(self.store.close)
+        self.store.register(self.instance, hashlib.sha256(self.token.encode()).hexdigest(), list(contract.INTENTS))
+        self.receiver = Receiver(self.store)
+        self.control = patch.object(request_access, 'control', side_effect=lambda config, root, value, **kw: self.receiver.control(value)).start()
+        self.addCleanup(patch.stopall)
+        self.requests = settings_requests.Requests(operations.Service(self.root))
+        self.request = {'version': 1, 'intent': {'type': contract.DESTINATIONS,
+            'destinations': [{'host': 'docs.example', 'port': 443}]}, 'reason': 'Read the task documentation.'}
+
+    def submit(self, request=None):
+        return self.store.submit(self.instance, request or self.request)['id']
+
+    def save_config(self, **changes):
+        self.config.update(changes)
+        write_json(self.state / 'config.json', self.config)
+
+    @contextmanager
+    def busy_job(self):
+        with (settings_jobs.directory(self.state) / 'job.lock').open('a+') as file:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield
+
+    def test_review_is_additive_and_approval_launches_exact_review_under_both_locks(self):
+        request_id = self.submit()
+        review = self.requests.review('example', request_id)
+        self.assertEqual(review['summary'], ['Allow docs.example:443'])
+        self.assertEqual(review['runtime_effect'], 'live-network')
+        self.assertNotIn(self.token, json.dumps(review))
+        def launch(state, plan, **kw):
+            self.assertTrue(operation_locks.in_use('example'))
+            self.assertTrue(settings_jobs.locked(settings_jobs.directory(state) / 'job.lock'))
+            self.assertEqual(plan['changes'], {'allowlist': '# Keep this comment\nexisting.example:443\ndocs.example:443\n'})
+            self.assertEqual(self.store.get(self.instance)['job_id'], kw['identifier'])
+            receipt = json.loads((request_access.directory(state) / 'job.json').read_text())
+            self.assertEqual(receipt['binding'], kw['request_binding'])
+            return {'id': kw['identifier'], 'status': 'running'}
+        with patch.object(settings_jobs, 'start_job', side_effect=launch) as launched:
+            result = self.requests.approve('example', review['review_id'])
+        self.assertEqual(result['state'], 'applying')
+        self.assertEqual(launched.call_count, 1)
+        self.assertFalse(operation_locks.in_use('example'))
+        with self.assertRaisesRegex(ValueError, 'no longer current'):
+            self.requests.approve('example', review['review_id'])
+        self.assertEqual((self.state / 'allowlist.txt').read_text(), '# Keep this comment\nexisting.example:443\n')
+
+    def test_lifecycle_or_manual_job_contention_never_claims_pending_request(self):
+        request_id = self.submit()
+        review = self.requests.review('example', request_id)
+        for path in (operation_locks._path('sandbox:example'), settings_jobs.directory(self.state) / 'job.lock'):
+            with self.subTest(lock=path.name), path.open('a+') as file:
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with self.assertRaisesRegex(ValueError, 'already running|another Factory operation'):
+                    self.requests.approve('example', review['review_id'])
+                self.assertEqual(self.store.get(self.instance)['state'], 'pending')
+                self.assertTrue((request_access.directory(self.state) / 'review.json').exists())
+
+    def test_review_drift_supersession_cancel_and_exact_rejection(self):
+        request_id = self.submit()
+        first = self.requests.review('example', request_id)
+        second = self.requests.review('example', request_id)
+        with self.assertRaisesRegex(ValueError, 'no longer current'):
+            self.requests.approve('example', first['review_id'])
+        (self.state / 'allowlist.txt').write_text('changed.example:443\n')
+        with self.assertRaisesRegex(ValueError, 'changed after review'):
+            self.requests.approve('example', second['review_id'])
+        third = self.requests.review('example', request_id)
+        with self.assertRaises(ValueError):
+            self.requests.reject('example', secrets.token_hex(16))
+        self.store.decide(self.instance, request_id, 'cancelled')
+        with self.assertRaisesRegex(ValueError, 'no longer current'):
+            self.requests.approve('example', third['review_id'])
+        fresh = self.submit({**self.request, 'reason': 'A different task.'})
+        self.assertEqual(self.requests.reject('example', fresh)['state'], 'rejected')
+
+    def test_receipt_write_failure_prevents_claim_and_leaves_review_usable(self):
+        request_id = self.submit()
+        review = self.requests.review('example', request_id)
+        with patch.object(settings_requests, 'write_json', side_effect=OSError('No space left on device')):
+            with self.assertRaisesRegex(OSError, 'No space'):
+                self.requests.approve('example', review['review_id'])
+        self.assertEqual(self.store.get(self.instance)['state'], 'pending')
+        self.assertTrue((request_access.directory(self.state) / 'review.json').exists())
+
+    def test_spawn_failure_keeps_private_diagnostic_in_host_receipt(self):
+        request_id = self.submit()
+        review = self.requests.review('example', request_id)
+        detail = 'Permission denied opening /home/private-fixture/configuration'
+        with patch.object(settings_jobs, 'start_job', side_effect=OSError(detail)):
+            with self.assertRaisesRegex(OSError, 'Permission denied'):
+                self.requests.approve('example', review['review_id'])
+        public = self.store.public(self.store.get(self.instance))
+        self.assertEqual(public['state'], 'failed')
+        self.assertNotIn('/home/private-fixture', json.dumps(public))
+        self.assertIn(detail, self.requests.show('example')['host_error'])
+
+    def test_lost_claim_reply_or_death_after_claim_never_replays_approval(self):
+        for fault in ('reply', 'death'):
+            with self.subTest(fault=fault):
+                request_id = self.submit({**self.request, 'reason': fault})
+                review = self.requests.review('example', request_id)
+                def control(config, root, value, **kw):
+                    result = self.receiver.control(value)
+                    if fault == 'reply' and value['operation'] == 'claim':
+                        raise OSError('Connection reset after claim')
+                    return result
+                with patch.object(request_access, 'control', side_effect=control), \
+                     patch.object(settings_jobs, 'start_job', side_effect=KeyboardInterrupt) as launch:
+                    with self.assertRaises((OSError, KeyboardInterrupt)):
+                        self.requests.approve('example', review['review_id'])
+                self.assertEqual(self.store.get(self.instance)['state'], 'applying')
+                with patch.object(settings_jobs, 'start_job') as retry:
+                    status = self.requests.show('example', request_id)
+                self.assertEqual(status['state'], 'interrupted')
+                retry.assert_not_called()
+                self.assertEqual(launch.call_count, int(fault == 'death'))
+
+    def test_trusted_completion_survives_lost_settlement_and_browser_receipt_rotation(self):
+        request_id = self.submit()
+        current = self.store.get(self.instance)
+        binding = settings_requests._binding(self.instance, current, secrets.token_hex(16))
+        self.store.claim(self.instance, request_id, current['hash'], binding['job'])
+        request_access._write(request_access.directory(self.state) / 'job.json', {'binding': binding, 'state': 'prepared', 'intent': self.request['intent']})
+        with patch.object(request_access, 'control', side_effect=OSError('Receiver restarting')), patch('builtins.print'):
+            settings_requests.completed(self.state, binding, {'id': binding['job'], 'status': 'succeeded', 'completion': 'Network rules updated.'})
+        write_json(settings_jobs.directory(self.state) / 'job.json', {'id': secrets.token_hex(16), 'status': 'succeeded'})
+        self.assertEqual(self.requests.show('example', request_id)['state'], 'applied')
+        self.assertEqual(self.store.get(self.instance)['message'], 'Network rules updated.')
+        with self.assertRaisesRegex(ValueError, 'identity changed'):
+            settings_requests.completed(self.state, {**binding, 'job': secrets.token_hex(16)}, {'id': binding['job'], 'status': 'succeeded'})
+
+    def test_status_reader_rechecks_completion_before_writing_interrupted(self):
+        request_id = self.submit()
+        current = self.store.get(self.instance)
+        binding = settings_requests._binding(self.instance, current, secrets.token_hex(16))
+        self.store.claim(self.instance, request_id, current['hash'], binding['job'])
+        request_access._write(request_access.directory(self.state) / 'job.json',
+                             {'binding': binding, 'state': 'prepared', 'intent': self.request['intent']})
+        calls = 0
+        def finish_between_reads(config, root, value, **kw):
+            nonlocal calls
+            result = self.receiver.control(value)
+            if value['operation'] == 'get':
+                calls += 1
+                if calls == 1:
+                    settings_requests.completed(self.state, binding,
+                        {'id': binding['job'], 'status': 'succeeded', 'completion': 'Destinations updated.'})
+            return result
+        with patch.object(request_access, 'control', side_effect=finish_between_reads):
+            status = self.requests.show('example')
+        self.assertEqual(status['state'], 'applied')
+        self.assertEqual(json.loads((request_access.directory(self.state) / 'job.json').read_text())['state'], 'applied')
+
+    def test_same_visible_summary_with_changed_normalized_operation_requires_review(self):
+        request_id = self.submit()
+        review = self.requests.review('example', request_id)
+        original = self.requests.service.preview_settings
+        def altered(name, changes):
+            plan = original(name, changes)
+            return {**plan, 'changes': {**plan['changes'], 'curlie_list': 'different-cached-list'}}
+        with patch.object(self.requests.service, 'preview_settings', side_effect=altered), \
+             patch.object(settings_jobs, 'start_job') as launch:
+            with self.assertRaisesRegex(ValueError, 'effects changed after review'):
+                self.requests.approve('example', review['review_id'])
+        self.assertEqual(self.store.get(self.instance)['state'], 'pending')
+        launch.assert_not_called()
+
+    def test_worker_rejects_modified_input_and_keeps_host_diagnostics_out_of_agent_status(self):
+        request_id = self.submit()
+        current = self.store.get(self.instance)
+        binding = settings_requests._binding(self.instance, current, secrets.token_hex(16))
+        self.store.claim(self.instance, request_id, current['hash'], binding['job'])
+        changes = {'allowlist': 'docs.example:443\n'}
+        revision = settings_plan.revision(self.state)
+        request_access._write(request_access.directory(self.state) / 'job.json', {
+            'binding': binding, 'state': 'prepared', 'intent': self.request['intent'],
+            'revision': revision, 'operation_digest': settings_requests.operation_digest(changes)})
+        settings_requests.verify_worker(self.state, binding, changes, revision)
+        with self.assertRaisesRegex(ValueError, 'no longer matches'):
+            settings_requests.verify_worker(self.state, binding, {'allowlist': 'unreviewed.example:443'}, revision)
+        detail = 'Could not read /home/private-fixture/secret-configuration; upstream exit 23.'
+        settings_requests.completed(self.state, binding, {'id': binding['job'], 'status': 'failed', 'exit_code': 23, 'error': detail})
+        self.requests.show('example')
+        public = self.store.public(self.store.get(self.instance))
+        self.assertNotIn('/home/private-fixture', json.dumps(public))
+        self.assertIn('exit 23', public['message'])
+        self.assertEqual(self.requests.show('example')['host_error'], detail)
+
+    def test_another_running_manual_job_cannot_mask_an_interrupted_request(self):
+        request_id = self.submit()
+        current = self.store.get(self.instance)
+        self.store.claim(self.instance, request_id, current['hash'], secrets.token_hex(16))
+        write_json(settings_jobs.directory(self.state) / 'job.json', {'id': secrets.token_hex(16), 'status': 'running'})
+        with self.busy_job():
+            status = self.requests.show('example', request_id)
+        self.assertEqual(status['state'], 'interrupted')
+
+    def test_unrestricted_and_existing_destinations_settle_without_a_worker(self):
+        for mode, text in (('unrestricted', ''), ('allowlist', 'docs.example:443\n')):
+            with self.subTest(mode=mode):
+                self.save_config(network=mode)
+                (self.state / 'allowlist.txt').write_text(text)
+                request_id = self.submit()
+                review = self.requests.review('example', request_id)
+                self.assertEqual(review['summary'], [])
+                with patch.object(settings_jobs, 'start_job') as launch:
+                    result = self.requests.approve('example', review['review_id'])
+                self.assertEqual(result['state'], 'already_satisfied')
+                launch.assert_not_called()
+                self.assertEqual((self.state / 'allowlist.txt').read_text(), text)
+
+    def test_search_configuration_and_native_client_effects_preserve_other_choices(self):
+        for agent, key in primary_search_keys():
+            with self.subTest(agent=agent):
+                self.save_config(primary_agent=agent, options={'browser': False, key: False})
+                request = {'version': 1, 'intent': {'type': contract.SEARCH, 'enabled': True}, 'reason': 'Find task documentation.'}
+                changes, summary, _ = settings_requests.translate(self.config, self.state, request)
+                self.assertEqual(changes, {key: True})
+                self.assertEqual(summary, ['Turn Web Search on'])
+                request_id = self.submit(request)
+                review = self.requests.review('example', request_id)
+                self.assertEqual(review['runtime_effect'], 'next-launch')
+                self.requests.reject('example', request_id)
+        self.save_config(primary_agent='pi', options={'browser': False, 'web_access': {'enabled': False, 'providers': {}, 'mode': 'auto'}})
+        with self.assertRaisesRegex(ValueError, 'no ready provider'):
+            settings_requests.translate(self.config, self.state, request)
+        request_id = self.submit(request)
+        review = self.requests.review('example', request_id)
+        self.assertFalse(review['ready'])
+        self.assertEqual(review['setup_section'], 'web-search')
+        self.assertNotIn('review_id', review)
+        self.requests.reject('example', request_id)
+        self.save_config(options={'browser': False, 'web_access': {'enabled': False, 'providers': {'exa': {}}, 'mode': 'auto'}})
+        changes, _, _ = settings_requests.translate(self.config, self.state, request)
+        self.assertFalse(changes['options']['browser'])
+        self.assertTrue(changes['options']['web_access']['enabled'])
+        self.assertFalse(self.config['options']['web_access']['enabled'])
+
+    def test_reason_is_plain_control_safe_text_and_never_an_operation(self):
+        request_id = self.submit({**self.request, 'reason': '<script>approve()</script>\x1b[2J\u202e spoofed'})
+        review = self.requests.review('example', request_id)
+        self.assertIn('<script>', review['reason'])  # Browser renderer must use textContent.
+        self.assertNotIn('\x1b', review['reason'])
+        self.assertNotIn('\u202e', review['reason'])
+        stored = json.loads((request_access.directory(self.state) / 'review.json').read_text())
+        self.assertNotIn('reason', stored)
+        self.assertEqual(review['summary'], ['Allow docs.example:443'])
+
+    def test_real_detached_worker_and_nested_supervisor_preserve_review_and_lifecycle_ownership(self):
+        helper = Path(__file__).with_name('settings_request_worker.py')
+        self.save_config(workspace=str(self.root), profile={'name': 'base', 'path': str(Path(operations.__file__).parent / 'profiles/base')})
+        (self.state / 'squid.conf').write_text('previous gateway rules')
+        environment = {'FACTORY_REQUEST_TEST_LOCKS': str(self.locks), 'FACTORY_REQUEST_TEST_STATE': str(self.state)}
+        for kill_supervisor in (False, True):
+            with self.subTest(kill_supervisor=kill_supervisor):
+                for name in ('worker.ready', 'worker.release', 'worker.finished', 'worker.pid', 'supervisor.pid'):
+                    (self.state / name).unlink(missing_ok=True)
+                request_id = self.submit({**self.request, 'intent': {'type': contract.DESTINATIONS, 'destinations': [
+                    {'host': 'second.example' if kill_supervisor else 'first.example', 'port': 443}]}})
+                review = self.requests.review('example', request_id)
+                real_command = settings_jobs.host_platform.python_command
+                processes = []
+                real_spawn = subprocess.Popen
+                def spawn(*args, **kw):
+                    process = real_spawn(*args, **kw)
+                    processes.append(process)
+                    return process
+                def command(module, *argv):
+                    if module == 'ai_sandbox_factory.browser_shell':
+                        return [sys.executable, str(helper), 'runner', *argv[1:]]
+                    return real_command(module, *argv)
+                def milestone(name):
+                    deadline = time.monotonic() + 60
+                    while not (self.state / name).exists() and time.monotonic() < deadline:
+                        if name != 'worker.finished' and processes and processes[0].poll() is not None:
+                            break
+                        time.sleep(.02)
+                    log = settings_jobs.directory(self.state) / 'job.log'
+                    self.assertTrue((self.state / name).exists(), f'{name}: ' + (log.read_text() if log.exists() else 'No worker log.'))
+                with patch.dict(os.environ, environment), patch.object(settings_jobs.host_platform, 'python_command', side_effect=command), \
+                     patch.object(settings_jobs.subprocess, 'Popen', side_effect=spawn):
+                    result = self.requests.approve('example', review['review_id'])
+                try:
+                    milestone('worker.ready')
+                    self.assertTrue(operation_locks.in_use('example'))
+                    before = (settings_jobs.directory(self.state) / 'changes.json').read_bytes()
+                    if kill_supervisor:
+                        os.kill(int((self.state / 'supervisor.pid').read_text()), signal.SIGKILL)
+                        # The detached worker now waits in its settlement phase
+                        # while the surviving gated child owns the lifecycle.
+                        self.assertIsNone(processes[0].poll())
+                        self.assertTrue(operation_locks.in_use('example'), 'Nested gated child lost lifecycle ownership')
+                        self.assertEqual(self.requests.show('example')['state'], 'applying')
+                    with self.assertRaisesRegex(ValueError, 'another Factory operation'):
+                        settings_jobs.start_job(self.state, {'revision': review['revision'], 'changes': {}, 'runtime_effect': 'none'})
+                    self.assertEqual((settings_jobs.directory(self.state) / 'changes.json').read_bytes(), before)
+                finally:
+                    (self.state / 'worker.release').touch()
+                    processes[0].wait(timeout=60)
+                milestone('worker.finished')
+                deadline = time.monotonic() + 60
+                while operation_locks.in_use('example') and time.monotonic() < deadline:
+                    time.sleep(.02)
+                self.assertFalse(operation_locks.in_use('example'))
+                outcome = self.requests.show('example', request_id)
+                self.assertEqual(outcome['state'], 'interrupted' if kill_supervisor else 'applied')
+                self.assertIn('second.example:443' if kill_supervisor else 'first.example:443', (self.state / 'allowlist.txt').read_text())
+
+
+def primary_search_keys():
+    from ai_sandbox_factory.primary_workspace import WEB_SEARCH_OPTIONS
+    return WEB_SEARCH_OPTIONS.items()
+
+
+    def test_terminal_receipts_cannot_execute_or_be_overwritten_by_stale_workers(self):
+        request_id = self.submit()
+        review = self.requests.review('example', request_id)
+        with patch.object(settings_jobs, 'start_job', return_value={'status':'running'}):
+            result = self.requests.approve('example', review['review_id'])
+        path = self.state / 'settings-requests/job.json'
+        receipt = json.loads(path.read_text())
+        binding = receipt['binding']
+        settings_requests.completed(self.state, binding, {'id':binding['job'],'status':'succeeded','completion':'Applied.'})
+        saved = path.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'no longer matches'):
+            settings_requests.verify_worker(self.state, binding,
+                {'allowlist':'# Keep this comment\nexisting.example:443\ndocs.example:443\n'}, review['revision'])
+        settings_requests.completed(self.state, binding, {'id':binding['job'],'status':'failed','error':'Stale callback'})
+        self.assertEqual(path.read_bytes(), saved)
+        self.assertEqual(self.requests.show('example')['state'], 'applied')
+
+    def test_finish_ignores_prepared_or_deleted_or_reused_sandbox_without_creating_state(self):
+        request_id = self.submit()
+        reviewed = self.requests.review('example', request_id)
+        with patch.object(settings_jobs, 'start_job', return_value={'status':'running'}):
+            self.requests.approve('example', reviewed['review_id'])
+        binding = json.loads((self.state / 'settings-requests/job.json').read_text())['binding']
+        with patch.object(settings_requests, '_settle') as settle:
+            settings_requests.finish(self.state, binding)
+            settle.assert_not_called()
+            import shutil
+            shutil.rmtree(self.state)
+            settings_requests.finish(self.state, binding)
+            settle.assert_not_called()
+            self.assertFalse(self.state.exists())
+
+    def test_uncommitted_enrollment_uses_saved_availability_reason(self):
+        path = self.state / 'settings-requests/enrollment.json'
+        value = json.loads(path.read_text())
+        request_access._write(path, {**value, 'committed':False})
+        request_access._write(path.with_name('availability.json'), {'available':False,'message':'Receiver startup: missing helper'})
+        with self.assertRaisesRegex(ValueError, 'Receiver startup: missing helper'):
+            self.requests.show('example')
+
+
+if __name__ == '__main__':
+    unittest.main()

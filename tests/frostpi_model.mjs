@@ -398,6 +398,20 @@ http.createServer((request, response) => {
     } else if (tools.length && userText === 'Factory burst token meter fixture') {
       await streamOutputBurst(response);
       return;
+    } else if (userText === 'Factory settings request fixture') {
+      if (!tools.includes('sandbox_request')) throw new Error('Factory request tool missing');
+      if (!JSON.stringify(messages.filter(message=>message.role === 'system')).includes('Use sandbox_request'))
+        throw new Error('Factory request guidance missing from the model request');
+      delta = choice('sandbox_request', {action:'submit',request:{version:1,
+        intent:{type:'add_destinations',destinations:[{host:'docs.example.test',port:443}]},
+        reason:'Read the API documentation for this synthetic task.'}});
+    } else if (userText === 'Factory settings request status fixture') {
+      delta = choice('sandbox_request',{action:'status'});
+    } else if (last.role === 'tool' && last.tool_call_id?.startsWith('factory-sandbox_request-')) {
+      const result = JSON.parse(last.content);
+      if (result.state === 'pending' && result.id) delta = {content:'FACTORY SETTINGS REQUEST VERIFIED'};
+      else if (result.state === 'already_satisfied' && result.id) delta = {content:'FACTORY SETTINGS STATUS VERIFIED'};
+      else throw new Error('Unexpected request result: '+last.content);
     } else if (context.includes('RUN_FACTORY_FOLDER_ACCESS')) {
       if (!JSON.stringify(messages.filter(message => message.role === 'system')).includes('FACTORY FRESH PROJECT CONTEXT MARKER')) {
         throw new Error('Fresh project instructions were skipped');

@@ -1456,7 +1456,12 @@ fixture starts Pi CLI and FrostPi in a workspace subfolder. It checks Bash and
 native file tools in the workspace, nested mounted folders, and `/tmp`. It
 copies a file from the read-only mount to the writable mount, verifies its
 contents, and checks that reverse copies, read-only writes, and protected
-credential reads remain blocked. Neither client should show an approval prompt.
+credential reads remain blocked. It also exercises `/mnt` discovery and recursive
+Bash/native searches beside ordinary matches and public templates. Use
+`--folder-access unprotected` to verify the disabled setting, or
+`--folder-access native` to keep Bash native while protecting file tools. The
+native variant compares the actual Bash owner with the unmodified client.
+Neither client should show an approval prompt.
 
 Create a disposable workspace with an `app` subfolder and two separate host
 folders. Mount them as `reference` (read-only) and `output` (writable), using
@@ -1496,6 +1501,52 @@ The extension and its runtime dependencies are pinned in
 `ai_sandbox_factory/containers/dev/compaction-recall/package-lock.json`.
 Its Node requirement applies to both the container CLI and VS Code's remote
 Node runtime, which Pendant uses. Check both when updating this package.
+
+## Sandbox settings requests
+
+```sh
+PYTHONPATH=.:tests .venv/bin/python -m unittest test_settings_requests_contract test_settings_request_store test_settings_request_receiver test_request_access test_settings_requests test_request_feed test_settings_requests_ui test_browser_requests test_cli_management.RequestCommands
+PYTHONPATH=. .venv/bin/python tests/settings_requests_receiver.py --base-image CONNECTOR_IMAGE
+PYTHONPATH=. .venv/bin/python tests/settings_requests_clients.py --receiver-image CONNECTOR_IMAGE --pi-image PI_IMAGE
+PYTHONPATH=.:tests .venv/bin/python tests/frostpi_editor.py --image PI_IMAGE --output /tmp/factory-request-frostpi --settings-requests
+PYTHONPATH=.:tests .venv/bin/python tests/browser_settings_requests.py --output /tmp/factory-settings-request-browser
+PYTHONPATH=.:tests .venv/bin/python tests/settings_requests_lifecycle.py --output /tmp/factory-settings-request-live
+PYTHONPATH=.:tests .venv/bin/python tests/render_settings_requests.py --output /tmp/factory-settings-request-tui --png
+```
+
+Use locally cached Factory image IDs for the fixture arguments. The receiver test
+builds a thin disposable layer containing current source and removes its owned
+containers, volumes and image. It checks read-only multi-UID access, token and
+private-control isolation, watch ownership, restart persistence and revocation.
+The client fixture also accepts `--native-image codex=IMAGE`, `claude=IMAGE` or
+`agy=IMAGE`; it uses synthetic model services and no account credentials.
+The FrostPi check uses the production receiver and real host CLI review/approval.
+It verifies that the model receives the tool guidance, submits with Browser off
+and observes the result of a request whose setting is already available.
+
+Host tests force stale reviews, operation drift, cancellation and claim ordering,
+lost replies, receipt rotation and worker interruption. The real detached-worker
+test kills the CLI supervisor while its gated child retains lifecycle ownership.
+HTTP tests pair authorized approval with rejected navigation, form, cross-origin
+and forged-control requests. Feed tests cover process creation, instance changes
+and Q/Ctrl+Q shutdown. These checks complement the ordinary fresh-sandbox, editor,
+network and recovery gates.
+
+The live request fixture uses a disposable sandbox and local synthetic model,
+HTTP and search services. It applies browser/CLI approvals, verifies allowed and
+blocked destinations, gateway failure/rollback/retry, a save through the existing
+editor, an actual Pi search result, unopened editors and stopped sandboxes.
+
+The browser fixture uses a synthetic editor and the production authenticated
+request routes. It checks pending indicators without focus changes, preserved
+drafts, stale reviews, late success/failure, accepted work after dismissal and
+setup at desktop and narrow sizes. Same-address editor revisions exercise
+replacement, rollback and job rotation without losing drafts or opening a panel;
+the host API check ensures its private control token is excluded. The TUI renderer
+covers pending, setup, applying, failed and Alerts states at 80×24, 120×40 and
+220×50; add `--mono` for
+monochrome captures. Run `tests/check_button_heights.py test_settings_requests_ui`
+and inspect the rendered screens before committing.
 
 ## Terminal layout
 

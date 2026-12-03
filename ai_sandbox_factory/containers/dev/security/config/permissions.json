@@ -9,6 +9,7 @@
     "write": "allow", "edit": "allow", "skill": "allow",
     "bash": "allow", "bash_escalate": "allow", "subagent": "allow",
     "request_file_access": "allow",
+    "sandbox_request": "allow",
     "test_provider_connection": "allow",
     "advisor_status": "allow", "advisor_ask": "ask",
     "ask_user_question": "allow", "schedule_prompt": "allow",
@@ -19,6 +20,7 @@
     "browser_session_export": "ask",
     "web_search": "allow", "get_search_content": "allow", "fetch_content": "ask",
     "external_directory": "ask",
+    "external_directory_read": {"/mnt": "allow"},
     "path": {
       "*": "allow",
       "/opt/pi-security/*": "deny",

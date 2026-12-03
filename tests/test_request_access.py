@@ -1,0 +1,279 @@
+"""Enrollment identity, optional-service failure and pre-teardown revocation."""
+from contextlib import redirect_stdout
+import io
+import json
+from pathlib import Path
+import secrets
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from ai_sandbox_factory import request_access, sandbox
+from ai_sandbox_factory.containers.dev.shared import request_contract as contract
+from ai_sandbox_factory.sandbox_options import write_json
+
+
+class RequestAccess(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        locks = self.root / 'locks'
+        locks.mkdir()
+        self.enterContext(patch.object(request_access.operation_locks, 'private_runtime_dir', return_value=locks))
+        self.state = self.root / 'example'
+        self.state.mkdir()
+        self.config = {'name': 'example', 'engine': 'podman', 'uid': 1000, 'gid': 1000}
+        write_json(self.state / 'config.json', self.config)
+        self.volume = request_access.names(self.config, self.root)[1]
+        self.key = request_access.identity(self.config, self.root)
+        self.mounted = {'Mounts': [{'Destination': request_access.MOUNT, 'Name': self.volume, 'RW': False}]}
+
+    def engine(self, argv, **kwargs):
+        if 'tool-schema' in argv:
+            return subprocess.CompletedProcess(argv, 0, json.dumps(contract.tool_schema()), '')
+        if argv[1:3] == ['volume', 'inspect']:
+            return subprocess.CompletedProcess(argv, 0, json.dumps([{'Labels': {request_access.LABEL: self.key}}]), '')
+        raise AssertionError(f'Unexpected engine operation: {argv}')
+
+    def test_first_receiver_failure_retains_owned_mount_and_retry_commits_same_identity(self):
+        with patch.object(sandbox, 'run', side_effect=self.engine), \
+             patch.object(request_access, 'ensure', side_effect=ValueError('Receiver connection refused')), redirect_stdout(io.StringIO()):
+            mounts = request_access.prepare(self.config, self.state, None, 'fixture-image')
+        self.assertEqual(mounts, ['-v', self.volume + ':' + request_access.MOUNT + ':ro'])
+        pending = request_access.enrollment(self.config, self.state)
+        self.assertFalse(pending['committed'])
+        self.assertFalse((request_access.runtime(self.state, self.config) / 'settings-request.json').exists())
+        with patch.object(request_access, 'ensure'), patch.object(request_access, 'control') as control:
+            request_access.prepare(self.config, self.state, self.mounted, None)
+        committed = request_access.enrollment(self.config, self.state)
+        self.assertEqual(committed['instance'], pending['instance'])
+        self.assertEqual(committed['token'], pending['token'])
+        self.assertTrue(committed['committed'])
+        self.assertEqual(control.call_args.args[2]['operation'], 'register')
+        manifest = request_access.runtime(self.state, self.config) / 'settings-request.json'
+        self.assertEqual(manifest.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(set(json.loads(manifest.read_text())), {'version', 'token'})
+        self.assertNotIn(pending['token'], json.dumps(json.loads((request_access.directory(self.state) / 'availability.json').read_text())))
+
+    def test_unsupported_image_does_not_enroll_or_mount_even_if_other_sandboxes_use_receiver(self):
+        with patch.object(sandbox, 'run', return_value=subprocess.CompletedProcess([], 2, '', 'Missing helper')), \
+             patch.object(request_access, 'ensure') as ensure, redirect_stdout(io.StringIO()):
+            self.assertEqual(request_access.prepare(self.config, self.state, None, 'custom-image'), [])
+        ensure.assert_not_called()
+        self.assertIsNone(request_access.enrollment(self.config, self.state))
+        availability = json.loads((request_access.directory(self.state) / 'availability.json').read_text())
+        self.assertFalse(availability['available'])
+        self.assertIn('Missing helper', availability['message'])
+        self.assertIn('custom profile', availability['message'])
+
+    def test_old_workspace_is_not_replaced_or_started_to_add_a_mount(self):
+        with patch.object(sandbox, 'run') as run, patch.object(request_access, 'ensure') as ensure, redirect_stdout(io.StringIO()):
+            self.assertEqual(request_access.prepare(self.config, self.state, {'Mounts': []}, None), [])
+        run.assert_not_called()
+        ensure.assert_not_called()
+        self.assertIn('Container updates', (request_access.directory(self.state) / 'availability.json').read_text())
+
+    def test_mount_must_belong_to_same_root_and_be_read_only(self):
+        for mount in ({'Destination': request_access.MOUNT, 'Name': 'another-root', 'RW': False},
+                      {'Destination': request_access.MOUNT, 'Name': self.volume, 'RW': True}):
+            with self.subTest(mount=mount), patch.object(request_access, 'ensure') as ensure, redirect_stdout(io.StringIO()):
+                self.assertEqual(request_access.prepare(self.config, self.state, {'Mounts': [mount]}, None), [])
+            ensure.assert_not_called()
+            self.assertIn('read-only', (request_access.directory(self.state) / 'availability.json').read_text())
+
+    def enroll(self, *, committed=True):
+        value = {'version': 1, 'name': 'example', 'root': self.key, 'instance': secrets.token_hex(16),
+                 'token': secrets.token_urlsafe(32), 'committed': committed}
+        request_access._write(request_access.directory(self.state) / 'enrollment.json', value)
+        return value
+
+    def test_failed_initial_setup_is_deletable_after_positive_absence_check(self):
+        for committed in (False, True):
+            with self.subTest(committed=committed):
+                self.enroll(committed=committed)
+                missing = subprocess.CompletedProcess([], 1, '', 'no such volume')
+                with patch.object(request_access, '_owned', return_value=None), \
+                     patch.object(sandbox, 'run', return_value=missing), patch.object(request_access, 'ensure') as ensure, \
+                     patch.object(request_access, 'control') as control:
+                    request_access.disable(self.config, self.state)
+                    request_access.forget(self.config, self.state)
+                ensure.assert_not_called()
+                control.assert_not_called()
+
+    def test_missing_receiver_with_retained_ledger_repairs_only_shared_receiver_before_revoke(self):
+        value = self.enroll()
+        with patch.object(request_access, '_owned', return_value=None), patch.object(request_access, '_ledger_exists', return_value=True), \
+             patch.object(request_access, 'ensure', return_value={'Id': 'receiver', 'State': {'Running': True}}) as repair, \
+             patch.object(request_access, 'control') as control, patch.object(sandbox, 'run') as run:
+            request_access.disable(self.config, self.state)
+        repair.assert_called_once_with(self.config, self.root)
+        control.assert_called_once_with(self.config, self.root, {'operation': 'disable', 'instance': value['instance']}, starting=True)
+        run.assert_not_called()
+
+    def test_cannot_discard_identity_when_ledger_inspection_fails_or_volume_is_unowned(self):
+        self.enroll()
+        for result in (subprocess.CompletedProcess([], 125, '', 'Connection reset by peer'),
+                       subprocess.CompletedProcess([], 0, json.dumps([{'Labels': {}}]), '')):
+            with self.subTest(result=result), patch.object(request_access, '_owned', return_value=None), \
+                 patch.object(sandbox, 'run', return_value=result):
+                with self.assertRaisesRegex(ValueError, 'exit 125|unrelated'):
+                    request_access.disable(self.config, self.state)
+        self.assertIsNotNone(request_access.enrollment(self.config, self.state))
+
+    def test_identity_is_bound_to_engine_root_and_sandbox_name_and_not_in_guidance(self):
+        value = self.enroll()
+        self.assertNotEqual(self.key, request_access.identity({**self.config, 'engine': 'docker'}, self.root))
+        self.assertNotEqual(self.key, request_access.identity(self.config, self.root / 'demo'))
+        self.assertIsNone(request_access.enrollment({**self.config, 'name': 'copy'}, self.state))
+        self.assertEqual(request_access.guidance(self.config, self.state), [])
+        runtime = request_access.runtime(self.state, self.config)
+        request_access._write(runtime / 'settings-request.json', {'version': 1, 'token': value['token']})
+        text = '\n'.join(request_access.guidance(self.config, self.state))
+        self.assertIn('sandbox_request', text)
+        self.assertNotIn(value['token'], text)
+        self.assertNotIn(value['instance'], text)
+
+    def test_last_deletion_removes_only_owned_shared_resources(self):
+        value = self.enroll()
+        receiver = {'Id': 'owned-receiver', 'State': {'Running': True}}
+        with patch.object(request_access, '_owned', return_value=receiver), \
+             patch.object(request_access, '_find_volume', return_value={'Labels': {request_access.LABEL: self.key}}), \
+             patch.object(request_access, 'control') as control, patch.object(sandbox, 'run') as run:
+            request_access.forget(self.config, self.state)
+        control.assert_not_called()  # Last-owner cleanup needs no running receiver.
+        self.assertEqual([call.args[0] for call in run.call_args_list], [
+            ['podman', 'rm', '-f', 'owned-receiver'],
+            ['podman', 'volume', 'rm', self.volume],
+            ['podman', 'volume', 'rm', request_access.names(self.config, self.root)[2]]])
+        value = self.enroll()
+        with patch.object(request_access, '_owned', return_value=receiver), \
+             patch.object(request_access, 'inventory', return_value=([value['instance'], 'f' * 32], [])), \
+             patch.object(request_access, 'control'), patch.object(sandbox, 'run') as run:
+            request_access.forget(self.config, self.state)
+        run.assert_not_called()
+
+
+    def test_unattempted_registration_with_allocated_ledger_is_deletable_but_lost_reply_is_not_skipped(self):
+        with patch.object(sandbox, 'run', side_effect=self.engine), \
+             patch.object(request_access, 'ensure', side_effect=ValueError('Startup failed')), redirect_stdout(io.StringIO()):
+            request_access.prepare(self.config, self.state, None, 'fixture-image')
+        self.assertIs(request_access.enrollment(self.config, self.state)['registration_attempted'], False)
+        with patch.object(request_access, '_owned', return_value=None), \
+             patch.object(request_access, '_ledger_exists', return_value=True), patch.object(request_access, 'ensure') as repair:
+            request_access.disable(self.config, self.state)
+        repair.assert_not_called()
+        with patch.object(request_access, 'ensure'), \
+             patch.object(request_access, 'control', side_effect=ValueError('Register reply lost')), redirect_stdout(io.StringIO()):
+            request_access.prepare(self.config, self.state, self.mounted, None)
+        value = request_access.enrollment(self.config, self.state)
+        self.assertFalse(value['committed'])
+        self.assertTrue(value['registration_attempted'])
+        with patch.object(request_access, '_owned', return_value=None), \
+             patch.object(request_access, '_ledger_exists', return_value=True), \
+             patch.object(request_access, 'ensure', return_value={'Id':'receiver','State':{'Running':True}}) as repair, \
+             patch.object(request_access, 'control') as control:
+            request_access.disable(self.config, self.state)
+        repair.assert_called_once()
+        self.assertEqual(control.call_args.args[2]['operation'], 'disable')
+
+    def test_malformed_peer_preserves_ledger_without_blocking_healthy_service_or_exact_revoke(self):
+        value = self.enroll()
+        sibling = self.root / 'broken'
+        (sibling / 'settings-requests').mkdir(parents=True)
+        (sibling / 'settings-requests/enrollment.json').write_text('{}')
+        (sibling / 'config.json').write_text('[]')
+        with redirect_stdout(io.StringIO()) as feedback:
+            instances, uncertain = request_access.inventory(self.config, self.root)
+            self.assertEqual(instances, [value['instance']])
+            self.assertEqual(uncertain, ['broken'])
+            with patch.object(request_access, 'control') as control:
+                request_access._ready(self.config, self.root)
+            self.assertEqual([call.args[2]['operation'] for call in control.call_args_list], ['list'])
+            with patch.object(request_access, '_owned', return_value={'Id':'receiver','State':{'Running':False}}), \
+                 patch.object(sandbox, 'run') as run, patch.object(request_access, 'control') as control:
+                request_access.forget(self.config, self.state)
+            run.assert_called_once_with(['podman','start','receiver'], capture=True)
+            self.assertEqual(control.call_args.args[2], {'operation':'revoke','instance':value['instance']})
+        self.assertIn('broken', feedback.getvalue())
+
+    def test_private_atomic_write_syncs_before_replacement_and_preserves_previous_on_failure(self):
+        path = self.state / 'receipt.json'
+        request_access._write(path, {'old': True})
+        replace = request_access.os.replace
+        def inspect_temporary(temporary, destination):
+            self.assertEqual(Path(temporary).stat().st_mode & 0o777, 0o600)
+            self.assertTrue(sync.called)
+            self.assertEqual(json.loads(path.read_text()), {'old': True})
+            return replace(temporary, destination)
+        with patch.object(request_access.os, 'fsync', wraps=request_access.os.fsync) as sync, \
+             patch.object(request_access.os, 'replace', side_effect=inspect_temporary):
+            request_access._write(path, {'new': True})
+        self.assertEqual(json.loads(path.read_text()), {'new': True})
+        with patch.object(request_access.os, 'fsync', side_effect=OSError('Disk I/O error')):
+            with self.assertRaisesRegex(OSError, 'Disk I/O'):
+                request_access._write(path, {'uncommitted': True})
+        self.assertEqual(json.loads(path.read_text()), {'new': True})
+        self.assertEqual(list(self.state.glob('.receipt.json-*')), [])
+
+    def test_bad_schema_or_mount_removes_stale_guidance_and_fallback_failure_stays_optional(self):
+        self.enroll()
+        manifest = request_access.runtime(self.state, self.config) / 'settings-request.json'
+        for output in ('not JSON', '{}'):
+            request_access._write(manifest, {'version':1, 'token':'stale'})
+            with patch.object(sandbox, 'run', return_value=subprocess.CompletedProcess([],0,output,'')), redirect_stdout(io.StringIO()):
+                self.assertEqual(request_access.prepare(self.config, self.state, None, 'old-image'), [])
+            self.assertFalse(manifest.exists())
+        with patch.object(request_access, '_prepare', side_effect=OSError('Connection reset')), \
+             patch.object(request_access, '_find_volume', side_effect=OSError('Engine unavailable')), redirect_stdout(io.StringIO()):
+            self.assertEqual(request_access.prepare(self.config, self.state, None, 'image'), [])
+        self.assertIn('Connection reset', (self.state / 'settings-requests/availability.json').read_text())
+
+
+    def test_missing_identity_and_unreadable_enrollment_prevent_shared_pruning(self):
+        self.enroll()
+        peer = self.root / 'peer'
+        (peer / 'settings-requests').mkdir(parents=True)
+        (peer / 'settings-requests/enrollment.json').write_text('{}')
+        for saved in ({'name':'peer'}, {'engine':'podman'}, {'name':'peer','engine':'unknown'}):
+            with self.subTest(saved=saved), redirect_stdout(io.StringIO()):
+                write_json(peer / 'config.json', saved)
+                _, uncertain = request_access.inventory(self.config, self.root)
+                self.assertEqual(uncertain, ['peer'])
+        original = Path.stat
+        def denied(path, *args, **kw):
+            if path == peer / 'settings-requests/enrollment.json':
+                raise PermissionError('Permission denied reading peer enrollment')
+            return original(path, *args, **kw)
+        with patch.object(Path, 'stat', denied), redirect_stdout(io.StringIO()) as feedback:
+            _, uncertain = request_access.inventory(self.config, self.root)
+        self.assertEqual(uncertain, ['peer'])
+        self.assertIn('Permission denied', feedback.getvalue())
+
+    def test_last_two_deletions_retire_enrollment_before_saved_state_is_removed(self):
+        self.enroll()
+        peer = self.root / 'peer'; peer.mkdir()
+        peer_config = {**self.config, 'name':'peer'}
+        write_json(peer / 'config.json', peer_config)
+        request_access._write(request_access.directory(peer) / 'enrollment.json', {
+            'version':1, 'name':'peer', 'root':self.key, 'instance':secrets.token_hex(16), 'token':secrets.token_urlsafe(32)})
+        with patch.object(request_access, '_owned', return_value={'Id':'receiver','State':{'Running':False}}), \
+             patch.object(request_access, '_find_volume', return_value={'Labels':{request_access.LABEL:self.key}}), \
+             patch.object(request_access, 'control') as control, patch.object(sandbox, 'run') as run:
+            # Deletion A releases the shared lock before removing its state;
+            # force deletion B to reach forget in exactly that interval.
+            request_access.forget(self.config, self.state)
+            self.assertTrue((self.state / 'config.json').exists())
+            self.assertIsNone(request_access.enrollment(self.config, self.state))
+            self.assertEqual(control.call_args.args[2]['operation'], 'revoke')
+            request_access.forget(peer_config, peer)
+            operations = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(operations, [
+            ['podman','start','receiver'], ['podman','rm','-f','receiver'],
+            ['podman','volume','rm',self.volume], ['podman','volume','rm',request_access.names(self.config,self.root)[2]]])
+        self.assertIsNone(request_access.enrollment(peer_config, peer))
+
+
+if __name__ == '__main__':
+    unittest.main()

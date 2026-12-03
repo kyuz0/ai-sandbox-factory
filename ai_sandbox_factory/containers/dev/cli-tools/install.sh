@@ -25,3 +25,5 @@ rm -rf /var/lib/apt/lists/*
 printf '#!/bin/sh\nexec python3 -I /opt/cli-tools/repository_client.py git "$@"\n' > /usr/local/bin/git-remote-factory
 printf '#!/bin/sh\nexec python3 -I /opt/cli-tools/repository_client.py api "$@"\n' > /usr/local/bin/sandbox-repo
 chmod 755 /usr/local/bin/git-remote-factory /usr/local/bin/sandbox-repo
+printf '#!/bin/sh\nexec /usr/bin/python3 -I /opt/cli-tools/request_client.py "$@"\n' > /usr/local/bin/sandbox-request
+chmod 755 /usr/local/bin/sandbox-request

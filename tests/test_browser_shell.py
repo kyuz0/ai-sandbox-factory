@@ -15,11 +15,11 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from ai_sandbox_factory import browser_editor, browser_shell, editor_settings, operations, settings_plan
+from ai_sandbox_factory import settings_jobs, browser_editor, browser_shell, editor_settings, operations, settings_plan
 from ai_sandbox_factory.sandbox_options import write_json
 
 
-class ShellCase(unittest.IsolatedAsyncioTestCase):
+class ShellFixture(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix='factory-shell-test-')
         self.addCleanup(self.temporary.cleanup)
@@ -51,6 +51,7 @@ class ShellCase(unittest.IsolatedAsyncioTestCase):
         self.server.close()
         await self.server.wait_closed()
         await asyncio.gather(*list(self.shell.tasks))
+        self.shell.request_service.close()
 
     async def request(self, path='/state', body=None, *, headers=None, method='POST', raw=None):
         reader, writer = await asyncio.open_connection('127.0.0.1', self.server.sockets[0].getsockname()[1])
@@ -65,6 +66,8 @@ class ShellCase(unittest.IsolatedAsyncioTestCase):
         head, content = reply.split(b'\r\n\r\n', 1)
         return int(head.split(b' ')[1]), head.decode(), content
 
+
+class ShellCase(ShellFixture):
     async def test_authenticated_state_and_static_response_headers(self):
         code, head, body = await self.request()
         self.assertEqual(code, 200)
@@ -264,6 +267,21 @@ with marker.with_suffix('.starting').open('w') as lock:
         code,_,_ = await self.request('/skills-cancel',{'request':'waiting-for-previous-cleanup'})
         self.assertEqual(code,200)
         self.assertIsNone(self.shell.discovery_owner)
+
+    async def test_editor_revision_identifies_ready_lifetime_without_exposing_control_token(self):
+        import hashlib
+        token = 'synthetic-editor-control-token'
+        with patch.object(browser_editor,'runtime',return_value={'url':'http://127.0.0.1:12345','token':token}):
+            first = await self.shell.snapshot()
+        self.assertEqual(first['editor_revision'],hashlib.sha256(token.encode()).hexdigest())
+        self.assertNotIn(token,json.dumps(first))
+        with patch.object(browser_editor,'runtime',return_value=None):
+            missing = await self.shell.snapshot()
+        self.assertIsNone(missing['editor_revision'])
+        with patch.object(browser_editor,'runtime',return_value={'url':first['editor'],'token':token+'-replacement'}):
+            replaced = await self.shell.snapshot()
+        self.assertEqual(replaced['editor'],first['editor'])
+        self.assertNotEqual(replaced['editor_revision'],first['editor_revision'])
 
     async def test_completed_job_snapshot_includes_its_saved_settings(self):
         entered, release = threading.Event(), threading.Event()
@@ -566,9 +584,9 @@ class JobReceipt(unittest.TestCase):
                 '(root/"started").write_text("ready"); '
                 '\nwhile not (root/"release").exists(): time.sleep(.02)\n'
                 '(root/"finished").write_text("done")')
-            runner_code = ('import sys; from pathlib import Path; from ai_sandbox_factory import browser_shell; '
+            runner_code = ('import sys; from pathlib import Path; from ai_sandbox_factory import browser_shell, settings_jobs; '
                 'state=Path(sys.argv[1]); child=sys.argv[3]; '
-                'browser_shell.command=lambda state,*args:[sys.executable,"-c",child,str(state)]; '
+                'settings_jobs.command=lambda state,*args:[sys.executable,"-c",child,str(state)]; '
                 'browser_shell.run_job(state,"revision",int(sys.argv[2]))')
             def milestone(name):
                 deadline=time.monotonic()+10

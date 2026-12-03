@@ -1,6 +1,6 @@
-// Browser-only MCP server; native agents keep their own shell and file tools.
+// Fixed workspace tools; native agents keep their own shell and file tools.
 import { constants } from 'node:fs';
-import { access } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 
 const browser = {
@@ -9,8 +9,14 @@ const browser = {
   inputSchema: {type: 'object', properties: {code: {type: 'string'}}, required: ['code'], additionalProperties: false}
 };
 const browserPath = '/opt/betterwright/browser.mjs';
-const hasBrowser = await access(browserPath, constants.R_OK).then(() => true, () => false);
+const settings = await readFile('/run/primary-runtime/settings.json', 'utf8').then(JSON.parse).catch(error => {
+  if (error.code === 'ENOENT') return {};
+  throw new Error(`Cannot read workspace tool settings at /run/primary-runtime/settings.json: ${error.message}. Reopen the sandbox from Factory.`);
+});
+const hasBrowser = settings.browser === true && await access(browserPath, constants.R_OK).then(() => true, () => false);
 const tools = hasBrowser ? [browser] : [];
+const requestTool = settings.settings_requests === true ? await import('/opt/cli-tools/request-tool.mjs') : undefined;
+if (requestTool?.requestAvailable()) tools.push(requestTool.requestDescriptor());
 let browserSession;
 const requests = new Map();
 
@@ -45,7 +51,7 @@ async function respond(message) {
       const {name, arguments: args = {}} = message.params;
       try {
         if (!tools.some(tool => tool.name === name)) throw new Error('Unknown workspace tool');
-        const text = await callBrowser(args.code);
+        const text = name === 'sandbox_request' ? JSON.stringify(await requestTool.callRequest(args, request.signal)) : await callBrowser(args.code);
         reply.result = {content: [{type: 'text', text}]};
       } catch (error) {
         reply.result = {isError: true, content: [{type: 'text', text: error.message}]};

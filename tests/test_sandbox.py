@@ -18,6 +18,10 @@ from ai_sandbox_factory import sandbox
 class LifecycleTestCase(unittest.TestCase):
     """Core lifecycle fixtures exclude companions, tested in their own suites."""
     def setUp(self):
+        from ai_sandbox_factory import request_access
+        for name in ('prepare', 'disable', 'forget'):
+            patcher = patch.object(request_access, name, return_value=[])
+            patcher.start(); self.addCleanup(patcher.stop)
         patcher=patch.object(sandbox.inference,'up');patcher.start();self.addCleanup(patcher.stop)
         for module in (sandbox.sandbox_advisors, sandbox.sandbox_ssh, sandbox.inference):
             for name in ('check_ownership', 'down', 'delete_volumes'):
@@ -29,6 +33,27 @@ class LifecycleTestCase(unittest.TestCase):
 
 
 class PolicyTests(unittest.TestCase):
+    def test_credential_roots_follow_saved_parser_support_and_include_read_only_mounts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            state = Path(temporary)
+            source = state / 'saved-common/security/config'
+            source.mkdir(parents=True)
+            workspace = state / 'workspace'; workspace.mkdir()
+            config = {'name':'fixture','engine':'podman','workspace':str(workspace),
+                      'common':{'path':str(source.parent.parent)},
+                      'profile':sandbox.load_profile('base'),
+                      'extra_folders':[{'name':'reference','source':str(state / 'data'),'read_only':True}]}
+            for supported in (False, True):
+                filesystem = {'credentialRoots':[]} if supported else {}
+                sandbox.write_json(source / 'sandbox.json', {'filesystem':filesystem})
+                sandbox.prepare_options(config,state)
+                current = json.loads((state / 'runtime-config/sandbox.json').read_text())['filesystem']
+                self.assertEqual('credentialRoots' in current, supported)
+                if supported:
+                    self.assertEqual(current['credentialRoots'], ['/workspace','/mnt/reference'])
+                self.assertNotIn('/mnt/reference',current['additionalWriteRoots'])
+                self.assertIn('/tmp',current['additionalWriteRoots'])
+
     def test_network_update_preserves_dev_and_rolls_back_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
             state=Path(tmp)

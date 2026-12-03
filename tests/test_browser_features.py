@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from ai_sandbox_factory import browser_features as features, browser_shell, settings_controls, skill_library
+from ai_sandbox_factory import settings_jobs, browser_features as features, browser_shell, settings_controls, skill_library
 from ai_sandbox_factory.sandbox_options import options, write_json
 
 
@@ -183,7 +183,7 @@ class Features(unittest.TestCase):
         write_json(path / 'changes.json',{})
         write_json(path / 'job.json',{'id':'job','title':'Web Search','status':'running'})
         with (path / 'job.lock').open('a+') as lock, \
-                patch.object(browser_shell,'apply_search',return_value=subprocess.CompletedProcess([],7,'','upstream rejected synthetic-sensitive-key')) as run, \
+                patch.object(settings_jobs,'apply_search',return_value=subprocess.CompletedProcess([],7,'','upstream rejected synthetic-sensitive-key')) as run, \
                 patch('builtins.print') as printed:
             browser_shell.run_job(state,'revision',os.dup(lock.fileno()),{'brave':'synthetic-sensitive-key'})
         self.assertEqual(run.call_args.args[2],{'brave':'synthetic-sensitive-key'})
@@ -202,7 +202,7 @@ class Features(unittest.TestCase):
                      subprocess.CompletedProcess([],7,'','upstream 503 rejected new-secret\ntransport closed\n'),
                      subprocess.CompletedProcess([],0,'keys restored','')]
         with patch.object(browser_shell.operation_locks,'private_runtime_dir',return_value=locks), \
-                patch.object(browser_shell,'command',side_effect=lambda state,*argv:list(argv)), \
+                patch.object(settings_jobs,'command',side_effect=lambda state,*argv:list(argv)), \
                 patch.object(browser_shell.subprocess,'run',side_effect=responses) as run:
             result = browser_shell.apply_search(state,[],{'exa':'new-secret'},settings_plan.revision(state),123,{})
         self.assertEqual(result.returncode,7)

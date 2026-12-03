@@ -332,6 +332,7 @@ def ensure_viewer(engine, container):
                              str(runtime / (container + '.lock')), started),
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, start_new_session=True, close_fds=True)
+    host_platform.reap_background(proc)
     with selectors.DefaultSelector() as selector:
         selector.register(proc.stdout, selectors.EVENT_READ)
         if not selector.select(30):

@@ -64,7 +64,7 @@ def recording(config, state, *, cached=False):
             # Native workspaces consume CLI tools and optional browser inputs,
             # not Pi's complete bootstrap/extension graph.
             (target / 'base').mkdir()
-            parts = ['cli-tools']
+            parts = ['cli-tools', 'shared']
             from .sandbox_options import options
             if options(config.get('options'))['browser']:
                 parts += ['browser', 'security']
