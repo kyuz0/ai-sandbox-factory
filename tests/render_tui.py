@@ -140,6 +140,37 @@ async def capture(size):
                     print(p.name, flush=True)
                     if screen:
                         await app.pop_screen()
+                async def vault_shots(template):
+                    for browser, protected, inner, name in (
+                        (False, True, True, 'disabled'), (True, True, True, 'protected'),
+                        (True, False, True, 'unprotected'), (True, True, False, 'outer-shell'),
+                        (True, True, False, 'unreviewed-shell')):
+                        vault_draft = copy.deepcopy(template)
+                        vault_draft['options'].update(browser=browser, protect_browser_credentials=protected, inner_sandbox=inner)
+                        if name == 'unreviewed-shell':
+                            vault_draft['options']['approval'] = 'off'
+                        await app.push_screen(SettingsForm(vault_draft))
+                        app.screen.query_one('#skills-section', Collapsible).collapsed = False
+                        await shot('browser-vault-' + name, section='#skills-section',
+                                   focus='#protect-browser-credentials' if browser else '#explain-browser-vault')
+                        if size[0] == 80:
+                            app.screen.query_one('#explain-browser-vault').scroll_visible(top=True, animate=False)
+                            await shot('browser-vault-' + name + '-help')
+                        if name == 'protected':
+                            app.screen.query_one('#explain-browser-vault', Button).press()
+                            await pilot.pause()
+                            await shot('browser-vault-explain')
+                            app.screen.query_one('#browser-vault-help-fields').focus()
+                            await pilot.press('end')
+                            await shot('browser-vault-explain-end')
+                            await pilot.press('escape')
+                            await pilot.pause()
+                        await app.pop_screen()
+                if args.only and all(name.startswith('browser-vault-') for name in args.only):
+                    vault_draft = preset('base', copy.deepcopy(DEFAULT_SETTINGS))
+                    vault_draft.update(name='demo', workspace=str(workspace))
+                    await vault_shots(vault_draft)
+                    return
                 if args.only and all(name.startswith('path-validation-') for name in args.only):
                     form = NewSandbox()
                     await app.push_screen(form)
@@ -1614,22 +1645,7 @@ async def capture(size):
                         continue
                     await shot(name, SettingsForm(copy.deepcopy(draft)), sel)
                 if not args.only or any(name.startswith('browser-vault-') for name in args.only):
-                    for browser, protected, inner, name in (
-                        (False, True, True, 'disabled'), (True, True, True, 'protected'),
-                        (True, False, True, 'unprotected'), (True, True, False, 'outer-shell'),
-                        (True, True, False, 'unreviewed-shell')):
-                        vault_draft = copy.deepcopy(draft)
-                        vault_draft['options'].update(browser=browser, protect_browser_credentials=protected, inner_sandbox=inner)
-                        if name == 'unreviewed-shell':
-                            vault_draft['options']['approval'] = 'off'
-                        await app.push_screen(SettingsForm(vault_draft))
-                        app.screen.query_one('#skills-section', Collapsible).collapsed = False
-                        await shot('browser-vault-' + name, section='#skills-section',
-                                   focus='#protect-browser-credentials' if browser else '#browser')
-                        if size[0] == 80:
-                            app.screen.query_one('#browser-vault-shell-help').scroll_visible(top=True, animate=False)
-                            await shot('browser-vault-' + name + '-help')
-                        await app.pop_screen()
+                    await vault_shots(draft)
                 questions_off = copy.deepcopy(draft)
                 questions_off['options']['question_forms'] = False
                 await shot('questions-off', SettingsForm(questions_off), '#skills-section', '#question-forms')

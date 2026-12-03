@@ -879,11 +879,78 @@ class TUITests(unittest.TestCase):
                 app.screen.query_one('#inner-sandbox', Checkbox).value = False
                 app.screen.query_one('#approval', Select).value = 'off'
                 await pilot.pause()
-                self.assertIn('Bash can read vault files', str(app.screen.query_one('#browser-vault-shell-help', Static).render()))
+                self.assertFalse(app.screen.query('#browser-vault-shell-help'))
+                self.assertNotIn('Bash', str(app.screen.query_one('#browser-vault-summary', Static).render()))
                 app.screen.query_one('#browser', Checkbox).value = False
                 await pilot.pause()
                 self.assertTrue(protection.disabled)
                 self.assertFalse(protection.value)
+
+    async def test_browser_vault_explanation_preserves_drafts_and_stable_checkbox_copy(self):
+        from ai_sandbox_factory.sandbox_tui import BrowserVaultHelp, preset
+        from textual.containers import VerticalScroll
+        for size in ((80, 24), (120, 40), (220, 50)):
+            for editing in (False, True):
+                with self.subTest(size=size, editing=editing):
+                    service = FakeService(self.records)
+                    app = Cockpit(self.root, service)
+                    async with app.run_test(size=size) as pilot:
+                        await self.ready(app, pilot)
+                        draft = preset('base', copy.deepcopy(DEFAULT_SETTINGS))
+                        draft.update(name='demo', workspace=str(self.root))
+                        await app.push_screen(SettingsForm(draft, editing=editing, setting='agent-tools' if editing else None))
+                        form = app.screen
+                        form.query_one('#skills-section', Collapsible).collapsed = False
+                        form.query_one('#memory', Input).value = '6g'
+                        protection = form.query_one('#protect-browser-credentials', Checkbox)
+                        label = str(protection.label)
+                        summary = form.query_one('#browser-vault-summary', Static)
+                        for enabled, protected in ((True, True), (False, False)):
+                            form.query_one('#browser', Checkbox).value = enabled
+                            protection.value = protected
+                            await pilot.pause()
+                            self.assertEqual(str(protection.label), label)
+                            self.assertEqual(str(summary.render()), BrowserVaultHelp.SUMMARY)
+                            self.assertFalse(form.query('#browser-vault-help-fields'))
+                            self.assertFalse(form.query('#browser-vault-shell-help'))
+                            before = form.collect()
+                            explain = form.query_one('#explain-browser-vault', Button)
+                            self.assertFalse(explain.disabled)
+                            explain.focus()
+                            explain.scroll_visible(animate=False)
+                            await pilot.pause()
+                            self.assertEqual(explain.region.height, 1)
+                            self.assertEqual(explain.region.y, protection.region.y)
+                            self.assertGreaterEqual(explain.region.x, protection.region.right + 2)
+                            self.assertTrue(form.region.contains_region(explain.region))
+                            await pilot.press('enter')
+                            await pilot.pause()
+                            self.assertIsInstance(app.screen, BrowserVaultHelp)
+                            fields = app.screen.query_one('#browser-vault-help-fields', VerticalScroll)
+                            self.assertEqual([str(x.render()) for x in fields.query(Label)],
+                                             [title for title, _ in BrowserVaultHelp.SECTIONS])
+                            content = '\n'.join(str(x.render()) for x in fields.query(Static))
+                            for phrase in ('saved account details', 'same service’s signed-in browser session',
+                                           'credential policy for your task', 'Bash can read the vault',
+                                           'VS Code and Pi extensions', 'active signed-in sessions'):
+                                self.assertIn(phrase, content)
+                            fields.focus()
+                            await pilot.press('end')
+                            await pilot.pause()
+                            self.assertLessEqual(list(fields.query(Static))[-1].region.bottom, fields.content_region.bottom)
+                            close = app.screen.query_one('#close-browser-vault-help', Button)
+                            self.assertTrue(app.screen.region.contains_region(close.region))
+                            self.assertIs(app.screen.get_widget_at(close.region.x, close.region.y)[0], close)
+                            if enabled:
+                                close.focus()
+                                await pilot.press('enter')
+                            else:
+                                await pilot.press('escape')
+                            await pilot.pause()
+                            self.assertIs(app.screen, form)
+                            self.assertIs(app.focused, explain)
+                            self.assertEqual(form.collect(), before)
+                            self.assertEqual(service.calls, [])
 
     async def test_selection_delete_cancel_and_preserved_other_entry(self):
         service=FakeService(self.records);app=Cockpit(self.root,service)

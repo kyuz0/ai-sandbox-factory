@@ -567,6 +567,9 @@ the sandbox ends its running browser sessions.
 
 ### Browser credential protection
 
+Open **Explain…** beside **Protect saved browser vault files** under **Pi features**
+for an explanation of saved accounts, shell access and the protection’s limits.
+
 **Protect saved browser vault files** blocks Pi’s file tools from reading
 `~/.betterwright/vault` by default. Browser account selection and login still work.
 An authorized service login can be passed directly to a local script without

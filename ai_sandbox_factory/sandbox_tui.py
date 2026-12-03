@@ -1041,6 +1041,49 @@ class ApprovalHelp(ModalScreen):
         self.dismiss()
 
 
+class BrowserVaultHelp(ModalScreen[None]):
+    BINDINGS = [('escape', 'close', 'Close')]
+    SUMMARY = 'Blocks Pi’s file tools from reading saved browser vault files. Browser account selection and sign-in still work.'
+    SECTIONS = (
+        ('Saved vault files',
+         'The browser vault stores saved account details in ~/.betterwright/vault. '
+         'With this option checked, Pi’s file tools cannot read those saved files. '
+         'Unchecking it removes this file-tool restriction. Turning off the agent browser '
+         'disables the checkbox and keeps your saved choice.'),
+        ('Using saved accounts',
+         'The agent can still select a saved browser account and sign in. '
+         'An authorised script can use the same service’s signed-in browser session '
+         'without reading the saved vault files.'),
+        ('Shell commands',
+         'Shell access also depends on the inner command sandbox and approval mode. '
+         'The inner command sandbox hides the private home folder that contains the vault. '
+         'Commands reviewed to run outside it still follow the credential policy for your task. '
+         'If both the inner command sandbox and approval reviews are off, Bash can read the '
+         'vault even with this option checked.'),
+        ('Limits of this protection',
+         'Browser automation can still use active signed-in sessions. '
+         'VS Code and Pi extensions running as the same container user can access '
+         'saved vault files and active browser sessions. This checkbox does not isolate '
+         'the vault from those extensions.'),
+    )
+
+    def compose(self):
+        with Vertical(id='confirm-box'):
+            yield Label('Browser vault protection', classes='title')
+            with VerticalScroll(id='browser-vault-help-fields'):
+                for title, text in self.SECTIONS:
+                    with Vertical(classes='setting'):
+                        yield Label(title, classes='section-heading')
+                        yield Static(text, markup=False)
+            with Horizontal(classes='dialog-actions'):
+                yield Button('Close', id='close-browser-vault-help', variant='primary')
+
+    @on(Button.Pressed, '#close-browser-vault-help')
+    def action_close(self):
+        if active_ui_owner(self):
+            self.dismiss()
+
+
 class ContainerProfileHelp(ModalScreen[None]):
     BINDINGS = [('escape', 'close', 'Close')]
 
@@ -3436,10 +3479,10 @@ class SettingsForm(Screen):
                 yield Checkbox(CONTROL_LABELS['browser'], value=selected['browser'], id='browser')
                 yield Static('Adds a browser with a live viewer for you to see and interact with its pages.', classes='setting-help checkbox-help')
             with Vertical(classes='setting browser-vault-setting', id='browser-vault-setting'):
-                yield Checkbox(CONTROL_LABELS['protect_browser_credentials'], value=selected['protect_browser_credentials'], id='protect-browser-credentials')
-                yield Static('Blocks native file tools from the saved vault; browser account selection and login still work.', classes='setting-help checkbox-help')
-                yield Static('', id='browser-vault-shell-help', classes='setting-help checkbox-help')
-                yield Static('Not isolation from malicious editor or Pi extensions with the same user permissions. Active browser sessions remain accessible to browser automation.', classes='setting-help checkbox-help')
+                with Horizontal(classes='browser-vault-heading'):
+                    yield Checkbox(CONTROL_LABELS['protect_browser_credentials'], value=selected['protect_browser_credentials'], id='protect-browser-credentials')
+                    yield Button('Explain…', id='explain-browser-vault')
+                yield Static(BrowserVaultHelp.SUMMARY, id='browser-vault-summary', classes='setting-help checkbox-help', markup=False)
             with Vertical(classes='setting'):
                 yield Checkbox(CONTROL_LABELS['question_forms'], value=selected['question_forms'], id='question-forms')
                 yield Static('Let Pi and FrostPi ask questions with choices and free-text answers.', classes='setting-help checkbox-help')
@@ -3626,13 +3669,6 @@ class SettingsForm(Screen):
         enabled = self.query_one('#browser', Checkbox).value
         self.query_one('#protect-browser-credentials', Checkbox).disabled = not enabled
         self.query_one('#browser-vault-setting').set_class(not enabled, '-browser-disabled')
-        inner = self.query_one('#inner-sandbox', Checkbox).value
-        mode = self.query_one('#approval', Select).value
-        text = ('Inner Bash hides private home. Reviewed outer-shell commands still follow credential policy.' if inner else
-                'Bash runs in the outer container under approval rules; there is no inner filesystem barrier.')
-        if not inner and mode == 'off':
-            text = 'Inner sandbox and reviews are off: Bash can read vault files. This checkbox does not protect shell access.'
-        self.query_one('#browser-vault-shell-help', Static).update(text)
 
     @on(Checkbox.Changed)
     def provider_selected(self, event):
@@ -4109,6 +4145,8 @@ class SettingsForm(Screen):
                 self.action_back()
             elif action == 'explain-approval':
                 self.app.push_screen(ApprovalHelp(editing=self.editing))
+            elif action == 'explain-browser-vault' and active_ui_owner(self):
+                self.app.push_screen(BrowserVaultHelp())
             elif action == 'apply':
                 if event.button.disabled or self.app.screen is not self:
                     return
@@ -4450,7 +4488,12 @@ class Cockpit(App):
     .compact-terminal ApprovalHelp #approval-help { max-height: 52vh; }
     ApprovalHelp .approval-help-note { margin: 0 1 1 0; }
     .browser-vault-setting { margin: 0 0 1 2; }
-    .browser-vault-setting.-browser-disabled { opacity: 50%; }
+    .browser-vault-setting.-browser-disabled Checkbox,
+    .browser-vault-setting.-browser-disabled > .setting-help { opacity: 50%; }
+    .browser-vault-heading { height: 1; }
+    .browser-vault-heading Checkbox { width: auto; }
+    #explain-browser-vault { width: auto; margin: 0 0 0 2; }
+    #browser-vault-help-fields { height: auto; max-height: 55vh; padding: 0 2 0 0; }
     GitIdentityFields #git-identity-fields > .setting:last-child { margin: 0 0 0 0; }
     .spaced-form-fields GitIdentityFields .setting > Input:last-child { margin: 1 0 0 0; }
     #git-identity-error { color: #f1f3f5; text-style: bold; }
@@ -4751,7 +4794,7 @@ class Cockpit(App):
     #operation-status.complete { color: #87c99b; }
     #operation-status.failed { color: #ef9a91; }
     #operation-log { height: 1fr; min-height: 5; border: round #707780; border-title-color: #b8bdc3; padding: 0 1; overflow-y: auto; scrollbar-gutter: stable; }
-    Confirm, AWSAccessDialog, AWSProfilePicker, AWSProfileTargets, DocumentSearchDialog, DocumentSearchHelp, FactoryUpdateDetails, ApprovalHelp, ProfileServicesHelp, CopySandboxHelp, FolderPicker, PickerErrors, MoreActions, SettingsMenu, PrimarySignIn, ProviderDialog, SandboxAlerts, ProfileDetails, ProfileGuide, EditPrompt,
+    Confirm, AWSAccessDialog, AWSProfilePicker, AWSProfileTargets, DocumentSearchDialog, DocumentSearchHelp, FactoryUpdateDetails, ApprovalHelp, BrowserVaultHelp, ProfileServicesHelp, CopySandboxHelp, FolderPicker, PickerErrors, MoreActions, SettingsMenu, PrimarySignIn, ProviderDialog, SandboxAlerts, ProfileDetails, ProfileGuide, EditPrompt,
     ChatTransfer, DeleteSandbox, InstallSystemPackages, JobsMenu { align: center middle; background: #000000 70%; }
     ConfirmCreationConflicts #confirm-box { width: 88; height: auto; max-height: 90%; overflow: hidden; }
     ConfirmCreationConflicts VerticalScroll { height: auto; max-height: 55vh; margin: 0 0 1 0; }
@@ -4770,6 +4813,7 @@ class Cockpit(App):
     #aws-grants { height: 4; margin: 1 0; padding: 0 1; border: none; background: #414850; }
     #aws-grants:focus { border: none; border-left: thick $primary; }
     ApprovalHelp #confirm-box { width: 84; }
+    BrowserVaultHelp #confirm-box { width: 84; }
     .tall-terminal ApprovalHelp #confirm-box { max-height: 95%; }
     #confirm-box Static { height: auto; }
     PrimarySignIn .sign-in-actions { margin: 1 0 0 0; }
