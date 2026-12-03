@@ -20,9 +20,9 @@ def exercise_features(state,page,section,apply,editor,cookie,output,chat,passed)
         container = current_container()
         fixture = Path(__file__).with_name('check_pi_web_tools.mjs')
         target = '/tmp/check_pi_web_tools.mjs'
-        subprocess.run(['podman','exec','-i','--user','node',container,'tee',target],
+        subprocess.run(['podman','exec','-i',container,'tee',target],
             input=fixture.read_text(),text=True,stdout=subprocess.DEVNULL,check=True)
-        result = subprocess.run(['podman','exec','--user','node','--env','HOME=/home/node',
+        result = subprocess.run(['podman','exec','--env','HOME=/home/node',
             '--workdir','/workspace',container,'pi','--mode','rpc','--no-session','-e',target],
             stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=60)
         assert result.returncode == 0,result.stdout

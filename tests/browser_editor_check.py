@@ -41,10 +41,10 @@ def install(container):
 <Assets><Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true"/></Assets></PackageManifest>''')
             for file in folder.iterdir():
                 archive.write(file, 'extension/' + file.name)
-        subprocess.run(['podman', 'exec', '-i', '--user', 'node', container, 'python3', '-c',
+        subprocess.run(['podman', 'exec', '-i', container, 'python3', '-c',
                         'import sys;open("/tmp/browser-probe.vsix","wb").write(sys.stdin.buffer.read())'],
                        input=data.getvalue(), check=True)
-        subprocess.run(['podman', 'exec', '--user', 'node', container, INSTALL + '/bin/code-server',
+        subprocess.run(['podman', 'exec', container, INSTALL + '/bin/code-server',
                         '--config', '/home/node/.local/share/pi-browser-editor/config.yaml',
                         '--extensions-dir', '/home/node/.local/share/pi-browser-editor/extensions',
                         '--install-extension', '/tmp/browser-probe.vsix', '--force'], check=True)

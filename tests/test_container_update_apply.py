@@ -14,6 +14,20 @@ from ai_sandbox_factory import (container_update_apply as apply, container_updat
 
 
 class ContainerUpdateApplyTests(unittest.TestCase):
+    def test_stopped_rollback_restores_request_capabilities_without_starting_workspace(self):
+        from ai_sandbox_factory import request_access
+        config={'name':'fixture','engine':'podman'}
+        workspace=sandbox.names(config)[0]
+        record={'Id':'old-workspace','Image':'old-image','State':{'Running':False},
+                'Mounts':[{'Destination':request_access.MOUNT}]}
+        with TemporaryDirectory() as temporary, patch.object(container_updates,'runtime_roles',return_value={}), \
+                patch.object(profile_services,'selected',return_value=[]), \
+                patch.object(request_access,'enrollment',return_value={'committed':True}), \
+                patch.object(request_access,'_prepare',return_value=['-v','fixture']) as prepare, patch.object(sandbox,'up') as up:
+            apply.restore_runtime(config,temporary,{workspace:record},{},lambda label,action:action())
+            prepare.assert_called_once_with(config,Path(temporary),record,None)
+            up.assert_not_called()
+
     def test_gateway_updates_all_egress_containers_without_starting_workers_or_apps(self):
         config = {'name': 'fixture', 'primary_agent': 'codex', 'profile': sandbox.load_profile('developer-postgres')}
         advisor, advisor_proxy = sandbox_advisors.names(config)[:2]

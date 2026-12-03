@@ -15,6 +15,38 @@ from ai_sandbox_factory.sandbox_options import write_json
 
 
 class RequestAccess(unittest.TestCase):
+    def test_disabled_registration_retries_with_same_identity_and_clears_disabled_before_send(self):
+        value=self.enroll()
+        request_access._write(request_access.directory(self.state)/'enrollment.json',{**value,'committed':False,'disabled':True})
+        def register(config,root,frame,**kw):
+            pending=request_access.enrollment(config,self.state)
+            self.assertFalse(pending['disabled'])
+            self.assertTrue(pending['registration_attempted'])
+            self.assertEqual(pending['instance'],value['instance'])
+        with patch.object(sandbox,'run',side_effect=self.engine),patch.object(request_access,'ensure'), \
+                patch.object(request_access,'control',side_effect=register):
+            request_access.prepare(self.config,self.state,self.mounted,None)
+        current=request_access.enrollment(self.config,self.state)
+        self.assertTrue(current['committed'])
+        self.assertFalse(current['disabled'])
+        self.assertEqual(current['token'],value['token'])
+
+    def test_restored_stopped_connection_reports_registration_failure_and_unsupported_old_image(self):
+        workspace={**self.mounted,'State':{'Running':False},'Image':'old-image'}
+        with patch.object(request_access,'_prepare',side_effect=ValueError('Receiver register connection reset')),redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(ValueError,'restore.*Receiver register connection reset'):
+                request_access.restore_connection(self.config,self.state,workspace)
+        runtime=request_access.runtime(self.state,self.config)
+        request_access._write(runtime/'settings-request.json',{'version':1,'token':'synthetic'})
+        with redirect_stdout(io.StringIO()):
+            request_access.restore_connection(self.config,self.state,{'State':{'Running':False},'Mounts':[]})
+        self.assertFalse((runtime/'settings-request.json').exists())
+        self.assertFalse(json.loads((request_access.directory(self.state)/'availability.json').read_text())['available'])
+        with patch.object(request_access,'prepare') as prepare:
+            request_access.restore_connection(self.config,self.state,None)
+            request_access.restore_connection(self.config,self.state,{'State':{'Running':True},'Mounts':[]})
+            prepare.assert_not_called()
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

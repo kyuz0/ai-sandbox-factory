@@ -1,7 +1,8 @@
 """Immutable host reviews, shared-job arbitration and trustworthy request outcomes."""
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, redirect_stdout
 import fcntl
 import hashlib
+import io
 import json
 from pathlib import Path
 import secrets
@@ -14,7 +15,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from ai_sandbox_factory import operation_locks, operations, request_access, settings_jobs, settings_requests, settings_plan, system_packages
+from ai_sandbox_factory import operation_locks, operations, request_access, sandbox, settings_jobs, settings_requests, settings_plan, system_packages
 from ai_sandbox_factory.connectors.companion.request_broker import Receiver
 from ai_sandbox_factory.connectors.companion.request_store import Store
 from ai_sandbox_factory.containers.dev.shared import request_contract as contract
@@ -22,6 +23,63 @@ from ai_sandbox_factory.sandbox_options import write_json
 
 
 class HostRequests(unittest.TestCase):
+    def test_confirmed_unsupported_schema_withdraws_authority_but_probe_failure_preserves_it(self):
+        workspace={'State':{'Running':True},'Mounts':[{'Destination':request_access.MOUNT,
+                   'Name':request_access.names(self.config,self.root)[1],'RW':False}]}
+        with patch.object(sandbox,'run',return_value=subprocess.CompletedProcess([],125,'','Synthetic engine connection reset')), \
+                redirect_stdout(io.StringIO()):
+            request_access.prepare(self.config,self.state,workspace,None)
+        self.assertEqual(self.store.authenticate(self.token),self.instance)
+        self.assertTrue(request_access.enrollment(self.config,self.state).get('committed',True))
+        manifest=request_access.runtime(self.state,self.config)/'settings-request.json'
+        request_access._write(manifest,{'version':1,'token':self.token})
+        with patch.object(sandbox,'run',return_value=subprocess.CompletedProcess([],0,'{}','')), \
+                patch.object(request_access,'_owned',return_value={'State':{'Running':True}}),redirect_stdout(io.StringIO()):
+            request_access.prepare(self.config,self.state,workspace,None)
+        self.assertFalse(manifest.exists())
+        value=request_access.enrollment(self.config,self.state)
+        self.assertTrue(value['disabled'])
+        self.assertFalse(value['committed'])
+        with self.assertRaises(PermissionError):
+            self.store.authenticate(self.token)
+
+    def test_rollback_to_no_helper_disables_candidate_token_and_preserves_peer_and_retry_identity(self):
+        peer,token=secrets.token_hex(16),secrets.token_urlsafe(32)
+        self.store.register(peer,hashlib.sha256(token.encode()).hexdigest(),list(contract.INTENTS))
+        self.assertEqual(self.store.authenticate(self.token),self.instance)
+        with patch.object(request_access,'_owned',return_value={'State':{'Running':True}}):
+            request_access._withdraw(self.config,self.state)
+        value=request_access.enrollment(self.config,self.state)
+        self.assertFalse(value['committed'])
+        self.assertTrue(value['disabled'])
+        with self.assertRaises(PermissionError):
+            self.store.authenticate(self.token)
+        self.assertEqual(self.store.authenticate(token),peer)
+        with self.assertRaisesRegex(ValueError,'not installed'):
+            self.requests._context('example')
+        with patch.object(request_access,'disable') as disable:
+            request_access._withdraw(self.config,self.state)
+            disable.assert_not_called()
+        self.store.register(self.instance,hashlib.sha256(self.token.encode()).hexdigest(),list(contract.INTENTS))
+        self.assertEqual(self.store.authenticate(self.token),self.instance)
+
+    def test_running_rollback_exposes_failed_withdrawal_until_exact_retry_is_confirmed(self):
+        record={'State':{'Running':True},'Mounts':[]}
+        with patch.object(request_access,'disable',side_effect=OSError('Receiver disable connection reset')):
+            with self.assertRaisesRegex(OSError,'Receiver disable'):
+                request_access._withdraw(self.config,self.state)
+        value=request_access.enrollment(self.config,self.state)
+        self.assertFalse(value['committed'])
+        self.assertFalse(value.get('disabled',False))
+        write_json(request_access.directory(self.state)/'availability.json',{'available':False,'message':'Receiver disable connection reset'})
+        with self.assertRaisesRegex(ValueError,'restore.*Receiver disable'):
+            request_access.restore_connection(self.config,self.state,record)
+        with patch.object(request_access,'_owned',return_value={'State':{'Running':True}}):
+            request_access._withdraw(self.config,self.state)
+        request_access.restore_connection(self.config,self.state,record)
+        with self.assertRaises(PermissionError):
+            self.store.authenticate(self.token)
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

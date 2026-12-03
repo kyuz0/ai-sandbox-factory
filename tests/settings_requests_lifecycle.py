@@ -60,7 +60,7 @@ def exercise(state, output, model, server, retry, fault, launcher):
     def saved(): return json.loads((state/'config.json').read_text())
     def engine(*args, input=None):
         return subprocess.check_output(['podman',*args],text=True,input=input)
-    def inside(*args,input=None): return engine('exec','-i','--user','node',sandbox.names(saved())[0],*args,input=input)
+    def inside(*args,input=None): return engine('exec','-i',sandbox.names(saved())[0],*args,input=input)
     def cli(*args):
         return json.loads(subprocess.check_output([sys.executable,'-m','ai_sandbox_factory','--state-dir',str(state.parent),'requests',*args,'--json'],text=True))
     manager = settings_requests.Requests(operations.Service(state.parent))

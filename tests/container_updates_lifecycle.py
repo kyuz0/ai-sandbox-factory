@@ -1,5 +1,6 @@
 """Exercise reviewed helper and workspace updates with an authenticated Pi editor."""
 import argparse
+from contextlib import nullcontext
 import copy
 import hashlib
 import json
@@ -15,12 +16,12 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 from ai_sandbox_factory import (browser_editor, container_update_apply, container_updates,
-                                editor_settings, image_builds, image_sources, operation_locks, profile_replacement, profile_runtime, sandbox)
+                                editor_settings, image_builds, image_sources, operation_locks, operations, profile_replacement, profile_runtime, request_access, sandbox, settings_requests)
 from browser_editor_lifecycle import request
 from browser_editor_updates import workspace_config
 
 
-def check(root, fresh_image=None):
+def check(root, fresh_image=None, *, previous_request_source=None, previous_image=None, previous_common=None):
     name = 'update-containers-' + uuid4().hex[:12]
     repository = 'localhost/' + name
     state = root / 'state' / name
@@ -28,8 +29,15 @@ def check(root, fresh_image=None):
     state.mkdir(parents=True)
     project.mkdir()
     (project / 'marker').write_text('workspace data')
+    if previous_request_source:
+        inputs=root/'context/previous-request'
+        inputs.mkdir()
+        for filename in ('request_client.py','request_contract.py','network_rules.py'):
+            shutil.copyfile(previous_request_source/filename,inputs/filename)
     config = {**workspace_config(), 'name': name, 'workspace': str(project),
               'network': 'allowlist', 'image_source': 'prebuilt'}
+    if previous_common:
+        config['common']={**config['common'],'path':str(previous_common),'digest':sandbox.tree_digest(previous_common)}
     for key in ('profile', 'common'):
         config[key] = sandbox.snapshot_profile(config[key], state)
     tags = set()
@@ -82,7 +90,7 @@ def check(root, fresh_image=None):
             # different immutable ID with the same fully functional applications.
             catalog = image_sources.index()
             stock = catalog.get(factory_recipe(config, 'pi-stock'), {}).get(platform)
-            base_role = 'pi-stock' if stock else 'pi-common'
+            base_role = 'pi-stock' if stock or previous_image else 'pi-common'
             workspace_source = stock or fresh_image
             if not workspace_source:
                 preparation = copy.deepcopy(config)
@@ -100,11 +108,14 @@ def check(root, fresh_image=None):
                     subprocess.run(['podman', 'tag', ref, alias], check=True)
                     tags.add(alias)
                     ref = alias
-                old_recipes[role] = hashlib.sha256(('fixture prior ' + role).encode()).hexdigest()
+                old_recipes[role] = (factory_recipe(config,role) if previous_image and role=='gateway' else
+                                     hashlib.sha256(('fixture prior ' + role).encode()).hexdigest())
                 tag = repository + ':prior-' + role
                 tags.add(tag)
                 recipe = root / 'Dockerfile'
-                recipe.write_text(f'FROM {ref}\nLABEL factory-test-prior={name}\n')
+                source=previous_image if role==base_role and previous_image else ref
+                helper='COPY previous-request/ /opt/cli-tools/\n' if role==base_role and previous_request_source else ''
+                recipe.write_text(f'FROM {source}\n{helper}LABEL factory-test-prior={name}\n')
                 subprocess.run(['podman', 'build', '--pull=missing', '-t', tag, '-f', str(recipe), str(root / 'context')], check=True)
                 image_id = image_sources._inspect(config, tag)['Id']
                 refs[role] = image_id
@@ -155,6 +166,100 @@ def check(root, fresh_image=None):
             workspace_id = workspace_info['Id']
             original_start = workspace_info['State']['StartedAt']
             gateway_id = sandbox.inspect(config, gateway)['Id']
+            pending_request=None
+            older_capabilities=None
+            older_helper=previous_request_source or (previous_image and sandbox.run(['podman','exec',workspace,'test','-f','/opt/cli-tools/request_client.py'],check=False).returncode==0)
+            if older_helper:
+                schema=json.loads(sandbox.run(['podman','exec',workspace,'sandbox-request','schema'],capture=True).stdout)
+                older_capabilities=schema['capabilities']
+                if previous_request_source:
+                    assert older_capabilities==['add_destinations','set_web_search_enabled'],schema
+                payload={'version':1,'intent':{'type':'add_destinations','destinations':[{'host':'docs.example.test','port':443}]},
+                         'reason':'Synthetic pending request retained across container updates.'}
+                pending_request=json.loads(subprocess.check_output(['podman','exec','-i',workspace,'sandbox-request','submit','--stdin'],
+                                          input=json.dumps(payload),text=True))['id']
+                instance=request_access.enrollment(config,state)['instance']
+            def verify_previous_requests(stopped=False):
+                if older_helper:
+                    enrolled=request_access.enrollment(saved(),state)
+                    assert enrolled['instance']==instance and enrolled['capabilities']==older_capabilities,enrolled
+                    if stopped:
+                        info=sandbox.inspect(saved(),workspace)
+                        arguments=['podman','run','--rm','--pull=never','--network=none','--http-proxy=false',
+                            '--cap-drop=ALL','--security-opt=no-new-privileges','--userns=keep-id:uid=1000,gid=1000','--user=1000:1000',
+                            '-v',request_access.names(saved(),state.parent)[1]+':/run/settings-requests:ro,z',
+                            '-v',str(request_access.runtime(state,saved()))+':/opt/pi-security/config:ro,z',
+                            '--entrypoint=/usr/bin/python3',info['Image'],'-I','/opt/cli-tools/request_client.py','schema']
+                    else:
+                        arguments=['podman','exec',workspace,'sandbox-request','schema']
+                    schema=json.loads(sandbox.run(arguments,capture=True).stdout)
+                    assert schema['capabilities']==older_capabilities,schema
+                    current=settings_requests.Requests(operations.Service(state.parent)).show(name)
+                    assert current['id']==pending_request and current['state']=='pending',current
+                elif previous_image:
+                    assert not (request_access.runtime(state,saved())/'settings-request.json').exists()
+                    value=request_access.enrollment(saved(),state)
+                    if value:
+                        assert value.get('disabled') and not value['committed'],value
+                        from settings_requests_receiver import CLIENT
+                        probe={'version':1,'token':value['token'],'action':'status','body':{}}
+                        result=json.loads(sandbox.run(['podman','run','--rm','--network=none','--http-proxy=false',
+                            '--userns=keep-id:uid=1000,gid=1000','--user=1000:1000',
+                            '-v',request_access.names(saved(),state.parent)[1]+':/socket:ro,z',
+                            '--entrypoint=python3',fresh_image,'-c',CLIENT,json.dumps(probe)],capture=True).stdout)
+                        assert not result['ok'],result
+            if previous_image:
+                # A released snapshot has a real common-input change as well
+                # as image changes. Apply its honest plan, without simulating
+                # gateway-only releases or hiding the workspace role.
+                original_apply=profile_replacement.apply
+                def fail_released_after_registration(*arguments,**keywords):
+                    original_apply(*arguments,**keywords)
+                    value=request_access.enrollment(saved(),state)
+                    assert value and 'install_system_packages' in value['capabilities'],value
+                    raise ValueError('fixture released post-registration failure')
+                reviewed=container_updates.plan(saved(),state)
+                assert reviewed['workspace'] and 'gateway' not in reviewed['roles'],reviewed
+                with patch.object(profile_replacement,'apply',side_effect=fail_released_after_registration), \
+                        (patch.object(request_access,'disable',side_effect=OSError('fixture receiver disable acknowledgment lost'))
+                         if not older_helper else nullcontext()):
+                    try:
+                        container_update_apply.apply(saved(),state,reviewed)
+                    except ValueError as error:
+                        assert 'fixture released post-registration failure' in str(error),error
+                    else:
+                        raise AssertionError('Released-image update ignored its post-registration failure')
+                assert sandbox.inspect(saved(),workspace)['Id']==workspace_id
+                assert sandbox.inspect(saved(),gateway)['Id']==gateway_id
+                if not older_helper:
+                    assert (state/'profile-preparation/record.json').exists()
+                    value=request_access.enrollment(saved(),state)
+                    assert not value['committed'] and not value.get('disabled'),value
+                    profile_replacement.recover_preparation(saved(),state)
+                    assert not (state/'profile-preparation').exists()
+                verify_editor(); verify_previous_requests()
+                browser_editor.stop(state)
+                sandbox.down(saved())
+                with patch.object(profile_replacement,'apply',side_effect=fail_released_after_registration):
+                    try:
+                        container_update_apply.apply(saved(),state,container_updates.plan(saved(),state))
+                    except ValueError as error:
+                        assert 'fixture released post-registration failure' in str(error),error
+                    else:
+                        raise AssertionError('Stopped released-image update ignored its post-registration failure')
+                assert not sandbox.inspect(saved(),workspace)['State']['Running']
+                assert sandbox.inspect(saved(),workspace)['Id']==workspace_id
+                verify_previous_requests(stopped=True)
+                container_update_apply.apply(saved(),state,container_updates.plan(saved(),state))
+                assert not sandbox.inspect(saved(),workspace)['State']['Running']
+                assert sandbox.inspect(saved(),gateway)['Id']==gateway_id
+                sandbox.up(saved(),state)
+                browser_editor.open_browser_editor(saved(),state,background=True,open_tab=False)
+                verify_editor()
+                schema=json.loads(sandbox.run(['podman','exec',workspace,'sandbox-request','schema'],capture=True).stdout)
+                assert 'install_system_packages' in schema['capabilities'],schema
+                print('PASS released-image migration: actual reviewed plan, running/stopped post-registration rollback, disabled candidate token, unchanged gateway, original editor and data, stopped apply and explicit restart.',flush=True)
+                return
             def gateway_release(cfg, role):
                 return old_recipes[role] if role == base_role else factory_recipe(cfg, role)
             # Two successive Factory releases: first the gateway, then the workspace.
@@ -210,6 +315,7 @@ def check(root, fresh_image=None):
             verify_editor()
             assert set(container_updates.plan(saved(), state)['roles']) == {base_role, 'gateway'}
             print('PASS mixed rollback restored both original IDs, editor and pending update flags', flush=True)
+            verify_previous_requests()
             with patch.object(image_sources, 'recipe', gateway_release):
                 apply('gateway')
             gateway_id = sandbox.inspect(saved(), gateway)['Id']
@@ -218,12 +324,25 @@ def check(root, fresh_image=None):
             assert sandbox.inspect(saved(), gateway)['Id'] == gateway_id
             verify_editor()
             print('PASS workspace rollback restored the previous ID and authenticated editor', flush=True)
+            verify_previous_requests()
             apply(base_role)
             assert sandbox.inspect(saved(), workspace)['Id'] != workspace_id
             assert sandbox.inspect(saved(), gateway)['Id'] == gateway_id
             verify_editor()
             assert container_updates.plan(saved(), state)['status'] == 'current'
             print('PASS workspace update kept the gateway ID, data and authenticated editor', flush=True)
+            if previous_request_source or previous_image:
+                schema=json.loads(sandbox.run(['podman','exec',workspace,'sandbox-request','schema'],capture=True).stdout)
+                assert 'install_system_packages' in schema['capabilities'],schema
+                manager=settings_requests.Requests(operations.Service(state.parent))
+                if pending_request:
+                    current=manager.show(name)
+                    assert current['id']==pending_request and current['state']=='pending',current
+                    assert request_access.enrollment(saved(),state)['instance']==instance
+                    manager.reject(name,pending_request)
+                    print('PASS helper upgrade preserves the pending request, instance, data and authenticated editor while adding package requests.',flush=True)
+                else:
+                    print('PASS released workspace gains package requests through reviewed update; data and authenticated editor survive.',flush=True)
 
             workspace_id = sandbox.inspect(saved(), workspace)['Id']
             receipt = state / 'container-updates/applied.json'
@@ -311,6 +430,17 @@ with operation_locks.sandbox(config['name'], 'test interrupted container update'
             sandbox.down(config)
             stopped = {name: sandbox.inspect(config, name) for name in (workspace, gateway)}
             assert all(not info['State']['Running'] for info in stopped.values())
+            if older_helper:
+                # The first request was rejected after the successful update.
+                # Retain a fresh one while testing the stopped rollback.
+                enrolled=request_access.enrollment(config,state)
+                token=enrolled['token']
+                from settings_requests_receiver import CLIENT
+                value={'version':1,'token':token,'action':'submit','body':payload}
+                pending_request=json.loads(sandbox.run(['podman','run','--rm','--network=none','--http-proxy=false',
+                    '--userns=keep-id:uid=1000,gid=1000','--user=1000:1000',
+                    '-v',request_access.names(config,state.parent)[1]+':/socket:ro,z',
+                    '--entrypoint=python3',stopped[workspace]['Image'],'-c',CLIENT,json.dumps(value)],capture=True).stdout)['result']['id']
             reviewed = container_updates.plan(config, state)
             assert reviewed['status'] == 'available' and set(reviewed['roles']) == {base_role, 'gateway'}, reviewed
 
@@ -327,6 +457,23 @@ with operation_locks.sandbox(config['name'], 'test interrupted container update'
             assert browser_editor.runtime(state) is None
             assert set(container_updates.plan(saved(), state)['roles']) == {base_role, 'gateway'}
             print('PASS stopped rollback preserves exact original IDs, stopped state and pending updates', flush=True)
+            verify_previous_requests(stopped=True)
+            original_apply=profile_replacement.apply
+            def fail_after_registration(*arguments,**keywords):
+                result=original_apply(*arguments,**keywords)
+                value=request_access.enrollment(saved(),state)
+                assert value and 'install_system_packages' in value['capabilities'],value
+                raise ValueError('fixture failure after request registration')
+            with patch.object(profile_replacement,'apply',side_effect=fail_after_registration):
+                try:
+                    container_update_apply.apply(saved(),state,container_updates.plan(saved(),state))
+                except ValueError as error:
+                    assert 'fixture failure after request registration' in str(error),error
+                else:
+                    raise AssertionError('Stopped update ignored the post-registration failure')
+            assert all(not sandbox.inspect(saved(),name)['State']['Running'] for name in (workspace,gateway))
+            verify_previous_requests(stopped=True)
+            print('PASS stopped post-registration rollback restores the previous request capabilities without starting the workspace.',flush=True)
             container_update_apply.apply(saved(), state, container_updates.plan(saved(), state))
             for name, previous in stopped.items():
                 after = sandbox.inspect(saved(), name)
@@ -350,10 +497,14 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--image', help='Workspace image from the successful fresh startup check')
     parser.add_argument('--candidate-index', type=Path, help='Exact tested image catalog for this run')
+    previous=parser.add_mutually_exclusive_group()
+    previous.add_argument('--previous-request-source',type=Path,help='Actual older CLI helper source to test a two-intent workspace update')
+    previous.add_argument('--previous-image',help='Published previous workspace image without request support')
+    parser.add_argument('--previous-common',type=Path,help='Previous release common snapshot for the published-image upgrade fixture')
     args = parser.parse_args()
     if args.candidate_index:
         image_sources.INDEX = args.candidate_index.resolve()
     with tempfile.TemporaryDirectory(prefix='factory-reviewed-updates-') as temporary:
         root = Path(temporary)
         (root / 'context').mkdir()
-        check(root, args.image)
+        check(root, args.image,previous_request_source=args.previous_request_source,previous_image=args.previous_image,previous_common=args.previous_common)

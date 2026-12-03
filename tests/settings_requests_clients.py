@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import time
 
-from ai_sandbox_factory import primary_agents, sandbox
+from ai_sandbox_factory import operations, primary_agents, request_access, sandbox, settings_requests
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,6 +38,7 @@ MODEL = r'''
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import json
 from pathlib import Path
+from request_result_probe import model_request_result
 MARKER='FACTORY REQUEST TOOL VERIFIED'
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
@@ -48,8 +49,9 @@ class Handler(BaseHTTPRequestHandler):
         namespace=next((tool['name'] for tool in declared if tool.get('type')=='namespace' and any(inner.get('name')=='sandbox_request' for inner in tool.get('tools',[]))),None)
         name='sandbox_request' if namespace else next((name for name in names if name.endswith('sandbox_request')),None)
         action=json.loads(Path('/fixture/case.json').read_text()) if Path('/fixture/case.json').exists() else {'action':'status'}
+        observed=model_request_result(value)
         with Path('/tmp/model-events.jsonl').open('a') as log:
-            log.write(json.dumps({'tools':names,'namespace':namespace,'tool_output':[item for item in value.get('input',[]) if item.get('type')=='function_call_output'] if 'input' in value else [block for message in value.get('messages',[]) for block in (message.get('content',[]) if isinstance(message.get('content'),list) else []) if isinstance(block,dict) and block.get('type')=='tool_result']})+'\n')
+            log.write(json.dumps({'tools':names,'namespace':namespace,'result_id':(observed or {}).get('id')})+'\n')
         def references(value):
             if isinstance(value,dict):
                 if value.get('type')=='tool_reference' and value.get('tool_name','').endswith('sandbox_request'):
@@ -58,7 +60,7 @@ class Handler(BaseHTTPRequestHandler):
             elif isinstance(value,list):
                 for child in value: yield from references(child)
         name=name or next(references(value.get('messages',[])),None)
-        has_result='FACTORY_REQUEST_RECEIVER' in json.dumps(value)
+        has_result=bool(observed) if Path('/fixture/production-receiver').exists() else 'FACTORY_REQUEST_RECEIVER' in json.dumps(value)
         text=MARKER if has_result else 'FACTORY REQUEST TOOL FAILED missing sandbox_request'
         events=[]
         if self.path.split('?',1)[0].endswith('/responses'):
@@ -150,7 +152,7 @@ def engine(*args, check=True, **kwargs):
     return result
 
 
-def check(image, receiver_image, agent="pi", output=None):
+def check(image, receiver_image, agent="pi", output=None, *, installed=False, receiver_id=None):
     name = 'factory-request-client-' + secrets.token_hex(6)
     receiver, volume = name + '-receiver', name + '-socket'
     base = ['--pull=never','--network=none','--http-proxy=false','--userns=keep-id:uid=1000,gid=1000',
@@ -170,9 +172,14 @@ def check(image, receiver_image, agent="pi", output=None):
         shutil.copytree(ROOT / 'ai_sandbox_factory/containers/primary', stage / 'primary')
         (stage / 'native-driver.py').write_text(NATIVE_DRIVER)
         shutil.copyfile(ROOT / 'tests/settings_requests_agy.py', stage / 'settings_requests_agy.py')
+        shutil.copyfile(ROOT / 'tests/request_result_probe.py', stage / 'request_result_probe.py')
         shutil.copyfile(ROOT / 'ai_sandbox_factory/containers/primary-worker/sandbox-update.py', stage / 'sandbox-update.py')
         case = ({'action': 'submit', 'request': {'version': 1, 'intent': {'type': 'set_web_search_enabled', 'enabled': True}, 'reason': 'Synthetic request transport fixture.'}}
                 if agent == 'codex' else {'action': 'cancel', 'id': 'a' * 32} if agent == 'claude' else {'action': 'schema'} if agent == 'agy' else {'action': 'status'})
+        if installed:
+            case={'action':'submit','request':{'version':1,'intent':{'type':'install_system_packages','packages':['hello']},
+                                             'reason':'The synthetic task needs the hello program.'}}
+            (stage/'production-receiver').touch()
         (stage / 'case.json').write_text(json.dumps(case))
         manifest = {'version':1, 'token':secrets.token_urlsafe(32)}
         (stage / 'manifest.json').write_text(json.dumps(manifest))
@@ -182,34 +189,51 @@ def check(image, receiver_image, agent="pi", output=None):
         config = {'name':name,'engine':'podman','uid':1000,'gid':1000,'network':'allowlist',
                   'options':{'browser':False,'compaction_recall':'off'},'workspace':str(state / 'project'),
                   'common':sandbox.common_profile(),'primary_agent':agent}
+        if installed:
+            config['image_source']='prebuilt'
+        sandbox.write_json(state/'config.json',config)
         runtime = state / ('runtime-config' if agent == 'pi' else 'primary-runtime')
         runtime.mkdir()
-        (runtime / 'settings-request.json').write_text(json.dumps(manifest))
-        if agent == 'pi':
-            sandbox.prepare_options(config, state)
-        else:
-            primary_agents.prepare_workspace(config, state)
-            primary_agents.write_context(config, state)
+        if not installed:
+            (runtime / 'settings-request.json').write_text(json.dumps(manifest))
         try:
-            engine('volume','create','--label',sandbox.LABEL+'='+name,volume)
-            engine('run','--rm',*base,'--cap-add=CHOWN','--user=0:0','-v',volume+':/socket:rw,z',
-                   '--entrypoint=python3',receiver_image,'-c',"import os;os.chmod('/socket',0o755);os.chown('/socket',1000,1000)")
-            engine('run','-d',*base,'--user=1000:1000','--name',receiver,'--label',sandbox.LABEL+'='+name,
-                   '--read-only','-v',volume+':/socket:rw,z','-v',str(stage)+':/fixture:ro,z',
-                   '--entrypoint=python3',receiver_image,'-u','/fixture/receiver.py')
-            mounts = [(tools,'/opt/cli-tools','ro,z'),(stage,'/fixture','ro,z'),
-                      (runtime,'/opt/pi-security/config' if agent == 'pi' else '/run/primary-runtime','ro,z')]
+            if installed:
+                request_mounts=request_access.prepare(config,state,None,image)
+                assert request_mounts,(state/'settings-requests/availability.json').read_text()
+                actual_receiver=request_access._owned(config,state.parent)
+                assert actual_receiver and actual_receiver['Image'].removeprefix('sha256:')==receiver_id.removeprefix('sha256:'),actual_receiver
+            else:
+                engine('volume','create','--label',sandbox.LABEL+'='+name,volume)
+                engine('run','--rm',*base,'--cap-add=CHOWN','--user=0:0','-v',volume+':/socket:rw,z',
+                       '--entrypoint=python3',receiver_image,'-c',"import os;os.chmod('/socket',0o755);os.chown('/socket',1000,1000)")
+                engine('run','-d',*base,'--user=1000:1000','--name',receiver,'--label',sandbox.LABEL+'='+name,
+                       '--read-only','-v',volume+':/socket:rw,z','-v',str(stage)+':/fixture:ro,z',
+                       '--entrypoint=python3',receiver_image,'-u','/fixture/receiver.py')
+                request_mounts=['-v',volume+':/run/settings-requests:ro,z']
             if agent == 'pi':
+                sandbox.prepare_options(config, state)
+            else:
+                primary_agents.prepare_workspace(config, state)
+                primary_agents.write_context(config, state)
+            mounts = [(stage,'/fixture','ro,z'),
+                      (runtime,'/opt/pi-security/config' if agent == 'pi' else '/run/primary-runtime','ro,z')]
+            if installed:
+                if agent=='pi': mounts += [(state/'options.json','/opt/sandbox/options.json','ro,z')]
+            elif agent == 'pi':
+                mounts += [(tools,'/opt/cli-tools','ro,z')]
                 mounts += [(stage/'request-tool.mjs','/opt/pi-security/request-tool.mjs','ro,z'),
                            (stage/'bootstrap.py','/usr/local/lib/sandbox-bootstrap.py','ro,z'),
                            (state/'options.json','/opt/sandbox/options.json','ro,z')]
             else:
-                mounts += [(stage/'primary','/opt/primary','ro,z'),(stage/'sandbox-update.py','/opt/sandbox/sandbox-update.py','ro,z')]
+                mounts += [(tools,'/opt/cli-tools','ro,z'),(stage/'primary','/opt/primary','ro,z'),(stage/'sandbox-update.py','/opt/sandbox/sandbox-update.py','ro,z')]
             args=['run','-d',*base,'--user=1000:1000','--name',name,'--label',sandbox.LABEL+'='+name,
-                  '--tmpfs','/workspace:rw,mode=1777','--tmpfs','/run/primary-workspace:rw,mode=1777','-v',volume+':/run/settings-requests:ro,z']
+                  '--tmpfs','/workspace:rw,mode=1777','--tmpfs','/run/primary-workspace:rw,mode=1777',*request_mounts]
             for source,target,mode in mounts:
                 args += ['-v',f'{source}:{target}:{mode}']
             engine(*args,'--entrypoint=sleep',image,'infinity')
+            if installed:
+                actual=json.loads(engine('inspect',name).stdout)[0]
+                assert not {'/opt/cli-tools','/opt/primary','/usr/local/lib/sandbox-bootstrap.py'} & {row['Destination'] for row in actual['Mounts']},actual['Mounts']
             if agent == 'pi':
                 engine('exec',name,'python3','/usr/local/lib/sandbox-bootstrap.py')
             else:
@@ -248,10 +272,25 @@ def check(image, receiver_image, agent="pi", output=None):
                 result=engine('exec','-w','/workspace',name,'python3','/fixture/native-driver.py',agent)
             if 'FACTORY REQUEST TOOL VERIFIED' not in result.stdout:
                 raise AssertionError('Pi did not observe request result: '+result.stdout+'\n'+result.stderr)
-            events=[json.loads(line) for line in engine('exec',receiver,'cat','/dev/shm/events.jsonl').stdout.splitlines()]
-            body = case['request'] if case['action'] == 'submit' else {'id':case['id']} if 'id' in case else {}
-            assert events==[{'action':case['action'],'body':body}],events
-            print(f'PASS installed {agent} tool invokes the fixed helper and receives the synthetic receiver result with browser off.',flush=True)
+            if installed:
+                manager=settings_requests.Requests(operations.Service(root))
+                current=manager.show(name)
+                assert current['state']=='pending' and current['request']['intent']==case['request']['intent'],current
+                from request_result_probe import verify_receipts
+                observed=verify_receipts([json.loads(line) for line in engine('exec',name,'cat','/tmp/model-events.jsonl').stdout.splitlines()],current['id'])
+                manager.reject(name,current['id'])
+                result=json.loads(engine('exec',name,'sandbox-request','status').stdout)
+                assert result['state']=='rejected' and result['id']==current['id'],result
+                if output is not None:
+                    output.mkdir(parents=True,exist_ok=True)
+                    (output/(agent+'-result.json')).write_text(json.dumps({'agent':agent,'image':image,
+                        'intent':current['request']['intent'],'model_request_ids':observed,'host_request_id':current['id'],'host_result':result['state']})+'\n')
+                print(f'PASS assembled {agent}: shipped tools submit a package request to the production receiver; native model observes its receipt and host rejection is queryable with Browser off.',flush=True)
+            else:
+                events=[json.loads(line) for line in engine('exec',receiver,'cat','/dev/shm/events.jsonl').stdout.splitlines()]
+                body = case['request'] if case['action'] == 'submit' else {'id':case['id']} if 'id' in case else {}
+                assert events==[{'action':case['action'],'body':body}],events
+                print(f'PASS installed {agent} tool invokes the fixed helper and receives the synthetic receiver result with browser off.',flush=True)
         except Exception as error:
             if output is not None:
                 output.mkdir(parents=True,exist_ok=True)
@@ -265,7 +304,10 @@ def check(image, receiver_image, agent="pi", output=None):
             raise
         finally:
             engine('rm','-f','--ignore',name,receiver,check=False)
-            engine('volume','rm',volume,check=False)
+            if installed:
+                request_access.forget(config,state)
+            else:
+                engine('volume','rm',volume,check=False)
             assert not engine('ps','-aq','--filter','label='+sandbox.LABEL+'='+name).stdout.strip()
             assert not engine('volume','ls','-q','--filter','label='+sandbox.LABEL+'='+name).stdout.strip()
             print('PASS owned client fixture containers and volume removed.',flush=True)

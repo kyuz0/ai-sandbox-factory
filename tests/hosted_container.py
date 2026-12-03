@@ -6,7 +6,7 @@ import subprocess
 import uuid
 
 
-def check_editor(name, root, folder, output, call):
+def check_editor(name, root, folder, output, call, binary=None):
     import json
     import re
     import selectors
@@ -14,6 +14,7 @@ def check_editor(name, root, folder, output, call):
     import subprocess
     import time
     from playwright.sync_api import sync_playwright
+    from ai_sandbox_factory import browser_editor
 
     def inside(*args):
         return subprocess.check_output(['podman','exec',name,*args],text=True)
@@ -24,7 +25,7 @@ def check_editor(name, root, folder, output, call):
         sock.bind(('127.0.0.1', 0))
         address = f'127.0.0.1:{sock.getsockname()[1]}'
     assets = root/'ai_sandbox_factory/containers/editor'
-    settings = {'binary':'/opt/test-code-server/bin/code-server','authority':address,'cwd':'/workspace',
+    settings = {'binary':binary or browser_editor.INSTALL+'/bin/code-server','authority':address,'cwd':'/workspace',
                 'password_hash':'','watch_fallback':(assets/'watch-fallback.cjs').read_text()}
     relay = None
     with (output/'editor.log').open('w') as log, sync_playwright() as playwright:
@@ -88,15 +89,13 @@ def main():
     parser.add_argument('--cli-only', action='store_true', help='Check hosted providers in Pi without opening FrostPi')
     parser.add_argument('--output', required=True, type=Path, help='Directory for editor logs and screenshot')
     args = parser.parse_args()
-    if not args.cli_only and args.code_server is None:
-        parser.error('--code-server is required unless --cli-only is selected')
     args.output.mkdir(parents=True, exist_ok=True)
     name = 'factory-hosted-check-' + uuid.uuid4().hex[:10]
     volume = name + '-home'
     root = Path(__file__).resolve().parents[1]
     script = (root / 'ai_sandbox_factory/providers/hosted-models.mjs').read_text()
     def call(**value):
-        result = subprocess.run(['podman','exec','-i','--user','node',name,'node','--input-type=module','-e',script],
+        result = subprocess.run(['podman','exec','-i',name,'node','--input-type=module','-e',script],
                                 input=json.dumps(value),text=True,capture_output=True,timeout=75)
         if not result.stdout.strip(): raise RuntimeError(result.stderr)
         reply = json.loads(result.stdout)
@@ -159,10 +158,11 @@ console.log(Buffer.concat(events.map(([type,body])=>Buffer.from(codec.encode({he
         bedrock=call(action='catalogue',provider='amazon-bedrock')['models']
         base=next(m for m in bedrock if 'claude' in m['id'])['id']
         call(action='select',provider='amazon-bedrock',model=base,profile_id='arn:aws:bedrock:eu-west-1:123456789012:application-inference-profile/fixture')
-        subprocess.run(['podman', 'exec', '-i', '--user', 'node', name, 'node'],
+        subprocess.run(['podman', 'exec', '-i', name, 'node'],
                        input=(root/'tests/check_hosted_runtime.cjs').read_text(), text=True, check=True, timeout=150)
         if not args.cli_only:
-            check_editor(name, root, folder, args.output, call)
+            check_editor(name, root, folder, args.output, call,
+                         '/opt/test-code-server/bin/code-server' if args.code_server else None)
         for provider in config['hosted_connections']:call(action='remove',provider=provider)
         assert not any(p['configured'] for p in call(action='status')['providers'])
         print('PASS connection removal')

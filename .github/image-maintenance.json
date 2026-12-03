@@ -1,14 +1,14 @@
 {
-  "checked_at": "2026-12-02T23:07:41.538050+00:00",
-  "candidate_run": 46989138278,
+  "checked_at": "2026-12-03T23:31:19.828669+00:00",
+  "candidate_run": 47222759928,
   "components": {
-    "Repository access": {
-      "current": "d1bec4e6f281dabbc9058bb0472437314d6fa8cc",
-      "available": "e44f175aa45d61880c2f03b25cdea00f326a1c50",
+    "Factory image recipes": {
+      "current": "9ff82049f98e8bf94e8e0c13f1c27e005a00b3a0",
+      "available": "1c2cc9596e65705483afd27c6767731261a581cd",
       "changed": true,
       "status": "updated"
     }
   },
-  "base_commit": "d1bec4e6f281dabbc9058bb0472437314d6fa8cc",
+  "base_commit": "9ff82049f98e8bf94e8e0c13f1c27e005a00b3a0",
   "review_head": ""
 }

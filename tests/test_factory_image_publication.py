@@ -173,11 +173,13 @@ class NativeCandidateFixture(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             index = Path(temporary) / 'images.lock.json'
             with patch.object(fixture.image_sources, 'INDEX', index), \
-                    patch.object(fixture.publisher, 'verify_index', return_value={'controller-codex': {'reference': 'fixture'}}), \
+                    patch.object(fixture.publisher, 'verify_index', return_value={'controller-codex': {'reference': 'fixture'},'connector':{'image_id':'fixture-receiver'}}), \
                     patch.object(fixture.primary_workspace, 'build', side_effect=build), \
+                    patch('settings_requests_clients.check') as requests, \
                     patch.object(subprocess, 'check_output', side_effect=list_images), \
                     patch.object(subprocess, 'run') as run, redirect_stdout(io.StringIO()):
                 fixture.check(index, 'codex')
+                requests.assert_called_once_with(built[0],None,'codex',installed=True,receiver_id='fixture-receiver',output=Path('/tmp/factory-native-request-codex'))
         self.assertEqual(len(run.call_args_list), 2)
         self.assertEqual(run.call_args_list[0].args[0][-2:], ['--image', 'codex=' + built[0]])
         self.assertEqual(run.call_args_list[1].args[0], ['podman', 'rmi', *built])
@@ -575,3 +577,16 @@ class FactoryImagePublication(unittest.TestCase):
                 self.assertNotIn('PYTHONPATH="$GITHUB_WORKSPACE:', step['run'])
         self.assertIn('fresh-sandbox', jobs['test']['needs'])
         self.assertIn('needs.fresh-sandbox.result', jobs['test']['steps'][0]['run'])
+
+    def test_production_receiver_hosted_clients_and_both_upgrade_paths_gate_release(self):
+        workflow=yaml.load((CHECKOUT/'.github/workflows/checks.yml').read_text(),Loader=yaml.BaseLoader)
+        steps=workflow['jobs']['fresh-sandbox']['steps']
+        runtime=next(step for step in steps if 'tests/hosted_container.py' in step.get('run',''))
+        self.assertIn('tests/settings_requests_receiver.py',runtime['run'])
+        self.assertIn('--installed',runtime['run'])
+        self.assertNotIn('--code-server',runtime['run'])
+        self.assertNotEqual(runtime.get('continue-on-error'),'true')
+        upgrades=next(step for step in steps if 'tests/container_updates_lifecycle.py' in step.get('run',''))
+        for value in ('refs/tags/test-fixture-settings-requests-v1','--previous-request-source','--previous-image','--previous-common'):
+            self.assertIn(value,upgrades['run'])
+        self.assertNotEqual(upgrades.get('continue-on-error'),'true')

@@ -116,6 +116,7 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         if: inputs.candidate_index != ''
         with:
@@ -171,6 +172,20 @@ jobs:
           python tests/browser_category_hierarchy.py --output /tmp/factory-fresh-sandbox/category-hierarchy
           python tests/browser_settings_requests.py --output /tmp/factory-fresh-sandbox/request-controls
           python tests/browser_toolbar.py --features-only --output /tmp/factory-fresh-sandbox/browser-features
+      - name: Verify shipped hosted providers and receiver recovery
+        if: ${{ !cancelled() && steps.fresh.outcome == 'success' }}
+        shell: bash
+        run: |
+          image=$(cat /tmp/factory-fresh-sandbox/image-reference.txt)
+          index="${CANDIDATE_INDEX_FILE:-ai_sandbox_factory/images.lock.json}"
+          for role in inference connector; do
+            reference=$(python -c 'import sys; from pathlib import Path; sys.path.insert(0,"scripts"); from build_factory_images import validate_index; print(validate_index(Path(sys.argv[1]),[sys.argv[2]])[sys.argv[2]])' "$index" "$role")
+            if [[ "$role" == inference ]]; then
+              python tests/hosted_container.py --image "$image" --inference-image "$reference" --output /tmp/factory-fresh-sandbox/hosted-providers
+            else
+              python tests/settings_requests_receiver.py --base-image "$reference" --installed 2>&1 | tee /tmp/factory-fresh-sandbox/receiver-recovery.log
+            fi
+          done
       - name: Verify repository credentials and installed workspace access
         if: ${{ !cancelled() && steps.fresh.outcome == 'success' }}
         shell: bash
@@ -220,7 +235,25 @@ jobs:
           if [[ -n "$CANDIDATE_INDEX_FILE" ]]; then
             args+=(--candidate-index "$CANDIDATE_INDEX_FILE")
           fi
+          # The versioned protocol fixture supports the two original request types.
+          # Use its actual source to exercise additive schema upgrades.
+          mkdir -p /tmp/factory-previous-request
+          prior=$(git rev-parse refs/tags/test-fixture-settings-requests-v1)
+          test "$prior" = 6e647ed8bb53b6ca9df83daf018b14c6e770da2e
+          current_args=("${args[@]}")
+          for helper in request_client network_rules request_contract; do
+            folder=shared
+            if [[ "$helper" == request_client ]]; then folder=cli-tools; fi
+            git show "$prior:ai_sandbox_factory/containers/dev/$folder/$helper.py" > "/tmp/factory-previous-request/$helper.py"
+          done
+          args+=(--previous-request-source /tmp/factory-previous-request)
           python tests/container_updates_lifecycle.py "${args[@]}" 2>&1 | tee /tmp/factory-fresh-sandbox/container-updates.log
+          previous_release=$(git describe --tags --abbrev=0 --first-parent --match 'v[0-9]*' HEAD)
+          git show "$previous_release:ai_sandbox_factory/images.lock.json" > /tmp/factory-previous-images.json
+          previous_image=$(python -c 'import json; value=json.load(open("/tmp/factory-previous-images.json")); refs={row["linux/amd64"] for row in value["images"].values() if "linux/amd64" in row}; print(next(ref for ref in refs if ref.startswith("docker.io/kyuz0/ai-sandbox-factory-pi-stock@")))')
+          mkdir -p /tmp/factory-previous-source
+          git archive "$previous_release" ai_sandbox_factory/containers/dev | tar -x -C /tmp/factory-previous-source
+          python tests/container_updates_lifecycle.py "${current_args[@]}" --previous-image "$previous_image" --previous-common /tmp/factory-previous-source/ai_sandbox_factory/containers/dev 2>&1 | tee /tmp/factory-fresh-sandbox/released-container-updates.log
       - name: Check native container updates and database data recovery
         if: ${{ !cancelled() && steps.fresh.outcome == 'success' }}
         shell: bash
@@ -348,6 +381,11 @@ jobs:
         with:
           name: published-${{ matrix.agent }}-scan
           path: /tmp/factory-native-scan
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: published-${{ matrix.agent }}-requests
+          path: /tmp/factory-native-request-${{ matrix.agent }}
   published-helpers:
     needs: published-plan
     if: needs.published-plan.outputs.enabled == 'true'

@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from request_result_probe import model_request_result
 
 MARKER = 'FACTORY REQUEST TOOL VERIFIED'
 
@@ -20,16 +21,17 @@ if os.environ.get('FACTORY_REQUEST_MODEL_FIXTURE'):
                 body = flow.request.json()['request']
                 declarations = [function for group in body.get('tools', []) for function in group.get('functionDeclarations', [])]
                 name = next((function['name'] for function in declarations if function['name'].endswith('sandbox_request')), None)
-                arguments = {'action': 'schema'}
+                arguments = json.loads(Path('/fixture/case.json').read_text())
                 wrapper = next((function for function in declarations if function['name'] == 'call_mcp_tool'), None)
                 if name is None and wrapper:
                     required = {'ServerName', 'ToolName', 'Arguments'}
                     assert required <= wrapper['parameters']['properties'].keys(), wrapper
                     name = wrapper['name']
                     arguments = {'ServerName': 'factory_workspace', 'ToolName': 'sandbox_request', 'Arguments': arguments}
-                observed = 'FACTORY_REQUEST_RECEIVER' in json.dumps(body.get('contents', []))
+                receipt=model_request_result(body)
+                observed = bool(receipt) if Path('/fixture/production-receiver').exists() else 'FACTORY_REQUEST_RECEIVER' in json.dumps(body.get('contents', []))
                 with (directory / 'model-events.jsonl').open('a') as log:
-                    log.write(json.dumps({'tool_names': [row['name'] for row in declarations], 'result_observed': observed}) + '\n')
+                    log.write(json.dumps({'tool_names': [row['name'] for row in declarations], 'result_observed': observed,'result_id':(receipt or {}).get('id')}) + '\n')
                 parts = ([{'text': MARKER}] if observed else
                          [{'functionCall': {'name': name, 'args': arguments}}] if name else
                          [{'text': 'FACTORY REQUEST TOOL FAILED: request tool was not offered'}])
@@ -98,6 +100,7 @@ def main():
                     raise RuntimeError(f'Antigravity request fixture exited {result.returncode}: {result.stdout}\n{result.stderr}\n{evidence}\n'
                                        + (directory / 'proxy.log').read_text())
                 assert json.loads((directory / 'model-events.jsonl').read_text().splitlines()[-1])['result_observed']
+                Path('/tmp/model-events.jsonl').write_text((directory/'model-events.jsonl').read_text())
                 print(MARKER, flush=True)
             finally:
                 proxy.terminate()

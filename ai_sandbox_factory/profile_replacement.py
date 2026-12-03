@@ -6,7 +6,7 @@ import shutil
 import subprocess
 from uuid import uuid4
 
-from . import profile_services, runtime_context
+from . import profile_services, request_access, runtime_context
 
 
 def runtime_names(config):
@@ -131,7 +131,9 @@ def recover_preparation(config, state, *, credentials=None):
             container_update_apply.restore_runtime(original, state, saved['runtime'], credentials or {}, restore)
         elif workspace and workspace['State']['Running']:
             restore('previous sandbox startup',lambda: sandbox.up(original,state,prepare_sign_in=False))
+            restore('previous settings-request connection',lambda:request_access.restore_connection(original,state,workspace))
         else:
+            restore('previous settings-request connection',lambda:request_access.restore_connection(original,state,workspace))
             for name, previous in saved['runtime'].items():
                 if previous and previous['State']['Running']:
                     def resume(previous=previous, name=name):
@@ -460,8 +462,10 @@ def apply(original, updated, state, *, text=None, allow_service_changes=False, r
         restore('profile gateway policy', lambda: profile_services.update_policy(original, state, old_text, original.get('website_groups', {})))
         if prior[workspace] and prior[workspace]['State']['Running']:
             restore('previous sandbox startup', lambda: sandbox.up(original, state, prepare_sign_in=False))
+            restore('previous settings-request connection',lambda:request_access.restore_connection(original,state,prior[workspace]))
         else:
             from . import connector_settings
+            restore('previous settings-request connection',lambda:request_access.restore_connection(original,state,prior[workspace]))
             restore('previous agent instructions', lambda: connector_settings.refresh_agent_context(original, state))
             for name, info in prior.items():
                 if info and info['State']['Running']:

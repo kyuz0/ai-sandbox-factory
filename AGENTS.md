@@ -120,7 +120,10 @@ to Pi without a human dialog; assisted mode enables human fallback.
 `ask_user_question` goes directly to the user without reviewer authorization.
 Settings-request capabilities stay bound to the saved sandbox instance, engine
 and Factory state root. Keep approval authority on the host. Bind each approval
-to the exact request, normalized operation and reviewed settings revision; take
+to the exact request, normalized operation and reviewed settings revision.
+Reconcile the restored workspace's request capabilities after rollback,
+including when it stays stopped. Force a failure after replacement registration
+and verify its previous capabilities before restarting or retrying. Take
 lifecycle and job ownership before claiming it. Preserve a separate durable job
 receipt through worker failure and browser-job rotation. Treat the agent's reason
 as plain text and test a permitted request alongside forged decisions and stale reviews.

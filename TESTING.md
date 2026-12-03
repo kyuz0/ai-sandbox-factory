@@ -1150,7 +1150,7 @@ podman build -t localhost/factory-inference-check ai_sandbox_factory/containers/
 ```
 
 These disposable containers use a TLS fixture to check credential isolation,
-route enforcement and streamed replies for all four providers, including Azure
+route enforcement and streamed replies for all five providers, including Azure
 deployments and Bedrock profiles. The editor check opens the saved default model,
 then uses the model picker to check the remaining routes. The lifecycle test covers
 key replacement without restart, recovery and credential-volume deletion.
@@ -1518,8 +1518,15 @@ Use locally cached Factory image IDs for the fixture arguments. The receiver tes
 builds a thin disposable layer containing current source and removes its owned
 containers, volumes and image. It checks read-only multi-UID access, token and
 private-control isolation, watch ownership, restart persistence and revocation.
+Use `--installed` to test the supplied production receiver image directly. Its
+replacement test forces a readiness failure after the old receiver is renamed,
+then checks the original container, pending request and sibling access before retry.
 The client fixture also accepts `--native-image codex=IMAGE`, `claude=IMAGE` or
 `agy=IMAGE`; it uses synthetic model services and no account credentials.
+Published native-client checks also exercise the assembled workspace without
+checkout overlays. Each model must observe the exact request ID recorded by the
+production receiver, and the installed helper must observe the host's rejection.
+The receiver image ID must match the verified candidate.
 The FrostPi check uses the production receiver and real host CLI review/approval.
 It verifies that the model receives the tool guidance, submits with Browser off
 and observes the result of a request whose setting is already available. Pi and
@@ -1550,6 +1557,16 @@ editor, an actual Pi search result, unopened editors and stopped sandboxes.
 The required fresh-sandbox CI job runs it from an installed wheel, alongside the
 browser request controls. The fresh-client check also runs the FrostPi request
 tool and all three mounted-folder protection modes on the selected image.
+It also checks all five hosted providers in Pi and FrostPi using the image's
+bundled editor and synthetic credentials. No paid provider calls are needed.
+
+The reviewed-update fixture accepts `--previous-request-source` for the three
+actual older helper files, or `--previous-image` with `--previous-common` for a
+released workspace and its saved common snapshot. CI tests the versioned
+`test-fixture-settings-requests-v1` helper and the latest released images. Pending
+requests, capabilities, private data and the authenticated editor must survive
+running rollback and retry. A failure after registration must restore the previous
+capabilities while the workspace remains stopped.
 
 The browser fixture uses a synthetic editor and the production authenticated
 request routes. It checks the bell’s click and keyboard access, status labels,

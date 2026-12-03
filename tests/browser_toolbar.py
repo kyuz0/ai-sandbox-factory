@@ -206,7 +206,7 @@ def exercise(state, output, *, headed=False, connectors_only=False, features_onl
                 assert browser_editor.runtime(state)['url'] == editor
                 assert request(editor,headers={'Cookie':cookie})[0] == 200
                 page.locator('#close').click(); chat(); replacing = False
-                actual = subprocess.check_output(['podman','exec','--user','node','--env','HOME=/home/node',
+                actual = subprocess.check_output(['podman','exec','--env','HOME=/home/node',
                     sandbox.names(saved)[0], 'git','config','user.email'],text=True).strip()
                 assert actual == 'factory-test@example.test', actual
                 passed('browser Git author update uses real worker; saved and runtime identity match; original editor and FrostPi recover')
@@ -227,7 +227,7 @@ def exercise(state, output, *, headed=False, connectors_only=False, features_onl
                 subprocess.run([sys.executable,'-m','ai_sandbox_factory','--state-dir',str(state.parent),
                     'repository-login',saved['name'],'https://github.com/example/project','--token-stdin'],
                     input=token, text=True, check=True, capture_output=True)
-                commands = subprocess.check_output(['podman','exec','--user','node',sandbox.names(saved)[0],
+                commands = subprocess.check_output(['podman','exec',sandbox.names(saved)[0],
                     'sandbox-repo','help'],text=True)
                 assert 'GET /pulls' in commands and 'POST /pulls' not in commands,commands
                 assert token not in (state/'config.json').read_text()

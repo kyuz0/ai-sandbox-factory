@@ -70,7 +70,7 @@ def enrollment(config, state):
         value = contract.loads(path.read_bytes())
     except FileNotFoundError:
         return None
-    contract.exact(value, ('version', 'root', 'name', 'instance', 'token'), ('committed', 'registration_attempted', 'capabilities'), label='Settings-request enrollment')
+    contract.exact(value, ('version', 'root', 'name', 'instance', 'token'), ('committed', 'registration_attempted', 'capabilities', 'disabled'), label='Settings-request enrollment')
     if value['root'] != identity(config, Path(state).parent) or value['name'] != config['name']:
         return None  # A manually copied/moved state folder gets a fresh identity.
     contract.identifier(value['instance'])
@@ -79,7 +79,7 @@ def enrollment(config, state):
     if (not isinstance(value['token'], str) or len(value['token']) != 43
             or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_' for c in value['token'])):
         raise ValueError('Settings-request enrollment has an invalid submission token. Re-enroll this sandbox through Factory.')
-    for field in ('committed', 'registration_attempted'):
+    for field in ('committed', 'registration_attempted', 'disabled'):
         if field in value and type(value[field]) is not bool:
             raise ValueError(f'Settings-request enrollment {field} must be a boolean. Re-enroll this sandbox through Factory.')
     if 'capabilities' in value and (not isinstance(value['capabilities'], list)
@@ -276,6 +276,34 @@ def ensure(config, root):
         return _owned(config, root)
 
 
+def _withdraw(config, state):
+    """Retain the identity for retry/deletion while withdrawing its authority."""
+    value=enrollment(config,state)
+    if value is None or value.get('disabled'):
+        return
+    value={**value,'committed':False}
+    _write(directory(state)/'enrollment.json',value)
+    disable(config,state)
+    _write(directory(state)/'enrollment.json',{**value,'disabled':True})
+
+
+def restore_connection(config, state, workspace):
+    """Confirm rollback's request authority without starting a stopped workspace."""
+    if not workspace:
+        return
+    if not workspace['State']['Running']:
+        prepare(config, state, workspace, None)
+    value=enrollment(config,state)
+    installed=any(row.get('Destination') == MOUNT for row in workspace.get('Mounts', []))
+    if installed or value is not None and not value.get('disabled'):
+        try:
+            status = contract.loads((directory(state) / 'availability.json').read_bytes())
+        except FileNotFoundError:
+            status={'available':False,'message':'The restored request connection has no readiness record. Reopen this sandbox in Factory.'}
+        if not status.get('available') or not value or not value.get('committed',True):
+            raise ValueError(f'Cannot restore the previous settings-request connection: {status.get("message", "Its registration or revocation is not confirmed. Reopen this sandbox in Factory.")}')
+
+
 def _prepare(config, state, workspace, image):
     """Enroll only a workspace that has the installed helper and socket mount."""
     from . import sandbox
@@ -284,9 +312,11 @@ def _prepare(config, state, workspace, image):
     mount = next((row for row in (workspace or {}).get('Mounts', []) if row.get('Destination') == MOUNT), None)
     if workspace and not mount:
         manifest.unlink(missing_ok=True)
+        _withdraw(config,state)
         raise ValueError('This main agent sandbox predates settings requests. Review Container updates in Factory to install them without losing project files or saved chats.')
     if mount and (mount.get('Name') != names(config, state.parent)[1] or mount.get('RW') is not False):
         manifest.unlink(missing_ok=True)
+        _withdraw(config,state)
         raise ValueError('The settings-request socket mount does not match this Factory state directory or is writable. Review Container updates to restore the managed read-only connection.')
     if workspace and workspace.get('State', {}).get('Running', True):
         command = [config['engine'], 'exec', workspace.get('Id', sandbox.names(config)[0]),
@@ -313,6 +343,7 @@ def _prepare(config, state, workspace, image):
         matching = False
     if not matching:
         manifest.unlink(missing_ok=True)
+        _withdraw(config,state)
         raise UnsupportedHelper('The workspace request helper does not match a supported Factory schema. Review Container updates before enabling requests.')
     value = enrollment(config, state)
     if value is None:
@@ -323,7 +354,7 @@ def _prepare(config, state, workspace, image):
     with operation_locks.request_receiver(identity(config, state.parent)):
         ensure(config, state.parent)
         # Persist before register: a lost reply can still install a usable token.
-        value = {**value, 'registration_attempted': True}
+        value = {**value, 'registration_attempted': True, 'disabled':False}
         _write(directory(state) / 'enrollment.json', value)
         control(config, state.parent, {'operation': 'register', 'instance': value['instance'],
                                      'token_hash': hashlib.sha256(value['token'].encode()).hexdigest(),

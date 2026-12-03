@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 from unittest.mock import patch
 
-from ai_sandbox_factory import operation_locks, request_access
+from ai_sandbox_factory import image_sources, operation_locks, request_access
 from ai_sandbox_factory.connectors import runtime as companions
 from ai_sandbox_factory.containers.dev.shared import request_contract as contract
 from ai_sandbox_factory.sandbox_options import write_json
@@ -44,9 +44,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--base-image', required=True, help='Locally cached Factory connector image')
     parser.add_argument('--engine', default='podman', choices=('podman', 'docker'))
+    parser.add_argument('--installed',action='store_true',help='Use the exact supplied receiver image without overlaying checkout files')
     args = parser.parse_args()
     engine = args.engine
     fixture = 'localhost/factory-requests-fixture:' + secrets.token_hex(12)
+    if args.installed:
+        fixture=args.base_image
     config = {'name': 'receiver-fixture', 'engine': engine,
               'uid': 1000 if engine == 'podman' else os.getuid(),
               'gid': 1000 if engine == 'podman' else os.getgid()}
@@ -59,8 +62,9 @@ def main():
         for source in (ROOT / 'ai_sandbox_factory/containers/dev/shared').glob('*.py'):
             shutil.copyfile(source, build / source.name)
         (build / 'Dockerfile').write_text(f'FROM {args.base_image}\nCOPY *.py /app/\n')
-        cleanup.callback(remove, [engine, 'image', 'rm', fixture])
-        run([engine, 'build', '--network=none', '--pull=never', '-t', fixture, str(build)])
+        if not args.installed:
+            cleanup.callback(remove, [engine, 'image', 'rm', fixture])
+            run([engine, 'build', '--network=none', '--pull=never', '-t', fixture, str(build)])
         state_root = root / 'state'
         state = state_root / config['name']
         state.mkdir(parents=True)
@@ -132,6 +136,34 @@ def main():
             request_access._write(request_access.directory(peer) / 'enrollment.json', peer_identity)
             request_access.control(config, state_root, {**registered, 'instance': peer_identity['instance'],
                 'token_hash': hashlib.sha256(peer_identity['token'].encode()).hexdigest()})
+            prior=json.loads(run([engine,'inspect',worker]))[0]['Id']
+            original_recipe=image_sources.recipe
+            ready=request_access._ready
+            failures=[True]
+            def fail_replacement_once(*arguments):
+                if failures:
+                    failures.pop()
+                    raise ValueError('Synthetic replacement readiness failure')
+                return ready(*arguments)
+            def replacement_recipe(configuration,role):
+                value=original_recipe(configuration,role)
+                return hashlib.sha256(('next fixture '+value).encode()).hexdigest() if role=='connector' else value
+            with patch.object(image_sources,'recipe',side_effect=replacement_recipe):
+                with patch.object(request_access,'_ready',side_effect=fail_replacement_once):
+                    try:
+                        request_access.ensure(config,state_root)
+                    except ValueError as error:
+                        assert 'Synthetic replacement readiness failure' in str(error),error
+                    else:
+                        raise AssertionError('Receiver replacement ignored its readiness failure')
+                assert json.loads(run([engine,'inspect',worker]))[0]['Id']==prior
+                assert client('status')['result']['id']==request_id
+                assert client('status',secret=peer_identity['token'])['result']['state']=='none'
+                request_access.ensure(config,state_root)
+                assert json.loads(run([engine,'inspect',worker]))[0]['Id']!=prior
+                assert client('status')['result']['id']==request_id
+                assert client('status',secret=peer_identity['token'])['result']['state']=='none'
+            print('PASS shared receiver replacement failure restores its original container, pending request and sibling access; a fresh retry preserves the ledger.',flush=True)
             run([engine, 'stop', worker])
             request_access.forget(config, state)
             assert not client('status')['ok']

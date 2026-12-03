@@ -97,6 +97,7 @@ def _retain(config, previous):
 def restore_runtime(config, state, previous, credentials, restore):
     """Resume retained IDs, including the private sign-ins lost when a process stopped."""
     from .connectors import runtime
+    from . import request_access
     roles = container_updates.runtime_roles(config)
     services = {profile_services.container(config, service): service for service in profile_services.selected(config)}
     workspace = sandbox.names(config)[0]
@@ -126,6 +127,7 @@ def restore_runtime(config, state, previous, credentials, restore):
             restore('running state ' + name, lambda name=name, record=record: resume(name, record))
     if previous.get(workspace) and previous[workspace]['State']['Running']:
         restore('previous sandbox startup', lambda: sandbox.up(config, state, prepare_sign_in=False, workspace_only=True))
+    restore('previous settings-request connection',lambda:request_access.restore_connection(config,state,previous.get(workspace)))
 
 
 def apply(config, state, reviewed, *, apply_gate=None):

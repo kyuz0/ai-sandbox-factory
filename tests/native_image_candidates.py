@@ -18,7 +18,7 @@ spec.loader.exec_module(publisher)
 
 def check(index, agent):
     image_sources.INDEX = index.resolve()
-    images = publisher.verify_index(index, ['native-common', 'controller-' + agent])
+    images = publisher.verify_index(index, ['native-common', 'controller-' + agent,'connector'])
     controller = images['controller-' + agent]['reference']
     if agent in ('claude', 'agy'):
         script = 'native_claude_login.py' if agent == 'claude' else 'agy_native_auth.py'
@@ -40,6 +40,8 @@ def check(index, agent):
         primary_workspace.build(config, target)
         subprocess.run([sys.executable, str(ROOT / 'tests/connector_native_clients.py'),
                         '--agent', agent, '--image', agent + '=' + target], check=True)
+        from settings_requests_clients import check as check_requests
+        check_requests(target,None,agent,installed=True,receiver_id=images['connector']['image_id'],output=Path('/tmp/factory-native-request-'+agent))
         print(f'PASS {agent}: candidate version, synthetic native auth and workspace connector permissions', flush=True)
     finally:
         result = subprocess.check_output(['podman', 'images', '--format', '{{.Repository}}:{{.Tag}}'], text=True)
