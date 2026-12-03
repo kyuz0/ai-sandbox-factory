@@ -1536,6 +1536,9 @@ The live request fixture uses a disposable sandbox and local synthetic model,
 HTTP and search services. It applies browser/CLI approvals, verifies allowed and
 blocked destinations, gateway failure/rollback/retry, a save through the existing
 editor, an actual Pi search result, unopened editors and stopped sandboxes.
+The required fresh-sandbox CI job runs it from an installed wheel, alongside the
+browser request controls. The fresh-client check also runs the FrostPi request
+tool and all three mounted-folder protection modes on the selected image.
 
 The browser fixture uses a synthetic editor and the production authenticated
 request routes. It checks pending indicators without focus changes, preserved

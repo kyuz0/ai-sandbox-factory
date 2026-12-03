@@ -88,6 +88,9 @@ class PublishedStockToolWiring(unittest.TestCase):
                 expected = [
                     ('automatic-startup', {'full_width': True}, False),
                     ('project-and-folders', {'folder_access': True}, False),
+                    ('project-and-folders-unprotected', {'folder_access': 'unprotected'}, False),
+                    ('project-and-folders-native', {'folder_access': 'native'}, False),
+                    ('settings-requests', {'settings_requests_check': True}, False),
                     ('file-references', {'file_references_check': True}, False),
                     ('session-controls', {'session_controls': True}, False),
                 ]
@@ -132,7 +135,8 @@ class PublishedStockToolWiring(unittest.TestCase):
             self.assertCountEqual(
                 [(call.args[2], call.args[0], call.args[1]) for call in editor.check.call_args_list],
                 [(root / name, reference, None) for name in
-                 ('automatic-startup', 'project-and-folders', 'file-references', 'session-controls')],
+                 ('automatic-startup', 'project-and-folders', 'project-and-folders-unprotected',
+                  'project-and-folders-native', 'settings-requests', 'file-references', 'session-controls')],
             )
 
             alternate_output = root / 'missing-platform'
@@ -555,3 +559,19 @@ class FactoryImagePublication(unittest.TestCase):
         self.assertIn('prebuilt-images', jobs['test']['needs'])
         self.assertIn('needs.prebuilt-images.result', jobs['test']['steps'][0]['run'])
         self.assertEqual(jobs['release']['needs'], ['test', 'package'])
+
+    def test_request_runtime_checks_gate_release_from_the_installed_package(self):
+        workflow = yaml.load((CHECKOUT / '.github/workflows/checks.yml').read_text(), Loader=yaml.BaseLoader)
+        jobs = workflow['jobs']
+        steps = jobs['fresh-sandbox']['steps']
+        for fixture in ('browser_settings_requests.py', 'settings_requests_lifecycle.py'):
+            step = next(step for step in steps if fixture in step.get('run', ''))
+            self.assertNotEqual(step.get('continue-on-error'), 'true')
+            self.assertIn("steps.fresh.outcome == 'success'", step['if'])
+            if fixture == 'settings_requests_lifecycle.py':
+                self.assertIn('cd /tmp', step['run'])
+                self.assertIn('/tmp/factory-cli-installed/bin/python', step['run'])
+                self.assertIn('pip install --no-deps /tmp/factory-cli-wheel/*.whl', step['run'])
+                self.assertNotIn('PYTHONPATH="$GITHUB_WORKSPACE:', step['run'])
+        self.assertIn('fresh-sandbox', jobs['test']['needs'])
+        self.assertIn('needs.fresh-sandbox.result', jobs['test']['steps'][0]['run'])

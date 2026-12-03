@@ -53,6 +53,11 @@ def main():
         print('PASS FrostPi maximizes to the available editor width and restores its panel.')
         check(image, code_server, output / 'project-and-folders', args.chromium, None, False, False, False,
               folder_access=True)
+        for mode in ('unprotected', 'native'):
+            check(image, code_server, output / ('project-and-folders-' + mode), args.chromium,
+                  None, False, False, False, folder_access=mode)
+        check(image, code_server, output / 'settings-requests', args.chromium,
+              None, False, False, False, settings_requests_check=True)
         check(image, code_server, output / 'file-references', args.chromium,
               None, False, False, False, file_references_check=True)
         check(image, code_server, output / 'session-controls', args.chromium,
