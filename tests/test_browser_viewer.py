@@ -51,6 +51,20 @@ class RouteTests(unittest.TestCase):
 
 
 class ServerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_workspace_execs_inherit_the_configured_user(self):
+        process = Mock(returncode=0)
+        process.communicate = AsyncMock(return_value=(b'{}', b''))
+        process.wait = AsyncMock(return_value=0)
+        with patch('asyncio.create_subprocess_exec', AsyncMock(return_value=process)) as spawn:
+            await self.viewer.connector(SESSION)
+            await self.viewer.load_assets()
+            await self.viewer.serve(Mock(), Mock())
+        self.assertEqual(spawn.call_count, 5)
+        for call in spawn.call_args_list:
+            self.assertNotIn('--user', call.args)
+            self.assertIn(self.viewer.container, call.args)
+            self.assertEqual(call.args[0], 'podman')
+
     async def asyncSetUp(self):
         self.viewer = Viewer('podman', 'c'*64, KEY)
         self.server = await asyncio.start_server(self.viewer.handle, '127.0.0.1', 0, limit=16384)

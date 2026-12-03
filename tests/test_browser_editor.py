@@ -340,7 +340,7 @@ class RelayChecks(unittest.IsolatedAsyncioTestCase):
         relay = editor.Relay('a' * 64)
         with patch.object(asyncio, 'create_subprocess_exec', new_callable=AsyncMock) as spawn:
             await relay.connector()
-            self.assertEqual(spawn.call_args.args, ('podman', 'exec', '-i', '--user', 'node',
+            self.assertEqual(spawn.call_args.args, ('podman', 'exec', '-i',
                 'a' * 64, 'socat', 'STDIO', 'UNIX-CONNECT:' + editor.SOCKET))
 
     async def test_invalid_request_never_reaches_container(self):
@@ -431,6 +431,7 @@ class ShutdownChecks(unittest.IsolatedAsyncioTestCase):
         processes = []
 
         async def fake_podman(*args, **kwargs):
+            self.assertNotIn('--user', args)
             if 'socat' in args:
                 command = [sys.executable, '-u', '-c', FAKE_SERVER]
             elif 'wait' in args:

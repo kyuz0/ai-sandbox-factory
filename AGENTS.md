@@ -164,6 +164,12 @@ Host-specific behavior belongs in `host_platform.py`. Windows runs inside WSL2;
 macOS uses a local rootless Podman Machine. Keep native Linux routing unchanged.
 Use container architecture for binary downloads, not the Python host architecture.
 Browser supervisors must work without `fork`, `/proc` or Linux pidfds on the host.
+Workspace exec helpers inherit the container's configured numeric user. Do not
+override it with a named account that requires another container-engine lookup.
+Test model, editor and browser helpers together when changing this boundary.
+For JSON subprocess replies, preserve structured provider errors on failure;
+report engine startup failures with their exit status and diagnostic instead of
+misclassifying them as malformed JSON. Test both alongside a successful reply.
 Keep generated browser origins separate per sandbox and validate Host and Origin.
 Do not solve VM mount failures with recursive ownership changes or wider host mounts.
 

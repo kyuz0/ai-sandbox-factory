@@ -75,7 +75,7 @@ class Viewer:
 
     async def connector(self, session, desktop=False):
         proc = await asyncio.create_subprocess_exec(
-            self.engine, 'exec', '-i', '--user', 'node', self.container,
+            self.engine, 'exec', '-i', self.container,
             'node', HELPER, 'connect-desktop' if desktop else 'connect', session, stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
         self.processes.add(proc)
@@ -90,7 +90,7 @@ class Viewer:
                 "if(fs.existsSync(p)&&fs.statSync(p).size<4*1024*1024)out[name]=fs.readFileSync(p).toString('base64');}"
                 "process.stdout.write(JSON.stringify(out))")
         proc = await asyncio.create_subprocess_exec(
-            self.engine, 'exec', '--user', 'node', self.container, 'node', '-e', code,
+            self.engine, 'exec', self.container, 'node', '-e', code,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
         self.processes.add(proc)
         try:
@@ -290,7 +290,7 @@ class Viewer:
         server = await asyncio.start_server(self.handle, host_platform.listen_address(address), 0, limit=16384)
         self.host = address + ':' + str(server.sockets[0].getsockname()[1])
         proc = await asyncio.create_subprocess_exec(
-            self.engine, 'exec', '-i', '--user', 'node', self.container, 'node', HELPER,
+            self.engine, 'exec', '-i', self.container, 'node', HELPER,
             'set-descriptor', stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE)
         _, error = await proc.communicate(json.dumps({'origin': 'http://' + self.host, 'key': self.key}).encode())

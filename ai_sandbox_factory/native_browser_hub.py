@@ -21,7 +21,7 @@ class AntigravityRelay(Relay):
         if not self.worker_port:
             raise ValueError('The Antigravity workspace hub has not opened its port. Reopen the browser editor.')
         return await asyncio.create_subprocess_exec(
-            'podman', 'exec', '-i', '--user', 'node', self.container,
+            'podman', 'exec', '-i', self.container,
             'socat', 'STDIO', 'TCP:127.0.0.1:' + str(self.worker_port),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL, start_new_session=True)

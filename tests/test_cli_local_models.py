@@ -70,7 +70,8 @@ class LocalModelCommands(CliCase):
         return runtime
 
     def run_in_fixture(self, command, **kwargs):
-        self.assertEqual(command[:4], ['podman', 'exec', '-i', '--user'])
+        self.assertEqual(command[:3], ['podman', 'exec', '-i'])
+        self.assertNotIn('--user', command)
         lock = (sandbox.ROOT / 'providers/provider-lock.mjs').as_uri()
         script = command[-1].replace("'/opt/sandbox/provider-lock.mjs'", repr(lock))
         return self.node_run(['node', '--input-type=module', '-e', script], **kwargs,
@@ -138,7 +139,7 @@ class LocalModelCommands(CliCase):
 
     def test_invalid_json_does_not_echo_a_partial_credential(self):
         script = (sandbox.ROOT / 'providers/hosted-models.mjs').read_text()
-        result = self.run_in_fixture(['podman', 'exec', '-i', '--user', script],
+        result = self.run_in_fixture(['podman', 'exec', '-i', script],
                                      input='{"key": "synthetic-leak", invalid}', text=True, capture_output=True)
         self.assertNotEqual(result.returncode, 0)
         detail = json.loads(result.stdout)['error']

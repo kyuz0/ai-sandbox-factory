@@ -204,7 +204,7 @@ class Relay:
 
     async def connector(self):
         return await asyncio.create_subprocess_exec(
-            'podman', 'exec', '-i', '--user', 'node', self.container,
+            'podman', 'exec', '-i', self.container,
             'socat', 'STDIO', 'UNIX-CONNECT:' + self.socket,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL, start_new_session=True)
@@ -447,7 +447,7 @@ async def serve(container, cwd, preferences, state, ready=None, connection=None)
             agent_hub.host = editor_settings.authority(address, agent_server.sockets[0].getsockname()[1])
             hub_url = relay.scheme + '://' + agent_hub.host
             relay.redirector = agent_hub.redirect
-        editor = await asyncio.create_subprocess_exec('podman', 'exec', '-i', '--user', 'node',
+        editor = await asyncio.create_subprocess_exec('podman', 'exec', '-i',
             container, *command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, start_new_session=True)
         editor.stdin.write((json.dumps(settings) + '\n').encode())
         await editor.stdin.drain()

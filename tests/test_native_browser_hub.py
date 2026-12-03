@@ -3,6 +3,7 @@ import asyncio
 import gzip
 import sys
 import unittest
+from unittest.mock import AsyncMock, patch
 from urllib.parse import quote
 
 from ai_sandbox_factory.native_browser_hub import AntigravityRelay
@@ -98,6 +99,14 @@ class NativeHubBoundary(unittest.TestCase):
 
 
 class NativeHubFraming(unittest.IsolatedAsyncioTestCase):
+    async def test_hub_exec_inherits_the_workspace_user(self):
+        relay = AntigravityRelay('a' * 64, '', 'http://127.0.0.2:8000')
+        relay.worker_port = 12345
+        with patch('asyncio.create_subprocess_exec', AsyncMock()) as spawn:
+            await relay.connector()
+        self.assertEqual(spawn.call_args.args,
+                         ('podman', 'exec', '-i', relay.container, 'socat', 'STDIO', 'TCP:127.0.0.1:12345'))
+
     async def test_native_chunked_frontend_adaptation_preserves_http_framing(self):
         relay = AntigravityRelay('a' * 64, '', 'http://127.0.0.2:8000')
         source = b'if(a===b||a.startsWith("vscode-webview://"))nativeRpc();'

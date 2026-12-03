@@ -83,12 +83,37 @@ class HostedModelsTests(unittest.TestCase):
         with patch.object(sandbox,'inspect',return_value={'State':{'Running':True}}),patch.object(subprocess,'run',return_value=subprocess.CompletedProcess([],0,'{"configured":true}','')) as run:
             h.request(config,'configure',provider='openrouter',key='private-fixture')
         args=run.call_args.args[0]
+        self.assertEqual(args[:5], ['podman', 'exec', '-i', 'pi-sandbox-factory-fixture', 'node'])
+        self.assertNotIn('--user', args)
         self.assertNotIn('private-fixture',str(args))
         self.assertIn('private-fixture',run.call_args.kwargs['input'])
         with patch.object(sandbox,'inspect',return_value={}),self.assertRaises(ValueError):h.request(config,'status')
         with patch.object(sandbox,'inspect',return_value={'State':{'Running':True}}),patch.object(subprocess,'run',return_value=subprocess.CompletedProcess([],1,'','secret failure')):
-            with self.assertRaisesRegex(ValueError, 'status.*pi-sandbox-factory-fixture.*invalid JSON.*exit 1.*secret failure'):
+            with self.assertRaisesRegex(ValueError, 'status.*pi-sandbox-factory-fixture.*status 1.*secret failure'):
                 h.request(config,'status')
+
+    def test_model_reply_errors_distinguish_engine_provider_and_format_failures(self):
+        cases = (
+            (255, '', 'Error: unable to find user node: no matching entries in passwd file',
+             'exited with status 255', 'unable to find user node'),
+            (1, '{"error":"Model service HTTP 401: invalid API key"}', '',
+             'exited with status 1', 'Model service HTTP 401: invalid API key'),
+            (0, 'not-json', '', 'returned invalid JSON', 'not-json'),
+            (0, '[]', '', 'returned list JSON', 'must return an object'),
+            (0, 'null', '', 'returned NoneType JSON', 'must return an object'),
+        )
+        for code, stdout, stderr, stage, detail in cases:
+            with self.subTest(code=code, stdout=stdout), \
+                    patch.object(sandbox, 'inspect', return_value={'State': {'Running': True}}), \
+                    patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], code, stdout, stderr)):
+                with self.assertRaises(ValueError) as caught:
+                    h.request({'name':'fixture','engine':'podman'}, 'catalogue')
+                message = str(caught.exception)
+                self.assertIn('catalogue in pi-sandbox-factory-fixture', message)
+                self.assertIn(stage, message)
+                self.assertIn(detail, message)
+                if code:
+                    self.assertNotIn('invalid JSON', message)
 
     def test_failed_credential_import_restores_previous_routes(self):
         with tempfile.TemporaryDirectory() as temp:

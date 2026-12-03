@@ -76,7 +76,7 @@ def request(config, action, **values):
         raise ValueError('Start the sandbox before configuring models.')
     script = Path(__file__).with_name('providers').joinpath('hosted-models.mjs').read_text()
     try:
-        result = subprocess.run([config['engine'], 'exec', '-i', '--user', 'node', dev,
+        result = subprocess.run([config['engine'], 'exec', '-i', dev,
                                  'node', '--input-type=module', '-e', script],
                                 input=json.dumps({'action': action, **values}), text=True,
                                 capture_output=True, timeout=65)
@@ -84,17 +84,29 @@ def request(config, action, **values):
         raise ValueError(f'Model operation {action} in {dev} timed out after {error.timeout} seconds. '
                          + model_providers.diagnostic(error.stderr or error.stdout or '')
                          + ' Check the provider connection and retry.') from None
+    if result.returncode:
+        # The helper reports provider errors as JSON, while an exec startup
+        # failure comes from the engine before the helper can produce a reply.
+        try:
+            failed = json.loads(result.stdout)
+        except (ValueError, TypeError):
+            failed = None
+        detail = failed.get('error') if isinstance(failed, dict) else None
+        raise ValueError(f'Model operation {action} in {dev} exited with status {result.returncode}: '
+                         + (model_providers.diagnostic(str(detail) if detail else result.stderr or result.stdout)
+                            or 'The container command returned no diagnostic output.')
+                         + ' Check the reported cause and retry.')
     try:
         reply = json.loads(result.stdout)
     except (ValueError, TypeError):
-        raise ValueError(f'Model operation {action} in {dev} returned invalid JSON (exit {result.returncode}): '
+        raise ValueError(f'Model operation {action} in {dev} returned invalid JSON: '
                          + model_providers.diagnostic(result.stderr or result.stdout)
                          + ' Check the container logs and retry.') from None
+    if not isinstance(reply, dict):
+        raise ValueError(f'Model operation {action} in {dev} returned {type(reply).__name__} JSON; '
+                         'the model helper must return an object. Check the container logs and retry.')
     if reply.get('error'):
         raise ValueError(reply['error'])
-    if result.returncode:
-        raise ValueError(f'Model operation {action} in {dev} exited with status {result.returncode}: '
-                         + model_providers.diagnostic(result.stderr or result.stdout))
     return reply
 
 
