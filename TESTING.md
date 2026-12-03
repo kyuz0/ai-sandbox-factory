@@ -1541,7 +1541,9 @@ browser request controls. The fresh-client check also runs the FrostPi request
 tool and all three mounted-folder protection modes on the selected image.
 
 The browser fixture uses a synthetic editor and the production authenticated
-request routes. It checks pending indicators without focus changes, preserved
+request routes. It checks the bell’s click and keyboard access, status labels,
+hover feedback and unchanged editor bounds at desktop and narrow sizes, as well
+as pending indicators without focus changes, preserved
 drafts, stale reviews, late success/failure, accepted work after dismissal and
 setup at desktop and narrow sizes. Same-address editor revisions exercise
 replacement, rollback and job rotation without losing drafts or opening a panel;

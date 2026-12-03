@@ -13,12 +13,16 @@
     <button id="settings" aria-expanded="false" aria-label="Settings" title="Settings"><span data-icon="settings"></span><span class="button-label">Settings</span></button>
     <button id="fullscreen" aria-label="Full screen" title="Full screen"><span data-icon="fullscreen"></span><span class="button-label">Full screen</span></button>
   </header>
-  <button id="handle" aria-controls="toolbar" aria-expanded="false"
+  <div id="handle-dock">
+    <button id="request-alert" hidden aria-label="Open settings request" title="Open settings request" aria-controls="request-panel"><span data-icon="request"></span><span id="request-alert-label">Request</span></button>
+    <button id="handle" aria-controls="toolbar" aria-expanded="false"
           aria-label="Show sandbox toolbar" title="Sandbox toolbar">
-    <span class="grip" aria-hidden="true"></span>
-    <span id="request-dot" hidden aria-hidden="true"></span>
-  </button>
+      <span class="grip" aria-hidden="true"></span>
+      <span class="handle-chevron" data-icon="chevron"></span>
+    </button>
+  </div>
 </div>
+<span id="request-announcement" class="visually-hidden" role="status" aria-atomic="true"></span>
 <main>
   <iframe id="editor" title="Sandbox browser editor" referrerpolicy="origin"
           sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-modals allow-popups allow-popups-to-escape-sandbox"

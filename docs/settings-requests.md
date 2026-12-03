@@ -9,7 +9,10 @@ subagents. The agent can check its status and cancel it while pending.
 
 ## Review in Factory
 
-In the browser, open the top toolbar and choose **Settings request**. In the TUI,
+In the browser, click the bell beside the top toolbar handle to open the request.
+The label shows **Request**, **Applying**, or the update’s failure status. The
+chevron beside it opens the toolbar; **Settings request** also opens the review there.
+In the TUI,
 choose **Alerts → Review request…** beside the sandbox, or open **Settings → Settings request**.
 The indicator appears without opening a dialog or moving keyboard focus.
 

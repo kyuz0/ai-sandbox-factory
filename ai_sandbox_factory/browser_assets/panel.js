@@ -40,7 +40,7 @@
     search:['M11 3a8 8 0 1 0 0 16 8 8 0 0 0 0-16Zm6 14 4 4'],
     browser:['M3 4h18v16H3V4ZM3 9h18M7 6.5h.01M11 6.5h.01'],
     settings:['M4 7h16M4 17h16M8 4v6m8 4v6'],
-    request:['M8 4H5v17h14V4h-3M8 3h8v4H8V3Z','M8 12h8M8 16h5'],
+    request:['M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9','M10 21h4M12 2V1'],
     fullscreen:['M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5'],
     download:['M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4'],
     close:['m6 6 12 12M6 18 18 6'], back:['m14 5-7 7 7 7'], chevron:['m9 5 7 7-7 7']
@@ -81,7 +81,8 @@
   function toolbar(show) {
     $('#toolbar').hidden = !show;
     $('#handle').setAttribute('aria-expanded', String(show));
-    $('#handle').setAttribute('aria-label', `${show ? 'Hide' : 'Show'} sandbox toolbar${state?.settings_request?.attention ? ' · Settings request' : ''}`);
+    $('#handle').setAttribute('aria-label', `${show ? 'Hide' : 'Show'} sandbox toolbar`);
+    requestNotice();
   }
   function values() {
     return Object.fromEntries((section?.fields || []).map(field => {
@@ -197,12 +198,29 @@
     $('#section').hidden = true;
     navigation(); dirty();
   }
-  function requestIndicator() {
+  function requestNotice() {
     const current = state?.settings_request;
     const shown = Boolean(current?.attention);
     $('#request-open').hidden = !shown;
-    $('#request-dot').hidden = !shown;
-    $('#handle').setAttribute('aria-label', `${$('#toolbar').hidden ? 'Show' : 'Hide'} sandbox toolbar${shown ? ' · Settings request' : ''}`);
+    const hideAlert = !shown || !$('#toolbar').hidden;
+    if (hideAlert && document.activeElement === $('#request-alert')) $('#handle').focus();
+    $('#request-alert').hidden = hideAlert;
+    const label = {pending:'Request',applying:'Applying',failed:'Failed',interrupted:'Interrupted',unavailable:'Check request'}[current?.state] || 'Request';
+    $('#request-alert-label').textContent = label;
+    const requestStatus = current?.status_label || 'Review request';
+    const description = `Settings request · ${requestStatus}. Open details.`;
+    for (const id of ['request-alert','request-open']) {
+      const name = id === 'request-alert' && !description.toLowerCase().includes(label.toLowerCase()) ? `${label} · ${description}` : description;
+      $('#'+id).setAttribute('aria-label',name);
+      $('#'+id).title = description;
+    }
+    const announcement = shown ? `Settings request: ${requestStatus}.` : '';
+    if ($('#request-announcement').textContent !== announcement) $('#request-announcement').textContent = announcement;
+  }
+  function requestIndicator() {
+    const current = state?.settings_request;
+    const shown = Boolean(current?.attention);
+    requestNotice();
     $('#request-refresh').textContent = current?.id && requestView?.id && current.id !== requestView.id ? 'Review current request' : 'Refresh request';
     let button = $('#categories [data-request-nav]');
     if (!shown && !current?.id && !requestView) { button?.remove(); return; }
@@ -281,6 +299,7 @@
     }
   }
   $('#request-open').onclick = () => openRequest();
+  $('#request-alert').onclick = () => openRequest();
   $('#request-back').onclick = () => { categories(); $('#categories button')?.focus(); };
   $('#request-refresh').onclick = () => openRequest();
   $('#request-setup').onclick = () => { const target = requestReview?.setup_section; if (target) choose(target); };

@@ -61,13 +61,14 @@ async def check(output):
             write_json(state / 'browser-editor-runtime.json', {'url':editor_url})
             shell = browser_shell.Shell(state)
             cleanup.callback(shell.request_service.close)
+            notice_override = [None]
             async def snapshot():
                 value = store.get(instance)
                 if value and value['state'] == 'applying' and job[0] and job[0]['status'] != 'running':
                     await asyncio.to_thread(settings_requests.Requests(shell.request_service).show, state.name, value['id'])
                     value = store.get(instance)
                 return {'name':state.name,'network':'allowlist','controls':settings_controls.describe(config,state),
-                        'editor':editor_url if editor_available[0] else None,'editor_revision':editor_revision[0] if editor_available[0] else None,'job':job[0], 'settings_request':settings_requests.presentation(store.public(value))}
+                        'editor':editor_url if editor_available[0] else None,'editor_revision':editor_revision[0] if editor_available[0] else None,'job':job[0], 'settings_request':notice_override[0] or settings_requests.presentation(store.public(value))}
             shell.snapshot = snapshot
             job = [None]; launches = []
             def start(location, plan, **kw):
@@ -108,15 +109,82 @@ async def check(output):
                         await page.goto(shell.pair())
                         await expect(page.locator('#handle')).to_be_visible()
                         assert await page.title() == state.name + ' · Factory'
-                        await expect(page.locator('#request-dot')).to_be_hidden()
+                        await expect(page.locator('#request-alert')).to_be_hidden()
+                        await geometry()
+                        initial_focus = await page.evaluate('document.activeElement.tagName')
+                        store.submit(instance, submitted)
+                        await expect(page.locator('#request-alert')).to_be_visible()
+                        assert await page.evaluate('document.activeElement.tagName') == initial_focus
+                        await expect(page.locator('#drawer')).to_be_hidden()
+                        await expect(page.locator('#request-alert')).to_have_accessible_name('Settings request · Awaiting review. Open details.')
+                        for width,height in ((1440,900),(390,844),(320,640)):
+                            await page.set_viewport_size({'width':width,'height':height})
+                            bell = page.locator('#request-alert')
+                            box = await bell.bounding_box()
+                            assert box['width'] >= 28 and box['height'] >= 28, box
+                            assert box['y'] == 0, box
+                            icon = await bell.locator('svg').bounding_box()
+                            assert icon['width'] == 18 and icon['height'] == 18, icon
+                            assert await page.locator('#request-dot').count() == 0
+                            await expect(page.locator('#request-alert-label')).to_have_text('Request')
+                            before_hover = await bell.evaluate('(node) => getComputedStyle(node).backgroundColor')
+                            await bell.hover()
+                            await expect(bell).not_to_have_css('background-color',before_hover)
+                            await expect(page.locator('#toolbar')).to_be_hidden()
+                            await expect(page.locator('#drawer')).to_be_hidden()
+                            dock = await page.locator('#handle-dock').bounding_box()
+                            for x in (dock['x']-1,dock['x']+dock['width']+1):
+                                assert await page.evaluate('x => document.elementFromPoint(x,1).id',x) == 'editor'
+                            await shot(f'request-bell-{width}')
+                            if width == 1440:
+                                await page.locator('#handle-dock').screenshot(path=str(output/'request-bell-detail.png'))
+                            await page.mouse.move(0,height-1)
+                        notice_override[0] = {'attention':True,'state':'unavailable','status_label':'Connection unavailable'}
+                        await expect(page.locator('#request-alert-label')).to_have_text('Check request')
+                        await expect(page.locator('#request-alert')).to_have_accessible_name('Check request · Settings request · Connection unavailable. Open details.')
+                        await shot('request-bell-unavailable-320')
+                        notice_override[0] = {'attention':True,'state':'unavailable'}
+                        await expect(page.locator('#request-announcement')).to_have_text('Settings request: Review request.')
+                        notice_override[0] = None
+                        await expect(page.locator('#request-alert-label')).to_have_text('Request')
+                        await page.emulate_media(reduced_motion='reduce')
+                        await expect(page.locator('#handle')).to_have_css('transition-duration','0s')
+                        await page.emulate_media(reduced_motion='no-preference')
+                        await page.set_viewport_size({'width':1440,'height':900})
+                        await page.locator('#request-alert').focus()
+                        await page.keyboard.press('Enter')
+                        await expect(page.locator('#request-approve')).to_be_enabled()
+                        await expect(page.locator('#toolbar')).to_be_hidden()
+                        await geometry()
+                        await page.keyboard.press('Escape')
+                        await expect(page.locator('#drawer')).to_be_hidden()
+                        await expect(page.locator('#handle')).to_be_focused()
+                        await page.keyboard.press('Enter')
+                        await expect(page.locator('#toolbar')).to_be_visible()
+                        await expect(page.locator('#request-alert')).to_be_hidden()
+                        await expect(page.locator('#request-open')).to_be_visible()
+                        await shot('request-bell-expanded')
+                        await page.locator('#request-open').click()
+                        await expect(page.locator('#request-approve')).to_be_enabled()
+                        await page.locator('#request-reject').click()
+                        await expect(page.locator('#request-alert')).to_be_hidden()
+                        await page.locator('#cancel').click()
+                        cancelled = store.submit(instance,submitted)
+                        await expect(page.locator('#request-alert')).to_be_visible()
+                        await page.locator('#request-alert').focus()
+                        store.decide(instance,cancelled['id'],'cancelled')
+                        await expect(page.locator('#request-alert')).to_be_hidden()
+                        await expect(page.locator('#handle')).to_be_focused()
+                        idle = await page.locator('#handle').bounding_box()
+                        assert idle['width'] == 80 and idle['height'] == 16, idle
                         await page.locator('#handle').click(); await page.locator('#settings').click()
                         await page.locator('[data-section=resources]').click(); await page.locator('#memory').fill('4g')
                         selected = await page.evaluate('document.activeElement.id')
                         store.submit(instance, submitted)
-                        await expect(page.locator('#request-dot')).to_be_visible()
+                        await expect(page.locator('#request-alert')).to_be_visible()
                         assert await page.evaluate('document.activeElement.id') == selected
                         await expect(page.locator('#memory')).to_have_value('4g')
-                        await page.locator('[data-request-nav]').click()
+                        await page.locator('#request-alert').click()
                         await expect(page.locator('#request-approve')).to_be_enabled()
                         await expect(page.locator('#request-changes')).to_contain_text('docs.python.org:443')
                         await expect(page.locator('#request-reason')).to_contain_text('<img src=x')
@@ -129,6 +197,7 @@ async def check(output):
                         await expect(page.locator('#request-approve')).to_be_enabled()
                         await page.locator('#request-approve').click()
                         await expect(page.locator('#request-state')).to_contain_text('Applying')
+                        await expect(page.locator('#request-alert-label')).to_have_text('Applying')
                         assert launches[-1]['changes'] == {'allowlist':'existing.example:443\ndocs.python.org:443\n'}
                         current = store.get(instance)
                         store.settle(instance,current['id'],current['job_id'],'applied','Destinations updated.')
@@ -138,17 +207,17 @@ async def check(output):
                         await shot('request-applied-desktop')
                         await page.locator('#cancel').click()
                         store.submit(instance,{**submitted,'reason':'Another task needs documentation.'})
-                        await expect(page.locator('#request-dot')).to_be_visible()
+                        await expect(page.locator('#request-alert')).to_be_visible()
                         await page.locator('#handle').click(); await page.locator('#request-open').click()
                         await expect(page.locator('#request-approve')).to_be_enabled()
                         await page.locator('#request-reject').click()
                         await expect(page.locator('#request-state')).to_contain_text('Rejected')
-                        await expect(page.locator('#request-dot')).to_be_hidden()
+                        await expect(page.locator('#request-alert')).to_be_hidden()
                         await page.locator('#cancel').click()
                         config['options']['web_access'] = {'enabled':False,'mode':'auto','providers':{}}
                         write_json(state / 'config.json',config)
                         store.submit(instance,{'version':1,'intent':{'type':contract.SEARCH,'enabled':True},'reason':'Search for task documentation.'})
-                        await expect(page.locator('#request-dot')).to_be_visible()
+                        await expect(page.locator('#request-alert')).to_be_visible()
                         await page.locator('#handle').click(); await page.locator('#request-open').click()
                         await expect(page.locator('#request-setup')).to_be_visible()
                         await expect(page.locator('#request-approve')).to_be_disabled()
@@ -165,7 +234,7 @@ async def check(output):
                         await expect(page.locator('#request-state')).to_contain_text('Rejected')
                         await page.locator('#cancel').click()
                         store.submit(instance,{**submitted,'reason':'Exercise review ownership.'})
-                        await expect(page.locator('#request-dot')).to_be_visible()
+                        await expect(page.locator('#request-alert')).to_be_visible()
                         original_review = settings_requests.Requests.review
                         for failure in (False,True):
                             entered,release = Event(),Event()
@@ -220,7 +289,9 @@ async def check(output):
                             assert current['state'] == 'applying'
                             store.settle(instance,current['id'],current['job_id'],'failed','The gateway update failed (exit 125); previous rules were restored.')
                             job[0] = {**job[0],'status':'failed','error':'The gateway update failed (exit 125).'}
-                            await expect(page.locator('#request-dot')).to_be_visible()
+                            await expect(page.locator('#request-alert')).to_be_visible()
+                            await expect(page.locator('#request-alert-label')).to_have_text('Failed')
+                            await shot('request-bell-failed')
                             # Receiving an accepted job's result cannot reopen a
                             # dismissed request or replace an unrelated form.
                             await page.locator('#handle').click(); await page.locator('#settings').click()
@@ -245,6 +316,7 @@ async def check(output):
                         # No settlement RPC: the status path must recover this
                         # without requiring a manual Refresh.
                         await expect(page.locator('#request-state')).to_contain_text('Update interrupted')
+                        await expect(page.locator('#request-alert-label')).to_have_text('Interrupted')
                         await expect(page.locator('#status')).not_to_contain_text('applying')
                         # Editor lifetime changes must reconnect independently
                         # from request feedback, even across job rotation or an

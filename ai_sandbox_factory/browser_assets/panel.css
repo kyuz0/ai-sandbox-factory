@@ -17,7 +17,9 @@ button:disabled { opacity:.5; cursor:default; }
 .sandbox-identity,.network-status { display:flex; align-items:center; gap:8px; min-width:0; }
 #sandbox-name { font-weight:600; max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .network-status { color:var(--brand-text-soft); font-size:13px; white-space:nowrap; padding-right:12px; border-right:var(--brand-border); }
-#handle { position:absolute; top:calc(100% - 1px); left:50%; transform:translateX(-50%); width:80px; min-height:16px; height:16px; padding:0; background:var(--brand-charcoal); border-top:0; border-radius:0 0 5px 5px; }
+#handle-dock { position:absolute; top:calc(100% - 1px); left:50%; transform:translateX(-50%); display:flex; }
+#toolbar[hidden] + #handle-dock { top:0; }
+#handle { width:80px; min-height:16px; height:16px; padding:0; background:var(--brand-charcoal); border-top:0; border-radius:0 0 5px 5px; }
 #handle[aria-expanded=true] { min-height:16px; height:16px; }
 .grip { width:24px; height:3px; background:var(--brand-gold); border-radius:2px; }
 #handle { transition:background-color .15s ease,border-color .15s ease,box-shadow .15s ease; }
@@ -26,7 +28,16 @@ button:disabled { opacity:.5; cursor:default; }
 #handle:hover .grip,#handle:focus-visible .grip { width:32px; background:var(--brand-gold-pale); }
 @media (prefers-reduced-motion:reduce) { #handle,.grip { transition:none; } }
 #handle:focus-visible { outline-offset:-2px; }
-#request-dot { position:absolute; width:6px; height:6px; right:10px; top:4px; border-radius:50%; background:var(--brand-gold); }
+#handle .handle-chevron { display:none; }
+#handle-dock:has(#request-alert:not([hidden])) { background:var(--brand-charcoal); border:var(--brand-border); border-top:0; border-radius:0 0 5px 5px; box-shadow:0 2px 8px #0004; }
+#request-alert { min-height:28px; height:28px; padding:0 10px; gap:6px; border:0; border-radius:0 0 0 4px; background:transparent; color:var(--brand-gold-pale); font-size:12px; font-weight:500; white-space:nowrap; }
+#request-alert .icon { color:var(--brand-gold); }
+#request-alert:hover { background:var(--brand-panel); }
+#request-alert:focus-visible { outline-offset:-2px; }
+#handle-dock:has(#request-alert:not([hidden])) #handle { width:30px; min-height:28px; height:28px; border:0; border-left:var(--brand-border); border-radius:0 0 4px 0; }
+#handle-dock:has(#request-alert:not([hidden])) .grip { display:none; }
+#handle-dock:has(#request-alert:not([hidden])) .handle-chevron { display:inline-flex; transform:rotate(90deg); }
+#handle .handle-chevron .icon { width:14px; height:14px; }
 #toolbar #request-open { color:var(--brand-gold-pale); }
 #categories .request-navigation { border-bottom:var(--brand-border); border-radius:0; margin-bottom:8px; padding-bottom:12px; }
 #request-back { display:none; margin-bottom:12px; }
