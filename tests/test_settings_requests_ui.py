@@ -251,8 +251,26 @@ class RequestUI(unittest.IsolatedAsyncioTestCase):
             # Shared host status performs recovery; the UI consumes its change
             # without issuing a new authoritative read on every polling tick.
             app.records = [{**record(), 'settings_request':manager.current}]
-            screen.poll()
-            await wait_for(pilot, lambda: screen.current['state'] == 'interrupted')
+            content = screen.query_one('#request-information-content')
+            original_remove = content.remove_children
+            render_entered, render_release = asyncio.Event(), asyncio.Event()
+            async def delayed_remove():
+                if screen.current['state'] == 'interrupted':
+                    render_entered.set()
+                    await render_release.wait()
+                return await original_remove()
+            with patch.object(content, 'remove_children', delayed_remove):
+                screen.poll()
+                try:
+                    await asyncio.wait_for(render_entered.wait(), timeout=10)
+                    # The model snapshot precedes the awaited widget updates.
+                    # Wait for the visible diagnostic, not that earlier snapshot.
+                    self.assertEqual(screen.current['state'], 'interrupted')
+                    self.assertNotIn('worker stopped', str(screen.query_one('#request-message').render()))
+                finally:
+                    render_release.set()
+                await wait_for(pilot, lambda: screen._request_reading is None and
+                               'worker stopped' in str(screen.query_one('#request-message').render()))
             self.assertIn('worker stopped', str(screen.query_one('#request-message').render()))
 
     async def test_initial_status_error_has_actionable_unavailable_state_and_retry(self):
