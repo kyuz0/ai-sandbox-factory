@@ -228,6 +228,10 @@ native tool activation and formatting when wrapping execution.
   Give permission-sensitive fixtures explicit file modes, and exercise them
   under the application's private umask in a child process. Preserve the
   caller's umask instead of assuming that newly created files are public.
+  Compare protocol capability collections by membership unless their order is
+  part of the contract. Exercise three or more capabilities and a different
+  registration order; two entries can accidentally match sorted storage order.
+  Keep live enrollment tokens out of fixture assertion diagnostics.
   Scope filesystem substitutions to the program under test; do not replace
   standard-library factories globally.
 - Keep fault injection out of shared interpreter caches. Launch file-size-limit
@@ -734,7 +738,11 @@ Dependency maintenance must cover manifests inside pinned source archives and
 literal recipe installers as well as local locks. Derive duplicate version
 checks from their owning declaration; do not create a second stale pin in an
 installer assertion. A check must resolve its inputs before reporting current.
-Incomplete discovery or an unknown declaration blocks promotion. Keep ordinary
+Incomplete discovery or an unknown declaration blocks promotion. Installer-major
+updates must exercise the installed native functionality, not just module imports
+or executable presence. Keep required install-script approvals in each owning
+manifest and test the selected binary version or a real native operation in the
+final image. Keep ordinary
 dependency updates separate from weekly OS-cache invalidation, and recheck
 upstream versions before the first stable publication. An existing tag retry
 must finish that tag's retained evidence instead of minting a new release.

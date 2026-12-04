@@ -1,5 +1,5 @@
 {
-  "checked_at": "2026-12-04T13:56:35.706208+00:00",
+  "checked_at": "2026-12-04T14:23:21.985930+00:00",
   "candidate_run": "47348271919",
   "components": {
     "pi": {
@@ -40,9 +40,12 @@
     },
     "npm": {
       "current": "locked packages",
-      "available": "unchanged",
-      "changed": false,
-      "status": "current"
+      "available": [
+        "ai_sandbox_factory/containers/dev/compaction-recall/package.json: compatible dependency lock refreshed",
+        "@smithy/signature-v4: 5.7.5 \u2192 5.7.6"
+      ],
+      "changed": true,
+      "status": "updated"
     },
     "python": {
       "current": "resolved document and AWS SDK packages",
@@ -57,9 +60,9 @@
       "status": "current"
     },
     "security": {
-      "current": "80287354a2c86f3f7f8cac1be32df5100cc20075",
+      "current": "22e2c39103d85259876cea65f2366d5e91dad5a5",
       "available": "22e2c39103d85259876cea65f2366d5e91dad5a5",
-      "changed": true,
+      "changed": false,
       "checked_dependencies": {
         "@anthropic-ai/sandbox-runtime": "0.0.83",
         "@earendil-works/pi-ai": "1.8.0",
@@ -84,7 +87,7 @@
           "sha256": "b14d917140deeee7c0696feb49a93699f1a4c745125d28e9dc8d8775ac7a5a45"
         }
       },
-      "status": "updated"
+      "status": "current"
     },
     "extensions": {
       "current": "reviewed extension sources",

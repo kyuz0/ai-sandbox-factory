@@ -63,7 +63,7 @@ class RequestReceiver(unittest.IsolatedAsyncioTestCase):
         await self.control({'operation':'register','instance':self.instance,
                            'token_hash':hashlib.sha256(self.token.encode()).hexdigest(),'capabilities':older})
         schema = (await self.call('schema'))['result']
-        self.assertEqual(schema['capabilities'],older)
+        self.assertCountEqual(schema['capabilities'],older)
         self.assertEqual(schema['schema'],contract.schema(older))
         package = {'version':1,'intent':{'type':contract.PACKAGES,'packages':['hello']},'reason':'Use hello for the task.'}
         self.assertFalse((await self.call('submit',package))['ok'])
@@ -73,6 +73,27 @@ class RequestReceiver(unittest.IsolatedAsyncioTestCase):
         await self.control({'operation':'register','instance':self.instance,
                            'token_hash':hashlib.sha256(self.token.encode()).hexdigest(),'capabilities':list(contract.INTENTS)})
         self.assertTrue((await self.call('submit',package))['ok'])
+
+    async def test_capability_order_preserves_schema_and_pending_request(self):
+        current = (await self.call('submit', self.request))['result']
+        for capabilities in (list(contract.INTENTS), list(reversed(contract.INTENTS))):
+            with self.subTest(capabilities=capabilities):
+                await self.control({'operation': 'register', 'instance': self.instance,
+                                    'token_hash': hashlib.sha256(self.token.encode()).hexdigest(),
+                                    'capabilities': capabilities})
+                schema = (await self.call('schema'))['result']
+                self.assertCountEqual(schema['capabilities'], capabilities)
+                self.assertEqual(schema['schema'], contract.schema(capabilities))
+                pending = (await self.call('status'))['result']
+                self.assertEqual((pending['id'], pending['state']), (current['id'], 'pending'))
+
+    def test_lifecycle_assertion_details_exclude_request_tokens(self):
+        from container_updates_lifecycle import enrollment_details
+        details = enrollment_details({'instance': self.instance, 'capabilities': list(contract.INTENTS),
+                                      'committed': True, 'token': self.token})
+        self.assertEqual(details['instance'], self.instance)
+        self.assertNotIn(self.token, json.dumps(details))
+        self.assertNotIn('token', details)
 
     async def test_submit_status_cancel_and_host_decision_use_separate_channels(self):
         submitted = await self.call('submit', self.request)

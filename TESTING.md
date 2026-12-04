@@ -151,6 +151,11 @@ and latest supported Python after changing this harness.
 For workflow changes, also run a candidate tag with unchanged recipes: all twelve
 digests must be reused, rescanned and included in the index, with no build jobs.
 Check a changed-image run against its plan and confirm unrelated digests stay fixed.
+Stock-image smoke checks open an in-memory SQLite database and execute a query,
+and run Bun to verify its selected version. These checks run against the final
+image after dependency installation and pruning, so a skipped native installer
+cannot pass through a JavaScript import or an existing launcher file alone.
+
 The native candidate fixture runs real client binaries with synthetic auth and
 the shipped workspace hooks. A missing model request fails explicitly.
 
