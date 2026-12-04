@@ -257,6 +257,5 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=()):
         write_json(path / 'job.json', job)
         if binding:
             settings_requests.completed(state, binding, job)
-            if job['status'] != 'succeeded':
-                return binding
+            return binding
 

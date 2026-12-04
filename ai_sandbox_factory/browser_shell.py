@@ -656,8 +656,8 @@ def main():
         settle = run_job(state, value, int(lock_fd), payload.get('keys',payload), payload.get('remove',[]))
         if isinstance(settle, dict):
             # Re-exec closes the inherited CLOEXEC lifecycle descriptor. A
-            # surviving gated child can finish before this same worker settles
-            # its result under fresh lifecycle ownership.
+            # surviving gated child can finish before this same worker verifies
+            # its result under fresh ownership and publishes after release.
             argv = host_platform.python_command('ai_sandbox_factory.settings_requests', 'settle', str(state), json.dumps(settle))
             os.execv(argv[0], argv)
         return

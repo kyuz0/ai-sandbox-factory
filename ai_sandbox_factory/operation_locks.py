@@ -15,6 +15,12 @@ _HANDOFF = 'AI_SANDBOX_FACTORY_OPERATION_LOCK'
 # Only trusted Factory subprocesses receive this descriptor. Consume the handoff
 # before any engine/agent command can inherit its environment, and restore CLOEXEC.
 _inherited = os.environ.pop(_HANDOFF, None)
+
+
+class LockBusy(ValueError):
+    """A valid lifecycle lock is currently owned by another operation."""
+
+
 if _inherited is not None:
     try:
         _inherited = json.loads(_inherited)
@@ -78,7 +84,7 @@ def _lock(key, *, busy, wait=False, cancelled=None):
             fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             if not wait:
-                raise ValueError(busy) from None
+                raise LockBusy(busy) from None
             print(busy, flush=True)
             if cancelled is None:
                 fcntl.flock(file, fcntl.LOCK_EX)
@@ -162,3 +168,16 @@ def request_receiver(key):
             yield
         finally:
             held.remove(key)
+
+
+@contextmanager
+def request_delivery(key, *, wait=False):
+    """One publisher per request; contenders leave its durable receipt alone."""
+    path = _path('request-delivery:' + key)
+    with os.fdopen(os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), 'rb') as file:
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+            acquired = True
+        except BlockingIOError:
+            acquired = False
+        yield acquired

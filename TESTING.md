@@ -1541,8 +1541,13 @@ This check needs network access for Debian packages, but uses no external models
 or account credentials.
 
 Host tests force stale reviews, operation drift, cancellation and claim ordering,
-lost replies, receipt rotation and worker interruption. Worker tests also reject
-altered package lists, unrelated operations and missing
+lost replies, receipt rotation and worker interruption.
+They gate settlement both before the receiver commit and after commit while its
+reply is pending. A competing finalizer must leave the next request's review
+available, and an abandoned status recovery must not lose worker delivery.
+Deletion, re-enrollment, stale rejection and unrelated lifecycle contention are
+checked alongside successful delivery.
+Worker tests also reject altered package lists, unrelated operations and missing
 or corrupt approval receipts before installation. Older helpers keep their
 previous schema when sharing an updated receiver or when registration fails.
 The real detached-worker
