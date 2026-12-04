@@ -36,9 +36,7 @@ RUN npm install -g "@earendil-works/pi-coding-agent@${PI_VERSION}"
 RUN apt-get update && apt-get install -y --no-install-recommends libseccomp-dev meson ninja-build pkg-config libcap-dev libselinux1-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY security/ /opt/pi-security/
-RUN python3 /opt/pi-security/fetch.py \
-    && npm ci --omit=dev --prefix /opt/pi-security \
-    && python3 /opt/pi-security/scripts/prepare-container.py
+RUN sh /opt/pi-security/install.sh
 COPY compaction-recall/ /opt/pi-compaction-recall/
 RUN npm ci --omit=dev --ignore-scripts --legacy-peer-deps --prefix /opt/pi-compaction-recall
 ENV PI_SANDBOX_CONTAINER=1
@@ -93,7 +91,6 @@ COPY system-prompt.mjs /opt/sandbox/system-prompt.mjs
 RUN ln -s /opt/pi-security/config/sandbox-context.md /opt/sandbox/context.md
 COPY local-knowledge-status.mjs /opt/sandbox/local-knowledge-status.mjs
 COPY profile-guide.mjs /opt/sandbox/profile-guide.mjs
-RUN rm -rf /opt/pi-security/node_modules/pi-goal
 COPY bootstrap.py /usr/local/lib/sandbox-bootstrap.py
 COPY patch-code-server-workspace.py /usr/local/lib/patch-code-server-workspace.py
 COPY ssh-status.py /usr/local/bin/sandbox-ssh-status

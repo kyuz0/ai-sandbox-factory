@@ -125,6 +125,21 @@ CI authentication fixtures cover missing secrets, inherited pull credentials and
 anonymous published-image verification. The stock-only plan handoff also covers
 a public registry namespace matching a login secret, which Actions filters from
 job outputs; the parent record travels in the plan artifact.
+
+For a security-package candidate, run:
+
+```sh
+.venv/bin/python tests/security_overlay.py --source-commit FULL_SHA --output /tmp/factory-security-check
+```
+
+It installs the candidate over the released Pi image using the production security installer,
+verifies Factory's complete managed inputs and archive-bound package manifests,
+then exercises delegated work and approvals in both Pi and FrostPi. Install
+Playwright's Chromium and the host `podman` and `socat` tools first. The fixture
+uses synthetic model responses, removes its own test resources and retains
+diagnostics in the output directory. Run `test_security_overlay` on the minimum
+and latest supported Python after changing this harness.
+
 For workflow changes, also run a candidate tag with unchanged recipes: all twelve
 digests must be reused, rescanned and included in the index, with no build jobs.
 Check a changed-image run against its plan and confirm unrelated digests stay fixed.

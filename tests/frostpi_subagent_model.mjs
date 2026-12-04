@@ -217,9 +217,7 @@ export function subagentReply({ messages, tools, choice }) {
     const step = steps[index];
     if (!step || reply.tool_call_id !== prefix + index) return failure('unexpected tool result ' + index);
     if (step[2] && !step[2].test(content(reply))) {
-      if (child && (step[0] === 'bash' || step[0] === 'bash_escalate')) {
-        console.log('SUBAGENT FIXTURE BASH RESULT', JSON.stringify(content(reply).slice(0, 350)));
-      }
+      console.log('SUBAGENT FIXTURE TOOL RESULT', JSON.stringify({tool: step[0], index, result: content(reply)}));
       return failure('unexpected result for ' + step[0] + ' step ' + index);
     }
   }

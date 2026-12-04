@@ -691,6 +691,12 @@ published images separately.
 Transfer public registry references between CI jobs through artifacts when they
 can contain a configured login name; secret filtering can suppress job outputs.
 Test the producer-to-consumer handoff, not just each helper in isolation.
+Dependency canaries must use the production installer and the complete managed
+input tree. Derive expected file contents and modes from the original production
+tree, not the staged fixture; test that a newly added managed input arrives
+without a fixture allowlist change. Verify installed inputs before starting
+clients. Stop dependent steps on the first setup failure. Inspect the actual
+tool reply before attributing a fixture failure to production behavior.
 Async, thread-pool, browser and proxy checks require local socket IPC. A restricted
 shell can allow creating a socket pair but block writes, leaving Python waiting
 at thread-pool shutdown. Use execution permissions that allow local sockets;
