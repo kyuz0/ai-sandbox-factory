@@ -162,3 +162,16 @@ def request_receiver(key):
             yield
         finally:
             held.remove(key)
+
+
+@contextmanager
+def request_delivery(key, *, wait=False):
+    """One publisher per request; contenders leave its durable receipt alone."""
+    path = _path('request-delivery:' + key)
+    with os.fdopen(os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), 'rb') as file:
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+            acquired = True
+        except BlockingIOError:
+            acquired = False
+        yield acquired

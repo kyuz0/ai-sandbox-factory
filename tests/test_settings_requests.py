@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from threading import Event, Thread
 import unittest
 from unittest.mock import patch
 
@@ -610,6 +611,214 @@ class HostRequests(unittest.TestCase):
         settings_requests.completed(self.state, binding, {'id':binding['job'],'status':'failed','error':'Stale callback'})
         self.assertEqual(path.read_bytes(), saved)
         self.assertEqual(self.requests.show('example')['state'], 'applied')
+
+    def _completed_request(self, *, succeeded=True):
+        identifier = self.submit(self.packages())
+        review = self.requests.review('example', identifier)
+        with patch.object(settings_jobs, 'start_job', return_value={'status':'running'}):
+            self.requests.approve('example', review['review_id'])
+        binding = json.loads((self.state/'settings-requests/job.json').read_text())['binding']
+        settings_requests.completed(self.state, binding, {'id':binding['job'],
+            'status':'succeeded' if succeeded else 'failed','exit_code':0 if succeeded else 100,
+            'completion':'Installed.','error':'APT unavailable' if not succeeded else ''})
+        return binding
+
+    def test_completed_workers_keep_public_slot_applying_until_their_locks_close(self):
+        for succeeded in (True, False):
+            with self.subTest(succeeded=succeeded):
+                identifier=self.submit(self.packages())
+                review=self.requests.review('example',identifier)
+                with patch.object(settings_jobs,'start_job',return_value={'status':'running'}):
+                    self.requests.approve('example',review['review_id'])
+                binding=json.loads((self.state/'settings-requests/job.json').read_text())['binding']
+                with operation_locks.sandbox('example','complete'),settings_jobs.claim_slot(self.state):
+                    settings_requests.completed(self.state,binding,{'id':binding['job'],
+                        'status':'succeeded' if succeeded else 'failed','exit_code':0 if succeeded else 100})
+                    self.assertEqual(self.store.get(self.instance)['state'],'applying')
+                settings_requests.finish(self.state,binding)
+                self.assertEqual(self.store.get(self.instance)['state'],'applied' if succeeded else 'failed')
+
+    def test_terminal_publishers_release_lifecycle_and_job_ownership_first(self):
+        def control(config,root,value,**kw):
+            if value['operation'] in ('settle','reject'):
+                self.assertFalse(operation_locks.in_use('example'))
+                self.assertFalse(settings_jobs.locked(settings_jobs.directory(self.state)/'job.lock'))
+            return self.receiver.control(value)
+        with patch.object(request_access,'control',side_effect=control):
+            for succeeded,publisher in ((True,'finish'),(False,'finish'),(True,'status'),(False,'status')):
+                binding=self._completed_request(succeeded=succeeded)
+                if publisher=='finish': settings_requests.finish(self.state,binding)
+                else: self.requests.show('example',binding['id'])
+            identifier=self.submit(); reviewed=self.requests.review('example',identifier)
+            with patch.object(settings_jobs,'start_job',side_effect=OSError('Worker executable missing')):
+                with self.assertRaisesRegex(OSError,'Worker executable missing'):
+                    self.requests.approve('example',reviewed['review_id'])
+            self.config['network']='unrestricted';write_json(self.state/'config.json',self.config)
+            identifier=self.submit();reviewed=self.requests.review('example',identifier)
+            self.assertEqual(self.requests.approve('example',reviewed['review_id'])['state'],'already_satisfied')
+            identifier=self.submit();self.requests.review('example',identifier)
+            self.assertEqual(self.requests.reject('example',identifier)['state'],'rejected')
+
+    def test_committed_result_does_not_block_next_review_while_rpc_is_returning(self):
+        for publisher in ('finish','status'):
+            with self.subTest(publisher=publisher):
+                binding=self._completed_request(succeeded=False)
+                entered,commit,published,release=Event(),Event(),Event(),Event()
+                errors=[]
+                def control(config,root,value,**kw):
+                    if value['operation']=='settle' and value['id']==binding['id']:
+                        entered.set()
+                        if not commit.wait(10): raise AssertionError('Settlement commit gate was not released')
+                        result=self.receiver.control(value)
+                        published.set()
+                        if not release.wait(10): raise AssertionError('Settlement return gate was not released')
+                        return result
+                    return self.receiver.control(value)
+                def publish():
+                    try:
+                        if publisher=='finish': settings_requests.finish(self.state,binding,strict=True)
+                        else: self.requests.show('example',binding['id'])
+                    except BaseException as error: errors.append(error)
+                with patch.object(request_access,'control',side_effect=control):
+                    contender=None
+                    worker=Thread(target=publish);worker.start()
+                    try:
+                        self.assertTrue(entered.wait(10),errors)
+                        self.assertEqual(self.requests.show('example',binding['id'])['state'],'applying')
+                        self.assertFalse(operation_locks.in_use('example'))
+                        commit.set();self.assertTrue(published.wait(10),errors)
+                        fresh=self.submit(self.packages(['jq']))
+                        reviewed=self.requests.review('example',fresh)
+                        self.assertTrue(reviewed['ready'])
+                        # A stale finalizer must not wait for or take lifecycle
+                        # while a fresh request is being reviewed.
+                        with operation_locks.sandbox('example','keep the new review'):
+                            contender=Thread(target=settings_requests.finish,args=(self.state,binding))
+                            contender.start();contender.join(10)
+                            self.assertFalse(contender.is_alive())
+                        review_path=self.state/'settings-requests/review.json'
+                        retained=review_path.read_bytes()
+                    finally:
+                        commit.set();release.set();worker.join(10)
+                        if contender is not None: contender.join(10)
+                    self.assertFalse(worker.is_alive());self.assertEqual(errors,[])
+                    self.assertEqual(review_path.read_bytes(),retained)
+                self.requests.reject('example',fresh)
+
+    def test_frozen_settlement_cannot_recreate_deleted_state_or_touch_new_instance(self):
+        binding=self._completed_request()
+        def control(config,root,value,**kw):
+            if value['operation']=='settle':
+                self.assertFalse(operation_locks.in_use('example'))
+                import shutil
+                shutil.rmtree(self.state)
+                self.store.revoke(self.instance)
+                other=secrets.token_hex(16)
+                self.store.register(other,hashlib.sha256(b'other-token').hexdigest(),list(contract.INTENTS))
+                fresh=self.store.submit(other,self.request)
+                result=self.receiver.control(value)
+                self.assertFalse(result['settled'])
+                self.assertEqual(self.store.get(other)['id'],fresh['id'])
+                return result
+            return self.receiver.control(value)
+        with patch.object(request_access,'control',side_effect=control):
+            settings_requests.finish(self.state,binding,strict=True)
+        self.assertFalse(self.state.exists())
+
+    def test_delivery_failure_keeps_both_launch_and_receiver_diagnostics(self):
+        identifier=self.submit();reviewed=self.requests.review('example',identifier)
+        launched=[False]
+        def launch(*args,**kwargs):
+            launched[0]=True
+            raise OSError('Cannot execute worker: missing executable')
+        def control(config,root,value,**kw):
+            if launched[0]: raise OSError('Receiver connection reset (ECONNRESET)')
+            return self.receiver.control(value)
+        with patch.object(settings_jobs,'start_job',side_effect=launch), \
+                patch.object(request_access,'control',side_effect=control):
+            with self.assertRaises(ValueError) as failed:
+                self.requests.approve('example',reviewed['review_id'])
+        self.assertIn('missing executable',str(failed.exception))
+        self.assertIn('ECONNRESET',str(failed.exception))
+        self.assertEqual(self.requests.show('example',identifier)['state'],'failed')
+
+    def test_unrelated_lifecycle_operation_still_refuses_review_without_claiming(self):
+        identifier=self.submit()
+        path=operation_locks._path('sandbox:example')
+        with path.open('a+') as owner:
+            fcntl.flock(owner,fcntl.LOCK_EX)
+            with self.assertRaisesRegex(ValueError,'another Factory operation'):
+                self.requests.review('example',identifier)
+        self.assertEqual(self.store.get(self.instance)['state'],'pending')
+        self.assertTrue(self.requests.review('example',identifier)['ready'])
+
+    def test_rejection_cannot_delete_the_next_requests_review(self):
+        identifier=self.submit();self.requests.review('example',identifier)
+        created=[]
+        def control(config,root,value,**kw):
+            result=self.receiver.control(value)
+            if value['operation']=='reject':
+                next_id=self.submit(self.packages())
+                created.append(self.requests.review('example',next_id))
+            return result
+        with patch.object(request_access,'control',side_effect=control):
+            self.requests.reject('example',identifier)
+        current=json.loads((self.state/'settings-requests/review.json').read_text())
+        self.assertEqual(current['review_id'],created[0]['review_id'])
+
+    def test_stale_rejection_preserves_an_already_pending_review(self):
+        previous=self.submit();self.requests.reject('example',previous)
+        identifier=self.submit(self.packages());self.requests.review('example',identifier)
+        path=self.state/'settings-requests/review.json';before=path.read_bytes()
+        with self.assertRaises(ValueError): self.requests.reject('example',previous)
+        self.assertEqual(path.read_bytes(),before)
+        self.assertEqual(self.store.get(self.instance)['id'],identifier)
+
+    def test_designated_finisher_waits_for_delivery_without_another_status_read(self):
+        binding=self._completed_request(succeeded=False)
+        checked=Event();errors=[]
+        def control(config,root,value,**kw):
+            result=self.receiver.control(value)
+            if value['operation']=='get' and value.get('id')==binding['id']: checked.set()
+            return result
+        def finish():
+            try: settings_requests.finish(self.state,binding,strict=True)
+            except BaseException as error: errors.append(error)
+        worker=Thread(target=finish)
+        with patch.object(request_access,'control',side_effect=control):
+            try:
+                # Model a reader that owns delivery but abandons recovery while
+                # lifecycle is still owned by the completing command.
+                with operation_locks.request_delivery(settings_requests._delivery_key(self.state,binding)) as owned:
+                    self.assertTrue(owned)
+                    with operation_locks.sandbox('example','complete the child'):
+                        worker.start()
+                        self.assertTrue(checked.wait(10),errors)
+                        self.assertTrue(worker.is_alive())
+                        self.assertEqual(self.store.get(self.instance)['state'],'applying')
+            finally:
+                worker.join(10)
+        self.assertFalse(worker.is_alive());self.assertEqual(errors,[])
+        self.assertEqual(self.store.get(self.instance)['state'],'failed')
+
+    def test_unsafe_delivery_lock_directory_is_reported_as_an_error(self):
+        binding=self._completed_request()
+        with patch.object(operation_locks,'private_runtime_dir',side_effect=ValueError('Unsafe runtime directory: unexpected owner')):
+            with self.assertRaisesRegex(ValueError,'unexpected owner'): self.requests.show('example')
+            with self.assertRaisesRegex(ValueError,'unexpected owner'): settings_requests.finish(self.state,binding,strict=True)
+        self.assertEqual(self.store.get(self.instance)['state'],'applying')
+        settings_requests.finish(self.state,binding,strict=True)
+        self.assertEqual(self.store.get(self.instance)['state'],'applied')
+
+    def test_noop_approval_publishes_its_frozen_result_without_reacquiring_lifecycle(self):
+        self.save_config(network='unrestricted')
+        identifier=self.submit();review=self.requests.review('example',identifier)
+        original=operation_locks.sandbox
+        def ownership(name,action,**kwargs):
+            self.assertNotIn('record the settings-request result',action)
+            return original(name,action,**kwargs)
+        with patch.object(operation_locks,'sandbox',side_effect=ownership):
+            self.assertEqual(self.requests.approve('example',review['review_id'])['state'],'already_satisfied')
 
     def test_finish_ignores_prepared_or_deleted_or_reused_sandbox_without_creating_state(self):
         request_id = self.submit()

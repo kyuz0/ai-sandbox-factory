@@ -133,7 +133,7 @@ def verify_worker(state, binding, changes, revision):
 
 
 def completed(state, binding, job):
-    """Publish a worker result before attempting the receiver's public mirror."""
+    """Save the worker result for publication after inherited locks close."""
     path = request_access.directory(state) / 'job.json'
     receipt = _read(path)
     if not _matches(receipt, binding) or job.get('id') != binding['job']:
@@ -152,23 +152,24 @@ def completed(state, binding, job):
     if job.get('error'):
         receipt['host_error'] = job['error'] + ('\n' + job['output'] if job.get('output') else '')
     write_json(path, receipt)
-    if not succeeded:
-        # A failed supervisor may still have a gated child finishing its apply.
-        # Reconciliation takes lifecycle ownership before exposing the failure.
-        return
-    try:
-        _settle(state, receipt)
-    except (OSError, ValueError) as error:
-        # Retain the trusted terminal receipt. A later status read retries only
-        # settlement; it never replays the approved settings change.
-        print(f'Settings-request result was saved; its status could not be delivered: {error}', flush=True)
+    # Neither success nor failure becomes public while an inherited lifecycle
+    # or job lock can still block review of the agent's next request.
 
 
-def _settle(state, receipt):
-    config = json.loads((Path(state) / 'config.json').read_text())
-    request_access.control(config, Path(state).parent, {'operation': 'settle',
+def _publication(config, state, receipt):
+    return ({'engine': config['engine']}, Path(state).parent.resolve(), {'operation': 'settle',
         'instance': receipt['binding']['instance'], 'id': receipt['binding']['id'],
         'job': receipt['binding']['job'], 'state': receipt['state'], 'message': receipt.get('message', '')})
+
+
+def _settle(publication):
+    # This frozen destination and CAS message need no saved-state reads or
+    # writes after releasing lifecycle ownership, including after deletion.
+    return request_access.control(*publication)
+
+
+def _delivery_key(state, binding):
+    return json.dumps([str(Path(state).resolve()), binding['instance'], binding['job']])
 
 
 class Requests:
@@ -231,15 +232,23 @@ class Requests:
             raise ValueError(f'Settings requests are not installed in {name}. Review Container updates in Factory to add them.')
         return state, config, value
 
-    def _current(self, name, request_id=None):
+    def _current(self, name, request_id=None, *, recover=True):
         from contextlib import ExitStack
         state, config, value = self._context(name)
         frame = {'operation': 'get', 'instance': value['instance']}
         if request_id is not None:
             frame['id'] = contract.identifier(request_id)
         current = request_access.control(config, state.parent, frame)
-        if current and current['state'] == 'applying':
-            with ExitStack() as scope:
+        if recover and current and current['state'] == 'applying':
+            binding = _binding(value['instance'], current, current['job_id'])
+            with operation_locks.request_delivery(_delivery_key(state, binding)) as publisher, ExitStack() as scope:
+                if not publisher:
+                    return state, config, value, current
+                # A preceding publisher can commit before its RPC returns.
+                # Recheck under the delivery gate before touching lifecycle.
+                current = request_access.control(config, state.parent, frame)
+                if not current or current['state'] != 'applying' or current.get('job_id') != binding['job']:
+                    return state, config, value, current
                 try:
                     scope.enter_context(operation_locks.sandbox(name, 'recover the settings request for'))
                 except ValueError:
@@ -249,6 +258,9 @@ class Requests:
                 state, config, value = self._context(name)
                 frame['instance'] = value['instance']
                 current = request_access.control(config, state.parent, frame)
+                if (value['instance'] != binding['instance'] or current and
+                        (current['id'] != binding['id'] or current.get('job_id') != binding['job'])):
+                    return state, config, value, current
                 if current and current['state'] == 'applying':
                     binding = _binding(value['instance'], current, current['job_id'])
                     receipt, receipt_error = _receipt(state)
@@ -272,7 +284,9 @@ class Requests:
                             if any(details):
                                 receipt['host_error'] = '\n'.join(detail for detail in details if detail)
                             write_json(request_access.directory(state) / 'job.json', receipt)
-                    _settle(state, receipt)
+                    publication = _publication(config, state, receipt)
+                    scope.close()
+                    _settle(publication)
                     current = request_access.control(config, state.parent, frame)
         if current and contract.digest(contract.validate(current['request'])) != current['hash']:
             raise ValueError('The saved settings request does not match its content digest. Reopen this sandbox’s request service in Factory before deciding.')
@@ -294,7 +308,7 @@ class Requests:
     def review(self, name, request_id):
         contract.identifier(request_id)
         with operation_locks.sandbox(name, 'review the settings request for'):
-            state, config, value, current = self._current(name, request_id)
+            state, config, value, current = self._current(name, request_id, recover=False)
             if not current or current['state'] != 'pending':
                 raise ValueError(f'Request {request_id} is no longer pending. Check its current status.')
             try:
@@ -317,11 +331,32 @@ class Requests:
             return {'name': name, **review, 'ready': True, 'reason': contract.visible_text(current['request']['reason'])}
 
     def approve(self, name, review_id):
+        terminal = []
+        failure = None
+        try:
+            return self._approve(name, review_id, terminal)
+        except Exception as error:
+            failure = error
+            raise
+        finally:
+            for state, binding, publication in terminal:
+                try:
+                    if publication is not None:
+                        with operation_locks.request_delivery(_delivery_key(state, binding), wait=True):
+                            _settle(publication)
+                    else:
+                        finish(state, binding, strict=True)
+                except (OSError, ValueError) as delivery:
+                    if failure is not None:
+                        raise ValueError(f'{failure}. Its saved result could not be delivered: {delivery}') from failure
+                    raise
+
+    def _approve(self, name, review_id, terminal):
         if (not isinstance(review_id, str) or len(review_id) != 64
                 or any(char not in '0123456789abcdef' for char in review_id)):
             raise ValueError('Review ID must be the 64-character hexadecimal review_id returned by requests review.')
         with operation_locks.sandbox(name, 'approve the settings request for'):
-            state, config, value, current = self._current(name)
+            state, config, value, current = self._current(name, recover=False)
             review_path = request_access.directory(state) / 'review.json'
             review = _read(review_path)
             if (not review or not hmac.compare_digest(review['review_id'], review_id)
@@ -356,7 +391,7 @@ class Requests:
                 if not needed:
                     receipt.update(state='already_satisfied', message=' '.join(notes))
                     write_json(receipt_path, receipt)
-                    _settle(state, receipt)
+                    terminal.append((state, binding, _publication(config, state, receipt)))
                     return {'id': current['id'], 'state': receipt['state'], 'message': receipt['message']}
                 try:
                     launched = settings_jobs.start_job(state, plan, lock_fd=lock_fd, identifier=job, request_binding=binding)
@@ -364,10 +399,7 @@ class Requests:
                     receipt.update(state='failed', host_error=f'Cannot start the approved settings update: {error}',
                         message='The approved settings update could not start. Ask the user to open this request in Factory for its diagnostic and review the current settings before retrying.')
                     write_json(receipt_path, receipt)
-                    try:
-                        _settle(state, receipt)
-                    except (OSError, ValueError) as delivery:
-                        raise ValueError(f'{receipt["host_error"]}. Its saved result could not be delivered: {delivery}') from error
+                    terminal.append((state, binding, None))
                     raise
                 return {'id': current['id'], 'state': 'applying', 'job': launched}
 
@@ -375,27 +407,55 @@ class Requests:
         contract.identifier(request_id)
         with operation_locks.sandbox(name, 'reject the settings request for'):
             state, config, value = self._context(name)
-            result = request_access.control(config, state.parent, {'operation': 'reject', 'instance': value['instance'], 'id': request_id})
-            (request_access.directory(state) / 'review.json').unlink(missing_ok=True)
-            return result
+            publication = ({'engine':config['engine']}, state.parent.resolve(),
+                           {'operation':'reject','instance':value['instance'],'id':request_id})
+            review_path = state / 'settings-requests/review.json'
+            try:
+                reviewed = _read(review_path)
+            except (OSError, ValueError):
+                reviewed = None  # Rejection does not require a readable review.
+            if isinstance(reviewed, dict) and reviewed.get('instance') == value['instance'] and reviewed.get('id') == request_id:
+                review_path.unlink(missing_ok=True)
+        return request_access.control(*publication)
 
 
-def finish(state, binding):
+def finish(state, binding, *, strict=False):
     """The detached worker's final phase, after inherited locks are closed."""
     state = Path(state)
-    with operation_locks.sandbox(state.name, 'record the settings-request result for', wait=True):
-        receipt = _read(state / 'settings-requests/job.json')
+    from contextlib import ExitStack
+    with ExitStack() as scope:
         try:
+            publisher = scope.enter_context(operation_locks.request_delivery(_delivery_key(state, binding)))
+            if not publisher:
+                config = json.loads((state / 'config.json').read_text())
+                current = request_access.control(config, state.parent,
+                    {'operation':'get','instance':binding['instance'],'id':binding['id']})
+                if not current or current['state'] != 'applying' or current.get('job_id') != binding['job']:
+                    return
+                # A reader may abandon recovery while lifecycle is busy. The
+                # designated worker retains delivery responsibility for its job.
+                scope.enter_context(operation_locks.request_delivery(_delivery_key(state, binding), wait=True))
+            # A competing finalizer may already have published the outcome.
+            # Do not acquire lifecycle ownership for an already-terminal slot.
             config = json.loads((state / 'config.json').read_text())
-        except FileNotFoundError:
-            return
-        value = request_access.enrollment(config, state)
-        if (not value or value['instance'] != binding['instance'] or not _matches(receipt, binding)
-                or receipt.get('state') not in ('applied', 'failed', 'interrupted', 'already_satisfied')):
-            return
-        try:
-            _settle(state, receipt)
+            current = request_access.control(config, state.parent,
+                {'operation':'get','instance':binding['instance'],'id':binding['id']})
+            if not current or current['state'] != 'applying' or current.get('job_id') != binding['job']:
+                return
+            with operation_locks.sandbox(state.name, 'record the settings-request result for', wait=True):
+                config = json.loads((state / 'config.json').read_text())
+                value = request_access.enrollment(config, state)
+                receipt = _read(state / 'settings-requests/job.json')
+                if (not value or value['instance'] != binding['instance'] or not _matches(receipt, binding)
+                        or receipt.get('state') not in ('applied', 'failed', 'interrupted', 'already_satisfied')):
+                    return
+                publication = _publication(config, state, receipt)
+            _settle(publication)
         except (OSError, ValueError) as error:
+            if isinstance(error, FileNotFoundError) and error.filename == str(state / 'config.json'):
+                return
+            if strict:
+                raise ValueError(f'The settings-request result remains saved, but its status could not be delivered: {error}. Check the request service and retry its status.') from error
             print(f'Settings-request result remains saved for retry; delivery failed: {error}', flush=True)
 
 

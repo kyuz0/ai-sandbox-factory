@@ -131,6 +131,14 @@ lifecycle and job ownership before claiming it. Preserve a separate durable job
 receipt through worker failure and browser-job rotation. Test managed-volume
 initialization on new roots and roots already owned by the service during
 replacement. Keep any required ownership capabilities on the initializer only.
+Publish terminal request outcomes after releasing lifecycle and job ownership.
+Serialize finalizers for the exact request and job; recheck the receiver before
+taking lifecycle, freeze the destination and decision under ownership, then
+deliver after release. The designated worker must retain delivery responsibility
+if a status reader abandons recovery. Force a receiver commit with its reply
+still gated, race another finalizer, and review the next request on its first
+attempt. Stale rejection must preserve a newer review; unrelated active work
+must still retain its lifecycle protection.
 Treat the agent's reason as plain text and test a permitted request alongside
 forged decisions and stale reviews.
 Persist registration attempts before sending them: a lost reply or unfinished
