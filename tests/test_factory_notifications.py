@@ -421,7 +421,9 @@ class WorkflowTests(unittest.TestCase):
     def test_runs_only_default_branch_notifier_code(self):
         self.assertNotIn('head_sha', self.text)
         self.assertNotIn('download-artifact', self.text)
-        self.assertEqual([step.get('uses') for step in self.job['steps']], ['actions/checkout@v4', None])
+        self.assertEqual(len(self.job['steps']), 2)
+        self.assertRegex(self.job['steps'][0]['uses'], r'^actions/checkout@(?:v[0-9]+|[a-f0-9]{40})$')
+        self.assertNotIn('uses', self.job['steps'][1])
         checkout = self.job['steps'][0]
         self.assertEqual(checkout['with']['ref'], '${{ github.event.repository.default_branch }}')
         self.assertFalse(checkout['with']['persist-credentials'])

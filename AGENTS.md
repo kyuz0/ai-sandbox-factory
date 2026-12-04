@@ -756,6 +756,12 @@ final image. Keep ordinary
 dependency updates separate from weekly OS-cache invalidation, and recheck
 upstream versions before the first stable publication. An existing tag retry
 must finish that tag's retained evidence instead of minting a new release.
+Compare a path-scoped Git dependency using the builder’s archived and unpacked files, including executable modes and Git export attributes. Preserve its tested provenance pin when those files are identical; an unrelated repository commit is not a package update. Pair unchanged-source coverage with real content, mode, export-attribute and archive-failure regressions.
+
+Keep the release guard, candidate-promotion guard and main-push triggers aligned for all source, test, action, policy and evidence inputs. A superseded run must have a replacement run. Resume only matching checked inputs; reconcile a lost publication reply against the exact remote commit and tag before retrying. Classify a remote object as absent only from an explicit not-found response, never a transport or permission error.
+
+Keep cadence monitoring separately retryable from dependency resolution and builds. Require every planned image scan before reporting coverage. Suppress a pending update only when its unmerged, verified source and non-image dependencies match as well as its images. Run affected lint checks before longer fixture tests; after a fix, test both the rejected case and the valid unchanged/retry path before publication.
+
 Run lock compiler code without host publication credentials, checkout access or
 proxy-environment forwarding. Preserve the trusted input manifest and accept
 only validated regular lockfile outputs; reject symlinks and source-changing
@@ -763,8 +769,10 @@ directives. Test credential exclusion and malicious compiler outputs through
 the real container boundary.
 
 Release versions use UTC CalVer. On pushes to `main`, GitHub starts the release
-workflow for changes to `ai_sandbox_factory/`, `pyproject.toml` or `MANIFEST.in`.
-Pull requests and manual runs still run the checks. When publishing a release,
-use the latest commit on `main` if its package matches the tested commit.
+workflow for package changes and for changes to its source, tests, actions,
+workflows, scan policy and image evidence. A checks-only push releases only when
+package changes remain unpublished. Pull requests and manual runs also run the
+checks. Publish the latest commit on `main` only when its checked inputs match
+the tested commit.
 Keep update checks off the UI thread. Upgrades require confirmation and must
 preserve running sandboxes.

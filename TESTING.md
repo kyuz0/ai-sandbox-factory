@@ -113,7 +113,7 @@ Both fixtures accept `--candidate-index FILE`; CI runs them
 against the same candidate list as fresh startup.
 
 ```sh
-PYTHONPATH=.:tests .venv/bin/python -m unittest test_image_dependency_updates test_security_dependency_updates test_lock_compiler_isolation test_image_maintenance test_prepare_factory_release test_code_server_workspace_patch test_image_scan test_factory_notifications test_factory_image_publication test_image_sources test_selective_image_builds test_release_factory_images
+PYTHONPATH=.:tests .venv/bin/python -m unittest test_extension_freshness test_image_dependency_updates test_security_dependency_updates test_lock_compiler_isolation test_image_maintenance test_prepare_factory_release test_code_server_workspace_patch test_image_scan test_factory_notifications test_factory_image_publication test_image_sources test_selective_image_builds test_release_factory_images
 actionlint .github/workflows/*.yml
 ```
 
@@ -121,7 +121,7 @@ Resolver fixtures cover stable updates, complete checksums and locks, upstream
 failures, unchanged versions, duplicate pins and unregistered manifests. Source
 fixtures detect stale nested dependencies even when the fork main SHA is
 unchanged. Publication tests require the final freshness check before a new tag
-and preserve recovery of an already published tag. Recipe-installer fixtures
+and preserve recovery of an already published tag. They compare the actual builder output for path-scoped sources, including Git export attributes and executable modes. Release fixtures cover changed verification inputs, lost atomic-push replies, explicit not-found responses, complete scan plans and unchanged pending proposals alongside fresh host dependencies. Cadence monitoring runs independently so its failure can be retried without repeating dependency resolution. Recipe-installer fixtures
 verify pnpm, Python package pins and npm archive integrity before replacing
 versions and checksums. Run these changed harnesses on the minimum and latest
 supported Python. Promotion checks reject
@@ -1430,7 +1430,7 @@ Check the update notice, confirmation, failure handling and relaunch.
 
 CI runs unit tests and wheel installation checks. Successful pushes to `main`
 create a release only when package code, bundled assets or packaging configuration
-changes. Documentation, tests and workflows alone must not trigger a release.
+changes. Tests, scripts, actions and release-policy changes also start checks so they can finish an unpublished package update. They do not create a new release when the package is already published.
 
 ## Web Search
 

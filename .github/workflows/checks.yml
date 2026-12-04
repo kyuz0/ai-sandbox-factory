@@ -7,8 +7,11 @@ on:
       - 'pyproject.toml'
       - 'MANIFEST.in'
       - 'tests/**'
-      - '.github/actions/setup-python/**'
-      - '.github/workflows/checks.yml'
+      - 'scripts/**'
+      - '.github/actions/**'
+      - '.github/workflows/**'
+      - '.github/image-security-exceptions.json'
+      - '.github/image-maintenance.json'
   pull_request:
   workflow_dispatch:
     inputs:

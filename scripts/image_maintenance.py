@@ -153,9 +153,9 @@ def pull_request(sha, branch, run_url):
         raise ValueError('The maintenance report has no source base commit; rebuild this candidate')
     latest = command('git', 'ls-remote', 'origin', 'refs/heads/main').split()[0]
     command('git', 'fetch', 'origin', latest)
-    drift = subprocess.run(['git', 'diff', '--quiet', base, latest, '--',
-        'ai_sandbox_factory', 'scripts', 'tests', '.github/workflows', '.github/image-security-exceptions.json',
-        'pyproject.toml', 'MANIFEST.in'], text=True, capture_output=True)
+    from prepare_factory_release import CHECKED_SOURCE
+    drift = subprocess.run(['git', 'diff', '--quiet', base, latest, '--', *CHECKED_SOURCE],
+                           text=True, capture_output=True)
     if drift.returncode == 1:
         raise ValueError('Factory code or image inputs changed on main during candidate testing. Rebuild before updating the review branch.')
     drift.check_returncode()
@@ -230,19 +230,36 @@ def meaningful_update(report, directory):
     if grouped and matched != expected:
         raise ValueError('Missing verified package inventory for ' + ', '.join(sorted(expected - matched)) +
                          '. Download the candidate artifacts from the completed verification run.')
-    if candidate and set(candidate)-set(pending) and report.get('review_head'):
-        # A digest shared by stable and pending is scanned once. Recover its
-        # membership from the exact pending index rather than dropping a role.
-        file=api('GET',f'repos/{REPOSITORY}/contents/{INDEX}?ref={report["review_head"]}')
-        index=json.loads(base64.b64decode(file['content']))
+    pending_head = report.get('review_head')
+    if pending_head:
+        command('git', 'fetch', 'origin', pending_head)
+        ancestry = subprocess.run(['git', 'merge-base', '--is-ancestor', pending_head, report.get('base_commit') or 'HEAD'],
+                                  text=True, capture_output=True, cwd=ROOT)
+        if ancestry.returncode not in (0, 1): ancestry.check_returncode()
+        if ancestry.returncode == 0 or not verified_head(pending_head):
+            pending_head = None
+    pending = {}
+    if pending_head:
+        # Only inventories for the verified head's exact digests prove that
+        # its proposal matches. Retried runs can retain older scan artifacts.
+        file = api('GET', f'repos/{REPOSITORY}/contents/{INDEX}?ref={pending_head}')
+        index = json.loads(base64.b64decode(file['content']))
         for platforms in index['images'].values():
             for reference in platforms.values():
                 if reference in scanned:
-                    role=reference.split('@')[0].split('ai-sandbox-factory-')[1]
-                    pending[role]=scanned[reference]
-    if candidate and set(candidate) <= set(pending) and report.get('review_head'):
-        command('git','fetch','origin',report['review_head'])
-        if same_image_sources(report['review_head']) and all(candidate[role] == pending[role] for role in candidate):
+                    role = reference.split('@')[0].split('ai-sandbox-factory-')[1]
+                    pending[role] = scanned[reference]
+    if candidate and set(candidate) <= set(pending) and pending_head:
+        # Image inventories alone do not cover host dependencies, compiler pins
+        # or the source and tests which verified the pending proposal.
+        from prepare_factory_release import CHECKED_SOURCE
+        non_images = subprocess.run(['git', 'diff', '--quiet',
+            '--ignore-matching-lines=^ARG FACTORY_APT_REFRESH=', pending_head, 'HEAD', '--',
+            *CHECKED_SOURCE, ':(exclude)ai_sandbox_factory/images.lock.json',
+            ':(exclude).github/image-maintenance.json'],
+            text=True, capture_output=True, cwd=ROOT)
+        if non_images.returncode not in (0, 1): non_images.check_returncode()
+        if non_images.returncode == 0 and all(candidate[role] == pending[role] for role in candidate):
             print('The same recipes and packages already have a verified update waiting for review; preserve that branch.')
             return False
         return True
@@ -335,6 +352,24 @@ def scan_summary(directory):
     reports=[json.loads(path.read_text()) for path in directory.rglob('factory-image-review.json')]
     if not reports or not any(row.get('current') for row in reports):
         raise ValueError('No completed current image scan reviews were produced; inspect the scanner, current index or feed failure.')
+    expected = os.environ.get('EXPECTED_SCAN_MATRIX')
+    if expected:
+        def identity(row):
+            return row.get('image'), row.get('kind'), row.get('current')
+        planned = {identity(row) for row in json.loads(expected)['include']}
+        selected = {}
+        for row in reports:
+            key = identity(row)
+            if key not in planned:
+                continue
+            if key in selected:
+                raise ValueError(f'Image scan coverage is ambiguous: multiple reviews for {key[0]}. Retry the scan with only the planned artifacts.')
+            selected[key] = row
+        if planned - selected.keys():
+            raise ValueError('Image scan coverage is incomplete: no matching review for '
+                             + ', '.join(sorted(str(key) for key in planned - selected.keys()))
+                             + '. Retry the failed scan jobs before evaluating maintenance.')
+        reports = list(selected.values())
     def role(row):
         return row['image'].split('@')[0].split('ai-sandbox-factory-')[1]
     fixed_pending={role(row) for row in reports if row.get('current') and row.get('kind')=='pending' and not row['requires_review']}
@@ -350,11 +385,11 @@ def overdue():
     pending = api('GET', f'repos/{REPOSITORY}/pulls?state=open&head=kyuz0:{BRANCH}&base=main')
     if pending:
         print(f'Waiting for review: {pending[0]["html_url"]}')
-    runs = api('GET', f'repos/{REPOSITORY}/actions/workflows/maintenance.yml/runs?event=schedule&per_page=100')['workflow_runs']
+    runs = api('GET', f'repos/{REPOSITORY}/actions/workflows/maintenance.yml/runs?per_page=100')['workflow_runs']
     now = datetime.now(timezone.utc)
     latest = None
     for run in runs:
-        if run['status'] != 'completed':
+        if run['status'] != 'completed' or run.get('head_branch') != 'main' or run.get('event') not in ('schedule', 'workflow_dispatch'):
             continue
         jobs = api('GET', f'repos/{REPOSITORY}/actions/runs/{run["id"]}/jobs?per_page=100')['jobs']
         if any(job['name'] == 'Prepare verified weekly update' and job['conclusion'] == 'success' for job in jobs):
