@@ -251,7 +251,7 @@ class Requests:
                     return state, config, value, current
                 try:
                     scope.enter_context(operation_locks.sandbox(name, 'recover the settings request for'))
-                except ValueError:
+                except operation_locks.LockBusy:
                     return state, config, value, current
                 # Completion, deletion or a newer request may have happened
                 # while this reader was waiting to obtain lifecycle ownership.
@@ -419,6 +419,19 @@ class Requests:
         return request_access.control(*publication)
 
 
+def _awaiting(state, binding):
+    config = json.loads((state / 'config.json').read_text())
+    value = request_access.enrollment(config, state)
+    if not value or value['instance'] != binding['instance']:
+        return False
+    # Only the active slot can still be applying. Historical IDs may already
+    # have been evicted by a later terminal request and need no delivery.
+    current = request_access.control(config, state.parent,
+        {'operation':'get','instance':binding['instance']})
+    return bool(current and current['id'] == binding['id'] and current['state'] == 'applying'
+                and current.get('job_id') == binding['job'])
+
+
 def finish(state, binding, *, strict=False):
     """The detached worker's final phase, after inherited locks are closed."""
     state = Path(state)
@@ -427,20 +440,14 @@ def finish(state, binding, *, strict=False):
         try:
             publisher = scope.enter_context(operation_locks.request_delivery(_delivery_key(state, binding)))
             if not publisher:
-                config = json.loads((state / 'config.json').read_text())
-                current = request_access.control(config, state.parent,
-                    {'operation':'get','instance':binding['instance'],'id':binding['id']})
-                if not current or current['state'] != 'applying' or current.get('job_id') != binding['job']:
+                if not _awaiting(state, binding):
                     return
                 # A reader may abandon recovery while lifecycle is busy. The
                 # designated worker retains delivery responsibility for its job.
                 scope.enter_context(operation_locks.request_delivery(_delivery_key(state, binding), wait=True))
             # A competing finalizer may already have published the outcome.
             # Do not acquire lifecycle ownership for an already-terminal slot.
-            config = json.loads((state / 'config.json').read_text())
-            current = request_access.control(config, state.parent,
-                {'operation':'get','instance':binding['instance'],'id':binding['id']})
-            if not current or current['state'] != 'applying' or current.get('job_id') != binding['job']:
+            if not _awaiting(state, binding):
                 return
             with operation_locks.sandbox(state.name, 'record the settings-request result for', wait=True):
                 config = json.loads((state / 'config.json').read_text())

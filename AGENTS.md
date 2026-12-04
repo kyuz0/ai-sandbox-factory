@@ -139,6 +139,10 @@ if a status reader abandons recovery. Force a receiver commit with its reply
 still gated, race another finalizer, and review the next request on its first
 attempt. Stale rejection must preserve a newer review; unrelated active work
 must still retain its lifecycle protection.
+Treat only explicit lock contention as busy; unsafe runtime directories and
+invalid inherited descriptors must retain their diagnostics. Finalizers check
+the current enrollment and active/latest slot before contacting an old instance
+or acquiring lifecycle ownership for a superseded request.
 Treat the agent's reason as plain text and test a permitted request alongside
 forged decisions and stale reviews.
 Persist registration attempts before sending them: a lost reply or unfinished

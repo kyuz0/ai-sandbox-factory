@@ -779,7 +779,7 @@ class HostRequests(unittest.TestCase):
         checked=Event();errors=[]
         def control(config,root,value,**kw):
             result=self.receiver.control(value)
-            if value['operation']=='get' and value.get('id')==binding['id']: checked.set()
+            if value['operation']=='get' and value.get('instance')==binding['instance']: checked.set()
             return result
         def finish():
             try: settings_requests.finish(self.state,binding,strict=True)
@@ -819,6 +819,46 @@ class HostRequests(unittest.TestCase):
             return original(name,action,**kwargs)
         with patch.object(operation_locks,'sandbox',side_effect=ownership):
             self.assertEqual(self.requests.approve('example',review['review_id'])['state'],'already_satisfied')
+
+    def test_evicted_terminal_request_needs_no_finalizer_delivery(self):
+        previous=self._completed_request();settings_requests.finish(self.state,previous,strict=True)
+        current=self._completed_request();settings_requests.finish(self.state,current,strict=True)
+        with patch.object(operation_locks,'sandbox',side_effect=AssertionError('Stale finalizer took lifecycle')):
+            settings_requests.finish(self.state,previous,strict=True)
+        self.assertEqual(self.store.get(self.instance)['id'],current['id'])
+
+    def test_reenrolled_finalizer_does_not_query_an_old_instance_on_the_new_engine(self):
+        previous=self._completed_request()
+        self.store.revoke(self.instance)
+        changed={**self.config,'engine':'docker'}
+        write_json(self.state/'config.json',changed)
+        other=secrets.token_hex(16);token=secrets.token_urlsafe(32)
+        request_access._write(self.state/'settings-requests/enrollment.json',{
+            'version':1,'root':request_access.identity(changed,self.root),'name':'example',
+            'instance':other,'token':token})
+        self.store.register(other,hashlib.sha256(token.encode()).hexdigest(),list(contract.INTENTS))
+        fresh=self.store.submit(other,self.request)
+        with patch.object(request_access,'control') as control:
+            settings_requests.finish(self.state,previous,strict=True)
+        control.assert_not_called()
+        self.assertEqual(self.store.get(other)['id'],fresh['id'])
+
+    def test_lifecycle_guard_errors_are_not_mistaken_for_contention(self):
+        binding=self._completed_request()
+        with patch.object(operation_locks,'_inherited_sandbox',side_effect=ValueError('Inherited descriptor identity mismatch')):
+            with self.assertRaisesRegex(ValueError,'descriptor identity mismatch'):
+                self.requests.show('example')
+        calls=[0]
+        def runtime():
+            calls[0]+=1
+            if calls[0]>1: raise ValueError('Unsafe lifecycle runtime directory: unexpected owner')
+            return self.locks
+        with patch.object(operation_locks,'private_runtime_dir',side_effect=runtime):
+            with self.assertRaisesRegex(ValueError,'unexpected owner'):
+                self.requests.show('example')
+        self.assertEqual(self.store.get(self.instance)['state'],'applying')
+        settings_requests.finish(self.state,binding,strict=True)
+        self.assertEqual(self.store.get(self.instance)['state'],'applied')
 
     def test_finish_ignores_prepared_or_deleted_or_reused_sandbox_without_creating_state(self):
         request_id = self.submit()
