@@ -494,6 +494,7 @@ class FactoryImagePublication(unittest.TestCase):
         for workflow, job, tool, target in (
                 ('checks', 'fresh-sandbox', 'podman', 'python tests/fresh_sandbox.py'),
                 ('checks', 'prebuilt-images', 'podman', 'python tests/prebuilt_images_integration.py'),
+                ('checks', 'released-upgrade', 'podman', 'python tests/container_updates_lifecycle.py'),
                 ('images', 'plan', 'skopeo', 'plan_factory_images.py plan'),
                 ('images', 'candidate', 'podman', 'plan_factory_images.py build'),
                 ('maintenance', 'daily-check', 'skopeo', 'update_image_dependencies.py'),
@@ -591,6 +592,22 @@ class FactoryImagePublication(unittest.TestCase):
         self.assertNotIn('--code-server',runtime['run'])
         self.assertNotEqual(runtime.get('continue-on-error'),'true')
         upgrades=next(step for step in steps if 'tests/container_updates_lifecycle.py' in step.get('run',''))
-        for value in ('refs/tags/test-fixture-settings-requests-v1','--previous-request-source','--previous-image','--previous-common'):
+        for value in ('refs/tags/test-fixture-settings-requests-v1','--previous-request-source'):
             self.assertIn(value,upgrades['run'])
         self.assertNotEqual(upgrades.get('continue-on-error'),'true')
+        self.assertNotIn('--previous-image',upgrades['run'])
+        released=workflow['jobs']['released-upgrade']
+        self.assertNotIn('needs',released)
+        self.assertEqual(released['env']['CANDIDATE_INDEX_FILE'],workflow['jobs']['fresh-sandbox']['env']['CANDIDATE_INDEX_FILE'])
+        checkout=next(step for step in released['steps'] if step.get('uses','').startswith('actions/checkout@'))
+        self.assertEqual(checkout['with']['fetch-depth'],'0')
+        upgrade=next(step for step in released['steps'] if 'tests/container_updates_lifecycle.py' in step.get('run',''))
+        for value in ('--image "$image"','--candidate-index "$index"','--previous-image','--previous-common'):
+            self.assertIn(value,upgrade['run'])
+        self.assertNotIn('image-reference.txt',upgrade['run'])
+        self.assertNotEqual(upgrade.get('continue-on-error'),'true')
+        subprocess.run(['bash','-n'],input=upgrade['run'],text=True,check=True)
+        self.assertIn('released-upgrade',workflow['jobs']['test']['needs'])
+        self.assertIn('needs.released-upgrade.result',workflow['jobs']['test']['steps'][0]['run'])
+        self.assertTrue(any(step.get('if')=='always()' and 'podman system df' in step.get('run','')
+                            for step in released['steps']))

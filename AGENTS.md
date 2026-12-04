@@ -309,6 +309,10 @@ native tool activation and formatting when wrapping execution.
 
 ## Capacity and recovery
 
+- Account for rootless ID-mapped image copies when adding image generations to
+  CI. Run released-image upgrades separately from accumulated client fixtures;
+  keep both jobs mandatory and record initial/final disk and inode usage.
+
 - HARD GATE — actionable errors throughout AI Sandbox Factory: never hide a
   failure behind “invalid”, “failed” or “unavailable” alone. Identify the operation
   and rejected value or affected object, explain the exact constraint or underlying

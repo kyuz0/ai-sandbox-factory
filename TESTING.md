@@ -1568,7 +1568,10 @@ bundled editor and synthetic credentials. No paid provider calls are needed.
 The reviewed-update fixture accepts `--previous-request-source` for the three
 actual older helper files, or `--previous-image` with `--previous-common` for a
 released workspace and its saved common snapshot. CI tests the versioned
-`test-fixture-settings-requests-v1` helper and the latest released images. Pending
+`test-fixture-settings-requests-v1` helper and the latest released images. The
+released-image upgrade runs on a separate CI runner so both image generations
+and their rootless ID-mapped copies fit without accumulating earlier fixtures.
+Both upgrade jobs are required by the release gate. Pending
 requests, capabilities, private data and the authenticated editor must survive
 running rollback and retry. A failure after registration must restore the previous
 capabilities while the workspace remains stopped.
