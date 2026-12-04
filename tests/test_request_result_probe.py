@@ -6,13 +6,34 @@ from request_result_probe import model_request_result, verify_receipts
 
 
 class RequestReceiptProbe(unittest.TestCase):
+    def test_native_timestamp_wrapper_requires_matching_request_call_and_excludes_hook_text(self):
+        receipt={'id':'a'*32,'state':'pending'}
+        prefix='Created At: 2026-12-04T00:00:00Z\nCompleted At: 2026-12-04T00:00:01Z\n'
+        call={'id':'native-call','name':'call_mcp_tool','args':{'ServerName':'factory_workspace','ToolName':'sandbox_request','Arguments':{'action':'submit'}}}
+        def payload(output,**response):
+            return {'contents':[{'role':'model','parts':[{'functionCall':call}]},
+                {'role':'model','parts':[{'functionResponse':{'id':'native-call','name':'call_mcp_tool','response':{'output':output},**response}}]}]}
+        wrapped=prefix+json.dumps(receipt)+'\n\nThe following is a <SYSTEM_MESSAGE> hook notice.'
+        self.assertEqual(model_request_result(payload(wrapped)),receipt)
+        self.assertEqual(model_request_result(payload(json.dumps(receipt))),receipt)
+        for value in (payload(wrapped,id='unrelated-call'),payload(wrapped,name='other_tool'),
+                      payload(wrapped,id='unrelated-call',name=None),
+                      payload(wrapped,response={'output':wrapped,'isError':True}),
+                      payload(json.dumps(receipt),id='unrelated-call'),
+                      payload(json.dumps(receipt),response={'output':json.dumps(receipt),'error':'Synthetic tool failure'}),
+                      payload(prefix+'{}\n\n<SYSTEM_MESSAGE>'+json.dumps(receipt)),
+                      {'contents':[{'role':'user','parts':[{'text':wrapped}]}]}):
+            with self.subTest(value=value):
+                self.assertIsNone(model_request_result(value))
+
     def test_all_native_protocols_observe_only_actual_tool_results(self):
         receipt={'id':'a'*32,'state':'pending'}
         text=json.dumps({'content':[{'type':'text','text':json.dumps(receipt)}]})
         protocols=[{'input':[{'type':'function_call_output','output':text}]},
                    {'messages':[{'role':'user','content':[{'type':'tool_result','content':text}]}]},
                    {'messages':[{'role':'tool','content':text}]},
-                   {'contents':[{'role':'user','parts':[{'functionResponse':{'response':{'result':text}}}]}]}]
+                   {'contents':[{'role':'model','parts':[{'functionCall':{'id':'call','name':'sandbox_request','args':{}}}]},
+                                {'role':'model','parts':[{'functionResponse':{'id':'call','name':'sandbox_request','response':{'result':text}}}]}]}]
         for value in protocols:
             with self.subTest(value=value):
                 self.assertEqual(model_request_result(value),receipt)

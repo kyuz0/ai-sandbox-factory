@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import time
 
-from ai_sandbox_factory import operations, primary_agents, request_access, sandbox, settings_requests
+from ai_sandbox_factory import operations, primary_agents, request_access, runtime_context, sandbox, settings_requests
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -216,6 +216,7 @@ def check(image, receiver_image, agent="pi", output=None, *, installed=False, re
             else:
                 primary_agents.prepare_workspace(config, state)
                 primary_agents.write_context(config, state)
+            runtime_context.publish_saved(state)
             mounts = [(stage,'/fixture','ro,z'),
                       (runtime,'/opt/pi-security/config' if agent == 'pi' else '/run/primary-runtime','ro,z')]
             if installed:
@@ -299,7 +300,10 @@ def check(image, receiver_image, agent="pi", output=None, *, installed=False, re
             else:
                 result=engine('exec','-w','/workspace',name,'python3','/fixture/native-driver.py',agent)
             if 'FACTORY REQUEST TOOL VERIFIED' not in result.stdout:
-                raise AssertionError('Pi did not observe request result: '+result.stdout+'\n'+result.stderr)
+                raise AssertionError(f'{agent} fixture did not observe the request result: '+result.stdout+'\n'+result.stderr)
+            if agent=='agy' and output is not None:
+                output.mkdir(parents=True,exist_ok=True)
+                (output/'agy-model-events.jsonl').write_text(engine('exec',name,'cat','/tmp/model-events.jsonl').stdout)
             if installed:
                 manager=settings_requests.Requests(operations.Service(root))
                 current=manager.show(name)
@@ -320,6 +324,15 @@ def check(image, receiver_image, agent="pi", output=None, *, installed=False, re
                 assert events==[{'action':case['action'],'body':body}],events
                 print(f'PASS installed {agent} tool invokes the fixed helper and receives the synthetic receiver result with browser off.',flush=True)
         except Exception as error:
+            if installed:
+                try:
+                    host_status=settings_requests.Requests(operations.Service(root)).show(config['name'])
+                except (OSError,ValueError) as status_error:
+                    host_status={'diagnostic':str(status_error)}
+                print('Host request state before fixture cleanup: '+json.dumps(host_status),flush=True)
+                if output is not None:
+                    output.mkdir(parents=True,exist_ok=True)
+                    (output/(agent+'-host-state.json')).write_text(json.dumps(host_status,indent=2)+'\n')
             if output is not None:
                 output.mkdir(parents=True,exist_ok=True)
                 (output/(agent+'-failure.txt')).write_text(str(error))
@@ -331,7 +344,9 @@ def check(image, receiver_image, agent="pi", output=None, *, installed=False, re
                 print(diagnostic,flush=True)
             raise
         finally:
-            engine('rm','-f','--ignore',model_proxy,name,receiver,check=False)
+            # Namespace consumers must exit before their owning workspace.
+            engine('rm','-f','--ignore',model_proxy)
+            engine('rm','-f','--ignore',name,receiver)
             if installed:
                 request_access.forget(config,state)
             else:

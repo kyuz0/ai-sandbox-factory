@@ -1527,6 +1527,8 @@ Published native-client checks also exercise the assembled workspace without
 checkout overlays. Each model must observe the exact request ID recorded by the
 production receiver, and the installed helper must observe the host's rejection.
 The receiver image ID must match the verified candidate.
+Native timestamp wrappers are decoded only for the matching request-tool call;
+prompt text and appended hook notices cannot supply the receipt.
 The FrostPi check uses the production receiver and real host CLI review/approval.
 It verifies that the model receives the tool guidance, submits with Browser off
 and observes the result of a request whose setting is already available. Pi and

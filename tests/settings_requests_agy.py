@@ -31,11 +31,20 @@ if os.environ.get('FACTORY_REQUEST_MODEL_FIXTURE'):
                     arguments = {'ServerName': 'factory_workspace', 'ToolName': 'sandbox_request', 'Arguments': arguments}
                 receipt=model_request_result(body)
                 observed = bool(receipt) if Path('/fixture/production-receiver').exists() else 'FACTORY_REQUEST_RECEIVER' in json.dumps(body.get('contents', []))
+                tool_results=[part for message in body.get('contents',[]) for part in message.get('parts',[])
+                              if 'functionResponse' in part or 'function_response' in part]
+                issued=directory/'issued-tool'
+                followup=issued.exists()
                 with (directory / 'model-events.jsonl').open('a') as log:
-                    log.write(json.dumps({'tool_names': [row['name'] for row in declarations], 'result_observed': observed,'result_id':(receipt or {}).get('id')}) + '\n')
+                    log.write(json.dumps({'tool_names': [row['name'] for row in declarations],
+                        'wrapper_schema':wrapper,'tool_results':tool_results,'result_observed':observed,
+                        'result_id':(receipt or {}).get('id'),'followup':followup,
+                        'last_contents':body.get('contents',[])[-2:]}) + '\n')
                 parts = ([{'text': MARKER}] if observed else
+                         [{'text':'FACTORY REQUEST TOOL FAILED: '+json.dumps(body.get('contents',[])[-2:])}] if followup else
                          [{'functionCall': {'name': name, 'args': arguments}}] if name else
                          [{'text': 'FACTORY REQUEST TOOL FAILED: request tool was not offered'}])
+                issued.touch()
                 value = {'response': {'candidates': [{'content': {'role': 'model', 'parts': parts}, 'finishReason': 'STOP'}]}}
                 flow.response = http.Response.make(200, 'data: ' + json.dumps(value) + '\n\n', {'Content-Type': 'text/event-stream'})
                 return

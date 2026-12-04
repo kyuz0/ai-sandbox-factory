@@ -79,6 +79,7 @@ class RequestUI(unittest.IsolatedAsyncioTestCase):
             screen=await self.page(app,manager,pilot)
             await pilot.pause()
             self.assertEqual(str(screen.query_one('#request-approve',Button).label),'Approve installation')
+            await wait_for(pilot,lambda:screen.query_one('#request-approve',Button).content_region.width>=len('Approve installation'))
             self.assertGreaterEqual(screen.query_one('#request-approve',Button).content_region.width,len('Approve installation'))
             text='\n'.join(str(widget.render()) for widget in screen.query_one('#request-changes').query(Static))
             self.assertIn('jq',text)
@@ -102,6 +103,8 @@ class RequestUI(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(information.collapsed)
             self.assertEqual(screen.review['review_id'],REVIEW_ID)
             approve=screen.query_one('#request-approve',Button)
+            # The worker publishes its review before Textual lays out the new label.
+            await wait_for(pilot,lambda:approve.content_region.width>=len(str(approve.label)))
             self.assertTrue(approve.visible)
             self.assertGreater(approve.region.width,0)
             self.assertGreaterEqual(approve.content_region.width,len(str(approve.label)))

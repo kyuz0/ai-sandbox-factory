@@ -140,9 +140,12 @@ jobs:
             passt_source="$RUNNER_TEMP/factory-passt"
             git clone --depth 1 --branch 2026_09_25.df90211 https://passt.top/passt "$passt_source"
             test "$(git -C "$passt_source" rev-parse HEAD)" = df90211db4b08a06ed4e499ffa40bf8811100a2f
-            make -C "$passt_source" pasta
+            # The launcher may select pasta.avx2 on this CPU. Replace the pair.
+            make -C "$passt_source" pasta pasta.avx2
             sudo install -m 755 "$passt_source/pasta" /usr/bin/pasta
+            sudo install -m 755 "$passt_source/pasta.avx2" /usr/bin/pasta.avx2
           fi
+          /usr/bin/pasta --version
           python -c "$pasta_check"
       - name: Check toolbar editor navigation in Chromium and Firefox
         run: python tests/browser_editor_navigation.py

@@ -69,12 +69,14 @@ class TUITests(unittest.TestCase):
                         ancestor.collapsed = False
                 await pilot.pause()
                 aliases.value = '~/.ssh/config build* -ci'
-                aliases.focus()
+                aliases.focus(scroll_visible=False)
                 aliases.scroll_visible(animate=False)
                 await pilot.pause()
-                app.screen.query_one('#ssh-import-aliases', Button).scroll_visible(animate=False)
-                await pilot.pause()
-                self.assertTrue(await pilot.click('#ssh-import-aliases'))
+                import_button=app.screen.query_one('#ssh-import-aliases', Button)
+                import_button.scroll_visible(animate=False)
+                await pilot.wait_for_scheduled_animations()
+                self.assertTrue(await pilot.click('#ssh-import-aliases',offset=(import_button.region.width//2,0)),
+                                f'Import control is not clickable at {size}: {import_button.region}')
                 await pilot.pause()
                 feedback = app.screen.query_one('#ssh-aliases-error')
                 message = str(feedback.render())
@@ -521,7 +523,7 @@ class TUITests(unittest.TestCase):
                         ancestor.collapsed = False
                 await pilot.pause()
                 repository.scroll_visible(animate=False)
-                await pilot.pause()
+                await pilot.wait_for_scheduled_animations()
                 self.assertTrue(await pilot.click('#ssh-repository'),f'SSH repository control is not clickable at {size}: {repository.region}')
                 await wait_for(pilot,lambda:isinstance(app.screen,RepositorySetup) and
                                bool(app.screen.query('#repository-url')) and
