@@ -62,7 +62,12 @@ async def check(output):
             shell = browser_shell.Shell(state)
             cleanup.callback(shell.request_service.close)
             notice_override = [None]
+            snapshot_gate = [None]
             async def snapshot():
+                if snapshot_gate[0]:
+                    entered,release=snapshot_gate[0]
+                    entered.set()
+                    await release.wait()
                 value = store.get(instance)
                 if value and value['state'] == 'applying' and job[0] and job[0]['status'] != 'running':
                     await asyncio.to_thread(settings_requests.Requests(shell.request_service).show, state.name, value['id'])
@@ -326,6 +331,7 @@ async def check(output):
                         await page.locator('#memory').focus()
                         for phase in ('success','rollback','fast-completion','rotated-live-job'):
                             before = editor_loads[0]
+                            previous_document = await page.frames[1].evaluate('performance.timeOrigin')
                             if phase == 'rotated-live-job':
                                 job[0] = {'id':'rotated-live-job','status':'running','effect':'live','request_id':'synthetic'}
                             else:
@@ -333,8 +339,25 @@ async def check(output):
                             editor_available[0] = False
                             await expect(page.locator('#connection')).to_contain_text('not running' if phase!='rotated-live-job' else '')
                             assert editor_loads[0] == before
+                            if phase == 'fast-completion':
+                                entered,release=asyncio.Event(),asyncio.Event()
+                                snapshot_gate[0]=(entered,release)
                             editor_revision[0] = phase
                             editor_available[0] = True
+                            if phase == 'fast-completion':
+                                try:
+                                    await asyncio.wait_for(entered.wait(),10)
+                                    # Host completion does not make the paired
+                                    # browser's outgoing document current.
+                                    ready=asyncio.create_task(page.frames[1].wait_for_function(
+                                        'previous => performance.timeOrigin !== previous',arg=previous_document))
+                                    assert await page.frames[1].evaluate('performance.timeOrigin') == previous_document
+                                    assert not ready.done()
+                                    release.set()
+                                    await ready
+                                finally:
+                                    release.set()
+                                    snapshot_gate[0]=None
                             deadline = time.monotonic()+10
                             while editor_loads[0] == before and time.monotonic()<deadline: await asyncio.sleep(.05)
                             assert editor_loads[0] == before+1,(phase,editor_loads,before)
@@ -390,6 +413,7 @@ async def check(output):
                         assert not await page.locator('#request-information').evaluate('node=>node.open')
                         print('PASS package review shows names and root/dependency/persistence effects at desktop and narrow widths; approval dispatches only the reviewed installation.')
                         print('PASS same-address editor restart/rollback, fast completion and job rotation reconnect once without changing the settings draft or focus.')
+                        print('PASS delayed state delivery keeps document readiness pending until the completed replacement reaches the browser.')
                         assert not errors, errors
                         # The trusted shell inserts an initially blank sandboxed
                         # iframe. Chromium warns about its script/same-origin flags;

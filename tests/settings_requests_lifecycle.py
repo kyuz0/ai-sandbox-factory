@@ -4,9 +4,11 @@ Uses an owned sandbox, synthetic HTTP/model/search service and exact-name engine
 fault injection. No host sign-ins or external model requests are used.
 """
 import argparse
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -15,7 +17,7 @@ import sys
 import tempfile
 from threading import Thread
 import time
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from unittest.mock import patch
 
 from playwright.sync_api import sync_playwright, expect
@@ -97,8 +99,23 @@ def exercise(state, output, model, server, retry, fault, launcher):
         return {'type':'add_destinations','destinations':[{'host':host,'port':port}]}
     with sync_playwright() as p:
         browser = p.chromium.launch()
+        timeline=[]
+        page=None
         try:
             page = browser.new_page(viewport={'width':1440,'height':900})
+            def record(event, **value):
+                timeline.append({'time':time.monotonic(),'event':event,**value})
+            def snapshot(response):
+                if urlsplit(response.url).path == '/state' and response.ok:
+                    try:
+                        value=response.json(); job=value.get('job') or {}
+                        record('state',revision=value.get('editor_revision'),job=job.get('id'),status=job.get('status'))
+                    except Exception as error:
+                        record('state-capture-error',message=str(error))
+            page.on('response',snapshot)
+            page.on('framenavigated',lambda child:record('navigation',path=urlsplit(child.url).path))
+            page.on('framedetached',lambda child:record('detach',path=urlsplit(child.url).path))
+            page.on('pageerror',lambda error:record('page-error',message=str(error)))
             page.goto(browser_shell.control(state,'pair'))
             frame=page.frame_locator('#editor')
             frame.locator('input[name=password]').fill('synthetic-toolbar-test-password'); frame.get_by_role('button',name='Submit').click()
@@ -133,17 +150,34 @@ def exercise(state, output, model, server, retry, fault, launcher):
             assert terminal(current['id'])['state']=='applied'
             observed = probe('request-retry.test'); assert 'FACTORY_NETWORK_RESULT' in observed, observed
             unchanged(); passed('failed gateway application preserves prior access and the authenticated editor; a fresh request succeeds on retry')
+            prior_document=page.frames[1].evaluate('performance.timeOrigin')
+            prior_revision=hashlib.sha256(browser_editor.runtime(state)['token'].encode()).hexdigest()
             current=submit({'type':'set_web_search_enabled','enabled':True})
             review=cli('review',state.name,current['id']); cli('approve',state.name,'--review',review['review_id'])
             assert terminal(current['id'])['state']=='applied'
             assert saved()['options']['web_access']['enabled']
             unchanged()
+            revision=hashlib.sha256(browser_editor.runtime(state)['token'].encode()).hexdigest()
+            record('host-completed',revision=revision,request=current['id'])
+            if revision != prior_revision:
+                # Host completion precedes the paired shell's next state poll.
+                # The outgoing document can still have a usable workbench.
+                page.frames[1].wait_for_function('previous => performance.timeOrigin !== previous',arg=prior_document,timeout=120000)
             frame.locator('.monaco-workbench').wait_for(timeout=120000)
-            # A surviving editor can reconnect without a document navigation.
-            # Verify a real save through that existing page, not timeOrigin.
-            page.keyboard.press('Escape')
-            frame.get_by_role('treeitem',name='README.md',exact=True).dblclick()
-            frame.locator('.monaco-editor').first.click(position={'x':120,'y':80})
+            # Verify an actual save through the reconnected editor at its
+            # original address, including when no process replacement occurred.
+            if page.locator('#drawer').is_visible(): page.locator('#close').click()
+            frame.locator('.monaco-workbench').click(position={'x':600,'y':400})
+            page.keyboard.press('Control+p')
+            quick=frame.locator('.quick-input-widget input')
+            expect(quick).to_be_visible()
+            quick.fill('/workspace/README.md')
+            frame.get_by_role('option',name=re.compile(r'README\.md')).first.click()
+            expect(quick).not_to_be_visible()
+            line=frame.locator('.monaco-editor .view-line').filter(has_text='Disposable workspace.')
+            expect(line).to_be_visible()
+            record('file-opened',document=page.frames[1].evaluate('performance.timeOrigin'))
+            line.click()
             page.keyboard.press('Control+End');page.keyboard.press('Enter')
             page.keyboard.insert_text('FACTORY_REQUEST_EDITOR_SAVED');page.keyboard.press('Control+s')
             deadline=time.monotonic()+30
@@ -175,7 +209,17 @@ def exercise(state, output, model, server, retry, fault, launcher):
             assert terminal(current['id'])['state']=='applied'
             assert not sandbox.inspect(saved(),sandbox.names(saved())[0])['State']['Running']
             passed('approval for a stopped sandbox applies the setting and preserves its stopped state')
+        except BaseException:
+            if page is not None:
+                try: page.screenshot(path=str(output/'failure.png'))
+                except Exception as error: record('screenshot-error',message=str(error))
+                for index,child in enumerate(page.frames):
+                    try:
+                        (output/f'failure-frame-{index}.txt').write_text(urlsplit(child.url).path+'\n'+child.locator('body').inner_text(timeout=5000))
+                    except Exception as error: record('frame-capture-error',index=index,message=str(error))
+            raise
         finally:
+            (output/'editor-events.json').write_text(json.dumps(timeline,indent=2)+'\n')
             try:
                 from ai_sandbox_factory import settings_jobs
                 job=settings_jobs.job_status(state)

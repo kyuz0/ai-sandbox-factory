@@ -1583,8 +1583,13 @@ as pending indicators without focus changes, preserved
 drafts, stale reviews, late success/failure, accepted work after dismissal and
 setup at desktop and narrow sizes. Same-address editor revisions exercise
 replacement, rollback and job rotation without losing drafts or opening a panel;
-the host API check ensures its private control token is excluded. The TUI renderer
-covers pending, package installation, setup, applying, failed and Alerts states at 80×24, 120×40 and
+the host API check ensures its private control token is excluded.
+The browser check also holds a completed replacement's state response to prove
+that the outgoing editor document is still visible before the next poll. The
+live save check waits for the replacement document and verifies the file on disk;
+failures retain frame content, navigation events and the browser-observed revision.
+The TUI renderer covers pending, package installation, setup, applying, failed and
+Alerts states at 80×24, 120×40 and
 220×50; add `--mono` for
 monochrome captures. Run `tests/check_button_heights.py test_settings_requests_ui`
 and inspect the rendered screens before committing.

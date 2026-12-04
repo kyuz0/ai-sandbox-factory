@@ -569,6 +569,10 @@ Editor reconnection follows the ready editor's process identity, independently
 from job feedback or navigation. Keep the last valid identity across temporary
 unavailability. Test same-address replacement and rollback, completion between
 polls and unrelated job rotation; preserve host drafts and avoid extra reloads.
+Host completion can precede the paired browser's next poll. Before testing an
+edit after replacement, wait for the changed editor document; the outgoing
+workbench can still be visible. Force that ordering and retain frame/navigation
+diagnostics alongside the real file-save assertion.
 Never expose the editor's private control token to the browser.
 
 HARD GATE — browser toolbars and notches overlay the editor. Never reserve
