@@ -230,25 +230,59 @@ def security_sources(edits):
             'checked_dependencies': latest, 'native_sources': build_sources}
 
 
+def packaged_extension_identity(source):
+    from ai_sandbox_factory.sandbox_extensions import temporary_build_context, unpack
+    # Use the builder's archive implementation in a child so its Git diagnostics
+    # are captured in the maintenance receipt without changing image recipes.
+    try:
+        archive = subprocess.run([sys.executable, '-c',
+            'import json,sys; from ai_sandbox_factory.sandbox_extensions import archive; '
+            'sys.stdout.buffer.write(archive(json.load(sys.stdin)))'],
+            cwd=ROOT, input=json.dumps(source).encode(), capture_output=True, check=True).stdout
+    except subprocess.CalledProcessError as error:
+        detail = (error.stderr or b'').decode(errors='replace').strip()
+        raise ValueError(f'Cannot compare extension source {source["repository"]}@{source["commit"]} '
+                         f'(exit {error.returncode}): {detail}. Retry after resolving the Git diagnostic.') from error
+    with temporary_build_context('check-extension-') as temporary:
+        target = temporary / 'source'
+        unpack(archive, target)
+        return sorted((str(path.relative_to(target)), path.stat().st_mode & 0o777,
+                       hashlib.sha256(path.read_bytes()).hexdigest())
+                      for path in target.rglob('*') if path.is_file())
+
+
 def extensions(edits):
     name = 'ai_sandbox_factory/containers/dev/extensions.lock.json'
+    from ai_sandbox_factory.sandbox_extensions import read_lock
+    read_lock(edits.root / Path(name).parent)
     lock = edits.json(name)
     changed = []
+    checked = {}
     for key, entry in lock['extensions'].items():
         match = re.fullmatch(r'https://github.com/([\w.-]+/[\w.-]+?)(?:\.git)?', entry['repository'])
         if not match:
             raise ValueError(f'{key}: extension repository has no supported GitHub update resolver.')
         repository = match[1]
         latest = request(f'https://api.github.com/repos/{repository}/commits/main')['sha']
+        if not isinstance(latest, str) or not re.fullmatch('[a-f0-9]{40}', latest):
+            raise ValueError(f'{key}: upstream main revision {latest!r} is not a full Git commit ID; retry the source check.')
         comparison = request(f'https://api.github.com/repos/{repository}/compare/{entry["commit"]}...{latest}')
         if comparison['status'] not in ('ahead', 'identical'):
             raise ValueError(f'{key}: selected commit {entry["commit"]} is not an ancestor of main {latest}; review the fork history before updating.')
         if latest != entry['commit']:
+            paths = entry.get('paths')
+            if paths:
+                previous = packaged_extension_identity(entry)
+                available = packaged_extension_identity(dict(entry, commit=latest))
+                checked[key] = {'main': latest, 'paths': paths, 'content_changed': previous != available}
+                if previous == available:
+                    continue
             changed.append(f'{key}: {entry["commit"]} → {latest}')
             entry['commit'] = latest
     if changed:
         edits.write(name, json.dumps(lock, indent=2) + '\n')
-    return {'current': 'reviewed extension sources', 'available': changed or 'unchanged', 'changed': bool(changed)}
+    return {'current': 'reviewed extension sources', 'available': changed or 'unchanged', 'changed': bool(changed),
+            'checked_paths': checked}
 
 
 def host_packages(edits):

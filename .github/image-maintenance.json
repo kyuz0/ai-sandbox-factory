@@ -1,6 +1,6 @@
 {
-  "checked_at": "2026-12-04T17:31:44.051871+00:00",
-  "candidate_run": "47387200885",
+  "checked_at": "2026-12-04T20:17:50.912064+00:00",
+  "candidate_run": "47415059776",
   "components": {
     "pi": {
       "current": "1.8.0",
@@ -16,9 +16,9 @@
     },
     "claude": {
       "current": "2.1.336",
-      "available": "2.1.336",
-      "changed": false,
-      "status": "current"
+      "available": "2.1.337",
+      "changed": true,
+      "status": "updated"
     },
     "agy": {
       "current": "1.5.24",
@@ -34,16 +34,17 @@
     },
     "tools": {
       "current": "explicit tool versions",
-      "available": "unchanged",
-      "changed": false,
-      "status": "current"
+      "available": [
+        "AWS CLI: 2.43.2 \u2192 2.43.3"
+      ],
+      "changed": true,
+      "status": "updated"
     },
     "npm": {
       "current": "locked packages",
       "available": [
-        "typebox: 1.4.7 \u2192 1.4.8",
-        "typebox: 1.4.7 \u2192 1.4.8",
-        "ai_sandbox_factory/containers/dev/web-access/package.json: compatible dependency lock refreshed"
+        "ai_sandbox_factory/containers/dev/compaction-recall/package.json: compatible dependency lock refreshed",
+        "ai_sandbox_factory/containers/inference/package.json: compatible dependency lock refreshed"
       ],
       "changed": true,
       "status": "updated"
@@ -61,9 +62,9 @@
       "status": "current"
     },
     "security": {
-      "current": "22e2c39103d85259876cea65f2366d5e91dad5a5",
+      "current": "3ec446543ebcbc3c59e4a44726021d1ead37c704",
       "available": "3ec446543ebcbc3c59e4a44726021d1ead37c704",
-      "changed": true,
+      "changed": false,
       "checked_dependencies": {
         "@anthropic-ai/sandbox-runtime": "0.0.83",
         "@earendil-works/pi-ai": "1.8.0",
@@ -88,12 +89,24 @@
           "sha256": "b14d917140deeee7c0696feb49a93699f1a4c745125d28e9dc8d8775ac7a5a45"
         }
       },
-      "status": "updated"
+      "status": "current"
     },
     "extensions": {
       "current": "reviewed extension sources",
       "available": "unchanged",
       "changed": false,
+      "checked_paths": {
+        "pi-session-naming": {
+          "main": "8df6652a9056fff621d1d74953623ad7bb3dd1ed",
+          "paths": [
+            "LICENSE",
+            "pi-packages/session-naming/config.ts",
+            "pi-packages/session-naming/extensions/index.ts",
+            "pi-packages/session-naming/generator.ts"
+          ],
+          "content_changed": false
+        }
+      },
       "status": "current"
     },
     "host": {
@@ -124,6 +137,6 @@
       "status": "current"
     }
   },
-  "base_commit": "abeeac0766c917d2684918ade8c0c3aa807c9918",
-  "review_head": "5dd815bbac8e312b031c6c597f176dbe8af2dfd7"
+  "base_commit": "b6f0065d40fc2f4195a3e9329a29b70f6916213b",
+  "review_head": ""
 }

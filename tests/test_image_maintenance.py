@@ -74,7 +74,9 @@ class Promotion(unittest.TestCase):
         self.api=self.enterContext(patch.object(maintenance,'api',return_value=[]))
         self.command=self.enterContext(patch.object(maintenance,'command',side_effect=lambda *args,**kwargs:
             SHA if args[1]=='rev-parse' else (OTHER if args[-1]=='refs/heads/main' else SHA)+'\trefs/heads/'+STAGING))
-        self.diff=self.enterContext(patch.object(maintenance.subprocess,'run',return_value=subprocess.CompletedProcess([],0,'','')))
+        self.diff=self.enterContext(patch.object(maintenance.subprocess,'run',side_effect=lambda args, **kwargs:
+            subprocess.CompletedProcess(args, 1 if args[:3] == ['git', 'merge-base', '--is-ancestor'] else 0, '', '')))
+        self.verified=self.enterContext(patch.object(maintenance,'verified_head',return_value=True))
         self.enterContext(patch.dict(os.environ,{'FACTORY_AUTOMATED_PRS':''}))
         self.enterContext(patch.dict(os.environ,{},clear=False))
 
@@ -122,6 +124,7 @@ class Promotion(unittest.TestCase):
         self.assertEqual(pushes[0][-1],SHA+':refs/heads/'+maintenance.BRANCH)
 
     def test_source_drift_on_main_preserves_the_previous_verified_branch(self):
+        self.diff.side_effect = None
         self.diff.return_value=subprocess.CompletedProcess([],1,'','')
         with self.assertRaisesRegex(ValueError,'changed on main'):
             maintenance.pull_request(SHA,STAGING,RUN)
@@ -184,15 +187,41 @@ class Promotion(unittest.TestCase):
         (prior/'factory-image-review.json').write_text(json.dumps({'current':True,'kind':'pending','image':'docker.io/kyuz0/ai-sandbox-factory-gateway@sha256:'+'b'*64}))
         (prior/'factory-image.cdx.json').write_text(json.dumps(value))
         (candidate/'gateway.cdx.json').write_text(json.dumps(value))
-        index={'images':{'same-recipe':{'linux/amd64':'new-digest'}}}
+        index={'images':{'same-recipe':{'linux/amd64':'docker.io/kyuz0/ai-sandbox-factory-gateway@sha256:'+'b'*64}}}
         (self.root/maintenance.INDEX).parent.mkdir(parents=True)
         (self.root/maintenance.INDEX).write_text(json.dumps(index))
         self.api.return_value={'content':base64.b64encode(json.dumps(index).encode()).decode()}
         report={'review_head':OLD,'components':{'pi':{'changed':True}}}
         self.assertFalse(maintenance.meaningful_update(report,directory))
+        changed_index={'images':{'same-recipe':{'linux/amd64':'docker.io/kyuz0/ai-sandbox-factory-gateway@sha256:'+'c'*64}}}
+        self.api.return_value={'content':base64.b64encode(json.dumps(changed_index).encode()).decode()}
+        self.assertTrue(maintenance.meaningful_update(report,directory))
+        self.api.return_value={'content':base64.b64encode(json.dumps(index).encode()).decode()}
         value['components'][0]['version']='1.2'
         (candidate/'gateway.cdx.json').write_text(json.dumps(value))
         self.assertTrue(maintenance.meaningful_update(report,directory))
+
+    def test_pending_images_cannot_suppress_host_changes_or_unverified_or_merged_heads(self):
+        self.test_pending_identical_proposal_keeps_its_verified_commit()
+        directory = self.root / 'inventories'
+        # Restore the unchanged candidate after the previous fixture's changed-package check.
+        (directory / 'image-gateway/gateway.cdx.json').write_bytes(
+            (directory / 'image-scan-pending/factory-image.cdx.json').read_bytes())
+        report = {'review_head': OLD, 'components': {'host': {'changed': True}}}
+        def changed_host(args, **kwargs):
+            return subprocess.CompletedProcess(args, 1 if args[:3] == ['git', 'merge-base', '--is-ancestor']
+                or args[:3] == ['git', 'diff', '--quiet'] and 'pyproject.toml' in args else 0, '', '')
+        self.diff.side_effect = changed_host
+        self.assertTrue(maintenance.meaningful_update(report, directory))
+        self.diff.side_effect = lambda args, **kwargs: subprocess.CompletedProcess(
+            args, 1 if args[:3] == ['git', 'merge-base', '--is-ancestor'] else 0, '', '')
+        self.assertFalse(maintenance.meaningful_update(report, directory))
+        self.verified.return_value = False
+        self.assertTrue(maintenance.meaningful_update(report, directory))
+        self.verified.return_value = True
+        self.diff.side_effect = None
+        self.diff.return_value = subprocess.CompletedProcess([], 0, '', '')
+        self.assertTrue(maintenance.meaningful_update(report, directory))
 
     def test_rerun_preparation_uses_an_independent_attempt_branch(self):
         report=self.root/'updates.json';report.write_text('{}')
@@ -228,8 +257,13 @@ class Promotion(unittest.TestCase):
         git('init','-q');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid')
         recipe=self.root/'ai_sandbox_factory/containers/inference/Dockerfile';recipe.parent.mkdir(parents=True)
         recipe.write_text('FROM debian:trixie\nARG FACTORY_APT_REFRESH=2026-11-20\nRUN true\n')
-        index=self.root/maintenance.INDEX;index.write_text('{"images":{}}')
-        git('add','.');git('commit','-qm','Initial fixture');prior=git('rev-parse','HEAD')
+        reference='docker.io/kyuz0/ai-sandbox-factory-gateway@sha256:'+'a'*64
+        prior_index={'images':{'old':{'linux/amd64':reference}}}
+        self.api.return_value={'content':base64.b64encode(json.dumps(prior_index).encode()).decode()}
+        index=self.root/maintenance.INDEX;index.write_text(json.dumps(prior_index))
+        git('add','.');git('commit','-qm','Initial fixture');base=git('rev-parse','HEAD')
+        git('checkout','-qb','pending');git('commit','--allow-empty','-qm','Verified pending proposal')
+        prior=git('rev-parse','HEAD');git('checkout','--detach',base)
         recipe.write_text(recipe.read_text().replace('2026-11-20','2026-11-27'))
         index.write_text('{"images":{"different-digest":{}}}')
         git('add','.');git('commit','-qm','Refresh cache')
@@ -239,14 +273,16 @@ class Promotion(unittest.TestCase):
         inventory=json.dumps({'components':[{'name':'fixture','version':'1'}]})
         (old/'factory-image.cdx.json').write_text(inventory);(new/'gateway.cdx.json').write_text(inventory)
         self.diff.side_effect=REAL_RUN
-        report={'review_head':prior,'components':{'bases':{'changed':False}}}
+        report={'review_head':prior,'base_commit':base,'components':{'bases':{'changed':False}}}
+        self.assertTrue(maintenance.same_image_sources(prior))
         self.assertFalse(maintenance.meaningful_update(report,directory))
         host=self.root/'ai_sandbox_factory/updates.py';host.write_text('HOST_ONLY_CHANGE = True\n')
         git('add',str(host));git('commit','-qm','Host-only change')
-        self.assertFalse(maintenance.meaningful_update(report,directory))
+        self.assertTrue(maintenance.same_image_sources(prior))
+        self.assertTrue(maintenance.meaningful_update(report,directory))
         recipe.write_text(recipe.read_text().replace('RUN true','RUN false'))
         git('add',str(recipe));git('commit','-qm','Change runtime')
-        self.assertTrue(maintenance.meaningful_update(report,directory))
+        self.assertFalse(maintenance.same_image_sources(prior))
 
     def test_shared_stable_digest_is_also_in_the_pending_proposal(self):
         directory=self.root/'inventories';old=directory/'image-scan-shared';new=directory/'image-gateway'
@@ -303,9 +339,69 @@ class CadenceAndRetention(unittest.TestCase):
                          "Prepare verified ${{ needs.plan.outputs.weekly == 'true' && 'weekly' || 'dependency' }} update")
         self.assertIn('plan',review['needs'])
 
+    def test_cadence_is_separately_retryable_without_image_or_version_work(self):
+        jobs = yaml.safe_load((ROOT / '.github/workflows/maintenance.yml').read_text())['jobs']
+        self.assertNotIn('overdue', str(jobs['daily-check']))
+        self.assertEqual(jobs['cadence']['steps'][-1]['run'], 'python3 scripts/image_maintenance.py overdue')
+        self.assertFalse(any(step.get('uses', '').endswith('setup-python') for step in jobs['cadence']['steps']))
+        self.assertNotIn('cadence', str(jobs['prepare']['needs']))
+        self.assertIn('EXPECTED_SCAN_MATRIX', jobs['security-update']['steps'][-1]['env'])
+
+    def test_partial_scan_reports_cannot_claim_the_planned_images_are_clean(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            present = 'docker.io/kyuz0/ai-sandbox-factory-gateway@sha256:' + 'a' * 64
+            missing = 'docker.io/kyuz0/ai-sandbox-factory-editor@sha256:' + 'b' * 64
+            (directory / 'factory-image-review.json').write_text(json.dumps(
+                {'current': True, 'image': present, 'kind': 'stable', 'requires_review': []}))
+            plan = json.dumps({'include': [{'image': present, 'kind': 'stable', 'current': True},
+                                              {'image': missing, 'kind': 'stable', 'current': True}]})
+            with patch.dict(os.environ, EXPECTED_SCAN_MATRIX=plan):
+                with self.assertRaisesRegex(ValueError, 'incomplete.*' + missing):
+                    maintenance.scan_summary(directory)
+            with patch.dict(os.environ, EXPECTED_SCAN_MATRIX=json.dumps({'include': [{'image': present, 'kind': 'stable', 'current': True}]})), \
+                    patch.object(maintenance, 'output') as output:
+                maintenance.scan_summary(directory)
+                output.assert_called_once_with(urgent='false')
+
+    def test_test_tag_cannot_satisfy_production_cadence_but_manual_main_can(self):
+        now = datetime.now(timezone.utc)
+        old = (now - timedelta(days=10)).isoformat()
+        test = {'id': 1, 'status': 'completed', 'event': 'push', 'head_branch': 'image-maintenance-test-fixture',
+                'created_at': old, 'updated_at': now.isoformat()}
+        manual = dict(test, id=2, event='workflow_dispatch', head_branch='main')
+        def api(method, path, *args):
+            if '/pulls?' in path: return []
+            if '/jobs?' in path:
+                self.assertIn('/runs/2/', path)
+                return {'jobs': [{'name': 'Prepare verified weekly update', 'conclusion': 'success'}]}
+            return {'workflow_runs': [test, manual]}
+        with patch.object(maintenance, 'api', side_effect=api):
+            maintenance.overdue()
+        with patch.object(maintenance, 'api', side_effect=lambda method, path: [] if '/pulls?' in path else {'workflow_runs': [test]}):
+            with self.assertRaisesRegex(ValueError, 'No successful weekly'):
+                maintenance.overdue()
+
+    def test_retired_clean_pending_scan_cannot_suppress_a_planned_finding(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            image = 'docker.io/kyuz0/ai-sandbox-factory-gateway@sha256:' + 'a' * 64
+            row = {'current': True, 'image': image, 'kind': 'stable', 'requires_review': ['fix']}
+            (directory / 'current').mkdir(); (directory / 'retired').mkdir()
+            (directory / 'current/factory-image-review.json').write_text(json.dumps(row))
+            (directory / 'retired/factory-image-review.json').write_text(json.dumps(
+                dict(row, image=image.replace('a' * 64, 'b' * 64), kind='pending', requires_review=[])))
+            planned = {'include': [{'image': image, 'kind': 'stable', 'current': True}]}
+            with patch.dict(os.environ, EXPECTED_SCAN_MATRIX=json.dumps(planned)), patch.object(maintenance, 'output') as output:
+                maintenance.scan_summary(directory)
+                output.assert_called_once_with(urgent='true')
+                (directory / 'retired/factory-image-review.json').write_text(json.dumps(row))
+                with self.assertRaisesRegex(ValueError, 'ambiguous'):
+                    maintenance.scan_summary(directory)
+
     def test_daily_success_does_not_masquerade_as_a_successful_weekly_cycle(self):
         now=datetime.now(timezone.utc)
-        run={'id':123,'status':'completed','conclusion':'success','created_at':(now-timedelta(days=10)).isoformat(), 'updated_at':now.isoformat()}
+        run={'event':'schedule','head_branch':'main','id':123,'status':'completed','conclusion':'success','created_at':(now-timedelta(days=10)).isoformat(), 'updated_at':now.isoformat()}
         for job in ({'name':'Prepare verified weekly update','conclusion':'skipped'},
                     {'name':'Prepare verified dependency update','conclusion':'success'}):
             def api(method,path,*args):
@@ -317,7 +413,7 @@ class CadenceAndRetention(unittest.TestCase):
 
     def test_completed_weekly_review_satisfies_the_weekly_cadence(self):
         now=datetime.now(timezone.utc)
-        run={'id':123,'status':'completed','created_at':now.isoformat(),'updated_at':now.isoformat()}
+        run={'event':'schedule','head_branch':'main','id':123,'status':'completed','created_at':now.isoformat(),'updated_at':now.isoformat()}
         def api(method,path,*args):
             if '/pulls?' in path:return []
             if '/jobs?' in path:return {'jobs':[{'name':'Prepare verified weekly update','conclusion':'success'}]}
@@ -327,7 +423,7 @@ class CadenceAndRetention(unittest.TestCase):
 
     def test_initial_week_is_allowed_before_first_scheduled_weekly_cycle(self):
         now=datetime.now(timezone.utc)
-        run={'id':123,'status':'completed','conclusion':'success','created_at':now.isoformat(),'updated_at':now.isoformat()}
+        run={'event':'schedule','head_branch':'main','id':123,'status':'completed','conclusion':'success','created_at':now.isoformat(),'updated_at':now.isoformat()}
         def api(method,path,*args):
             if '/pulls?' in path:return []
             if '/jobs?' in path:return {'jobs':[]}

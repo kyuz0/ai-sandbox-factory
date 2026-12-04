@@ -2,14 +2,18 @@
 from datetime import datetime, timezone
 import importlib.util
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import subprocess
+import sys
+import json
 import tempfile
 import unittest
 
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('prepare_release',ROOT/'scripts/prepare_factory_release.py')
 release=importlib.util.module_from_spec(spec);spec.loader.exec_module(release)
+sys.path.insert(0, str(ROOT / 'scripts'))
+import update_image_dependencies as dependency_updates
 
 
 class ReleaseRetry(unittest.TestCase):
@@ -44,6 +48,24 @@ class ReleaseRetry(unittest.TestCase):
         self.assertEqual(self.git('ls-remote','origin','refs/tags/v*').count('refs/tags/'),1)
         self.assertEqual(self.output.read_text().count('version='+version),2)
 
+    def test_resolution_failure_and_real_update_have_different_next_steps(self):
+        index = self.checkout / 'ai_sandbox_factory/images.lock.json'
+        index.write_text('{"version":1,"images":{}}')
+        report = self.root / 'freshness.json'
+        cases = [({'status': 'failed', 'error': 'Stale nested dependency. Refresh source and run compatibility checks.', 'changed': False},
+                  'Refresh source and run compatibility checks', 'Stale nested'),
+                 ({'status': 'failed', 'error': 'GitHub HTTP 502', 'changed': False},
+                  'rerun the final check', 'HTTP 502'),
+                 ({'status': 'available', 'available': ['tool 1 → 2'], 'changed': True},
+                  'Prepare and test the affected update', 'tool 1 → 2')]
+        for row, action, cause in cases:
+            with self.subTest(row=row), patch.object(dependency_updates, 'update', return_value={'tools': row}):
+                with self.assertRaises(ValueError) as caught:
+                    release.check_freshness(self.checkout, report)
+                self.assertIn(action, str(caught.exception))
+                self.assertIn(cause, str(caught.exception))
+                self.assertEqual(json.loads(report.read_text())['components'], {'tools': row})
+
     def test_failed_final_freshness_cannot_create_a_stable_tag(self):
         freshness = Mock(side_effect=ValueError('sandbox-runtime newer stable version'))
         with self.assertRaisesRegex(ValueError, 'sandbox-runtime newer'):
@@ -68,6 +90,56 @@ class ReleaseRetry(unittest.TestCase):
         self.git('checkout', '--detach', self.tested)
         self.assertIsNone(release.prepare(self.checkout, '123', self.output, now=self.now))
         self.assertEqual(self.git('ls-remote', 'origin', 'refs/tags/v*'), '')
+
+    def test_checked_inputs_and_main_push_triggers_agree(self):
+        import yaml
+        workflow = yaml.safe_load((ROOT / '.github/workflows/checks.yml').read_text())
+        triggers = workflow.get('on', workflow.get(True))['push']['paths']
+        expected = {path + '**' if path.endswith('/') else path for path in release.CHECKED_SOURCE}
+        self.assertEqual(set(triggers), expected)
+
+    def test_new_test_action_policy_and_evidence_changes_defer_release(self):
+        for name in ['tests/fixture.py', '.github/actions/setup-python/action.yml',
+                     '.github/image-security-exceptions.json', '.github/image-maintenance.json']:
+            with self.subTest(name=name):
+                target = self.checkout / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text('New checked input\n')
+                self.git('add', '.'); self.git('commit', '-qm', 'New checked input')
+                self.git('push', '-q', 'origin', 'HEAD:main')
+                self.git('checkout', '--detach', self.tested)
+                self.assertIsNone(release.prepare(self.checkout, '123', self.output, now=self.now))
+                self.git('checkout', '--detach', 'FETCH_HEAD')
+        self.assertEqual(self.git('ls-remote', 'origin', 'refs/tags/v*'), '')
+
+    def test_readme_only_successor_does_not_require_repeating_product_tests(self):
+        (self.checkout / 'README.md').write_text('User documentation\n')
+        self.git('add', '.'); self.git('commit', '-qm', 'Documentation'); self.git('push', '-q', 'origin', 'HEAD:main')
+        self.git('checkout', '--detach', self.tested)
+        self.assertEqual(release.prepare(self.checkout, '123', self.output, now=self.now), 'v2026.11.27.123456')
+
+    def test_lost_atomic_push_reply_recovers_the_same_release_and_outputs(self):
+        real_run = subprocess.run
+        def lost_reply(args, **kwargs):
+            result = real_run(args, **kwargs)
+            if args[:3] == ['git', 'push', '--atomic'] and result.returncode == 0:
+                return subprocess.CompletedProcess(args, 1, '', 'connection reset after server committed')
+            return result
+        with patch.object(release.subprocess, 'run', side_effect=lost_reply):
+            result = release.prepare(self.checkout, '123', self.output, now=self.now)
+        self.assertEqual(result, 'v2026.11.27.123456')
+        self.assertIn('version=' + result, self.output.read_text())
+        self.assertEqual(self.git('ls-remote', 'origin', 'refs/tags/v*').count('refs/tags/'), 1)
+
+    def test_resume_cannot_adopt_different_verification_scripts(self):
+        target = self.checkout / 'scripts/release.py'
+        target.parent.mkdir()
+        target.write_text('Untested script\n')
+        self.git('add', '.'); self.git('commit', '-qm', 'Unverified release\n\nFactory-Release-Run: 123')
+        self.git('push', '--atomic', 'origin', 'HEAD:main', 'HEAD:refs/tags/v2026.1.1.0')
+        self.git('checkout', '--detach', self.tested)
+        with self.assertRaisesRegex(ValueError, 'differs from this run'):
+            release.prepare(self.checkout, '123', self.output, now=self.now)
 
     def test_a_newer_product_change_is_left_for_its_own_check_run(self):
         (self.checkout/'ai_sandbox_factory/test.py').write_text('newer package\n')

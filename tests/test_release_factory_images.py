@@ -118,6 +118,20 @@ class ReleaseImageRetention(unittest.TestCase):
             release.evidence('v2026.11.27.123456',run=run)
         run.assert_not_called()
 
+    def test_release_creation_requires_a_confirmed_http_404(self):
+        for status, allowed in [('404', True), ('502', False), ('401', False), ('', False)]:
+            with self.subTest(status=status):
+                diagnostic = 'HTTP ' + status + ': fixture service error'
+                found = subprocess.CompletedProcess([], 1, 'HTTP/2.0 ' + status + ' Error\n', diagnostic)
+                run = Mock(side_effect=[found, subprocess.CompletedProcess([], 0, '', '')])
+                if allowed:
+                    release.ensure_release('v2026.11.27.1', run)
+                    self.assertEqual(run.call_args_list[1].args[0][:3], ['gh', 'release', 'create'])
+                else:
+                    with self.assertRaisesRegex(ValueError, 'fixture service error'):
+                        release.ensure_release('v2026.11.27.1', run)
+                    run.assert_called_once()
+
     def test_non_release_version_is_rejected_before_registry_access(self):
         run=Mock()
         with self.assertRaisesRegex(ValueError,'CalVer'):
@@ -185,7 +199,7 @@ class ReleaseImageEvidence(unittest.TestCase):
         self.assertEqual(args[0], 'gh')
         stdout = ''
         if args[1] == 'api':
-            stdout = '\n'.join(self.archives)
+            stdout = 'HTTP/2.0 200 OK\n' if '--include' in args else '\n'.join(self.archives)
         elif args[1:3] == ['release', 'download']:
             target = Path(args[args.index('--dir') + 1]) / 'factory-image-evidence.tar.gz'
             self.archive_downloads.append(args[3])

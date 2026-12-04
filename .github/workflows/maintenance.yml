@@ -99,16 +99,29 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/update_image_dependencies.py --output /tmp/factory-version-check.json
-      - name: Check the weekly maintenance cadence
-        if: always()
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/image_maintenance.py overdue
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: daily-image-versions
           path: /tmp/factory-version-check.json
+
+  cadence:
+    name: Weekly maintenance cadence
+    needs: plan
+    if: needs.plan.outputs.weekly != 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check the weekly maintenance cadence
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/image_maintenance.py overdue
 
   scan:
     needs: plan
@@ -151,7 +164,7 @@ jobs:
             /tmp/factory-image-review.json
 
   security-update:
-    needs: scan
+    needs: [plan, scan]
     if: always() && needs.scan.result != 'skipped'
     runs-on: ubuntu-24.04
     outputs:
@@ -166,6 +179,8 @@ jobs:
           path: /tmp/factory-scan-reviews
       - name: Identify fixes needed in current images
         id: review
+        env:
+          EXPECTED_SCAN_MATRIX: ${{ needs.plan.outputs.matrix }}
         run: python3 scripts/image_maintenance.py scan-summary --reports /tmp/factory-scan-reviews
 
   prepare:

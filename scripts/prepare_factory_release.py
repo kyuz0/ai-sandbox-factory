@@ -8,7 +8,8 @@ import re
 import subprocess
 
 PACKAGE = ('ai_sandbox_factory/', 'pyproject.toml', 'MANIFEST.in')
-CHECKED_SOURCE = (*PACKAGE, 'scripts/', '.github/workflows/')
+CHECKED_SOURCE = (*PACKAGE, 'scripts/', 'tests/', '.github/actions/', '.github/workflows/',
+                  '.github/image-security-exceptions.json', '.github/image-maintenance.json')
 
 
 def check_freshness(root, report):
@@ -21,12 +22,19 @@ def check_freshness(root, report):
                'image_index_sha256': hashlib.sha256((Path(root) / 'ai_sandbox_factory/images.lock.json').read_bytes()).hexdigest(),
                'components': result}
     Path(report).write_text(json.dumps(receipt, indent=2) + '\n')
-    incomplete = [f'{name}: {row.get("error") or row.get("available")}'
-                  for name, row in result.items() if row['status'] != 'current']
-    if incomplete:
-        raise ValueError('Stable publication stopped because dependency freshness is unresolved: '
-                         + '; '.join(incomplete) + '. Refresh the affected dependency, test its candidate and retry. '
-                         + f'Full version receipt: {report}')
+    unresolved = [f'{name}: {row.get("error") or row.get("status", "unchecked")}'
+                  for name, row in result.items() if row.get('status') not in ('current', 'available')]
+    available = [f'{name}: {row.get("available")}'
+                 for name, row in result.items() if row.get('status') == 'available']
+    if unresolved or available:
+        actions = []
+        if unresolved:
+            actions.append('Dependency checks could not finish: ' + '; '.join(unresolved)
+                           + '. Follow each reported recovery instruction, then rerun the final check.')
+        if available:
+            actions.append('New dependency inputs need verification: ' + '; '.join(available)
+                           + '. Prepare and test the affected update before publication.')
+        raise ValueError('Stable publication stopped. ' + ' '.join(actions) + f' Full version receipt: {report}')
 
 
 def prepare(root, run_id, output, *, now=None, freshness=None):
@@ -51,7 +59,7 @@ def prepare(root, run_id, output, *, now=None, freshness=None):
             raise ValueError(f'Release v{version} for run {run_id} has no matching remote tag')
         before=git('show',tested+':pyproject.toml').stdout
         normalize=lambda text:re.sub(r'^version = "[^"]+"$','version = "<release>"',text,flags=re.M)
-        difference=git('diff','--quiet',tested,release,'--','ai_sandbox_factory/','MANIFEST.in',check=False)
+        difference=git('diff','--quiet',tested,release,'--',*(path for path in CHECKED_SOURCE if path != 'pyproject.toml'),check=False)
         if difference.returncode or normalize(before)!=normalize(document):
             raise ValueError(f'Cannot resume v{version}: its package differs from this run’s tested source')
         git('checkout','--detach',release)
@@ -82,6 +90,19 @@ def prepare(root, run_id, output, *, now=None, freshness=None):
             with open(output,'a') as file:file.write('version=v'+version+'\n')
             return 'v'+version
         git('fetch','origin','main')
+        # The server may have committed the atomic push before its reply was
+        # lost. Resolve that exact commit and tag before treating it as a race.
+        published = revision('HEAD')
+        landed = git('merge-base', '--is-ancestor', published, 'FETCH_HEAD', check=False)
+        if landed.returncode == 0:
+            tagged = git('ls-remote', 'origin', 'refs/tags/v' + version).stdout.split()
+            if not tagged or tagged[0] != published:
+                raise ValueError(f'Release commit {published} reached main without its matching v{version} tag; inspect the atomic push before retrying.')
+            with open(output, 'a') as file: file.write('version=v' + version + '\n')
+            print(f'Recovered the completed atomic push for v{version}')
+            return 'v' + version
+        if landed.returncode != 1:
+            landed.check_returncode()
         if latest==revision('FETCH_HEAD'):
             raise ValueError(f'Cannot publish tested release v{version}: {pushed.stderr}')
         # Retry only an actual main-branch race. Source changes on the next

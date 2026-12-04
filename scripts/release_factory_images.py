@@ -39,6 +39,20 @@ def retain(version, authfile, *, run=subprocess.run):
                  'docker://' + reference, 'docker://' + tag], check=True)
 
 
+def ensure_release(version, run):
+    found = run(['gh', 'api', '--include', '--silent',
+                 f'repos/{REPOSITORY}/releases/tags/{version}'], capture_output=True, text=True)
+    if found.returncode == 0:
+        return
+    statuses = re.findall(r'^HTTP/\S+ (\d{3})\b', found.stdout or '', re.MULTILINE)
+    if not statuses or statuses[-1] != '404':
+        raise ValueError(f'Cannot inspect GitHub release {version} (exit {found.returncode}): '
+                         f'{found.stderr or found.stdout}. Retry release publication; no release was created.')
+    run(['gh', 'release', 'create', version, '--repo', REPOSITORY,
+         '--title', 'AI Sandbox Factory ' + version,
+         '--notes', 'Tested Factory release. Image digests, dependency versions and scan evidence are attached.'], check=True)
+
+
 def evidence(version, *, run=subprocess.run):
     report = ROOT / REPORT
     run_id = None
@@ -103,12 +117,7 @@ def evidence(version, *, run=subprocess.run):
                 for suffix in SUFFIXES:
                     name = role + suffix
                     package.add(staged / name, arcname=f'images/image-{role}/{name}')
-        found = run(['gh', 'release', 'view', version, '--repo', REPOSITORY],
-                    capture_output=True, text=True)
-        if found.returncode:
-            run(['gh', 'release', 'create', version, '--repo', REPOSITORY,
-                 '--title', 'AI Sandbox Factory ' + version,
-                 '--notes', 'Tested Factory release. Image digests, dependency versions and scan evidence are attached.'], check=True)
+        ensure_release(version, run)
         run(['gh', 'release', 'upload', version, str(archive), '--repo', REPOSITORY, '--clobber'], check=True)
 
 
