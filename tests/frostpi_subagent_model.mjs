@@ -107,7 +107,7 @@ function scriptForChild(role) {
       return [[...escalation(role), /^FACTORY_REVIEW_MANUAL\s*$/m]];
     case 'OFF':
       return [
-        ['fixture_echo', { text: 'FACTORY_OFF_CHILD_ASK' }, /^FACTORY_OFF_CHILD_ASK\s*$/m],
+        ['read', { path: '/home/node/.pi/agent/FACTORY_NATIVE_REVIEW.txt' }, /FACTORY_NATIVE_ACCESS_OK/],
         ['read', { path: protectedFile }, denied],
         ['bash', { command: 'cat ' + boundary }, denied],
         ['bash', { command: 'test ! -r ' + boundary +

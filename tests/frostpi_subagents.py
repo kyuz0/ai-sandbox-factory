@@ -169,7 +169,7 @@ def assert_trace(mode, case, trace):
         assert 'SUBAGENT CHILD LEAF OK' in trace, trace
     if case == 'off':
         assert 'SUBAGENT PARENT OFF CALL 0 fixture_echo' in trace, trace
-        for index, tool in enumerate(('fixture_echo', 'read', 'bash', 'bash')):
+        for index, tool in enumerate(('read', 'read', 'bash', 'bash')):
             assert f'SUBAGENT CHILD OFF CALL {index} {tool}' in trace, trace
 
 
