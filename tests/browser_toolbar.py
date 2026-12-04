@@ -19,6 +19,7 @@ from unittest.mock import patch
 from playwright.sync_api import sync_playwright, expect
 from ai_sandbox_factory import browser_editor, browser_shell, editor_settings, sandbox
 from browser_editor_lifecycle import request
+from browser_command_palette import accept_selected_command
 
 
 def exercise(state, output, *, headed=False, connectors_only=False, features_only=False, categories_only=False, overlay_only=False):
@@ -81,7 +82,8 @@ def exercise(state, output, *, headed=False, connectors_only=False, features_onl
                 frame.locator('.monaco-workbench').click(position={'x':600,'y':400})
                 page.keyboard.press('Control+Shift+p')
                 frame.locator('.quick-input-widget input').fill('>FrostPi: Focus Chat')
-                frame.locator('.quick-input-widget').get_by_text('FrostPi: Focus Chat',exact=True).click()
+                accept_selected_command(page, frame, 'FrostPi: Focus Chat',
+                                        lambda: composer(focused=True) is not None)
                 deadline = time.monotonic()+90
                 while time.monotonic()<deadline:
                     field = composer(focused=True)

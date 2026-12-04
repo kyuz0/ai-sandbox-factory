@@ -148,7 +148,9 @@ jobs:
           /usr/bin/pasta --version
           python -c "$pasta_check"
       - name: Check toolbar editor navigation in Chromium and Firefox
-        run: python tests/browser_editor_navigation.py
+        run: |
+          python tests/browser_editor_navigation.py
+          python tests/browser_command_palette.py
       - &dockerhub-pulls
         name: Sign in to Docker Hub for image pulls
         if: >-

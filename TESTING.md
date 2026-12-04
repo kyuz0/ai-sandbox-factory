@@ -2387,6 +2387,7 @@ establish an image-build result.
 PYTHONPATH=.:tests .venv/bin/python -m unittest test_browser_shell test_settings_controls
 PYTHONPATH=.:tests .venv/bin/python -m unittest test_browser_features test_skill_library test_web_access
 PYTHONPATH=. .venv/bin/python tests/browser_editor_navigation.py
+PYTHONPATH=tests .venv/bin/python tests/browser_command_palette.py
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar_controls.py --output /tmp/factory-toolbar-controls
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar_visual.py --output /tmp/factory-toolbar-visual
 PYTHONPATH=.:tests .venv/bin/python tests/browser_category_hierarchy.py --output /tmp/factory-category-hierarchy
@@ -2402,6 +2403,12 @@ editor that redirects to a saved folder or workspace. Install the Playwright bro
 with `.venv/bin/playwright install chromium firefox`. It runs both by default. Use
 `--browser firefox` or `--browser chromium` to select one.
 The fresh-sandbox CI job runs both before its container lifecycle checks.
+The command-palette fixture checks keyboard selection in both browsers and inside
+the editor iframe while the option moves or the menu disappears. It verifies that
+lost focus and a changed selection cannot send Enter to another control, including
+changes after the
+initial readiness check. A closed menu counts as completion only when the
+intended result is independently visible.
 
 The visual fixture checks that the editor fills the viewport without outer scrolling
 when the notch is collapsed, hovered or expanded, including in full screen.

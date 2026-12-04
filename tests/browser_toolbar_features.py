@@ -4,9 +4,10 @@ from pathlib import Path
 import subprocess
 import sys
 
-from playwright.sync_api import expect
+from playwright.sync_api import Error, expect
 from ai_sandbox_factory import browser_editor, browser_shell, sandbox
 from browser_editor_lifecycle import request
+from browser_command_palette import accept_selected_command
 
 
 def exercise_features(state,page,section,apply,editor,cookie,output,chat,passed):
@@ -42,7 +43,14 @@ def exercise_features(state,page,section,apply,editor,cookie,output,chat,passed)
             frame.locator('.monaco-workbench').click(position={'x':600,'y':400})
             page.keyboard.press('Control+Shift+p')
             frame.locator('.quick-input-widget input').fill('>Developer: Reload Window')
-            frame.locator('.quick-input-widget').get_by_text('Developer: Reload Window',exact=True).click()
+            def reloaded():
+                try:
+                    return page.frames[1].evaluate('performance.timeOrigin') != previous
+                except Error as error:
+                    if 'Execution context was destroyed' in str(error):
+                        return False
+                    raise
+            accept_selected_command(page, frame, 'Developer: Reload Window', reloaded)
             page.frames[1].wait_for_function('value => performance.timeOrigin !== value',arg=previous,timeout=120000)
             frame.locator('.monaco-workbench').wait_for(timeout=120000)
         chat()
