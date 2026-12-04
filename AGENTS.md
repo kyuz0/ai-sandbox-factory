@@ -237,6 +237,9 @@ native tool activation and formatting when wrapping execution.
   intended result is independently observed. Force moving options, completed
   navigation, lost focus and wrong selection in regressions; do not force-click
   an unstable option or send Enter to an unrelated control.
+  Chat focus can open onboarding before a composer exists. Exercise that
+  transition before requiring the composer, and retain restored drafts. Use
+  Explorer for a known fixture file when Quick Open itself is not under test.
   Scope filesystem substitutions to the program under test; do not replace
   standard-library factories globally.
 - Keep fault injection out of shared interpreter caches. Launch file-size-limit

@@ -2392,6 +2392,7 @@ PYTHONPATH=.:tests .venv/bin/python -m unittest test_browser_shell test_settings
 PYTHONPATH=.:tests .venv/bin/python -m unittest test_browser_features test_skill_library test_web_access
 PYTHONPATH=. .venv/bin/python tests/browser_editor_navigation.py
 PYTHONPATH=tests .venv/bin/python tests/browser_command_palette.py
+PYTHONPATH=tests .venv/bin/python tests/browser_chat_startup.py
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar_controls.py --output /tmp/factory-toolbar-controls
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar_visual.py --output /tmp/factory-toolbar-visual
 PYTHONPATH=.:tests .venv/bin/python tests/browser_category_hierarchy.py --output /tmp/factory-category-hierarchy
@@ -2413,6 +2414,11 @@ lost focus and a changed selection cannot send Enter to another control, includi
 changes after the
 initial readiness check. A closed menu counts as completion only when the
 intended result is independently visible.
+Chat startup also forces an existing draft, visible onboarding and a command that
+opens onboarding before a composer exists. Each path must end with the focused
+composer; restoring a draft must not create another session or erase its text.
+Settings-request recovery opens its known root file through Explorer and verifies
+the actual saved contents, independently of Quick Open initialization.
 
 The visual fixture checks that the editor fills the viewport without outer scrolling
 when the notch is collapsed, hovered or expanded, including in full screen.

@@ -8,7 +8,6 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
-import re
 from pathlib import Path
 import shutil
 import signal
@@ -167,13 +166,7 @@ def exercise(state, output, model, server, retry, fault, launcher):
             # Verify an actual save through the reconnected editor at its
             # original address, including when no process replacement occurred.
             if page.locator('#drawer').is_visible(): page.locator('#close').click()
-            frame.locator('.monaco-workbench').click(position={'x':600,'y':400})
-            page.keyboard.press('Control+p')
-            quick=frame.locator('.quick-input-widget input')
-            expect(quick).to_be_visible()
-            quick.fill('/workspace/README.md')
-            frame.get_by_role('option',name=re.compile(r'README\.md')).first.click()
-            expect(quick).not_to_be_visible()
+            frame.get_by_role('treeitem',name='README.md',exact=True).dblclick()
             line=frame.locator('.monaco-editor .view-line').filter(has_text='Disposable workspace.')
             expect(line).to_be_visible()
             record('file-opened',document=page.frames[1].evaluate('performance.timeOrigin'))

@@ -19,7 +19,7 @@ from unittest.mock import patch
 from playwright.sync_api import sync_playwright, expect
 from ai_sandbox_factory import browser_editor, browser_shell, editor_settings, sandbox
 from browser_editor_lifecycle import request
-from browser_command_palette import accept_selected_command
+from browser_frostpi_chat import chat_composer
 
 
 def exercise(state, output, *, headed=False, connectors_only=False, features_only=False, categories_only=False, overlay_only=False):
@@ -62,42 +62,7 @@ def exercise(state, output, *, headed=False, connectors_only=False, features_onl
                 # the iframe. Wait for that navigation before using its editor.
                 page.frames[1].wait_for_function('previous => performance.timeOrigin !== previous',arg=last_editor_document,timeout=120000)
             frame.locator('.monaco-workbench').wait_for(timeout=120000)
-            last_error = None
-            def composer(*, focused=False):
-                nonlocal last_error
-                for child in page.frames[1:]:
-                    try:
-                        field = child.get_by_label('Message Pi',exact=True)
-                        if field.count() and field.is_visible() and (not focused or field.evaluate(
-                                'node => node.ownerDocument.hasFocus() && node.ownerDocument.activeElement === node')):
-                            return field
-                    except Exception as error:
-                        last_error = str(error)
-                return None
-
-            # Editing an existing draft does not need another asynchronous native
-            # focus command, which could move focus after the toolbar is opened.
-            field = composer()
-            if field is None:
-                frame.locator('.monaco-workbench').click(position={'x':600,'y':400})
-                page.keyboard.press('Control+Shift+p')
-                frame.locator('.quick-input-widget input').fill('>FrostPi: Focus Chat')
-                accept_selected_command(page, frame, 'FrostPi: Focus Chat',
-                                        lambda: composer(focused=True) is not None)
-                deadline = time.monotonic()+90
-                while time.monotonic()<deadline:
-                    field = composer(focused=True)
-                    if field is not None:
-                        break
-                    for child in page.frames[1:]:
-                        try:
-                            new_session = child.locator('.onboarding-actions button').filter(has_text='New session')
-                            if new_session.count() and new_session.is_visible(): new_session.click()
-                        except Exception as error:
-                            last_error = str(error)
-                    page.wait_for_timeout(100)
-            if field is None:
-                raise AssertionError('Shipped FrostPi composer did not become visible and focused: '+str(last_error))
+            field = chat_composer(page, frame)
             field.fill('Toolbar compatibility draft — not sent')
             actual = field.evaluate('(node) => node.value ?? node.textContent')
             assert actual.strip() == 'Toolbar compatibility draft — not sent',repr(actual)
