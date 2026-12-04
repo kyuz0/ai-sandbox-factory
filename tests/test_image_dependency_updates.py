@@ -24,7 +24,8 @@ class DependencyUpdates(unittest.TestCase):
                      'ai_sandbox_factory/sandbox.py', 'ai_sandbox_factory/browser_editor.py',
                      'ai_sandbox_factory/containers/primary/Dockerfile',
                      'ai_sandbox_factory/containers/aws-access/client/Dockerfile',
-                     'ai_sandbox_factory/containers/dev/extensions.lock.json'):
+                     'ai_sandbox_factory/containers/dev/extensions.lock.json',
+                     'ai_sandbox_factory/connectors/companion/Dockerfile'):
             target = self.root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, target)
@@ -50,11 +51,12 @@ class DependencyUpdates(unittest.TestCase):
             self.assertIn('install-agent.py', source)
             self.assertNotIn('npm install -g @openai/codex\n', source)
 
-    def test_same_version_and_older_upstream_do_not_downgrade(self):
+    def test_same_version_is_current_but_older_upstream_needs_review(self):
         for version in (self.pins['codex']['version'], '0.1.0'):
             with self.subTest(version=version), patch.object(updates, 'request', return_value={'version': version}):
                 result = updates.update(self.root, apply=True, components=['codex'])
                 self.assertFalse(result['codex']['changed'])
+                self.assertEqual(result['codex']['status'], 'current' if version == self.pins['codex']['version'] else 'failed')
                 self.assertEqual(json.loads((self.root / updates.AGENTS).read_text()), self.pins)
 
     def test_missing_empty_prerelease_and_transport_error_never_count_as_current(self):
@@ -121,7 +123,7 @@ class DependencyUpdates(unittest.TestCase):
 
     def test_base_refresh_ignores_stage_names_and_resolves_repeated_tag_once(self):
         directory = self.root / 'ai_sandbox_factory/containers'
-        shutil.rmtree(directory)
+        shutil.rmtree(directory.parent)
         directory.mkdir(parents=True)
         file = directory / 'Dockerfile'
         file.write_text('FROM docker.io/library/node:24 AS tools\nFROM tools\nFROM ${BASE_IMAGE}\nFROM docker.io/library/node:24 AS second\n')
@@ -172,18 +174,19 @@ class DependencyUpdates(unittest.TestCase):
     def test_weekly_npm_refresh_updates_transitive_lock_with_unchanged_direct_version(self):
         folder = self.root / 'ai_sandbox_factory/containers/test-tool'
         folder.mkdir()
-        package = {'dependencies': {'tool':'1.0.0','owned':'github:example/owned#' + 'a'*40}}
+        package = {'dependencies': {'tool':'1.0.0'}}
         (folder / 'package.json').write_text(json.dumps(package))
         before = {'packages': {'':package,'node_modules/tool':{'version':'1.0.0'},'node_modules/child':{'version':'1.0.0'}}}
         (folder / 'package-lock.json').write_text(json.dumps(before))
-        def compile(args, **kwargs):
-            self.assertEqual(args[:4], ['npm','update','--package-lock-only','--ignore-scripts'])
-            output = Path(kwargs['cwd']) / 'package-lock.json'
+        def compile(edits, language, staged, script, filename):
+            self.assertEqual(language, 'node')
+            self.assertIn('npm update --package-lock-only --ignore-scripts', script)
+            output = staged / 'package-lock.json'
             value = json.loads(output.read_text())
             value['packages']['node_modules/child']['version'] = '1.0.1'
-            output.write_text(json.dumps(value))
-            return subprocess.CompletedProcess(args,0)
-        with patch.object(updates, 'request', return_value={'version':'1.0.0'}), patch.object(updates.subprocess,'run',side_effect=compile):
+            (staged / 'package.json').write_text('{"scripts":{"install":"untrusted"}}')
+            return json.dumps(value)
+        with patch.object(updates, 'request', return_value={'version':'1.0.0'}), patch.object(updates,'compile_lock',side_effect=compile):
             result = updates.update(self.root, apply=True, components=['npm'])
         self.assertTrue(result['npm']['changed'])
         self.assertEqual(json.loads((folder / 'package.json').read_text()), package)
@@ -198,12 +201,12 @@ class DependencyUpdates(unittest.TestCase):
             path.write_text('fixture==1.0.0\n')
             path.with_suffix('.in').write_text('fixture\n')
         compiled = []
-        def compile(args, **kwargs):
-            compiled.append(args[-1])
-            self.assertEqual(kwargs['env']['PIP_INDEX_URL'],'https://pypi.org/simple')
-            Path(args[args.index('--output-file')+1]).write_text('--index-url https://private.invalid\nfixture==1.0.1\n')
-            return subprocess.CompletedProcess(args,0)
-        with patch('sys.version_info',(3,13,0)), patch.object(updates.subprocess,'run',side_effect=compile):
+        def compile(edits, language, staged, script, filename):
+            self.assertEqual(language, 'python')
+            compiled.append((staged / 'requirements.in').read_text())
+            self.assertIn('--no-emit-index-url', script)
+            return 'fixture==1.0.1\n'
+        with patch.object(updates,'compile_lock',side_effect=compile):
             result = updates.update(self.root,apply=True,components=['python'])
         self.assertEqual(result['python']['status'],'updated')
         self.assertEqual(len(compiled),2)
@@ -240,10 +243,9 @@ class DependencyUpdates(unittest.TestCase):
             updates.bundled_installers(edits)
         self.assertEqual(edits.files,{})
 
-    def test_npm_security_updates_preserve_the_supported_install_script_behavior(self):
-        versions={'versions':{'11.21.2':{},'11.21.3':{},'12.2.3':{},'11.22.0-beta.1':{}}}
-        with patch.object(updates,'request',return_value=versions):
-            self.assertEqual(updates.npm_version('npm',major='11'),'11.21.3')
+    def test_npm_updates_consider_the_latest_stable_major(self):
+        with patch.object(updates, 'request', return_value={'version': '12.2.3'}):
+            self.assertEqual(updates.npm_version('npm'), '12.2.3')
 
     def test_apt_cache_refresh_alone_is_not_reported_as_a_software_update(self):
         fixture=Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -412,6 +414,46 @@ class AgentInstaller(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'sha256 mismatch'):
                     installer.download({'url': 'https://example.invalid/agent', 'sha256': '0' * 64}, target)
             self.assertFalse(target.exists())
+
+
+
+
+class RecipeInstallerUpdates(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path = self.root / 'ai_sandbox_factory/containers/Dockerfile'
+        self.path.parent.mkdir(parents=True)
+
+    def test_build_compilers_and_python_installers_follow_latest_stable(self):
+        self.path.write_text('RUN npm exec --package=pnpm@10.13.1 -- pnpm install\nRUN npm exec --package=pnpm@10.13.1 -- pnpm build\nRUN pip install session-migrate==0.13.0\n')
+        with patch.object(updates, 'request', side_effect=[{'version': '12.26.0'}, {'info': {'version': '0.14.0'}}]):
+            result = updates.update(self.root, apply=True, components=['installers'])
+        self.assertEqual(result['installers']['status'], 'updated')
+        self.assertEqual(self.path.read_text().count('pnpm@12.26.0'), 2)
+        self.assertIn('session-migrate==0.14.0', self.path.read_text())
+
+    def test_archive_version_and_verified_checksum_change_together(self):
+        import base64
+        blob = b'synthetic npm archive'
+        metadata = {'version': '2.0.0', 'dist': {'tarball': 'https://registry.npmjs.org/@fixture/goal/-/goal-2.0.0.tgz',
+                    'integrity': 'sha512-' + base64.b64encode(hashlib.sha512(blob).digest()).decode()}}
+        self.path.write_text("RUN curl https://registry.npmjs.org/@fixture/goal/-/goal-1.0.0.tgz -o /tmp/goal.tgz && printf '%s  %s\\n' " + 'a' * 64 + ' /tmp/goal.tgz\n')
+        original = self.path.read_bytes()
+        with patch.object(updates, 'request', side_effect=[metadata, blob]):
+            checked = updates.update(self.root, components=['installers'])
+        self.assertEqual(checked['installers']['status'], 'available')
+        self.assertEqual(self.path.read_bytes(), original)
+        with patch.object(updates, 'request', side_effect=[metadata, blob]):
+            applied = updates.update(self.root, apply=True, components=['installers'])
+        self.assertEqual(applied['installers']['status'], 'updated')
+        self.assertIn('goal-2.0.0.tgz', self.path.read_text())
+        self.assertIn(hashlib.sha256(blob).hexdigest(), self.path.read_text())
+        self.path.write_bytes(original)
+        with patch.object(updates, 'request', side_effect=[metadata, b'corrupted archive']):
+            rejected = updates.update(self.root, apply=True, components=['installers'])
+        self.assertEqual(rejected['installers']['status'], 'failed')
+        self.assertIn('published integrity', rejected['installers']['error'])
+        self.assertEqual(self.path.read_bytes(), original)
 
 
 if __name__ == '__main__':

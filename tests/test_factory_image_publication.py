@@ -497,7 +497,7 @@ class FactoryImagePublication(unittest.TestCase):
                 ('checks', 'released-upgrade', 'podman', 'python tests/container_updates_lifecycle.py'),
                 ('images', 'plan', 'skopeo', 'plan_factory_images.py plan'),
                 ('images', 'candidate', 'podman', 'plan_factory_images.py build'),
-                ('maintenance', 'daily-check', 'skopeo', 'update_image_dependencies.py'),
+                ('maintenance', 'daily-check', 'skopeo', 'update_image_dependencies.py --output'),
                 ('maintenance', 'prepare', 'skopeo', 'update_image_dependencies.py --apply')):
             with self.subTest(workflow=workflow, job=job):
                 steps = workflows[workflow]['jobs'][job]['steps']

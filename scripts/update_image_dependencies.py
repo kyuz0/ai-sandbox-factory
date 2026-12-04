@@ -1,14 +1,18 @@
 """Check or update the declared inputs of Factory's public container images."""
 import argparse
+import base64
 from datetime import datetime, timezone
 import gzip
 import hashlib
 import http.client
+import io
+import tomllib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -27,14 +31,14 @@ CLAUDE = 'https://downloads.claude.ai/claude-code-releases'
 AGY = 'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests'
 
 
-def request(url, *, json_result=True):
+def request(url, *, json_result=True, binary=False):
     headers = {'User-Agent': 'ai-sandbox-factory-maintenance', 'Accept': 'application/json'}
     if url.startswith('https://api.github.com/') and os.environ.get('GITHUB_TOKEN'):
         headers['Authorization'] = 'Bearer ' + os.environ['GITHUB_TOKEN']
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as response:
             data = response.read()
-        return json.loads(data) if json_result else data.decode().strip()
+        return data if binary else json.loads(data) if json_result else data.decode().strip()
     except urllib.error.HTTPError as error:
         detail = error.read().decode(errors='replace').strip()
         secret = os.environ.get('GITHUB_TOKEN', '')
@@ -52,23 +56,17 @@ def stable(value):
     return value
 
 
-def npm_version(package, major=None):
+def npm_version(package):
     url = 'https://registry.npmjs.org/' + urllib.parse.quote(package, safe='')
-    if major is None:
-        return stable(request(url + '/latest')['version'])
-    # npm 12 changes native install-script and Git-dependency behavior. Keep the
-    # supported installer family until those build contracts are adapted/tested.
-    releases = request(url)['versions']
-    versions = [value for value in releases if re.fullmatch(re.escape(str(major)) + r'\.\d+\.\d+', value)]
-    if not versions:
-        raise ValueError(f'{package}: no stable release in the supported major version {major}')
-    return max(versions,key=lambda value:tuple(map(int,value.split('.'))))
+    return stable(request(url + '/latest')['version'])
 
 
 def newer(candidate, current):
     stable(candidate)
     stable(current)
-    return tuple(map(int, candidate.split('.'))) > tuple(map(int, current.split('.')))
+    if tuple(map(int, candidate.split('.'))) < tuple(map(int, current.split('.'))):
+        raise ValueError(f'Selected version {current} exceeds upstream stable {candidate}; review a withdrawn or superseded release before promotion.')
+    return candidate != current
 
 
 class Edits:
@@ -146,46 +144,211 @@ def pi(edits):
     return {'current': version, 'available': latest, 'changed': newer(latest, version)}
 
 
-def npm_packages(edits, *, apply):
+
+def archive_manifests(blob, checksum):
+    if hashlib.sha256(blob).hexdigest() != checksum:
+        raise ValueError('Security source archive SHA-256 differs from its selected checksum; retry the source update.')
+    files = {}
+    with tarfile.open(fileobj=io.BytesIO(blob), mode='r:gz') as archive:
+        for entry in archive:
+            relative = entry.name.split('/', 1)[-1]
+            if relative in ('package.json', 'package-lock.json', 'scripts/container-sources.json') or re.fullmatch(r'packages/[^/]+/package.json', relative):
+                if not entry.isfile() or relative in files:
+                    raise ValueError(f'Security source archive has an invalid or duplicate {relative}.')
+                files[relative] = json.load(archive.extractfile(entry))
+    for name in ('package.json', 'package-lock.json', 'scripts/container-sources.json'):
+        if name not in files:
+            raise ValueError(f'Security source archive is missing {name}; inspect the source update.')
+    return files
+
+
+def security_sources(edits):
+    name = 'ai_sandbox_factory/containers/dev/security/sources.json'
+    sources = edits.json(name)
+    old = sources['pi-packages']
+    match = re.fullmatch(r'https://codeload.github.com/([\w.-]+/[\w.-]+)/tar.gz/([a-f0-9]{40})', old['url'])
+    if not match or match[2] != old['commit']:
+        raise ValueError(f'{name}: source URL and selected commit disagree.')
+    repository = match[1]
+    commit = request(f'https://api.github.com/repos/{repository}/commits/main')['sha']
+    if not re.fullmatch('[a-f0-9]{40}', commit):
+        raise ValueError(f'{repository}: main does not identify an immutable source commit.')
+    url = f'https://codeload.github.com/{repository}/tar.gz/{commit}'
+    blob = request(url, binary=True)
+    checksum = hashlib.sha256(blob).hexdigest()
+    files = archive_manifests(blob, old['sha256'] if commit == old['commit'] else checksum)
+    packages = {path: value for path, value in files.items() if path.endswith('package.json')}
+    local = {value['name'] for value in packages.values() if 'name' in value}
+    locked = files['package-lock.json']['packages']
+    latest, outdated = {}, []
+    for path, package in packages.items():
+        for group in ('dependencies', 'devDependencies', 'optionalDependencies'):
+            for dependency, declared in package.get(group, {}).items():
+                if dependency in local:
+                    continue
+                alias = re.fullmatch(r'npm:(.+)@([~^]?\d+\.\d+\.\d+)', declared)
+                actual = alias[1] if alias else dependency
+                constraint = alias[2] if alias else declared
+                if not re.fullmatch(r'[~^]?\d+\.\d+\.\d+', constraint):
+                    raise ValueError(f'{repository} {path}: dependency {dependency}={declared!r} has no freshness resolver; update the source maintenance script.')
+                parts = Path(path).parent.parts
+                candidates = ['/'.join((*parts[:length], 'node_modules', dependency)) for length in range(len(parts), -1, -1)]
+                resolved = next((locked[key].get('version') for key in candidates if key in locked), None)
+                if resolved is None:
+                    raise ValueError(f'{repository} {path}: {dependency} has no resolved lock entry; refresh the source lock.')
+                if actual not in latest:
+                    latest[actual] = npm_version(actual)
+                if newer(latest[actual], resolved):
+                    outdated.append(f'{actual} {resolved} → {latest[actual]} ({path})')
+    build_sources = files['scripts/container-sources.json']
+    runtime = files['package.json']['dependencies']['@anthropic-ai/sandbox-runtime']
+    for dependency, repository_name, tag in (
+        ('sandbox-runtime', 'anthropics/sandbox-runtime', 'v' + runtime),
+        ('bubblewrap', 'containers/bubblewrap', request('https://api.github.com/repos/containers/bubblewrap/releases/latest')['tag_name']),
+    ):
+        ref = request(f'https://api.github.com/repos/{repository_name}/git/ref/tags/{tag}')['object']
+        seen = set()
+        while ref['type'] == 'tag':
+            if ref['url'] in seen:
+                raise ValueError(f'{repository_name} {tag}: cyclic release tag.')
+            seen.add(ref['url'])
+            ref = request(ref['url'])['object']
+        expected = f'https://codeload.github.com/{repository_name}/tar.gz/{ref["sha"]}'
+        if ref['type'] != 'commit' or build_sources[dependency]['url'] != expected:
+            outdated.append(f'{dependency} source must match {tag}: {expected}')
+    if outdated:
+        raise ValueError(f'{repository} has newer dependencies or mismatched native sources despite its main revision. '
+                         + '; '.join(dict.fromkeys(outdated))
+                         + f'. Run its dependency refresh and compatibility checks: https://github.com/{repository}/actions/workflows/compat-latest.yml. Factory left its source pin unchanged.')
+    runs = request(f'https://api.github.com/repos/{repository}/actions/workflows/compat-latest.yml/runs?head_sha={commit}&status=completed&per_page=100')['workflow_runs']
+    if not any(run['head_sha'] == commit and run['conclusion'] == 'success' for run in runs):
+        raise ValueError(f'{repository} {commit}: no successful compatibility workflow for this exact main revision. Complete its checks before Factory consumes it.')
+    if commit != old['commit']:
+        sources['pi-packages'] = {'commit': commit, 'url': url, 'sha256': checksum}
+        edits.write(name, json.dumps(sources, indent=2) + '\n')
+    return {'current': old['commit'], 'available': commit, 'changed': commit != old['commit'],
+            'checked_dependencies': latest, 'native_sources': build_sources}
+
+
+def extensions(edits):
+    name = 'ai_sandbox_factory/containers/dev/extensions.lock.json'
+    lock = edits.json(name)
     changed = []
+    for key, entry in lock['extensions'].items():
+        match = re.fullmatch(r'https://github.com/([\w.-]+/[\w.-]+?)(?:\.git)?', entry['repository'])
+        if not match:
+            raise ValueError(f'{key}: extension repository has no supported GitHub update resolver.')
+        repository = match[1]
+        latest = request(f'https://api.github.com/repos/{repository}/commits/main')['sha']
+        comparison = request(f'https://api.github.com/repos/{repository}/compare/{entry["commit"]}...{latest}')
+        if comparison['status'] not in ('ahead', 'identical'):
+            raise ValueError(f'{key}: selected commit {entry["commit"]} is not an ancestor of main {latest}; review the fork history before updating.')
+        if latest != entry['commit']:
+            changed.append(f'{key}: {entry["commit"]} → {latest}')
+            entry['commit'] = latest
+    if changed:
+        edits.write(name, json.dumps(lock, indent=2) + '\n')
+    return {'current': 'reviewed extension sources', 'available': changed or 'unchanged', 'changed': bool(changed)}
+
+
+def host_packages(edits):
+    from packaging.requirements import Requirement
+    from packaging.version import Version
+    name = 'pyproject.toml'
+    text = edits.read(name)
+    dependencies = tomllib.loads(text)['project']['dependencies']
+    changed, checked = [], {}
+    for declared in dependencies:
+        requirement = Requirement(declared)
+        available = request(f'https://pypi.org/pypi/{requirement.name}/json')['info']['version']
+        parsed = Version(available)
+        if parsed.is_prerelease or parsed.is_devrelease:
+            raise ValueError(f'{requirement.name}: PyPI latest {available} is not stable.')
+        exact = next((spec.version for spec in requirement.specifier if spec.operator == '=='), None)
+        checked[requirement.name] = available
+        if exact and Version(available) > Version(exact):
+            revised = declared.replace('==' + exact, '==' + available)
+            text = text.replace('"' + declared + '"', '"' + revised + '"')
+            changed.append(f'{requirement.name}: {exact} → {available}')
+        elif not exact and parsed not in requirement.specifier:
+            raise ValueError(f'{requirement.name}: latest stable {available} is excluded by {requirement.specifier}; test the new version and revise the constraint before claiming current.')
+    if changed:
+        edits.write(name, text)
+    return {'current': 'Factory host dependencies', 'available': changed or 'unchanged', 'changed': bool(changed), 'checked_dependencies': checked}
+
+
+def npm_packages(edits, *, apply, check_lock=False):
+    changed = []
+    for manifest in (edits.root / 'ai_sandbox_factory').rglob('package.json'):
+        if 'node_modules' in manifest.parts:
+            continue
+        package = json.loads(manifest.read_text())
+        if any(package.get(group) for group in ('dependencies', 'devDependencies', 'optionalDependencies')) and not manifest.with_name('package-lock.json').is_file():
+            raise ValueError(f'{manifest.relative_to(edits.root)} declares dependencies without a lockfile; generate and commit its package-lock.json before maintenance.')
     for path in sorted((edits.root / 'ai_sandbox_factory').rglob('package-lock.json')):
         if 'node_modules' in path.parts:
             continue
         name = str(path.with_name('package.json').relative_to(edits.root))
         package = edits.json(name)
         modifications = []
-        for group in ('dependencies', 'devDependencies'):
+        for group in ('dependencies', 'devDependencies', 'optionalDependencies'):
             for dependency, current in package.get(group, {}).items():
-                # Local packages and intentional compatibility ranges retain
-                # their own source/peer contracts; npm ci resolves their locks.
-                if not re.fullmatch(r'\d+\.\d+\.\d+', current):
+                source = re.fullmatch(r'https://github.com/([\w.-]+/[\w.-]+)/archive/([a-f0-9]{40})\.tar\.gz', current)
+                if source:
+                    repository, old = source.groups()
+                    latest = request(f'https://api.github.com/repos/{repository}/commits/main')['sha']
+                    comparison = request(f'https://api.github.com/repos/{repository}/compare/{old}...{latest}')
+                    if comparison['status'] not in ('ahead', 'identical'):
+                        raise ValueError(f'{dependency}: {old} is not on {repository} main {latest}; review the source history.')
+                    if latest != old:
+                        package[group][dependency] = f'https://github.com/{repository}/archive/{latest}.tar.gz'
+                        modifications.append(f'{dependency}: {old} → {latest}')
                     continue
-                latest = npm_version(dependency)
-                if newer(latest, current):
-                    package[group][dependency] = latest
+                alias = re.fullmatch(r'npm:(.+)@([~^]?\d+\.\d+\.\d+)', current)
+                actual, constraint = alias.groups() if alias else (dependency, current)
+                match = re.fullmatch(r'([~^]?)(\d+\.\d+\.\d+)', constraint)
+                if not match:
+                    raise ValueError(f'{name}: {dependency}={current!r} has no upstream resolver; add coverage before maintenance.')
+                prefix, old = match.groups()
+                latest = npm_version(actual)
+                if newer(latest, old):
+                    package[group][dependency] = ('npm:' + actual + '@' if alias else '') + prefix + latest
                     modifications.append(f'{dependency}: {current} → {latest}')
         changed.extend(modifications)
-        if apply:
+        if apply or check_lock:
             with tempfile.TemporaryDirectory(prefix='factory-npm-lock-') as temporary:
                 folder = Path(temporary)
                 (folder / 'package.json').write_text(json.dumps(package, indent=2) + '\n')
                 (folder / 'package-lock.json').write_text(path.read_text())
-                # npm update advances compatible transitive dependencies even
-                # when a direct package did not publish a new version.
-                subprocess.run(['npm', 'update', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund',
-                                '--registry=https://registry.npmjs.org'], cwd=folder, check=True,
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                docker = edits.read('ai_sandbox_factory/containers/dev/Dockerfile')
+                compiler = re.search(r'^ARG NPM_VERSION=(\d+\.\d+\.\d+)$', docker, re.M)
+                if compiler is None:
+                    raise ValueError('The Pi Dockerfile has no exact NPM_VERSION; select its build compiler before resolving locks.')
+                # npm 12 admits non-registry URLs only when explicitly selected.
+                # Root-only preserves the reviewed, revision-pinned Git archives
+                # without permitting new remote sources from transitive packages.
+                remote = ' --allow-remote=root' if any(value.startswith('https://github.com/')
+                    for group in ('dependencies', 'devDependencies', 'optionalDependencies')
+                    for value in package.get(group, {}).values()) else ''
+                after_text = compile_lock(edits, 'node', folder,
+                    'mkdir /tmp/work && cd /tmp/work && cp /inputs/package*.json . && '
+                    f'npm exec --yes --package=npm@{compiler[1]} -- npm update --package-lock-only '
+                    '--ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org' + remote + ' '
+                    '&& cp package-lock.json /outputs/package-lock.json', 'package-lock.json')
                 before = json.loads(path.read_text())
-                after = json.loads((folder / 'package-lock.json').read_text())
+                after = json.loads(after_text)
+                validate_npm_lock(after, package)
                 def installed(value):
                     return {name: {key: entry.get(key) for key in ('version','resolved','integrity','dependencies','optionalDependencies')}
                             for name, entry in value.get('packages', {}).items()}
                 if modifications or installed(before) != installed(after):
                     if not modifications:
                         changed.append(name + ': compatible dependency lock refreshed')
-                    edits.write(name, (folder / 'package.json').read_text())
-                    edits.write(str(path.relative_to(edits.root)), (folder / 'package-lock.json').read_text())
-    return {'current': 'locked packages', 'available': changed or 'direct versions unchanged; compatible locks refreshed weekly', 'changed': bool(changed)}
+                    # The compiler returns data, never a replacement manifest.
+                    edits.write(name, json.dumps(package, indent=2) + '\n')
+                    edits.write(str(path.relative_to(edits.root)), after_text)
+    return {'current': 'locked packages', 'available': (changed or 'unchanged') if apply or check_lock else 'compatible lock not resolved',
+            'changed': bool(changed), **({'status': 'unchecked'} if not apply and not check_lock else {})}
 
 
 def base_images(edits):
@@ -321,7 +484,7 @@ def bundled_installers(edits):
         if len(versions) != 1:
             raise ValueError(f'{argument} differs between managed images: {sorted(versions)}. Reconcile the shared installer version before updating.')
         old = next(iter(versions))
-        latest = npm_version('npm',major=old.split('.')[0]) if package == 'npm' else version(request('https://pypi.org/pypi/pip/json')['info']['version'])
+        latest = npm_version('npm') if package == 'npm' else version(request('https://pypi.org/pypi/pip/json')['info']['version'])
         if key(latest) > key(old):
             for name in files:
                 edits.write(name, re.sub(r'^ARG ' + argument + r'=\S+$', 'ARG ' + argument + '=' + latest, edits.read(name), flags=re.M))
@@ -374,40 +537,211 @@ def tools(edits):
     return {'current': 'explicit tool versions', 'available': changes or 'unchanged', 'changed': bool(changes)}
 
 
+
+def installer_packages(edits):
+    """Resolve literal build-tool and archive pins outside package manifests."""
+    changes, npm, pypi = [], {}, {}
+    for path in sorted((edits.root / 'ai_sandbox_factory').rglob('Dockerfile*')):
+        if 'node_modules' in path.parts:
+            continue
+        name = str(path.relative_to(edits.root))
+        text = edits.read(name)
+        for package, old in set(re.findall(r'--package=([^@\s]+)@(\d+\.\d+\.\d+)', text)):
+            if package not in npm:
+                npm[package] = request('https://registry.npmjs.org/' + urllib.parse.quote(package, safe='') + '/latest')
+            latest = stable(npm[package]['version'])
+            if newer(latest, old):
+                text = text.replace('--package=' + package + '@' + old, '--package=' + package + '@' + latest)
+                changes.append(f'{package}: {old} → {latest}')
+        from packaging.version import Version
+        for package, old in set(re.findall(r'\b([A-Za-z0-9_.-]+)==(\d+\.\d+(?:\.\d+)?)', text)):
+            if package not in pypi:
+                pypi[package] = request('https://pypi.org/pypi/' + package + '/json')['info']['version']
+            latest = Version(pypi[package])
+            if latest.is_prerelease or latest.is_devrelease or latest < Version(old):
+                raise ValueError(f'{name}: {package} selected {old} differs from upstream stable {latest}; review the release before promotion.')
+            if latest > Version(old):
+                text = text.replace(package + '==' + old, package + '==' + str(latest))
+                changes.append(f'{package}: {old} → {latest}')
+        for match in list(re.finditer(r'https://registry\.npmjs\.org/((?:@[^/\s]+/)?[^/\s]+)/-/([^/\s]+)-(\d+\.\d+\.\d+)\.tgz -o (\S+)', text)):
+            package, filename, old, output = match.groups()
+            if filename != package.rsplit('/', 1)[-1]:
+                raise ValueError(f'{name}: archive {filename} does not identify npm package {package}.')
+            if package not in npm:
+                npm[package] = request('https://registry.npmjs.org/' + urllib.parse.quote(package, safe='') + '/latest')
+            metadata = npm[package]
+            latest = stable(metadata['version'])
+            if not newer(latest, old):
+                continue
+            distribution = metadata['dist']
+            url = 'https://registry.npmjs.org/' + package + '/-/' + filename + '-' + latest + '.tgz'
+            if distribution['tarball'] != url:
+                raise ValueError(f'{name}: {package} distribution moved to {distribution["tarball"]!r}; review the source before promotion.')
+            blob = request(url, binary=True)
+            algorithm, encoded = distribution['integrity'].split('-', 1)
+            if algorithm not in hashlib.algorithms_guaranteed or base64.b64encode(hashlib.new(algorithm, blob).digest()).decode() != encoded:
+                raise ValueError(f'{package} {latest}: downloaded archive does not match its published integrity.')
+            checksum = hashlib.sha256(blob).hexdigest()
+            pattern = r"(printf '[^']+' )[a-f0-9]{64}( " + re.escape(output) + ')'
+            text, count = re.subn(pattern, lambda found: found[1] + checksum + found[2], text)
+            if count != 1:
+                raise ValueError(f'{name}: cannot identify the single checksum for {output}; update the archive resolver.')
+            text = text.replace(match[0], url + ' -o ' + output)
+            changes.append(f'{package}: {old} → {latest}')
+        if text != edits.read(name):
+            edits.write(name, text)
+    return {'current': 'recipe installer versions and verified npm archives', 'available': changes or 'unchanged', 'changed': bool(changes)}
+
+
+def ci_tools(edits):
+    release = request('https://api.github.com/repos/aquasecurity/trivy/releases/latest')
+    latest = stable(release['tag_name'].removeprefix('v'))
+    setup = request('https://api.github.com/repos/aquasecurity/setup-trivy/releases/latest')
+    tag = setup['tag_name']
+    stable(tag.removeprefix('v'))
+    ref = request(f'https://api.github.com/repos/aquasecurity/setup-trivy/git/ref/tags/{tag}')['object']
+    seen = set()
+    while ref['type'] == 'tag':
+        if ref['url'] in seen:
+            raise ValueError('setup-trivy release tag metadata is cyclic.')
+        seen.add(ref['url'])
+        ref = request(ref['url'])['object']
+    if ref['type'] != 'commit' or not re.fullmatch('[a-f0-9]{40}', ref['sha']):
+        raise ValueError('setup-trivy release tag does not resolve to an immutable commit.')
+    changed = []
+    for path in sorted((edits.root / '.github/workflows').glob('*.yml')):
+        name = str(path.relative_to(edits.root))
+        original = edits.read(name)
+        if 'uses: aquasecurity/setup-trivy@' not in original:
+            continue
+        pattern = r'(uses: aquasecurity/setup-trivy@)[^\n]+\n(\s+with:\n\s+version: )v[\d.]+'
+        revised, count = re.subn(pattern, lambda match: match[1] + ref['sha'] + ' # ' + tag + '\n' + match[2] + 'v' + latest, original)
+        if count != original.count('uses: aquasecurity/setup-trivy@'):
+            raise ValueError(f'{name}: scanner setup format changed; update its version resolver before claiming current.')
+        if revised != original:
+            edits.write(name, revised)
+            changed.append(name)
+    return {'current': 'CI scanner and setup action', 'available': f'Trivy {latest}, setup-trivy {tag}', 'changed': bool(changed)}
+
+
+def lock_python_version(root):
+    docker = root / 'ai_sandbox_factory/connectors/companion/Dockerfile'
+    match = re.search(r'^FROM docker.io/library/python:(\d+\.\d+)-slim-', docker.read_text(), re.M)
+    if not match:
+        raise ValueError(f'{docker}: cannot derive the container Python version for lock compilation.')
+    return match[1]
+
+
+def compiler_image(edits, language):
+    name = ('ai_sandbox_factory/containers/dev/Dockerfile' if language == 'node'
+            else 'ai_sandbox_factory/connectors/companion/Dockerfile')
+    match = re.search(r'^FROM (docker\.io/library/' + language + r':[\w.-]+@sha256:[a-f0-9]{64})(?: AS \S+)?$', edits.read(name), re.M)
+    if match is None:
+        raise ValueError(f'{name}: lock compilation requires its digest-pinned official {language} base image.')
+    return match[1]
+
+
+def compiler_output(path):
+    """Accept only the regular output file, never a compiler-selected host path."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as error:
+        raise ValueError(f'Cannot read compiler output {path.name}: {error}. Rerun the isolated lock compiler.') from error
+    with os.fdopen(fd) as output:
+        if not stat.S_ISREG(os.fstat(output.fileno()).st_mode):
+            raise ValueError(f'Compiler output {path.name} is not a regular file; the previous lock was kept.')
+        return output.read()
+
+
+def compile_lock(edits, language, inputs, script, filename):
+    """Run compiler code without the checkout, runner files or host credentials."""
+    image = compiler_image(edits, language)
+    if not shutil.which('podman'):
+        raise ValueError('Dependency lock compilation requires rootless Podman to isolate compiler code from publication credentials. Install Podman and retry maintenance.')
+    with tempfile.TemporaryDirectory(prefix='factory-lock-output-') as temporary:
+        root = Path(temporary)
+        output = root / 'output'
+        output.mkdir()
+        cid = root / 'compiler.cid'
+        command = ['podman', 'run', '--rm', '--cidfile', str(cid), '--pull=missing',
+                   '--http-proxy=false', '--userns=keep-id', '--user', f'{os.getuid()}:{os.getgid()}',
+                   '--cap-drop=ALL', '--security-opt=no-new-privileges',
+                   '--env', 'HOME=/tmp/compiler-home', '--env', 'NPM_CONFIG_CACHE=/tmp/npm-cache',
+                   '--env', 'PIP_INDEX_URL=https://pypi.org/simple', '--env', 'PIP_EXTRA_INDEX_URL=',
+                   '--env', 'PIP_CONFIG_FILE=/dev/null', '--env', 'PIP_KEYRING_PROVIDER=disabled',
+                   '--volume', f'{inputs.resolve()}:/inputs:ro,Z',
+                   '--volume', f'{output.resolve()}:/outputs:rw,Z',
+                   '--entrypoint', '/bin/sh', image, '-ec', script]
+        try:
+            subprocess.run(command, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            return compiler_output(output / filename)
+        finally:
+            if cid.exists() and cid.read_text().strip():
+                cleanup = subprocess.run(['podman', 'rm', '--force', '--ignore', '--cidfile', str(cid)],
+                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                if cleanup.returncode:
+                    diagnostic = f'Could not remove the owned lock compiler container recorded in {cid} (exit {cleanup.returncode}): ' + cleanup.stderr.decode(errors='replace')
+                    original = sys.exc_info()[1]
+                    if original is not None:
+                        diagnostic = str(original) + '\n' + (original.stderr.decode(errors='replace') if isinstance(original, subprocess.CalledProcessError) and isinstance(original.stderr, bytes) else '') + '\n' + diagnostic
+                    raise ValueError(diagnostic) from original
+
+
+def validate_npm_lock(lock, package):
+    entries = lock.get('packages')
+    if not isinstance(entries, dict) or not isinstance(entries.get(''), dict):
+        raise ValueError('The npm lock compiler returned no root package graph; the previous lock was kept.')
+    urls = set()
+    for group in ('dependencies', 'devDependencies', 'optionalDependencies'):
+        if entries[''].get(group, {}) != package.get(group, {}):
+            raise ValueError(f'The npm lock compiler changed root {group}; the trusted manifest and previous lock were kept.')
+        urls.update(value for value in package.get(group, {}).values() if value.startswith('https://github.com/'))
+    for name, entry in entries.items():
+        if not isinstance(entry, dict):
+            raise ValueError(f'The npm lock entry {name!r} is not a package object.')
+        resolved = entry.get('resolved', '')
+        if entry.get('link') or not isinstance(resolved, str) or resolved and not (
+                resolved.startswith('https://registry.npmjs.org/') or resolved in urls):
+            raise ValueError(f'The npm lock entry {name!r} selects unsupported source {resolved!r}; use the declared Git archive or npm registry.')
+
+
 def python_packages(edits, *, apply):
-    base = 'ai_sandbox_factory/containers/dev/'
-    if apply:
-        import sys
-        if sys.version_info[:2] != (3, 13):
-            raise ValueError('Document packages are installed in Debian Trixie Python 3.13. '
-                             'Run the weekly lock compiler with Python 3.13 so its resolved set matches the container.')
-        changed = []
-        for base in ('ai_sandbox_factory/containers/dev/document-requirements',
-                     'ai_sandbox_factory/containers/aws-access/client/requirements'):
-            with tempfile.TemporaryDirectory(prefix='factory-python-lock-') as temporary:
-                output = Path(temporary) / 'requirements.txt'
-                subprocess.run(['pip-compile', '--upgrade', '--strip-extras', '--no-header', '--no-annotate',
-                                '--output-file', str(output), str(edits.root / (base + '.in'))],
-                               check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               env=dict(os.environ, PIP_INDEX_URL='https://pypi.org/simple', PIP_EXTRA_INDEX_URL=''))
-                before = edits.read(base + '.txt')
-                after = '# Resolved build dependencies; direct requirements: ' + Path(base).name + '.in\n' + output.read_text()
-                lines = [line for line in after.splitlines() if line and not line.startswith(('--index-url','--extra-index-url','--trusted-host'))]
-                after = '\n'.join(lines) + '\n'
-                if sorted(line for line in before.splitlines() if '==' in line) != sorted(line for line in after.splitlines() if '==' in line):
-                    edits.write(base + '.txt', after)
-                    changed.append(base)
-        return {'current': 'resolved document and AWS SDK packages', 'available': changed or 'unchanged', 'changed': bool(changed)}
-    return {'current': 'resolved Python packages', 'available': 'resolved during weekly build; vulnerability scan checks the released inventory', 'changed': False}
+    changed = []
+    for base in ('ai_sandbox_factory/containers/dev/document-requirements',
+                 'ai_sandbox_factory/containers/aws-access/client/requirements'):
+        with tempfile.TemporaryDirectory(prefix='factory-python-lock-') as temporary:
+            inputs = Path(temporary)
+            (inputs / 'requirements.in').write_text(edits.read(base + '.in'))
+            resolved = compile_lock(edits, 'python', inputs,
+                'mkdir /tmp/work && cd /tmp/work && python -m venv /tmp/compiler && '
+                '/tmp/compiler/bin/python -m pip install --upgrade pip pip-tools && '
+                '/tmp/compiler/bin/pip-compile --upgrade --strip-extras --no-header --no-annotate '
+                '--no-emit-index-url --no-emit-trusted-host --output-file requirements.txt /inputs/requirements.in '
+                '&& cp requirements.txt /outputs/requirements.txt', 'requirements.txt')
+            from packaging.requirements import Requirement
+            for line in resolved.splitlines():
+                if not line.strip() or line.startswith('#'):
+                    continue
+                requirement = Requirement(line)
+                pins = list(requirement.specifier)
+                if requirement.url or len(pins) != 1 or pins[0].operator != '==' or '*' in pins[0].version:
+                    raise ValueError(f'The Python lock compiler returned unsupported requirement {line!r}; expected an exact package pin.')
+            before = edits.read(base + '.txt')
+            after = '# Resolved build dependencies; direct requirements: ' + Path(base).name + '.in\n' + resolved
+            if sorted(line for line in before.splitlines() if '==' in line) != sorted(line for line in after.splitlines() if '==' in line):
+                edits.write(base + '.txt', after)
+                changed.append(base)
+    return {'current': 'resolved document and AWS SDK packages', 'available': changed or 'unchanged', 'changed': bool(changed)}
 
 
-def update(root=ROOT, *, apply=False, components=None):
+def update(root=ROOT, *, apply=False, components=None, refresh_os=False, check_lock=False):
     all_edits = Edits(root)
     result = {}
     resolvers = {'pi': pi, **{name: (lambda edits, name=name: agent(edits, name)) for name in ('codex', 'claude', 'agy')},
-                 'editor': editor, 'tools': tools, 'npm': lambda edits: npm_packages(edits, apply=apply),
-                 'python': lambda edits: python_packages(edits, apply=apply), 'bases': base_images}
-    if apply and (components is None or 'bases' in components):
+                 'editor': editor, 'tools': tools, 'npm': lambda edits: npm_packages(edits, apply=apply, check_lock=check_lock),
+                 'python': lambda edits: python_packages(edits, apply=apply), 'bases': base_images,
+                 'security': security_sources, 'extensions': extensions, 'host': host_packages, 'ci-tools': ci_tools, 'installers': installer_packages}
+    if apply and (refresh_os or components is not None and 'bases' in components):
         refresh_os_cache(all_edits)
     for name in components or resolvers:
         edits = Edits(root)
@@ -415,8 +749,8 @@ def update(root=ROOT, *, apply=False, components=None):
         try:
             row = resolvers[name](edits)
             all_edits.files = edits.files
-            result[name] = dict(row, status=('updated' if apply else 'available') if row['changed'] else 'current')
-        except (OSError, ValueError, KeyError, TypeError, StopIteration, subprocess.CalledProcessError) as error:
+            result[name] = dict(row, status=row.get('status') or (('updated' if apply else 'available') if row['changed'] else 'current'))
+        except (OSError, ValueError, KeyError, TypeError, StopIteration, subprocess.CalledProcessError, tarfile.TarError) as error:
             diagnostic = str(error)
             if isinstance(error, KeyError):
                 diagnostic = f'{name}: upstream metadata is missing required field {error.args[0]!r}. The component was left unchanged; inspect the vendor manifest and retry.'
@@ -432,16 +766,27 @@ def update(root=ROOT, *, apply=False, components=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--refresh-os', action='store_true', help='Invalidate the weekly OS package layers as well as updating declared dependencies')
+    parser.add_argument('--require-current', action='store_true', help='Reject a release when any selected dependency is stale, unchecked or unresolved')
+    parser.add_argument('--python-version', action='store_true', help='Print the selected container Python minor for dependency lock compilation')
     parser.add_argument('--apply', action='store_true', help='Write successfully resolved components; failed components remain unchanged')
     parser.add_argument('--root', type=Path, default=ROOT)
-    parser.add_argument('--components', nargs='+', choices=('pi','codex','claude','agy','editor','tools','npm','python','bases'))
-    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--components', nargs='+', choices=('pi','codex','claude','agy','editor','tools','npm','python','bases','security','extensions','host','ci-tools','installers'))
+    parser.add_argument('--output', type=Path)
     args = parser.parse_args()
-    result = update(args.root, apply=args.apply, components=args.components)
+    if args.python_version:
+        print(lock_python_version(args.root))
+        return 0
+    if args.output is None:
+        parser.error('--output is required unless --python-version is selected')
+    result = update(args.root, apply=args.apply, components=args.components, refresh_os=args.refresh_os, check_lock=True)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps(result, indent=2))
-    return int(any(row['status'] == 'failed' for row in result.values()))
+    if os.environ.get('GITHUB_OUTPUT'):
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as target:
+            target.write('available=' + str(any(row.get('changed') for row in result.values())).lower() + '\n')
+    return int(any(row['status'] == 'failed' or (args.require_current and row['status'] != 'current') for row in result.values()))
 
 
 if __name__ == '__main__':

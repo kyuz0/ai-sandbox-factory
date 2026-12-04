@@ -1,7 +1,7 @@
-FROM docker.io/library/node:24-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4 AS cli-tools
+FROM docker.io/library/node:24-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143 AS cli-tools
 # Refresh OS packages when applying a tested maintenance update, including local builds.
-ARG FACTORY_APT_REFRESH=46480320439-1
-ARG NPM_VERSION=11.21.3
+ARG FACTORY_APT_REFRESH=2026-12-04T13:49:45.086488+00:00
+ARG NPM_VERSION=12.2.3
 COPY cli-tools/ /opt/cli-tools/
 COPY shared/ /opt/cli-tools/
 RUN sh /opt/cli-tools/install.sh \
@@ -10,15 +10,20 @@ USER node
 RUN python3 /opt/cli-tools/check.py
 USER root
 
-FROM docker.io/library/node:24-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4 AS frostpi-build
+FROM docker.io/library/node:24-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143 AS frostpi-build
 WORKDIR /src
 COPY --from=frostpi / ./
-RUN npm exec --yes --package=pnpm@10.13.1 -- pnpm install --frozen-lockfile \
-    && npm exec --yes --package=pnpm@10.13.1 -- pnpm package:vsix \
+RUN set -eu; \
+    compiler="$(node -e 'const value = require("./package.json").packageManager; if (!/^pnpm@[0-9]+\.[0-9]+\.[0-9]+$/.test(value)) throw Error("FrostPi packageManager must select an exact pnpm release; received " + JSON.stringify(value)); process.stdout.write(value)')"; \
+    actual="$(npm exec --yes --package="$compiler" -- pnpm --version)"; \
+    expected="${compiler#pnpm@}"; \
+    if [ "$actual" != "$expected" ]; then printf 'FrostPi requires pnpm %s; selected compiler reported %s. Check its packageManager declaration.\n' "$expected" "$actual" >&2; exit 1; fi; \
+    npm exec --yes --package="$compiler" -- pnpm install --frozen-lockfile \
+    && npm exec --yes --package="$compiler" -- pnpm package:vsix \
     && /bin/sh -c 'set -- artifacts/FrostPi-*.vsix; test "$#" = 1 && cp "$1" /frostpi.vsix'
 
 FROM cli-tools
-ARG PI_VERSION=1.7.0
+ARG PI_VERSION=1.8.0
 ARG USER_UID=1000
 ARG USER_GID=1000
 RUN if [ "$USER_GID" != 1000 ]; then groupmod -g "$USER_GID" node; fi \

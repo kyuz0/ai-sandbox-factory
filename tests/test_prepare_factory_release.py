@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 import importlib.util
 from pathlib import Path
+from unittest.mock import Mock
 import subprocess
 import tempfile
 import unittest
@@ -42,6 +43,31 @@ class ReleaseRetry(unittest.TestCase):
         self.assertEqual(self.git('rev-parse','HEAD'),first)
         self.assertEqual(self.git('ls-remote','origin','refs/tags/v*').count('refs/tags/'),1)
         self.assertEqual(self.output.read_text().count('version='+version),2)
+
+    def test_failed_final_freshness_cannot_create_a_stable_tag(self):
+        freshness = Mock(side_effect=ValueError('sandbox-runtime newer stable version'))
+        with self.assertRaisesRegex(ValueError, 'sandbox-runtime newer'):
+            release.prepare(self.checkout, '123', self.output, now=self.now, freshness=freshness)
+        freshness.assert_called_once_with(self.checkout)
+        self.assertEqual(self.git('ls-remote', 'origin', 'refs/tags/v*'), '')
+        self.assertEqual(self.git('ls-remote', 'origin', 'refs/heads/main').split()[0], self.tested)
+        self.assertFalse(self.output.exists())
+
+    def test_resuming_existing_release_does_not_replace_its_original_resolution(self):
+        freshness = Mock()
+        release.prepare(self.checkout, '123', self.output, now=self.now, freshness=freshness)
+        freshness.assert_called_once_with(self.checkout)
+        self.git('checkout', '--detach', self.tested)
+        release.prepare(self.checkout, '123', self.output, now=self.now,
+                        freshness=Mock(side_effect=AssertionError('reselected an already published release')))
+
+    def test_changed_release_scripts_defer_to_the_new_checked_run(self):
+        (self.checkout / 'scripts').mkdir()
+        (self.checkout / 'scripts/release.py').write_text('new release behavior')
+        self.git('add', '.'); self.git('commit', '-qm', 'New release logic'); self.git('push', '-q', 'origin', 'HEAD:main')
+        self.git('checkout', '--detach', self.tested)
+        self.assertIsNone(release.prepare(self.checkout, '123', self.output, now=self.now))
+        self.assertEqual(self.git('ls-remote', 'origin', 'refs/tags/v*'), '')
 
     def test_a_newer_product_change_is_left_for_its_own_check_run(self):
         (self.checkout/'ai_sandbox_factory/test.py').write_text('newer package\n')

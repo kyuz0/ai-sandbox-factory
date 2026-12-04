@@ -109,12 +109,18 @@ Both fixtures accept `--candidate-index FILE`; CI runs them
 against the same candidate list as fresh startup.
 
 ```sh
-PYTHONPATH=.:tests .venv/bin/python -m unittest test_image_dependency_updates test_image_maintenance test_image_scan test_factory_notifications test_factory_image_publication test_image_sources test_selective_image_builds test_release_factory_images
+PYTHONPATH=.:tests .venv/bin/python -m unittest test_image_dependency_updates test_security_dependency_updates test_lock_compiler_isolation test_image_maintenance test_prepare_factory_release test_code_server_workspace_patch test_image_scan test_factory_notifications test_factory_image_publication test_image_sources test_selective_image_builds test_release_factory_images
 actionlint .github/workflows/*.yml
 ```
 
-Resolver fixtures cover stable updates, complete checksums and locks, partial
-upstream failures, unchanged versions and duplicate pins. Promotion checks reject
+Resolver fixtures cover stable updates, complete checksums and locks, upstream
+failures, unchanged versions, duplicate pins and unregistered manifests. Source
+fixtures detect stale nested dependencies even when the fork main SHA is
+unchanged. Publication tests require the final freshness check before a new tag
+and preserve recovery of an already published tag. Recipe-installer fixtures
+verify pnpm, Python package pins and npm archive integrity before replacing
+versions and checksums. Run these changed harnesses on the minimum and latest
+supported Python. Promotion checks reject
 a stale recipe, wrong digest or a branch changed after verification. Notification
 fixtures cover failed attempts, pagination, idempotency and repository scope.
 Selective-build tests cover unchanged sets, changed Pi inputs, stock-only changes,

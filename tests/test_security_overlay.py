@@ -26,6 +26,7 @@ class SecurityOverlay(unittest.TestCase):
             path = self.original / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(value)
+            path.chmod(0o644)
         self.source = {'commit': 'a' * 40, 'url': 'https://example.invalid/source', 'sha256': 'b' * 64}
 
     def test_new_production_inputs_arrive_without_a_fixture_allowlist_change(self):
@@ -159,7 +160,9 @@ class SecurityOverlay(unittest.TestCase):
                       source_inputs=inputs, execute=Mock(), inspect=Mock(return_value='c' * 64))
         expected = json.loads((self.output / 'managed-inputs.json').read_text())
         for name, content in values.items():
-            (self.context / name).write_bytes(content)
+            installed = self.context / name
+            installed.write_bytes(content)
+            installed.chmod(inputs[name]['mode'])
         overlay.verify(self.context, expected)
         (self.context / 'package.json').write_text('{"dependencies":{"changed":"1.0.0"}}')
         with self.assertRaisesRegex(ValueError, 'package.json.*missing or changed'):

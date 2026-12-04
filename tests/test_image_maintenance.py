@@ -108,9 +108,10 @@ class Promotion(unittest.TestCase):
     def test_partial_update_remains_incomplete_after_verified_safe_subset(self):
         report=self.root/maintenance.REPORT
         report.write_text(json.dumps({'base_commit':OTHER,'review_head':OLD,'components':{'agy':{'status':'failed','error':'Upstream HTTP 503','changed':False}}}))
-        with self.assertRaisesRegex(ValueError,'failed components'):
+        with self.assertRaisesRegex(ValueError,'Dependency update is incomplete.*HTTP 503'):
             maintenance.pull_request(SHA,STAGING,RUN)
-        self.assertEqual(self.api.call_args.args[2]['state'],'success')
+        self.api.assert_not_called()
+        self.assertFalse(any(call.args[:2] == ('git', 'push') for call in self.command.call_args_list))
 
     def test_existing_verified_branch_moves_only_with_its_original_lease(self):
         maintenance.pull_request(SHA,STAGING,RUN)
@@ -130,9 +131,9 @@ class Promotion(unittest.TestCase):
         report=self.root/maintenance.REPORT
         report.write_text(json.dumps({'components':{'agy':{'status':'failed','error':'HTTP 503','changed':False}}}))
         with patch.dict(os.environ,{'FACTORY_PROMOTION_INVENTORIES':str(self.root)}),patch.object(maintenance,'meaningful_update',return_value=False):
-            with self.assertRaisesRegex(ValueError,'check failed'):
+            with self.assertRaisesRegex(ValueError,'Dependency update is incomplete'):
                 maintenance.pull_request(SHA,STAGING,RUN)
-        with self.assertRaisesRegex(ValueError,'failed components'):
+        with self.assertRaisesRegex(ValueError,'Dependency update is incomplete'):
             maintenance.pull_request(SHA,maintenance.BRANCH+'-test-123-1',RUN)
         self.api.assert_not_called()
 

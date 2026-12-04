@@ -62,8 +62,17 @@ def published_components(report, run_id):
     return components
 
 
+def require_complete(components):
+    incomplete = [name for name, row in components.items() if row.get('status') not in ('current', 'updated')]
+    if incomplete:
+        details = '; '.join(f'{name}: {components[name].get("error") or components[name].get("status", "unchecked")}' for name in incomplete)
+        raise ValueError('Dependency update is incomplete; no stable update may retain unresolved or unchecked components. '
+                         + details + '. Fix the named component and rerun maintenance.')
+
+
 def prepare(report, test=False):
     repo()
+    require_complete(json.loads(report.read_text()))
     git_author()
     base = command('git', 'rev-parse', 'HEAD')
     branch = BRANCH + ('-test-' if test else '-staging-') + os.environ['GITHUB_RUN_ID'] + '-' + os.environ.get('GITHUB_RUN_ATTEMPT', '1')
@@ -81,7 +90,7 @@ def prepare(report, test=False):
              'base_commit': base, 'review_head': old[0] if old else ''}
     target = ROOT / REPORT
     target.write_text(json.dumps(value, indent=2) + '\n')
-    command('git', 'add', 'ai_sandbox_factory', REPORT)
+    command('git', 'add', 'ai_sandbox_factory', 'pyproject.toml', '.github/workflows', REPORT)
     command('git', 'commit', '-m', 'Update public container dependency candidates')
     command('git', 'push', 'origin', 'HEAD:refs/heads/' + branch)
     output(ref=command('git', 'rev-parse', 'HEAD'), branch=branch)
@@ -111,6 +120,7 @@ def pull_request(sha, branch, run_url):
     if not current or current[0] != sha:
         raise ValueError('The candidate branch changed during testing. Rerun maintenance against its current commit.')
     report = json.loads((ROOT / REPORT).read_text())
+    require_complete(report['components'])
     rows = ['| Component | Previous | Available | Result |', '|---|---|---|---|']
     failed = []
     for name, row in report['components'].items():

@@ -1,14 +1,35 @@
 """Publish a tested CalVer release, or resume that run's existing release."""
 from datetime import datetime, timezone
 import os
+import hashlib
+import json
 from pathlib import Path
 import re
 import subprocess
 
 PACKAGE = ('ai_sandbox_factory/', 'pyproject.toml', 'MANIFEST.in')
+CHECKED_SOURCE = (*PACKAGE, 'scripts/', '.github/workflows/')
 
 
-def prepare(root, run_id, output, *, now=None):
+def check_freshness(root, report):
+    from update_image_dependencies import update
+    components = ('pi', 'codex', 'claude', 'agy', 'editor', 'tools', 'npm', 'python',
+                  'bases', 'security', 'extensions', 'host', 'installers')
+    result = update(root, components=components, check_lock=True)
+    receipt = {'checked_at': datetime.now(timezone.utc).isoformat(),
+               'source_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip(),
+               'image_index_sha256': hashlib.sha256((Path(root) / 'ai_sandbox_factory/images.lock.json').read_bytes()).hexdigest(),
+               'components': result}
+    Path(report).write_text(json.dumps(receipt, indent=2) + '\n')
+    incomplete = [f'{name}: {row.get("error") or row.get("available")}'
+                  for name, row in result.items() if row['status'] != 'current']
+    if incomplete:
+        raise ValueError('Stable publication stopped because dependency freshness is unresolved: '
+                         + '; '.join(incomplete) + '. Refresh the affected dependency, test its candidate and retry. '
+                         + f'Full version receipt: {report}')
+
+
+def prepare(root, run_id, output, *, now=None, freshness=None):
     root=Path(root)
     def git(*args,check=True):
         return subprocess.run(['git',*map(str,args)],cwd=root,check=check,text=True,capture_output=True)
@@ -40,12 +61,16 @@ def prepare(root, run_id, output, *, now=None):
     while True:
         latest=revision('FETCH_HEAD')
         git('merge-base','--is-ancestor',tested,latest)
-        difference=git('diff','--quiet',tested,latest,'--',*PACKAGE,check=False)
+        difference=git('diff','--quiet',tested,latest,'--',*CHECKED_SOURCE,check=False)
         if difference.returncode==1:
             print('Main has newer package changes. Its own run will release them.')
             return None
         difference.check_returncode()
         git('checkout','--detach',latest)
+        # Resolve again immediately before the first stable tag. Retrying an
+        # already published tag above only completes its retained evidence.
+        if freshness is not None:
+            freshness(root)
         time=now or datetime.now(timezone.utc)
         version=f'{time.year}.{time.month}.{time.day}.{int(time.strftime("%H%M%S"))}'
         path=root/'pyproject.toml'
@@ -64,4 +89,9 @@ def prepare(root, run_id, output, *, now=None):
 
 
 if __name__=='__main__':
-    prepare(Path.cwd(),os.environ['GITHUB_RUN_ID'],os.environ['GITHUB_OUTPUT'])
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--freshness-report', type=Path, required=True)
+    args = parser.parse_args()
+    prepare(Path.cwd(), os.environ['GITHUB_RUN_ID'], os.environ['GITHUB_OUTPUT'],
+            freshness=lambda root: check_freshness(root, args.freshness_report))

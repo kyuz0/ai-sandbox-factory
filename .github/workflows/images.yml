@@ -124,9 +124,9 @@ jobs:
         with:
           name: planned-image-reuse
           path: ${{ runner.temp }}/reused
-      - uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with:
-          version: v0.76.2
+          version: v0.77.0
       - name: Scan retained inventories with the current database and policy
         run: python scripts/plan_factory_images.py scan --directory "$RUNNER_TEMP/reused"
       - uses: actions/upload-artifact@v4
@@ -182,9 +182,9 @@ jobs:
           read -ra roles <<< "$ROLES"
           export FACTORY_SOURCE_SHA="$(git rev-parse HEAD)"
           python scripts/plan_factory_images.py build --roles "${roles[@]}" --plan "$RUNNER_TEMP/reused/plan.json" --directory "$RUNNER_TEMP/image-result" "${args[@]}"
-      - uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with:
-          version: v0.76.2
+          version: v0.77.0
       - name: Inventory and scan each built image
         run: |
           podman system service --time=0 "unix:$RUNNER_TEMP/trivy-podman.sock" &

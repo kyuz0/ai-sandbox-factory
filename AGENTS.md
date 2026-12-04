@@ -222,6 +222,12 @@ native tool activation and formatting when wrapping execution.
 ## Async work and test isolation
 
 - Verify changed test harnesses on the declared minimum and latest stable Python before publishing.
+  Resolve child-script and fixture paths from their owning module, and exercise
+  the harness through its actual test runner. A direct run from the checkout
+  root does not cover a runner that changes the working directory.
+  Give permission-sensitive fixtures explicit file modes, and exercise them
+  under the application's private umask in a child process. Preserve the
+  caller's umask instead of assuming that newly created files are public.
   Scope filesystem substitutions to the program under test; do not replace
   standard-library factories globally.
 - Keep fault injection out of shared interpreter caches. Launch file-size-limit
@@ -723,6 +729,20 @@ an existing explanation instead of duplicating it.
 Keep private names, credentials, conversation history and investigation logs out of
 this public project. Add an example or test when it explains a contract better
 than another paragraph.
+
+Dependency maintenance must cover manifests inside pinned source archives and
+literal recipe installers as well as local locks. Derive duplicate version
+checks from their owning declaration; do not create a second stale pin in an
+installer assertion. A check must resolve its inputs before reporting current.
+Incomplete discovery or an unknown declaration blocks promotion. Keep ordinary
+dependency updates separate from weekly OS-cache invalidation, and recheck
+upstream versions before the first stable publication. An existing tag retry
+must finish that tag's retained evidence instead of minting a new release.
+Run lock compiler code without host publication credentials, checkout access or
+proxy-environment forwarding. Preserve the trusted input manifest and accept
+only validated regular lockfile outputs; reject symlinks and source-changing
+directives. Test credential exclusion and malicious compiler outputs through
+the real container boundary.
 
 Release versions use UTC CalVer. On pushes to `main`, GitHub starts the release
 workflow for changes to `ai_sandbox_factory/`, `pyproject.toml` or `MANIFEST.in`.

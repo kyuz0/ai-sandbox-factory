@@ -83,11 +83,11 @@ class PythonPolicyTests(unittest.TestCase):
             if name != 'python':
                 self.assertNotIn('runtime', job.get('strategy', {}).get('matrix', {}))
 
-    def test_only_container_lock_compiler_selects_its_own_python(self):
+    def test_all_host_jobs_use_shared_python_selection(self):
         exceptions = []
         for name in ('checks', 'images', 'maintenance'):
             for job, spec in workflow(name)['jobs'].items():
                 for step in spec.get('steps', []):
                     if step.get('uses', '').startswith('actions/setup-python@'):
                         exceptions.append((name, job, step['with']['python-version']))
-        self.assertEqual(exceptions, [('maintenance', 'prepare', '3.13')])
+        self.assertEqual(exceptions, [])

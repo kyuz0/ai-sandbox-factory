@@ -1,9 +1,9 @@
 # Maintaining Factory images
 
-Factory checks available versions and scans its published images daily. Each Monday it
-prepares a weekly update: stable agent versions, their download checksums,
-package locks and base-image digests. A relevant finding in a current image can
-start the same update workflow earlier. Daily scans inspect the published set;
+Factory checks available versions and scans its published images daily. New
+stable versions prepare an update through the existing candidate workflow.
+Each Monday it also refreshes cached OS packages. A relevant finding in a current
+image can start that OS refresh earlier. Daily scans inspect the published set;
 the blocking security gate applies to the replacement candidates. An already
 verified pending update is not rebuilt merely because the old release still has
 the findings it fixes.
@@ -40,35 +40,55 @@ and require a complete rebuild.
 - code-server, Betterwright and the other pinned npm tools, Python document
   packages, mitmproxy, AWS CLI and fd.
 - Base-image digests within the selected Node, Python and Debian families,
-  OS package updates, and bundled npm and pip versions. npm stays in its
-  supported major version so a maintenance update does not change how native
-  dependency installation works. The maintained Dockerfiles also invalidate
-  cached OS-update layers for local builds when an update is promoted.
+  OS package updates, and bundled npm and pip versions. New stable npm majors
+  are considered and must pass the same installation and client checks.
+- Security-package declarations and locks, their matching Sandbox Runtime and
+  Bubblewrap sources, host Python dependencies, recipe installers and the CI
+  scanner. Dependabot prepares grouped updates to GitHub Actions.
 
-Factory's own patched FrostPi commit remains a reviewed source pin. Maintenance
-does not replace the fork or automatically import upstream commits. User
-profiles and provider packages are outside this workflow.
+Compatible npm transitives and Python locks are resolved during checks as well
+as updates. Python lock compilation uses the Python minor selected by the
+container recipe. A small dependency update does not invalidate every image's
+OS-package cache; that remains part of the weekly or security-triggered refresh.
+The lock compilers run in rootless Podman using the official Node and Python
+images selected by those recipes. They receive staged inputs and an output
+directory, with no access to the checkout or publication credentials. The host
+validates their lockfiles and keeps its own dependency declarations.
+
+Factory's patched extension repositories keep their reviewed forks. Maintenance
+can consume a newer fork main revision; it does not replace the fork or merge
+upstream changes. The security repository owns its dependency-refresh PRs and
+checks source compatibility and the packaged Pi/FrostPi consumer before merge.
+Factory verifies that repository's nested dependencies and native sources even
+when its main commit has not changed. FrostPi prepares weekly upstream-sync draft
+PRs in its own repository, retaining the fork changes for review and testing.
+User profiles and provider packages remain
+outside this workflow.
 
 Factory applies a verified [workspace-initialization correction](https://github.com/coder/code-server/pull/8178)
 to code-server 4.146.0 during installation. The original vendor script is retained; a separate
 corrected script has its own cache identity. Prebuilt images and local or existing
 installations use the same helper. A running editor is left unchanged.
 Editor updates check compatibility before changing either architecture's pin.
-An incompatible editor release keeps its current pin while other component
-updates can proceed. Remove the correction when a verified upstream release
-includes the fix.
+A published build containing both upstream corrections uses the vendor assets
+directly. Unknown or incomplete implementations stop the update for compatibility
+review. The real browser workspace tests remain required.
 
-The updater reports previous and available versions. A failed component keeps
-its existing pins; successful components can form a tested partial update. The
-version report names failed components, and the cycle reports
-incomplete. Failed client or lifecycle checks prevent promotion.
+The updater reports previous and available versions. A failed resolver keeps
+its component unchanged for diagnosis, but an incomplete update cannot be
+promoted. Immediately before a new stable tag is published, Factory checks
+current upstream versions again and records the source commit, image-index hash
+and version results. A newer release or unresolved check stops publication;
+refresh and test the affected candidate before retrying. Retrying an already
+published tag completes its original image and evidence publication.
 
 ## Run or review an update
 
-Open **Actions → Factory image maintenance → Run workflow** and select `main`. Leave the weekly
-update option enabled to prepare candidates now. Disable it for a version and
-scan check; an unresolved protected-image finding can still trigger replacement
-candidates. The scheduled weekly run uses the same path.
+Open **Actions → Factory image maintenance → Run workflow** and select `main`.
+The default checks versions and scans, then prepares candidates for changed
+dependencies or urgent image fixes. Enable **Also refresh cached OS packages**
+when you intend to refresh those layers too; this can rebuild every image.
+The Monday schedule includes that OS refresh automatically.
 
 Automatic PR creation requires the repository's GitHub Actions PR-creation
 permission and the Actions variable `FACTORY_AUTOMATED_PRS=true`. GitHub bundles
