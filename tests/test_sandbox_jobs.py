@@ -93,6 +93,17 @@ class SandboxJobsTests(unittest.IsolatedAsyncioTestCase):
                 warning = str(app.screen.query_one('#system-packages-warning', Static).render())
                 for phrase in ('scripts can run as root', 'sandbox stays running'):
                     self.assertIn(phrase, warning)
+                information=app.screen.query_one('#system-packages-information')
+                self.assertTrue(information.collapsed)
+                details=str(app.screen.query_one('#system-packages-information-content',Static).render())
+                for phrase in ('cannot remove packages','future builds','failed or interrupted install'):
+                    self.assertIn(phrase,details)
+                    self.assertNotIn(phrase,warning)
+                information.collapsed=False
+                await pilot.pause()
+                information.collapsed=True
+                await pilot.pause()
+                self.assertIs(app.screen.query_one('#system-package-names',Input),field)
                 field.value = 'jq --allow-unauthenticated'
                 await pilot.press('enter')
                 error = str(app.screen.query_one('#system-packages-error').render())

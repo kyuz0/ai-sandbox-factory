@@ -1,4 +1,5 @@
 """Antigravity request-tool dispatch through the pinned synthetic provider harness."""
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -61,10 +62,10 @@ def main():
     sys.path.insert(0, '/opt/primary')
     from agy_client import KEYRING, configure_browser, configure_hub_permissions, configure_search, native_preferences
     with tempfile.TemporaryDirectory(prefix='factory-request-agy-') as temporary:
-        directory = Path(temporary)
-        home = directory / 'home'
+        directory = Path(os.environ.get('FACTORY_REQUEST_EXTERNAL_PROXY') or temporary)
+        home = Path(temporary) / 'home'
         home.mkdir()
-        env = {**os.environ, 'HOME': str(home), 'DBUS_SESSION_BUS_ADDRESS': 'unix:path=' + str(directory / 'bus'),
+        env = {**os.environ, 'HOME': str(home), 'DBUS_SESSION_BUS_ADDRESS': 'unix:path=' + str(Path(temporary) / 'bus'),
                'AGY_CLI_DISABLE_AUTO_UPDATE': 'true'}
         subprocess.run(['dbus-daemon', '--session', '--address=' + env['DBUS_SESSION_BUS_ADDRESS'], '--fork', '--nopidfile'], env=env, check=True)
         subprocess.run(['gnome-keyring-daemon', '--unlock', '--components=secrets'], env=env, input=b'\n', check=True, stdout=subprocess.DEVNULL)
@@ -81,12 +82,13 @@ def main():
         command = [str(Path(sys.executable).with_name('mitmdump')), '--listen-host', '127.0.0.1', '--listen-port', '19382',
                    '--set', 'confdir=' + str(directory / 'cert'), '--set', 'connection_strategy=lazy',
                    '--set', 'upstream_cert=false', '-s', str(Path(__file__).resolve())]
-        with (directory / 'proxy.log').open('w') as log:
-            proxy = subprocess.Popen(command, env=proxy_environment, stdout=log, stderr=subprocess.STDOUT)
+        external=bool(os.environ.get('FACTORY_REQUEST_EXTERNAL_PROXY'))
+        with (nullcontext() if external else (directory / 'proxy.log').open('w')) as log:
+            proxy = None if external else subprocess.Popen(command, env=proxy_environment, stdout=log, stderr=subprocess.STDOUT)
             try:
                 certificate = directory / 'cert/mitmproxy-ca-cert.pem'
                 while not certificate.exists():
-                    if proxy.poll() is not None:
+                    if proxy is not None and proxy.poll() is not None:
                         raise RuntimeError('Synthetic Antigravity provider exited: ' + (directory / 'proxy.log').read_text())
                     time.sleep(.05)
                 endpoint = 'http://127.0.0.1:19382'
@@ -103,8 +105,9 @@ def main():
                 Path('/tmp/model-events.jsonl').write_text((directory/'model-events.jsonl').read_text())
                 print(MARKER, flush=True)
             finally:
-                proxy.terminate()
-                proxy.wait()
+                if proxy is not None:
+                    proxy.terminate()
+                    proxy.wait()
 
 
 if __name__ == '__main__':

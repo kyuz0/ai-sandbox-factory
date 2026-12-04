@@ -288,20 +288,35 @@ def _withdraw(config, state):
 
 
 def restore_connection(config, state, workspace):
-    """Confirm rollback's request authority without starting a stopped workspace."""
+    """Reconcile an affected workspace; None means no previous container existed."""
     if not workspace:
+        (runtime(state,config)/'settings-request.json').unlink(missing_ok=True)
+        _withdraw(config,state)
         return
     if not workspace['State']['Running']:
         prepare(config, state, workspace, None)
     value=enrollment(config,state)
     installed=any(row.get('Destination') == MOUNT for row in workspace.get('Mounts', []))
-    if installed or value is not None and not value.get('disabled'):
+    if installed or value is not None:
         try:
             status = contract.loads((directory(state) / 'availability.json').read_bytes())
         except FileNotFoundError:
             status={'available':False,'message':'The restored request connection has no readiness record. Reopen this sandbox in Factory.'}
+        if status.get('unsupported_helper') and (value is None or value.get('disabled') and not value.get('committed',True)):
+            return  # This probe confirmed both unsupported access and withdrawal.
         if not status.get('available') or not value or not value.get('committed',True):
             raise ValueError(f'Cannot restore the previous settings-request connection: {status.get("message", "Its registration or revocation is not confirmed. Reopen this sandbox in Factory.")}')
+
+
+HELPER_PROBE = '''
+import json, runpy, sys
+from pathlib import Path
+helper = Path(sys.argv.pop(1))
+if not helper.is_file():
+    print(json.dumps({'factory_helper_unavailable': True}))
+else:
+    runpy.run_path(str(helper), run_name='__main__')
+'''
 
 
 def _prepare(config, state, workspace, image):
@@ -313,27 +328,29 @@ def _prepare(config, state, workspace, image):
     if workspace and not mount:
         manifest.unlink(missing_ok=True)
         _withdraw(config,state)
-        raise ValueError('This main agent sandbox predates settings requests. Review Container updates in Factory to install them without losing project files or saved chats.')
+        raise UnsupportedHelper('This main agent sandbox predates settings requests. Review Container updates in Factory to install them without losing project files or saved chats.')
     if mount and (mount.get('Name') != names(config, state.parent)[1] or mount.get('RW') is not False):
         manifest.unlink(missing_ok=True)
         _withdraw(config,state)
-        raise ValueError('The settings-request socket mount does not match this Factory state directory or is writable. Review Container updates to restore the managed read-only connection.')
+        raise UnsupportedHelper('The settings-request socket mount does not match this Factory state directory or is writable. Review Container updates to restore the managed read-only connection.')
     if workspace and workspace.get('State', {}).get('Running', True):
         command = [config['engine'], 'exec', workspace.get('Id', sandbox.names(config)[0]),
-                   '/usr/bin/python3', '-I', '/opt/cli-tools/request_client.py', 'tool-schema']
+                   '/usr/bin/python3', '-I', '-c', HELPER_PROBE, '/opt/cli-tools/request_client.py', 'tool-schema']
     else:
         image = (workspace or {}).get('Image') or image
         command = [config['engine'], 'run', '--rm', '--network=none', '--cap-drop=ALL',
                    '--security-opt=no-new-privileges', '--entrypoint=/usr/bin/python3', image,
-                   '-I', '/opt/cli-tools/request_client.py', 'tool-schema']
+                   '-I', '-c', HELPER_PROBE, '/opt/cli-tools/request_client.py', 'tool-schema']
         if config['engine'] == 'podman':
             command.insert(3, '--http-proxy=false')
     checked = sandbox.run(command, capture=True, check=False, stderr=subprocess.PIPE)
     if checked.returncode:
-        manifest.unlink(missing_ok=True)
-        raise UnsupportedHelper(f'This container profile does not provide the Factory request helper (exit {checked.returncode}): '
+        # A failed engine/helper process does not prove that support is absent.
+        # Preserve the live manifest and an owned mount for an ordinary retry.
+        raise ValueError(f'Cannot inspect the Factory request helper in this container profile (exit {checked.returncode}): '
                          f'{checked.stderr or checked.stdout or "No diagnostic output."} '
                          'For a built-in profile, review Container updates; for a custom profile, update its Factory base image.')
+    schema=None
     try:
         schema = json.loads(checked.stdout)
         capabilities = [row['properties']['type']['const'] for row in schema['properties']['request']['properties']['intent']['oneOf']]
@@ -344,6 +361,9 @@ def _prepare(config, state, workspace, image):
     if not matching:
         manifest.unlink(missing_ok=True)
         _withdraw(config,state)
+        if schema=={'factory_helper_unavailable':True}:
+            raise UnsupportedHelper('This container profile has no Factory request helper at /opt/cli-tools/request_client.py. '
+                                    'For a built-in profile, review Container updates; for a custom profile, update its Factory base image.')
         raise UnsupportedHelper('The workspace request helper does not match a supported Factory schema. Review Container updates before enabling requests.')
     value = enrollment(config, state)
     if value is None:
@@ -373,7 +393,7 @@ def prepare(config, state, workspace, image):
     try:
         mounts = _prepare(config, state, workspace, image)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        _write(status, {'available': False, 'message': str(error)})
+        _write(status, {'available': False, 'message': str(error),'unsupported_helper':isinstance(error,UnsupportedHelper)})
         print(f'Settings requests are unavailable for {config["name"]}: {error}', flush=True)
         # A previously installed manifest remains useful during a transient
         # receiver outage: the dedicated tool reports the actual transport error.

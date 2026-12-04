@@ -14,6 +14,14 @@ from ai_sandbox_factory import (container_update_apply as apply, container_updat
 
 
 class ContainerUpdateApplyTests(unittest.TestCase):
+    def test_helper_only_rollback_does_not_withdraw_unaffected_workspace_requests(self):
+        from ai_sandbox_factory import request_access
+        config={'name':'fixture','engine':'podman'}
+        with TemporaryDirectory() as temporary,patch.object(container_updates,'runtime_roles',return_value={}), \
+                patch.object(profile_services,'selected',return_value=[]),patch.object(request_access,'restore_connection') as restore:
+            apply.restore_runtime(config,temporary,{}, {},lambda label,action:action())
+        restore.assert_not_called()
+
     def test_stopped_rollback_restores_request_capabilities_without_starting_workspace(self):
         from ai_sandbox_factory import request_access
         config={'name':'fixture','engine':'podman'}

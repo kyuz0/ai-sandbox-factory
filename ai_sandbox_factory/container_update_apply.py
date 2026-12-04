@@ -127,7 +127,8 @@ def restore_runtime(config, state, previous, credentials, restore):
             restore('running state ' + name, lambda name=name, record=record: resume(name, record))
     if previous.get(workspace) and previous[workspace]['State']['Running']:
         restore('previous sandbox startup', lambda: sandbox.up(config, state, prepare_sign_in=False, workspace_only=True))
-    restore('previous settings-request connection',lambda:request_access.restore_connection(config,state,previous.get(workspace)))
+    if workspace in previous:
+        restore('previous settings-request connection',lambda:request_access.restore_connection(config,state,previous[workspace]))
 
 
 def apply(config, state, reviewed, *, apply_gate=None):

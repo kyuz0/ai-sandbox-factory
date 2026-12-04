@@ -36,12 +36,13 @@ class SkillPermissionTests(unittest.TestCase):
         self.assertIn('agent may change them', unprotected)
 
     def test_explicit_read_restrictions_are_preserved(self):
+        original = json.dumps(TEMPLATE, sort_keys=True)
         source = json.loads(json.dumps(TEMPLATE))
         source['permission']['external_directory_read'] = {'/opt/*':'deny', '/usr/*':'ask'}
         result = permissions(source, {})['permission']['external_directory_read']
         self.assertEqual(result['/opt/*'], 'deny')
         self.assertEqual(result['/usr/*'], 'ask')
-        self.assertNotIn('external_directory_read', TEMPLATE['permission'])
+        self.assertEqual(json.dumps(TEMPLATE, sort_keys=True), original)
 
     def test_explicit_surface_wide_rule_is_preserved(self):
         for action in ('deny','ask','allow'):

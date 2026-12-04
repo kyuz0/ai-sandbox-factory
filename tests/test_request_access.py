@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import secrets
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -15,6 +16,30 @@ from ai_sandbox_factory.sandbox_options import write_json
 
 
 class RequestAccess(unittest.TestCase):
+    def test_probe_distinguishes_missing_helper_from_process_failure(self):
+        helper=self.root/'probe-helper.py'
+        command=[sys.executable,'-I','-c',request_access.HELPER_PROBE,str(helper),'tool-schema']
+        missing=subprocess.run(command,text=True,capture_output=True,check=True)
+        self.assertEqual(json.loads(missing.stdout),{'factory_helper_unavailable':True})
+        helper.write_text('import json,sys\nassert sys.argv[1:]==["tool-schema"]\nprint(json.dumps({"supported":True}))\n')
+        found=subprocess.run(command,text=True,capture_output=True,check=True)
+        self.assertEqual(json.loads(found.stdout),{'supported':True})
+        helper.write_text('import sys\nprint("Synthetic helper startup failure",file=sys.stderr)\nsys.exit(2)\n')
+        failed=subprocess.run(command,text=True,capture_output=True)
+        self.assertEqual(failed.returncode,2)
+        self.assertIn('Synthetic helper startup failure',failed.stderr)
+
+    def test_failed_new_workspace_probe_retains_owned_socket_and_existing_manifest_for_retry(self):
+        self.enroll()
+        manifest=request_access.runtime(self.state,self.config)/'settings-request.json'
+        request_access._write(manifest,{'version':1,'token':'fixture'})
+        def failed_probe(argv,**kwargs):
+            return subprocess.CompletedProcess(argv,125,'','Synthetic engine connection reset') if 'tool-schema' in argv else self.engine(argv,**kwargs)
+        with patch.object(sandbox,'run',side_effect=failed_probe),redirect_stdout(io.StringIO()):
+            self.assertEqual(request_access.prepare(self.config,self.state,None,'fixture'),
+                             ['-v',self.volume+':'+request_access.MOUNT+':ro'])
+        self.assertTrue(manifest.exists())
+
     def test_disabled_registration_retries_with_same_identity_and_clears_disabled_before_send(self):
         value=self.enroll()
         request_access._write(request_access.directory(self.state)/'enrollment.json',{**value,'committed':False,'disabled':True})

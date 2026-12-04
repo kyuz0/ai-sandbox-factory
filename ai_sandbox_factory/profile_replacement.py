@@ -133,7 +133,8 @@ def recover_preparation(config, state, *, credentials=None):
             restore('previous sandbox startup',lambda: sandbox.up(original,state,prepare_sign_in=False))
             restore('previous settings-request connection',lambda:request_access.restore_connection(original,state,workspace))
         else:
-            restore('previous settings-request connection',lambda:request_access.restore_connection(original,state,workspace))
+            if sandbox.names(original)[0] in saved['runtime']:
+                restore('previous settings-request connection',lambda:request_access.restore_connection(original,state,workspace))
             for name, previous in saved['runtime'].items():
                 if previous and previous['State']['Running']:
                     def resume(previous=previous, name=name):

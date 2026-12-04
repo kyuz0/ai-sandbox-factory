@@ -902,7 +902,9 @@ class InstallSystemPackages(ChoiceDialog[list[str]]):
                     yield Input(id='system-package-names')
                     yield Static('Separate names with spaces or commas, for example jq ripgrep.', classes='setting-help')
                     yield Feedback(id='system-packages-error', markup=False)
-                yield Static(settings_effects.bullets(system_packages.INSTALL_NOTES[:2]), id='system-packages-warning')
+                yield Static(settings_effects.bullets(system_packages.REQUEST_NOTES[:3]), id='system-packages-warning')
+                with WrappingCollapsible(title='More information', collapsed=True, id='system-packages-information'):
+                    yield Static(settings_effects.bullets(system_packages.INSTALL_NOTES), id='system-packages-information-content')
             with Horizontal(classes='dialog-actions'):
                 yield Button('Cancel', id='system-packages-cancel')
                 yield Button('Install packages', id='system-packages-install', variant='primary')

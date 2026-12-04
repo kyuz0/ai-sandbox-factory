@@ -26,16 +26,37 @@ class HostRequests(unittest.TestCase):
     def test_confirmed_unsupported_schema_withdraws_authority_but_probe_failure_preserves_it(self):
         workspace={'State':{'Running':True},'Mounts':[{'Destination':request_access.MOUNT,
                    'Name':request_access.names(self.config,self.root)[1],'RW':False}]}
+        manifest=request_access.runtime(self.state,self.config)/'settings-request.json'
+        request_access._write(manifest,{'version':1,'token':self.token})
         with patch.object(sandbox,'run',return_value=subprocess.CompletedProcess([],125,'','Synthetic engine connection reset')), \
                 redirect_stdout(io.StringIO()):
             request_access.prepare(self.config,self.state,workspace,None)
         self.assertEqual(self.store.authenticate(self.token),self.instance)
         self.assertTrue(request_access.enrollment(self.config,self.state).get('committed',True))
-        manifest=request_access.runtime(self.state,self.config)/'settings-request.json'
-        request_access._write(manifest,{'version':1,'token':self.token})
+        self.assertTrue(manifest.exists())
         with patch.object(sandbox,'run',return_value=subprocess.CompletedProcess([],0,'{}','')), \
                 patch.object(request_access,'_owned',return_value={'State':{'Running':True}}),redirect_stdout(io.StringIO()):
             request_access.prepare(self.config,self.state,workspace,None)
+        self.assertFalse(manifest.exists())
+        value=request_access.enrollment(self.config,self.state)
+        self.assertTrue(value['disabled'])
+        self.assertFalse(value['committed'])
+        with self.assertRaises(PermissionError):
+            self.store.authenticate(self.token)
+        request_access.restore_connection(self.config,self.state,workspace)
+        # A later transport failure while restoring a supported helper cannot
+        # reuse the candidate's earlier acknowledged withdrawal as readiness.
+        with patch.object(sandbox,'run',return_value=subprocess.CompletedProcess([],125,'','Original helper probe connection reset')), \
+                redirect_stdout(io.StringIO()):
+            request_access.prepare(self.config,self.state,workspace,None)
+        with self.assertRaisesRegex(ValueError,'Original helper probe connection reset'):
+            request_access.restore_connection(self.config,self.state,workspace)
+
+    def test_rollback_without_a_previous_workspace_withdraws_candidate_registration(self):
+        manifest=request_access.runtime(self.state,self.config)/'settings-request.json'
+        request_access._write(manifest,{'version':1,'token':self.token})
+        with patch.object(request_access,'_owned',return_value={'State':{'Running':True}}):
+            request_access.restore_connection(self.config,self.state,None)
         self.assertFalse(manifest.exists())
         value=request_access.enrollment(self.config,self.state)
         self.assertTrue(value['disabled'])
@@ -76,6 +97,8 @@ class HostRequests(unittest.TestCase):
             request_access.restore_connection(self.config,self.state,record)
         with patch.object(request_access,'_owned',return_value={'State':{'Running':True}}):
             request_access._withdraw(self.config,self.state)
+        with redirect_stdout(io.StringIO()):
+            request_access.prepare(self.config,self.state,record,None)
         request_access.restore_connection(self.config,self.state,record)
         with self.assertRaises(PermissionError):
             self.store.authenticate(self.token)

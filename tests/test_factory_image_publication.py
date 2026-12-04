@@ -179,7 +179,7 @@ class NativeCandidateFixture(unittest.TestCase):
                     patch.object(subprocess, 'check_output', side_effect=list_images), \
                     patch.object(subprocess, 'run') as run, redirect_stdout(io.StringIO()):
                 fixture.check(index, 'codex')
-                requests.assert_called_once_with(built[0],None,'codex',installed=True,receiver_id='fixture-receiver',output=Path('/tmp/factory-native-request-codex'))
+                requests.assert_called_once_with(built[0],None,'codex',installed=True,receiver_id='fixture-receiver',model_image='fixture',output=Path('/tmp/factory-native-request-codex'))
         self.assertEqual(len(run.call_args_list), 2)
         self.assertEqual(run.call_args_list[0].args[0][-2:], ['--image', 'codex=' + built[0]])
         self.assertEqual(run.call_args_list[1].args[0], ['podman', 'rmi', *built])

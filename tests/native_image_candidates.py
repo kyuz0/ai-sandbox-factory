@@ -41,7 +41,7 @@ def check(index, agent):
         subprocess.run([sys.executable, str(ROOT / 'tests/connector_native_clients.py'),
                         '--agent', agent, '--image', agent + '=' + target], check=True)
         from settings_requests_clients import check as check_requests
-        check_requests(target,None,agent,installed=True,receiver_id=images['connector']['image_id'],output=Path('/tmp/factory-native-request-'+agent))
+        check_requests(target,None,agent,installed=True,receiver_id=images['connector']['image_id'],model_image=controller,output=Path('/tmp/factory-native-request-'+agent))
         print(f'PASS {agent}: candidate version, synthetic native auth and workspace connector permissions', flush=True)
     finally:
         result = subprocess.check_output(['podman', 'images', '--format', '{{.Repository}}:{{.Tag}}'], text=True)

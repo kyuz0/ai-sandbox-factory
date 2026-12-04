@@ -123,7 +123,10 @@ and Factory state root. Keep approval authority on the host. Bind each approval
 to the exact request, normalized operation and reviewed settings revision.
 Reconcile the restored workspace's request capabilities after rollback,
 including when it stays stopped. Force a failure after replacement registration
-and verify its previous capabilities before restarting or retrying. Take
+and verify its previous capabilities before restarting or retrying. An
+acknowledged token withdrawal proves revocation only; completing rollback
+also needs the current helper probe. Distinguish an absent prior workspace from
+an unaffected workspace when reconciling authority. Take
 lifecycle and job ownership before claiming it. Preserve a separate durable job
 receipt through worker failure and browser-job rotation. Treat the agent's reason
 as plain text and test a permitted request alongside forged decisions and stale reviews.

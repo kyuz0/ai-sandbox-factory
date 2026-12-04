@@ -504,6 +504,7 @@ class TUITests(unittest.TestCase):
             await pilot.press('q')
 
     async def test_repository_setup_and_key_display(self):
+        from test_sandbox_jobs import wait_for
         from ai_sandbox_factory.sandbox_tui import SSHScreen
         from ai_sandbox_factory.repository_ui import RepositorySetup, PublicKey, SSHDestinationFields
         from textual.widgets import Collapsible
@@ -521,8 +522,10 @@ class TUITests(unittest.TestCase):
                 await pilot.pause()
                 repository.scroll_visible(animate=False)
                 await pilot.pause()
-                await pilot.click('#ssh-repository')
-                await pilot.pause()
+                self.assertTrue(await pilot.click('#ssh-repository'),f'SSH repository control is not clickable at {size}: {repository.region}')
+                await wait_for(pilot,lambda:isinstance(app.screen,RepositorySetup) and
+                               bool(app.screen.query('#repository-url')) and
+                               app.screen.query_one('#repository-url',Input).region.height>0)
                 self.assertIsInstance(app.screen, RepositorySetup)
                 app.screen.query_one('#repository-url', Input).value = 'https://github.com/team/project'
                 await pilot.pause()

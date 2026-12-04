@@ -152,9 +152,10 @@ def engine(*args, check=True, **kwargs):
     return result
 
 
-def check(image, receiver_image, agent="pi", output=None, *, installed=False, receiver_id=None):
+def check(image, receiver_image, agent="pi", output=None, *, installed=False, receiver_id=None, model_image=None):
     name = 'factory-request-client-' + secrets.token_hex(6)
     receiver, volume = name + '-receiver', name + '-socket'
+    model_proxy=name+'-model'
     base = ['--pull=never','--network=none','--http-proxy=false','--userns=keep-id:uid=1000,gid=1000',
             '--cap-drop=ALL','--security-opt=no-new-privileges']
     with tempfile.TemporaryDirectory(prefix=name) as temporary:
@@ -267,7 +268,34 @@ def check(image, receiver_image, agent="pi", output=None, *, installed=False, re
                 result=engine('exec','-w','/workspace',name,'pi','--print','--no-session','--provider','fixture',
                               '--model','fixture','Factory settings request fixture')
             elif agent == 'agy':
-                result=engine('exec','-w','/workspace',name,'/opt/agy-proxy/bin/python','/fixture/settings_requests_agy.py')
+                if installed:
+                    # TLS interception belongs only to the synthetic service,
+                    # not to the production workspace being exercised.
+                    assert model_image,'The installed Antigravity fixture needs its verified controller image for the synthetic model proxy.'
+                    shared=stage/'model-runtime'
+                    shared.mkdir()
+                    engine('run','-d','--pull=never','--network=container:'+name,'--http-proxy=false',
+                           '--userns=keep-id:uid=1000,gid=1000','--user=1000:1000','--cap-drop=ALL',
+                           '--security-opt=no-new-privileges','--name',model_proxy,'--label',sandbox.LABEL+'='+name,
+                           '-v',str(stage)+':/fixture:ro,z','-v',str(shared)+':/fixture-model:rw,z',
+                           '--env','PYTHONPATH=/fixture','--env','FACTORY_REQUEST_MODEL_FIXTURE=/fixture-model',
+                           '--entrypoint','/bin/sh',model_image,'-c',
+                           'exec /opt/agy-proxy/bin/mitmdump --listen-host 127.0.0.1 --listen-port 19382 '
+                           '--set confdir=/fixture-model/cert --set connection_strategy=lazy --set upstream_cert=false '
+                           '-s /fixture/settings_requests_agy.py > /fixture-model/proxy.log 2>&1')
+                    deadline=time.monotonic()+30
+                    while not (shared/'cert/mitmproxy-ca-cert.pem').exists():
+                        running=json.loads(engine('inspect',model_proxy).stdout)[0]['State']['Running']
+                        if not running or time.monotonic()>deadline:
+                            diagnostic=(shared/'proxy.log').read_text() if (shared/'proxy.log').exists() else 'No proxy log was created.'
+                            raise RuntimeError('Synthetic Antigravity model proxy did not start: '+diagnostic)
+                        time.sleep(.05)
+                    # Only synthetic service data is shared. Product tools and
+                    # dependencies remain those installed in the workspace.
+                    result=engine('exec','-w','/workspace','--env','FACTORY_REQUEST_EXTERNAL_PROXY=/fixture/model-runtime',
+                                  name,'python3','/fixture/settings_requests_agy.py')
+                else:
+                    result=engine('exec','-w','/workspace',name,'/opt/agy-proxy/bin/python','/fixture/settings_requests_agy.py')
             else:
                 result=engine('exec','-w','/workspace',name,'python3','/fixture/native-driver.py',agent)
             if 'FACTORY REQUEST TOOL VERIFIED' not in result.stdout:
@@ -303,7 +331,7 @@ def check(image, receiver_image, agent="pi", output=None, *, installed=False, re
                 print(diagnostic,flush=True)
             raise
         finally:
-            engine('rm','-f','--ignore',name,receiver,check=False)
+            engine('rm','-f','--ignore',model_proxy,name,receiver,check=False)
             if installed:
                 request_access.forget(config,state)
             else:
