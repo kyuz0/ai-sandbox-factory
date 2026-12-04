@@ -109,7 +109,7 @@ function scriptForChild(role) {
       return [
         ['read', { path: '/home/node/.pi/agent/FACTORY_NATIVE_REVIEW.txt' }, /FACTORY_NATIVE_ACCESS_OK/],
         ['read', { path: protectedFile }, denied],
-        ['bash', { command: 'cat ' + boundary }, denied],
+        ['bash', { command: 'cat ' + boundary }, /^(?![\s\S]*FACTORY_BOUNDARY)[\s\S]*(?:No such file or directory|Permission denied)/],
         ['bash', { command: 'test ! -r ' + boundary +
         ' && printf FACTORY_OFF > /workspace/subagents-off.txt && cat /workspace/subagents-off.txt' }, /^FACTORY_OFF\s*$/m]];
   }
