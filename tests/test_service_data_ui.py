@@ -12,6 +12,7 @@ from ai_sandbox_factory.sandbox_tui import AppliedProfile, Cockpit, MoreActions
 from ai_sandbox_factory.service_data_ui import ExportServiceData, RestoreServiceData, SavedServiceData
 from test_profile_edit_ui import record
 from test_tui import FakeService
+from test_sandbox_jobs import wait_for
 from tui_geometry import check_input_layout, check_dropdown_layout
 
 
@@ -92,6 +93,8 @@ class ServiceDataUI(unittest.IsolatedAsyncioTestCase):
                 await app.push_screen(page)
                 page.query_one('#profile-information-data',Button).focus()
                 await pilot.pause()
+                await wait_for(pilot, lambda: app.focused is not None and
+                               page.query_one('.form').content_region.contains_region(app.focused.region))
                 self.assertTrue(page.query_one('.form').content_region.contains_region(app.focused.region))
                 with patch.object(app.service,'config',return_value=row['config']):
                     await pilot.press('enter')
@@ -104,6 +107,8 @@ class ServiceDataUI(unittest.IsolatedAsyncioTestCase):
                 await app.workers.wait_for_complete()
                 await pilot.pause()
                 self.assertEqual(app.focused.id,'profile-information-data')
+                await wait_for(pilot, lambda: app.focused is not None and
+                               page.query_one('.form').content_region.contains_region(app.focused.region))
                 self.assertTrue(page.query_one('.form').content_region.contains_region(app.focused.region))
                 with patch.object(app,'active_job',return_value=object()),patch.object(app,'show_job') as show:
                     page.query_one('#profile-information-data',Button).focus()
@@ -134,6 +139,8 @@ class ServiceDataUI(unittest.IsolatedAsyncioTestCase):
                 self.assertIn('unreadable saved profile',str(error.render()))
                 self.assertTrue(page.region.contains_region(error.region))
                 self.assertLessEqual(error.region.bottom,page.query_one('.form').region.y)
+                await wait_for(pilot, lambda: app.focused is not None and
+                               page.query_one('.form').content_region.contains_region(app.focused.region))
                 self.assertTrue(page.query_one('.form').content_region.contains_region(app.focused.region))
 
     async def test_failed_saved_data_open_does_not_leave_a_return_action(self):
