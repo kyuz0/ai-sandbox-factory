@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+import yaml
 
 REAL_RUN=subprocess.run
 ROOT=Path(__file__).resolve().parents[1]
@@ -296,14 +297,32 @@ class CandidateIndex(unittest.TestCase):
 
 
 class CadenceAndRetention(unittest.TestCase):
+    def test_workflow_identifies_weekly_and_dependency_reviews_separately(self):
+        review=yaml.safe_load((ROOT/'.github/workflows/maintenance.yml').read_text())['jobs']['review']
+        self.assertEqual(review['name'],
+                         "Prepare verified ${{ needs.plan.outputs.weekly == 'true' && 'weekly' || 'dependency' }} update")
+        self.assertIn('plan',review['needs'])
+
     def test_daily_success_does_not_masquerade_as_a_successful_weekly_cycle(self):
         now=datetime.now(timezone.utc)
         run={'id':123,'status':'completed','conclusion':'success','created_at':(now-timedelta(days=10)).isoformat(), 'updated_at':now.isoformat()}
+        for job in ({'name':'Prepare verified weekly update','conclusion':'skipped'},
+                    {'name':'Prepare verified dependency update','conclusion':'success'}):
+            def api(method,path,*args):
+                if '/pulls?' in path:return []
+                if path.endswith('/jobs?per_page=100'):return {'jobs':[job]}
+                return {'workflow_runs':[run]}
+            with self.subTest(job=job),patch.object(maintenance,'api',side_effect=api),self.assertRaisesRegex(ValueError,'No successful weekly'):
+                maintenance.overdue()
+
+    def test_completed_weekly_review_satisfies_the_weekly_cadence(self):
+        now=datetime.now(timezone.utc)
+        run={'id':123,'status':'completed','created_at':now.isoformat(),'updated_at':now.isoformat()}
         def api(method,path,*args):
             if '/pulls?' in path:return []
-            if path.endswith('/jobs?per_page=100'):return {'jobs':[{'name':'Prepare verified weekly update','conclusion':'skipped'}]}
+            if '/jobs?' in path:return {'jobs':[{'name':'Prepare verified weekly update','conclusion':'success'}]}
             return {'workflow_runs':[run]}
-        with patch.object(maintenance,'api',side_effect=api),self.assertRaisesRegex(ValueError,'No successful weekly'):
+        with patch.object(maintenance,'api',side_effect=api):
             maintenance.overdue()
 
     def test_initial_week_is_allowed_before_first_scheduled_weekly_cycle(self):

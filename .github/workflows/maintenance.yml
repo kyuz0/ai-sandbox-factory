@@ -266,7 +266,7 @@ jobs:
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
   review:
-    name: Prepare verified weekly update
+    name: Prepare verified ${{ needs.plan.outputs.weekly == 'true' && 'weekly' || 'dependency' }} update
     if: always() && needs.prepare.result == 'success' && needs.index.result == 'success' && needs.verify.result == 'success'
     needs: [plan, prepare, index, verify]
     runs-on: ubuntu-24.04
