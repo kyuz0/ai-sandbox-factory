@@ -53,6 +53,26 @@ class WorkspacePatchTests(unittest.TestCase):
             editor.prepare(self.root)
             editor.prepare(self.root, verify_installed=True)
 
+    def test_upstream_fixed_build_uses_original_assets_without_factory_copy(self):
+        self.upstream.write_bytes(self.corrected + b'\nnew upstream release')
+        before = {p.name: p.read_bytes() for p in self.directory.iterdir()}
+        with patch.object(editor, 'publish', side_effect=AssertionError('patched an upstream-fixed build')):
+            editor.prepare(self.root, check=True)
+            editor.prepare(self.root)
+            editor.prepare(self.root, verify_installed=True)
+        self.assertEqual({p.name: p.read_bytes() for p in self.directory.iterdir()}, before)
+
+    def test_partial_upstream_fix_or_stale_html_cannot_bypass_archive_checks(self):
+        for data in (editor.CHANGES[0][1], editor.CHANGES[1][1], self.corrected + editor.REBUILD):
+            with self.subTest(data=data):
+                self.upstream.write_bytes(data)
+                with self.assertRaisesRegex(ValueError, 'SHA-256'):
+                    editor.prepare(self.root)
+        self.upstream.write_bytes(self.corrected + b'new release')
+        self.entry.write_bytes(self.corrected_html)
+        with self.assertRaisesRegex(ValueError, 'SHA-256'):
+            editor.prepare(self.root, verify_installed=True)
+
     def test_interrupted_install_preserves_working_entry_point_and_retry_completes(self):
         publish = editor.publish
 

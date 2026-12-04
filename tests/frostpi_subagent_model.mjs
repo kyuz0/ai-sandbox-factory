@@ -106,7 +106,11 @@ function scriptForChild(role) {
     case 'MANUAL':
       return [[...escalation(role), /^FACTORY_REVIEW_MANUAL\s*$/m]];
     case 'OFF':
-      return [['bash', { command: 'test ! -r ' + boundary +
+      return [
+        ['read', { path: '/home/node/.pi/agent/FACTORY_NATIVE_REVIEW.txt' }, /FACTORY_NATIVE_ACCESS_OK/],
+        ['read', { path: protectedFile }, denied],
+        ['bash', { command: 'cat ' + boundary }, /^(?![\s\S]*FACTORY_BOUNDARY)[\s\S]*(?:No such file or directory|Permission denied)/],
+        ['bash', { command: 'test ! -r ' + boundary +
         ' && printf FACTORY_OFF > /workspace/subagents-off.txt && cat /workspace/subagents-off.txt' }, /^FACTORY_OFF\s*$/m]];
   }
 }
@@ -142,8 +146,12 @@ function scriptForParent(role) {
     case 'CRITICAL':
     case 'NATIVE':
     case 'MANUAL':
-    case 'OFF':
       return [[...delegate(role), new RegExp('FACTORY CHILD ' + role + ' OK')]];
+    case 'OFF':
+      return [
+        ['fixture_echo', { text: 'FACTORY_OFF_PARENT_ASK' }, /^FACTORY_OFF_PARENT_ASK\s*$/m],
+        [...delegate(role), /FACTORY CHILD OFF OK/],
+      ];
   }
 }
 
@@ -217,9 +225,7 @@ export function subagentReply({ messages, tools, choice }) {
     const step = steps[index];
     if (!step || reply.tool_call_id !== prefix + index) return failure('unexpected tool result ' + index);
     if (step[2] && !step[2].test(content(reply))) {
-      if (child && (step[0] === 'bash' || step[0] === 'bash_escalate')) {
-        console.log('SUBAGENT FIXTURE BASH RESULT', JSON.stringify(content(reply).slice(0, 350)));
-      }
+      console.log('SUBAGENT FIXTURE TOOL RESULT', JSON.stringify({tool: step[0], index, result: content(reply)}));
       return failure('unexpected result for ' + step[0] + ' step ' + index);
     }
   }

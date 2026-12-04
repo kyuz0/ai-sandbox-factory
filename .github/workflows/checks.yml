@@ -428,9 +428,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y podman
           python -m pip install -e .
-      - uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with:
-          version: v0.76.2
+          version: v0.77.0
       - name: Test the exact published native client
         env:
           AGENT: ${{ matrix.agent }}
@@ -464,9 +464,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y podman
           python -m pip install -e .
-      - uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with:
-          version: v0.76.2
+          version: v0.77.0
       - name: Pull and test the exact published helper and Pi images
         run: python scripts/build_factory_images.py --verify-index ai_sandbox_factory/images.lock.json --roles gateway inference ssh aws connector advisor pi-common pi-stock --output /tmp/factory-published-images.json
       - uses: actions/upload-artifact@v4
@@ -510,9 +510,27 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           fetch-depth: 0
+      - uses: ./.github/actions/setup-python
+      - name: Install dependency inspection tools and authenticate image metadata reads
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y podman skopeo
+          python -m pip install --upgrade packaging
+          printf '%s' "$DOCKERHUB_TOKEN" | skopeo login --authfile "$RUNNER_TEMP/release-image-auth.json" --username "$DOCKERHUB_USERNAME" --password-stdin docker.io
+          echo "REGISTRY_AUTH_FILE=$RUNNER_TEMP/release-image-auth.json" >> "$GITHUB_ENV"
       - name: Version and tag
         id: release
-        run: python3 scripts/prepare_factory_release.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/prepare_factory_release.py --freshness-report /tmp/factory-release-freshness.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-dependency-freshness
+          path: /tmp/factory-release-freshness.json
       - name: Retain released image tags and evidence
         if: steps.release.outputs.version != ''
         env:

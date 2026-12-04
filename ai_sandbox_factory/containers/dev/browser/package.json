@@ -13,5 +13,8 @@
   },
   "devDependencies": {
     "esbuild": "0.28.2"
+  },
+  "allowScripts": {
+    "bun": true
   }
 }

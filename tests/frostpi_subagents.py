@@ -167,6 +167,10 @@ def assert_trace(mode, case, trace):
         assert 'SUBAGENT CHILD NESTED CALL 0 subagent' in trace, trace
         assert 'SUBAGENT CHILD LEAF CALL 0 read' in trace, trace
         assert 'SUBAGENT CHILD LEAF OK' in trace, trace
+    if case == 'off':
+        assert 'SUBAGENT PARENT OFF CALL 0 fixture_echo' in trace, trace
+        for index, tool in enumerate(('read', 'read', 'bash', 'bash')):
+            assert f'SUBAGENT CHILD OFF CALL {index} {tool}' in trace, trace
 
 
 def async_statuses(inside):

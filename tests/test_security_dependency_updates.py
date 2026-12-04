@@ -1,0 +1,98 @@
+"""An unchanged source-fork revision cannot hide stale nested dependencies."""
+import gzip
+import hashlib
+import io
+import json
+from pathlib import Path
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+from test_image_dependency_updates import updates
+
+
+class SourceUpdates(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.pin = self.root / 'ai_sandbox_factory/containers/dev/security/sources.json'
+        self.pin.parent.mkdir(parents=True)
+        self.current = 'a' * 40
+        self.selected = self.current
+        self.runtime = '0.0.79'
+        self.available = '0.0.83'
+        self.workflow = True
+        self.extra = False
+        self.pin.write_text(json.dumps({'pi-packages': {'commit': self.current,
+            'url': 'https://codeload.github.com/kyuz0/pi-packages/tar.gz/' + self.current,
+            'sha256': hashlib.sha256(self.archive()).hexdigest()}}, indent=2))
+
+    def archive(self):
+        data = {
+            'package.json': {'name': 'security-fixture', 'dependencies': {'@anthropic-ai/sandbox-runtime': self.runtime}},
+            'packages/tool/package.json': {'name': 'local-tool', 'dependencies': {'@anthropic-ai/sandbox-runtime': self.runtime}},
+            'package-lock.json': {'packages': {'node_modules/@anthropic-ai/sandbox-runtime': {'version': self.runtime}}},
+            'scripts/container-sources.json': {
+                'sandbox-runtime': {'url': 'https://codeload.github.com/anthropics/sandbox-runtime/tar.gz/' + 'b' * 40, 'sha256': '1' * 64},
+                'bubblewrap': {'url': 'https://codeload.github.com/containers/bubblewrap/tar.gz/' + 'c' * 40, 'sha256': '2' * 64}},
+        }
+        if self.extra:
+            data['packages/tool/package.json']['dependencies']['unresolved'] = 'https://unmanaged.invalid/package'
+        blob = io.BytesIO()
+        with tarfile.open(fileobj=blob, mode='w') as package:
+            for name, value in data.items():
+                content = json.dumps(value).encode()
+                entry = tarfile.TarInfo('source/' + name); entry.size = len(content)
+                package.addfile(entry, io.BytesIO(content))
+        return gzip.compress(blob.getvalue(), mtime=0)
+
+    def fetch(self, url, **kwargs):
+        if url.endswith('/commits/main'): return {'sha': self.selected}
+        if url.startswith('https://codeload.github.com/kyuz0/'): return self.archive()
+        if 'registry.npmjs.org' in url: return {'version': self.available}
+        if url.endswith('/releases/latest'): return {'tag_name': 'v0.13.1'}
+        if '/git/ref/tags/' in url: return {'object': {'type': 'commit', 'sha': ('b' if 'sandbox-runtime' in url else 'c') * 40}}
+        if 'actions/workflows' in url:
+            return {'workflow_runs': [{'head_sha': self.selected, 'conclusion': 'success'}] if self.workflow else []}
+        raise AssertionError(url)
+
+    def test_unchanged_fork_head_does_not_hide_newer_nested_dependency(self):
+        before = self.pin.read_bytes()
+        with patch.object(updates, 'request', side_effect=self.fetch):
+            result = updates.update(self.root, apply=True, components=['security'])
+        self.assertEqual(result['security']['status'], 'failed')
+        self.assertIn('0.0.79 → 0.0.83', result['security']['error'])
+        self.assertIn('despite its main revision', result['security']['error'])
+        self.assertIn('compat-latest.yml', result['security']['error'])
+        self.assertEqual(self.pin.read_bytes(), before)
+
+    def test_verified_source_updates_commit_archive_and_checksum_together(self):
+        self.runtime = self.available
+        self.selected = 'd' * 40
+        with patch.object(updates, 'request', side_effect=self.fetch):
+            result = updates.update(self.root, apply=True, components=['security'])
+        self.assertEqual(result['security']['status'], 'updated')
+        value = json.loads(self.pin.read_text())['pi-packages']
+        self.assertEqual(value['commit'], self.selected)
+        self.assertTrue(value['url'].endswith(self.selected))
+        self.assertEqual(value['sha256'], hashlib.sha256(self.archive()).hexdigest())
+
+    def test_unknown_declaration_and_missing_exact_ci_keep_previous_source(self):
+        self.runtime = self.available
+        self.selected = 'd' * 40
+        for extra in (False, True):
+            self.extra = extra
+            self.workflow = False
+            before = self.pin.read_bytes()
+            with self.subTest(extra=extra), patch.object(updates, 'request', side_effect=self.fetch):
+                result = updates.update(self.root, apply=True, components=['security'])
+            self.assertEqual(result['security']['status'], 'failed')
+            self.assertEqual(self.pin.read_bytes(), before)
+            self.assertIn('freshness resolver' if extra else 'no successful compatibility workflow', result['security']['error'])
+
+    def test_missing_lockfile_is_not_a_silent_npm_skip(self):
+        path = self.root / 'ai_sandbox_factory/new-tool/package.json'
+        path.parent.mkdir(parents=True)
+        path.write_text('{"dependencies":{"new-tool":"1.0.0"}}')
+        result = updates.update(self.root, components=['npm'])
+        self.assertEqual(result['npm']['status'], 'failed')
+        self.assertIn('without a lockfile', result['npm']['error'])

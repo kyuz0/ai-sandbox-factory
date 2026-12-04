@@ -1,4 +1,4 @@
-"""Install Factory's multi-root workspace correction for the code-server 4.146.0 web build."""
+"""Use the upstream workspace fix, or prepare the verified code-server 4.146.0 correction."""
 import argparse
 import hashlib
 import os
@@ -62,8 +62,14 @@ def prepare(installation, *, check=False, verify_installed=False):
     entry = directory / 'workbench.html'
     sibling = directory / f'workbench.factory-{FACTORY_JS}.js'
     original = read_asset(upstream)
-    verify(upstream, original, UPSTREAM_JS)
     html = read_asset(entry)
+    # Upstream PR #8178 includes the same two corrections. Accept its emitted
+    # implementation only when both are present and the stale assignment is
+    # absent; an unrelated unknown build still requires compatibility review.
+    fixed_upstream = all(after in original for _, after in CHANGES) and REBUILD not in original
+    if fixed_upstream and b'/workbench/workbench.js"' in html and b'workbench.factory-' not in html:
+        return
+    verify(upstream, original, UPSTREAM_JS)
     html_digest = verify(entry, html, UPSTREAM_HTML, FACTORY_HTML)
     try:
         existing = read_asset(sibling)

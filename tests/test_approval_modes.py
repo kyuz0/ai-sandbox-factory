@@ -63,7 +63,9 @@ class ApprovalModeTests(unittest.TestCase):
         for mode in ('automatic','assisted','manual','off'):
             result=permissions({'permission':{}}, {'approval':mode})
             self.assertEqual(result['authorizerChain'], ['pi-auto-review'] if mode in ('automatic','assisted') else [])
-            self.assertIs(result['yoloMode'], mode == 'off')
+            self.assertNotIn('yoloMode', result)
+            legacy = permissions({'permission': {}, 'yoloMode': False}, {'approval': mode})
+            self.assertIs(legacy['yoloMode'], mode == 'off')
             self.assertTrue(guidance({'approval':mode}))
 
     def test_generated_settings_match_selected_mode(self):

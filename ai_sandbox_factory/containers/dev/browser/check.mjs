@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import './check-runtime.mjs';
 import { SandboxBrowser } from './browser.mjs';
 const browser = new SandboxBrowser();
 try {

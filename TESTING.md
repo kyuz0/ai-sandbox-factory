@@ -109,12 +109,18 @@ Both fixtures accept `--candidate-index FILE`; CI runs them
 against the same candidate list as fresh startup.
 
 ```sh
-PYTHONPATH=.:tests .venv/bin/python -m unittest test_image_dependency_updates test_image_maintenance test_image_scan test_factory_notifications test_factory_image_publication test_image_sources test_selective_image_builds test_release_factory_images
+PYTHONPATH=.:tests .venv/bin/python -m unittest test_image_dependency_updates test_security_dependency_updates test_lock_compiler_isolation test_image_maintenance test_prepare_factory_release test_code_server_workspace_patch test_image_scan test_factory_notifications test_factory_image_publication test_image_sources test_selective_image_builds test_release_factory_images
 actionlint .github/workflows/*.yml
 ```
 
-Resolver fixtures cover stable updates, complete checksums and locks, partial
-upstream failures, unchanged versions and duplicate pins. Promotion checks reject
+Resolver fixtures cover stable updates, complete checksums and locks, upstream
+failures, unchanged versions, duplicate pins and unregistered manifests. Source
+fixtures detect stale nested dependencies even when the fork main SHA is
+unchanged. Publication tests require the final freshness check before a new tag
+and preserve recovery of an already published tag. Recipe-installer fixtures
+verify pnpm, Python package pins and npm archive integrity before replacing
+versions and checksums. Run these changed harnesses on the minimum and latest
+supported Python. Promotion checks reject
 a stale recipe, wrong digest or a branch changed after verification. Notification
 fixtures cover failed attempts, pagination, idempotency and repository scope.
 Selective-build tests cover unchanged sets, changed Pi inputs, stock-only changes,
@@ -125,9 +131,31 @@ CI authentication fixtures cover missing secrets, inherited pull credentials and
 anonymous published-image verification. The stock-only plan handoff also covers
 a public registry namespace matching a login secret, which Actions filters from
 job outputs; the parent record travels in the plan artifact.
+
+For a security-package candidate, run:
+
+```sh
+.venv/bin/python tests/security_overlay.py --source-commit FULL_SHA --output /tmp/factory-security-check
+```
+
+It installs the candidate over the released Pi image using the production security installer,
+verifies Factory's complete managed inputs and archive-bound package manifests,
+then exercises delegated work and approvals in both Pi and FrostPi. Off mode
+also exercises local and forwarded permission requests, protected-file denials
+and refused inner-sandbox boundary access. Install
+Playwright's Chromium and the host `podman` and `socat` tools first. The fixture
+uses synthetic model responses, removes its own test resources and retains
+diagnostics in the output directory. Run `test_security_overlay` on the minimum
+and latest supported Python after changing this harness.
+
 For workflow changes, also run a candidate tag with unchanged recipes: all twelve
 digests must be reused, rescanned and included in the index, with no build jobs.
 Check a changed-image run against its plan and confirm unrelated digests stay fixed.
+Stock-image smoke checks open an in-memory SQLite database and execute a query,
+and run Bun to verify its selected version. These checks run against the final
+image after dependency installation and pruning, so a skipped native installer
+cannot pass through a JavaScript import or an existing launcher file alone.
+
 The native candidate fixture runs real client binaries with synthetic auth and
 the shipped workspace hooks. A missing model request fails explicitly.
 

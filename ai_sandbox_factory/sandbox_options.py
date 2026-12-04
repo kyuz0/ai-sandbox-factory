@@ -150,7 +150,10 @@ def permissions(template, selected):
     selected = options(selected)
     policy = json.loads(json.dumps(template))
     policy['authorizerChain'] = ['pi-auto-review'] if selected['approval'] in ('automatic', 'assisted') else []
-    policy['yoloMode'] = selected['approval'] == 'off'
+    # Existing sandboxes can retain an older permission package and template.
+    # New templates use the managed session mode instead of this retired key.
+    if 'yoloMode' in policy:
+        policy['yoloMode'] = selected['approval'] == 'off'
     rules = policy['permission']
     paths = rules.setdefault('path', {})
     for pattern in BROWSER_VAULT_PATTERNS:

@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       weekly:
-        description: Update pins and prepare a tested image PR now
+        description: Also refresh cached OS packages (may rebuild all images)
         type: boolean
-        default: true
+        default: false
   push:
     tags: ['image-maintenance-test-*']
 
@@ -63,6 +63,8 @@ jobs:
         run: python3 scripts/image_maintenance.py scan-set
 
   daily-check:
+    outputs:
+      available: ${{ steps.versions.outputs.available }}
     needs: plan
     if: needs.plan.outputs.weekly != 'true'
     runs-on: ubuntu-24.04
@@ -77,7 +79,10 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/setup-python
       - name: Install update inspection tools
-        run: sudo apt-get update && sudo apt-get install -y skopeo
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y podman skopeo
+          python -m pip install --upgrade packaging
       - &dockerhub-pulls
         name: Sign in to Docker Hub for image pulls
         env:
@@ -90,6 +95,7 @@ jobs:
           printf '%s' "$DOCKERHUB_TOKEN" | skopeo login --authfile "$authfile" --username "$DOCKERHUB_USERNAME" --password-stdin docker.io
           echo "REGISTRY_AUTH_FILE=$authfile" >> "$GITHUB_ENV"
       - name: Check available versions
+        id: versions
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/update_image_dependencies.py --output /tmp/factory-version-check.json
@@ -114,9 +120,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with:
-          version: v0.76.2
+          version: v0.77.0
       - name: Name the content-addressed inventory
         id: inventory
         env:
@@ -163,8 +169,8 @@ jobs:
         run: python3 scripts/image_maintenance.py scan-summary --reports /tmp/factory-scan-reviews
 
   prepare:
-    needs: [plan, security-update]
-    if: always() && needs.plan.result == 'success' && (needs.plan.outputs.weekly == 'true' || needs.security-update.outputs.urgent == 'true')
+    needs: [plan, security-update, daily-check]
+    if: always() && needs.plan.result == 'success' && (needs.plan.outputs.weekly == 'true' || needs.security-update.outputs.urgent == 'true' || needs.daily-check.outputs.available == 'true')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -176,23 +182,21 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      # pip-compile resolves document packages for the Debian Trixie image.
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
+      - uses: ./.github/actions/setup-python
       - name: Install lockfile and image inspection tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y skopeo
-          python -m pip install pip==25.2 pip-tools==7.5.2
+          sudo apt-get install -y podman skopeo
+          python -m pip install --upgrade packaging
       - *dockerhub-pulls
       - name: Resolve complete version, hash and lock updates
-        # A failed component remains unchanged and visible. Safe components can
-        # still be tested together; final reporting keeps the cycle incomplete.
-        continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/update_image_dependencies.py --apply --output /tmp/factory-version-updates.json
+          REFRESH_OS: ${{ needs.plan.outputs.weekly == 'true' || needs.security-update.outputs.urgent == 'true' }}
+        run: |
+          args=()
+          if [[ "$REFRESH_OS" == true ]]; then args+=(--refresh-os); fi
+          python3 scripts/update_image_dependencies.py --apply "${args[@]}" --output /tmp/factory-version-updates.json
       - name: Prepare the candidate commit
         id: branch
         env:

@@ -36,6 +36,8 @@ SMOKE = {
         ('pi', '--version'), sdk_check(), (browser_editor.INSTALL + '/bin/code-server', '--version'),
         ('python3', '/usr/local/lib/patch-code-server-workspace.py', '--verify', browser_editor.INSTALL),
         ('/opt/betterwright/chromium', '--version'),
+        ('node', '/opt/betterwright/check-runtime.mjs'),
+        ('node', '/opt/pi-knowledge/check.mjs'),
         ('python3', '/opt/sandbox/profile-check.py'), ('aws', '--version'),
         ('node', '-e', """
             const fs = require('node:fs');

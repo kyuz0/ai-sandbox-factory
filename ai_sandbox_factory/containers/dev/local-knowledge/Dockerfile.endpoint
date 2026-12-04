@@ -12,5 +12,6 @@ RUN npm_config_onnxruntime_node_install_cuda=skip npm ci --omit=dev --no-audit -
 
 FROM ${BASE_IMAGE}
 COPY --from=knowledge-build /opt/pi-knowledge /opt/pi-knowledge
-COPY extension.mjs index-policy.mjs /opt/pi-knowledge/
+COPY extension.mjs index-policy.mjs check.mjs /opt/pi-knowledge/
+RUN node /opt/pi-knowledge/check.mjs
 ENV PI_KNOWLEDGE_OFFLINE=true

@@ -21,6 +21,11 @@ from browser_editor_lifecycle import request
 from browser_editor_updates import workspace_config
 
 
+def enrollment_details(value):
+    """Keep live request tokens out of fixture assertion failures."""
+    return {key: value.get(key) for key in ('instance', 'capabilities', 'committed', 'disabled')} if value else value
+
+
 def check(root, fresh_image=None, *, previous_request_source=None, previous_image=None, previous_common=None):
     name = 'update-containers-' + uuid4().hex[:12]
     repository = 'localhost/' + name
@@ -182,7 +187,7 @@ def check(root, fresh_image=None, *, previous_request_source=None, previous_imag
             def verify_previous_requests(stopped=False):
                 if older_helper:
                     enrolled=request_access.enrollment(saved(),state)
-                    assert enrolled['instance']==instance and enrolled['capabilities']==older_capabilities,enrolled
+                    assert enrolled['instance']==instance and sorted(enrolled['capabilities'])==sorted(older_capabilities),enrollment_details(enrolled)
                     if stopped:
                         info=sandbox.inspect(saved(),workspace)
                         arguments=['podman','run','--rm','--pull=never','--network=none','--http-proxy=false',
@@ -193,14 +198,14 @@ def check(root, fresh_image=None, *, previous_request_source=None, previous_imag
                     else:
                         arguments=['podman','exec',workspace,'sandbox-request','schema']
                     schema=json.loads(sandbox.run(arguments,capture=True).stdout)
-                    assert schema['capabilities']==older_capabilities,schema
+                    assert sorted(schema['capabilities'])==sorted(older_capabilities),schema
                     current=settings_requests.Requests(operations.Service(state.parent)).show(config['name'])
                     assert current['id']==pending_request and current['state']=='pending',current
                 elif previous_image:
                     assert not (request_access.runtime(state,saved())/'settings-request.json').exists()
                     value=request_access.enrollment(saved(),state)
                     if value:
-                        assert value.get('disabled') and not value['committed'],value
+                        assert value.get('disabled') and not value['committed'],enrollment_details(value)
                         from settings_requests_receiver import CLIENT
                         probe={'version':1,'token':value['token'],'action':'status','body':{}}
                         result=json.loads(sandbox.run(['podman','run','--rm','--network=none','--http-proxy=false',
@@ -216,7 +221,7 @@ def check(root, fresh_image=None, *, previous_request_source=None, previous_imag
                 def fail_released_after_registration(*arguments,**keywords):
                     original_apply(*arguments,**keywords)
                     value=request_access.enrollment(saved(),state)
-                    assert value and 'install_system_packages' in value['capabilities'],value
+                    assert value and 'install_system_packages' in value['capabilities'],enrollment_details(value)
                     raise ValueError('fixture released post-registration failure')
                 reviewed=container_updates.plan(saved(),state)
                 assert reviewed['workspace'] and 'gateway' not in reviewed['roles'],reviewed
@@ -234,7 +239,7 @@ def check(root, fresh_image=None, *, previous_request_source=None, previous_imag
                 if not older_helper:
                     assert (state/'profile-preparation/record.json').exists()
                     value=request_access.enrollment(saved(),state)
-                    assert not value['committed'] and not value.get('disabled'),value
+                    assert not value['committed'] and not value.get('disabled'),enrollment_details(value)
                     profile_replacement.recover_preparation(saved(),state)
                     assert not (state/'profile-preparation').exists()
                 verify_editor(); verify_previous_requests()
@@ -462,7 +467,7 @@ with operation_locks.sandbox(config['name'], 'test interrupted container update'
             def fail_after_registration(*arguments,**keywords):
                 result=original_apply(*arguments,**keywords)
                 value=request_access.enrollment(saved(),state)
-                assert value and 'install_system_packages' in value['capabilities'],value
+                assert value and 'install_system_packages' in value['capabilities'],enrollment_details(value)
                 raise ValueError('fixture failure after request registration')
             with patch.object(profile_replacement,'apply',side_effect=fail_after_registration):
                 try:

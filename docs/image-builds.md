@@ -98,8 +98,9 @@ bundled sources, never users' profile folders, credentials or saved sandboxes.
 Without `--publish`, it writes a local build report and makes no registry changes.
 
 The **Factory image maintenance** Action checks versions and scans images daily,
-then prepares updated candidates each Monday on Linux amd64. Candidates need
-the exact published-image checks before their PR is ready for promotion.
+preparing updated candidates on Linux amd64 when dependencies change. It also
+refreshes cached OS packages each Monday. Candidates need the exact
+published-image checks before their PR is ready for promotion.
 [Maintenance, failure emails and older images](image-maintenance.md)
 
 The **Factory image candidates** Action builds and tests those candidates.

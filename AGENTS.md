@@ -222,6 +222,16 @@ native tool activation and formatting when wrapping execution.
 ## Async work and test isolation
 
 - Verify changed test harnesses on the declared minimum and latest stable Python before publishing.
+  Resolve child-script and fixture paths from their owning module, and exercise
+  the harness through its actual test runner. A direct run from the checkout
+  root does not cover a runner that changes the working directory.
+  Give permission-sensitive fixtures explicit file modes, and exercise them
+  under the application's private umask in a child process. Preserve the
+  caller's umask instead of assuming that newly created files are public.
+  Compare protocol capability collections by membership unless their order is
+  part of the contract. Exercise three or more capabilities and a different
+  registration order; two entries can accidentally match sorted storage order.
+  Keep live enrollment tokens out of fixture assertion diagnostics.
   Scope filesystem substitutions to the program under test; do not replace
   standard-library factories globally.
 - Keep fault injection out of shared interpreter caches. Launch file-size-limit
@@ -691,6 +701,12 @@ published images separately.
 Transfer public registry references between CI jobs through artifacts when they
 can contain a configured login name; secret filtering can suppress job outputs.
 Test the producer-to-consumer handoff, not just each helper in isolation.
+Dependency canaries must use the production installer and the complete managed
+input tree. Derive expected file contents and modes from the original production
+tree, not the staged fixture; test that a newly added managed input arrives
+without a fixture allowlist change. Verify installed inputs before starting
+clients. Stop dependent steps on the first setup failure. Inspect the actual
+tool reply before attributing a fixture failure to production behavior.
 Async, thread-pool, browser and proxy checks require local socket IPC. A restricted
 shell can allow creating a socket pair but block writes, leaving Python waiting
 at thread-pool shutdown. Use execution permissions that allow local sockets;
@@ -717,6 +733,24 @@ an existing explanation instead of duplicating it.
 Keep private names, credentials, conversation history and investigation logs out of
 this public project. Add an example or test when it explains a contract better
 than another paragraph.
+
+Dependency maintenance must cover manifests inside pinned source archives and
+literal recipe installers as well as local locks. Derive duplicate version
+checks from their owning declaration; do not create a second stale pin in an
+installer assertion. A check must resolve its inputs before reporting current.
+Incomplete discovery or an unknown declaration blocks promotion. Installer-major
+updates must exercise the installed native functionality, not just module imports
+or executable presence. Keep required install-script approvals in each owning
+manifest and test the selected binary version or a real native operation in the
+final image. Keep ordinary
+dependency updates separate from weekly OS-cache invalidation, and recheck
+upstream versions before the first stable publication. An existing tag retry
+must finish that tag's retained evidence instead of minting a new release.
+Run lock compiler code without host publication credentials, checkout access or
+proxy-environment forwarding. Preserve the trusted input manifest and accept
+only validated regular lockfile outputs; reject symlinks and source-changing
+directives. Test credential exclusion and malicious compiler outputs through
+the real container boundary.
 
 Release versions use UTC CalVer. On pushes to `main`, GitHub starts the release
 workflow for changes to `ai_sandbox_factory/`, `pyproject.toml` or `MANIFEST.in`.

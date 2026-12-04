@@ -3,5 +3,8 @@
   "private": true,
   "dependencies": {
     "pi-knowledge": "0.16.4"
+  },
+  "allowScripts": {
+    "better-sqlite3": true
   }
 }

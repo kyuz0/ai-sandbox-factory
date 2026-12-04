@@ -1,14 +1,128 @@
 {
-  "checked_at": "2026-12-03T23:31:19.828669+00:00",
-  "candidate_run": 47222759928,
+  "checked_at": "2026-12-04T14:23:21.985930+00:00",
+  "candidate_run": "47355203878",
   "components": {
-    "Factory image recipes": {
-      "current": "9ff82049f98e8bf94e8e0c13f1c27e005a00b3a0",
-      "available": "1c2cc9596e65705483afd27c6767731261a581cd",
+    "pi": {
+      "current": "1.8.0",
+      "available": "1.8.0",
+      "changed": false,
+      "status": "current"
+    },
+    "codex": {
+      "current": "0.174.0",
+      "available": "0.174.0",
+      "changed": false,
+      "status": "current"
+    },
+    "claude": {
+      "current": "2.1.336",
+      "available": "2.1.336",
+      "changed": false,
+      "status": "current"
+    },
+    "agy": {
+      "current": "1.5.24",
+      "available": "1.5.24",
+      "changed": false,
+      "status": "current"
+    },
+    "editor": {
+      "current": "4.146.0",
+      "available": "4.146.0",
+      "changed": false,
+      "status": "current"
+    },
+    "tools": {
+      "current": "explicit tool versions",
+      "available": "unchanged",
+      "changed": false,
+      "status": "current"
+    },
+    "npm": {
+      "current": "locked packages",
+      "available": [
+        "ai_sandbox_factory/containers/dev/compaction-recall/package.json: compatible dependency lock refreshed",
+        "@smithy/signature-v4: 5.7.5 \u2192 5.7.6"
+      ],
       "changed": true,
       "status": "updated"
+    },
+    "python": {
+      "current": "resolved document and AWS SDK packages",
+      "available": "unchanged",
+      "changed": false,
+      "status": "current"
+    },
+    "bases": {
+      "current": "declared base tags",
+      "available": "unchanged",
+      "changed": false,
+      "status": "current"
+    },
+    "security": {
+      "current": "22e2c39103d85259876cea65f2366d5e91dad5a5",
+      "available": "22e2c39103d85259876cea65f2366d5e91dad5a5",
+      "changed": false,
+      "checked_dependencies": {
+        "@anthropic-ai/sandbox-runtime": "0.0.83",
+        "@earendil-works/pi-ai": "1.8.0",
+        "@earendil-works/pi-coding-agent": "1.8.0",
+        "@gotgenes/pi-permission-system": "46.1.1",
+        "@earendil-works/pi-tui": "1.8.0",
+        "jiti": "2.7.0",
+        "pi-goal": "0.1.7",
+        "pi-schedule-prompt": "0.5.1",
+        "pi-subagents": "0.90.0",
+        "typebox": "1.4.7",
+        "@types/node": "26.6.11",
+        "typescript": "7.0.2"
+      },
+      "native_sources": {
+        "sandbox-runtime": {
+          "url": "https://codeload.github.com/anthropics/sandbox-runtime/tar.gz/0bbebed0aa9a8e628dc4df8bc30293550a1988eb",
+          "sha256": "d40c2b02cdf600915c762c4603bdf31f31b761b8c01a3cea84dde869f0ca7d32"
+        },
+        "bubblewrap": {
+          "url": "https://codeload.github.com/containers/bubblewrap/tar.gz/362936aea0d5c6e70f7af75d2d44b5a914cb4ba2",
+          "sha256": "b14d917140deeee7c0696feb49a93699f1a4c745125d28e9dc8d8775ac7a5a45"
+        }
+      },
+      "status": "current"
+    },
+    "extensions": {
+      "current": "reviewed extension sources",
+      "available": "unchanged",
+      "changed": false,
+      "status": "current"
+    },
+    "host": {
+      "current": "Factory host dependencies",
+      "available": "unchanged",
+      "changed": false,
+      "checked_dependencies": {
+        "textual": "8.2.8",
+        "textual-fspicker": "1.1.0",
+        "pyfiglet": "1.0.4",
+        "packaging": "26.4",
+        "argon2-cffi": "25.1.0",
+        "PyYAML": "6.0.4",
+        "keyring": "25.7.0"
+      },
+      "status": "current"
+    },
+    "ci-tools": {
+      "current": "CI scanner and setup action",
+      "available": "Trivy 0.77.0, setup-trivy v0.3.1",
+      "changed": false,
+      "status": "current"
+    },
+    "installers": {
+      "current": "recipe installer versions and verified npm archives",
+      "available": "unchanged",
+      "changed": false,
+      "status": "current"
     }
   },
-  "base_commit": "9ff82049f98e8bf94e8e0c13f1c27e005a00b3a0",
+  "base_commit": "d14ffe6c01d69a7bd1ee89cba1886a8e7ef25ab3",
   "review_head": ""
 }

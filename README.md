@@ -52,8 +52,8 @@ continues to forward to the new application. [Migration details](docs/usage.md#u
 Factory images and local builds. Custom profile additions are built locally.
 [Image setup](docs/image-builds.md)
 
-Factory checks prebuilt images for vulnerabilities daily and tests dependency
-updates each Monday before submitting them for review.
+Factory scans prebuilt images for vulnerabilities and checks dependency updates
+daily. Cached OS packages are refreshed each Monday. Updates are tested before review.
 Verified images are reused when their build inputs are unchanged.
 [Image maintenance and scan policy](docs/image-maintenance.md)
 
