@@ -1,6 +1,6 @@
 {
-  "checked_at": "2026-12-04T14:23:21.985930+00:00",
-  "candidate_run": "47355203878",
+  "checked_at": "2026-12-04T17:31:44.051871+00:00",
+  "candidate_run": "47387200885",
   "components": {
     "pi": {
       "current": "1.8.0",
@@ -41,8 +41,9 @@
     "npm": {
       "current": "locked packages",
       "available": [
-        "ai_sandbox_factory/containers/dev/compaction-recall/package.json: compatible dependency lock refreshed",
-        "@smithy/signature-v4: 5.7.5 \u2192 5.7.6"
+        "typebox: 1.4.7 \u2192 1.4.8",
+        "typebox: 1.4.7 \u2192 1.4.8",
+        "ai_sandbox_factory/containers/dev/web-access/package.json: compatible dependency lock refreshed"
       ],
       "changed": true,
       "status": "updated"
@@ -61,8 +62,8 @@
     },
     "security": {
       "current": "22e2c39103d85259876cea65f2366d5e91dad5a5",
-      "available": "22e2c39103d85259876cea65f2366d5e91dad5a5",
-      "changed": false,
+      "available": "3ec446543ebcbc3c59e4a44726021d1ead37c704",
+      "changed": true,
       "checked_dependencies": {
         "@anthropic-ai/sandbox-runtime": "0.0.83",
         "@earendil-works/pi-ai": "1.8.0",
@@ -73,7 +74,7 @@
         "pi-goal": "0.1.7",
         "pi-schedule-prompt": "0.5.1",
         "pi-subagents": "0.90.0",
-        "typebox": "1.4.7",
+        "typebox": "1.4.8",
         "@types/node": "26.6.11",
         "typescript": "7.0.2"
       },
@@ -87,7 +88,7 @@
           "sha256": "b14d917140deeee7c0696feb49a93699f1a4c745125d28e9dc8d8775ac7a5a45"
         }
       },
-      "status": "current"
+      "status": "updated"
     },
     "extensions": {
       "current": "reviewed extension sources",
@@ -123,6 +124,6 @@
       "status": "current"
     }
   },
-  "base_commit": "d14ffe6c01d69a7bd1ee89cba1886a8e7ef25ab3",
-  "review_head": ""
+  "base_commit": "abeeac0766c917d2684918ade8c0c3aa807c9918",
+  "review_head": "5dd815bbac8e312b031c6c597f176dbe8af2dfd7"
 }
