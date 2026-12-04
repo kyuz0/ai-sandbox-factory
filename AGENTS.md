@@ -232,6 +232,11 @@ native tool activation and formatting when wrapping execution.
   part of the contract. Exercise three or more capabilities and a different
   registration order; two entries can accidentally match sorted storage order.
   Keep live enrollment tokens out of fixture assertion diagnostics.
+  Browser command fixtures must verify the focused palette and selected label
+  before keyboard acceptance. A disappearing menu succeeds only when the
+  intended result is independently observed. Force moving options, completed
+  navigation, lost focus and wrong selection in regressions; do not force-click
+  an unstable option or send Enter to an unrelated control.
   Scope filesystem substitutions to the program under test; do not replace
   standard-library factories globally.
 - Keep fault injection out of shared interpreter caches. Launch file-size-limit
