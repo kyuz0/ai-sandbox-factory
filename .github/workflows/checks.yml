@@ -47,7 +47,7 @@ jobs:
         runtime: [minimum, latest]
         group: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
@@ -61,7 +61,7 @@ jobs:
     outputs:
       package_changed: ${{ steps.package.outputs.changed }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
@@ -89,7 +89,7 @@ jobs:
             *) exit "$status" ;;
           esac
       - uses: ./.github/actions/setup-python
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - name: Require dependency pins on main
@@ -115,12 +115,12 @@ jobs:
     env:
       CANDIDATE_INDEX_FILE: ${{ inputs.candidate_index != '' && '/tmp/factory-published-candidate/images.lock.json' || inputs.published_candidates && 'ai_sandbox_factory/images.lock.json' || '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: inputs.candidate_index != ''
         with:
           name: ${{ inputs.candidate_index }}
@@ -278,7 +278,7 @@ jobs:
             args+=(--candidate-index "$CANDIDATE_INDEX_FILE")
           fi
           python tests/container_updates_native.py "${args[@]}" 2>&1 | tee /tmp/factory-fresh-sandbox/native-container-updates.log
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: fresh-sandbox
@@ -290,11 +290,11 @@ jobs:
     env:
       CANDIDATE_INDEX_FILE: ${{ inputs.candidate_index != '' && '/tmp/factory-published-candidate/images.lock.json' || inputs.published_candidates && 'ai_sandbox_factory/images.lock.json' || '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: inputs.candidate_index != ''
         with:
           name: ${{ inputs.candidate_index }}
@@ -325,7 +325,7 @@ jobs:
           df -h "$factory_graphroot" /tmp
           df -i "$factory_graphroot" /tmp
           podman system df
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: prebuilt-images
@@ -342,12 +342,12 @@ jobs:
     env:
       CANDIDATE_INDEX_FILE: ${{ inputs.candidate_index != '' && '/tmp/factory-published-candidate/images.lock.json' || inputs.published_candidates && 'ai_sandbox_factory/images.lock.json' || '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: inputs.candidate_index != ''
         with:
           name: ${{ inputs.candidate_index }}
@@ -382,7 +382,7 @@ jobs:
           df -h "$factory_graphroot" /tmp
           df -i "$factory_graphroot" /tmp
           podman system df
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: released-image-upgrade
@@ -392,7 +392,7 @@ jobs:
     outputs:
       enabled: ${{ steps.plan.outputs.enabled }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
@@ -423,7 +423,7 @@ jobs:
       matrix:
         agent: [codex, claude, agy]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
@@ -444,12 +444,12 @@ jobs:
         env:
           AGENT: ${{ matrix.agent }}
         run: python scripts/scan_factory_images.py --index ai_sandbox_factory/images.lock.json --roles "controller-$AGENT" native-common --output /tmp/factory-native-scan
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: published-${{ matrix.agent }}-scan
           path: /tmp/factory-native-scan
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: published-${{ matrix.agent }}-requests
@@ -459,7 +459,7 @@ jobs:
     if: needs.published-plan.outputs.enabled == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
@@ -474,14 +474,14 @@ jobs:
           version: v0.77.0
       - name: Pull and test the exact published helper and Pi images
         run: python scripts/build_factory_images.py --verify-index ai_sandbox_factory/images.lock.json --roles gateway inference ssh aws connector advisor pi-common pi-stock --output /tmp/factory-published-images.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: published-image-versions
           path: /tmp/factory-published-images.json
       - name: Recheck current advisories before promotion
         run: python scripts/scan_factory_images.py --index ai_sandbox_factory/images.lock.json --roles gateway inference ssh aws connector advisor pi-common pi-stock --output /tmp/factory-helper-scan
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: published-helper-scan
@@ -511,7 +511,7 @@ jobs:
       contents: write
       actions: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.sha }}
           fetch-depth: 0
@@ -531,7 +531,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/prepare_factory_release.py --freshness-report /tmp/factory-release-freshness.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: release-dependency-freshness

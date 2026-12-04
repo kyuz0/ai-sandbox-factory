@@ -42,7 +42,7 @@ jobs:
     steps:
       # Only the notifier from the default branch runs; the reported run's
       # commit, artifacts and logs are never checked out or read.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
