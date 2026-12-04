@@ -416,7 +416,9 @@ class ProfileEditUI(unittest.IsolatedAsyncioTestCase):
                                        ReviewProfile(record(True),review())):
                             await app.push_screen(screen)
                             await pilot.pause()
-                            check_input_layout(screen)
+                            checked = check_input_layout(screen)
+                            if isinstance(screen,EditProfile) and not screen.record['config'].get(profile_edit.EDIT):
+                                self.assertIn('profile-edit-folder', checked)
                             if isinstance(screen,AppliedProfile):
                                 expected = 'View editable copy…' if screen.record['config'].get(profile_edit.EDIT) else 'Create editable copy…'
                                 control = screen.query_one('#profile-information-edit', Button)

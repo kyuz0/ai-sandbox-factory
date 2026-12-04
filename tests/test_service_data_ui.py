@@ -184,7 +184,7 @@ class ServiceDataUI(unittest.IsolatedAsyncioTestCase):
                     await pilot.pause()
                     self.assertIsInstance(app.screen,ExportServiceData)
                     self.assertEqual(app.focused.id,'service-export-path')
-                    check_input_layout(app.screen)
+                    self.assertIn('service-export-path', check_input_layout(app.screen))
                     app.screen.query_one('#service-export-path',Input).value = ''
                     app.screen.query_one('#service-export-go',Button).press()
                     await pilot.pause()

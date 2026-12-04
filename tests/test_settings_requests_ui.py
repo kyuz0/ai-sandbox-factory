@@ -93,13 +93,14 @@ class RequestUI(unittest.IsolatedAsyncioTestCase):
             information.collapsed=False
             await pilot.pause()
             self.assertIn('Edit the profile','\n'.join(str(widget.render()) for widget in information.query(Static)))
-            screen.load()
-            await wait_for(pilot,lambda:screen.review is not None and screen._request_reading is None)
+            manager.reviewed['information'] = [*INSTALL_NOTES, 'Current package review.']
+            await screen.load().wait()
+            self.assertIn('Current package review.', '\n'.join(str(widget.render()) for widget in information.query(Static)))
             self.assertFalse(information.collapsed)
             manager.current['id']='c'*32
             manager.reviewed['id']='c'*32
-            screen.load()
-            await wait_for(pilot,lambda:screen.current['id']=='c'*32 and screen.review is not None and screen._request_reading is None)
+            await screen.load().wait()
+            self.assertEqual(screen.current['id'],'c'*32)
             self.assertTrue(information.collapsed)
             self.assertEqual(screen.review['review_id'],REVIEW_ID)
             approve=screen.query_one('#request-approve',Button)

@@ -311,8 +311,11 @@ native tool activation and formatting when wrapping execution.
   Setup actions retained in Jobs must match the latest change to that sandbox
   and connection, including changes from a reopened Settings screen. Test an
   obsolete action alongside a current action that still opens its setup form.
-  When a test expects a genuinely asynchronous change, wait for that specific result instead of
-  assuming a timer ran during `pilot.pause()`. Screen-stack insertion precedes
+  When a test expects a genuinely asynchronous change, wait for that specific
+  result instead of assuming a timer ran during `pilot.pause()`. A refresh
+  predicate must belong to the new worker or request; a previous review can
+  already satisfy a non-empty-state check. Wait for the exact refresh and
+  assert its newly rendered result. Screen-stack insertion precedes
   completed mounting; await the mounted view before a test tears it down. Test
   real Q/Ctrl+Q dispatch separately from forced task cancellation. For real subprocesses, wait for
   a worker milestone and include its status and recent output on timeout.
@@ -370,6 +373,8 @@ native tool activation and formatting when wrapping execution.
   date, and tested export and restore actions. Job output alone is not a usable
   recovery workflow. State who keeps the data, when and where it is stored, and
   what deletes it.
+- Geometry helpers can skip hidden controls. Assert that every control required
+  by the tested form was actually checked; an empty set is not layout evidence.
 - Check conditional actions inside their parent's visible area. A button with
   the right height can still be hidden by a zero-width or clipped container.
 - Before applying an unavoidable restart or loss, name the sandbox, the work

@@ -323,7 +323,7 @@ class RepositoryUI(unittest.IsolatedAsyncioTestCase):
                     await pilot.pause()
                     self.assertTrue(app.screen.query_one('#repository-service-setting').display)
                     self.assertIs(app.screen.query_one('#repository-service', Select).value, Select.NULL)
-                    check_input_layout(app.screen)
+                    self.assertIn('repository-https-url', check_input_layout(app.screen))
                     check_dropdown_layout(app.screen)
                     check_checkbox_alignment(app.screen)
                     for identifier in ('repository-choice-cancel', 'repository-choice-save'):
