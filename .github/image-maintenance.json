@@ -1,6 +1,6 @@
 {
   "checked_at": "2026-12-04T14:23:21.985930+00:00",
-  "candidate_run": "47348271919",
+  "candidate_run": "47355203878",
   "components": {
     "pi": {
       "current": "1.8.0",
