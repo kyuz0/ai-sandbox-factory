@@ -275,7 +275,7 @@ def check(image, receiver_image, agent="pi", output=None, *, installed=False, re
                     shared=stage/'model-runtime'
                     shared.mkdir()
                     engine('run','-d','--pull=never','--network=container:'+name,'--http-proxy=false',
-                           '--userns=keep-id:uid=1000,gid=1000','--user=1000:1000','--cap-drop=ALL',
+                           '--userns=container:'+name,'--user=1000:1000','--cap-drop=ALL',
                            '--security-opt=no-new-privileges','--name',model_proxy,'--label',sandbox.LABEL+'='+name,
                            '-v',str(stage)+':/fixture:ro,z','-v',str(shared)+':/fixture-model:rw,z',
                            '--env','PYTHONPATH=/fixture','--env','FACTORY_REQUEST_MODEL_FIXTURE=/fixture-model',

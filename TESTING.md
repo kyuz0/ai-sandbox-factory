@@ -1557,7 +1557,10 @@ editor, an actual Pi search result, unopened editors and stopped sandboxes.
 The required fresh-sandbox CI job runs it from an installed wheel, alongside the
 browser request controls. The fresh-client check also runs the FrostPi request
 tool and all three mounted-folder protection modes on the selected image.
-It also checks all five hosted providers in Pi and FrostPi using the image's
+Host-loopback fixtures require a `pasta` binary with `--map-host-loopback` support.
+CI checks Podman's selected helper before starting them and builds a pinned
+upstream release when the runner's package lacks that option.
+The fresh-sandbox job also checks all five hosted providers in Pi and FrostPi using the image's
 bundled editor and synthetic credentials. No paid provider calls are needed.
 
 The reviewed-update fixture accepts `--previous-request-source` for the three

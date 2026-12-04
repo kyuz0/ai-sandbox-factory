@@ -130,6 +130,20 @@ jobs:
           podman version
           python -m pip install -e . playwright
           python -m playwright install --with-deps chromium firefox
+      - name: Require supported host-loopback networking
+        shell: bash
+        run: |
+          # Ubuntu 24.04 can ship pasta older than Factory's documented minimum.
+          # Keep the distro tool when it supports the required option.
+          pasta_check='from ai_sandbox_factory.host_platform import check_model_gateway; check_model_gateway({"engine":"podman","local_model_gateway":True})'
+          if ! python -c "$pasta_check"; then
+            passt_source="$RUNNER_TEMP/factory-passt"
+            git clone --depth 1 --branch 2026_09_25.df90211 https://passt.top/passt "$passt_source"
+            test "$(git -C "$passt_source" rev-parse HEAD)" = df90211db4b08a06ed4e499ffa40bf8811100a2f
+            make -C "$passt_source" pasta
+            sudo install -m 755 "$passt_source/pasta" /usr/bin/pasta
+          fi
+          python -c "$pasta_check"
       - name: Check toolbar editor navigation in Chromium and Firefox
         run: python tests/browser_editor_navigation.py
       - &dockerhub-pulls

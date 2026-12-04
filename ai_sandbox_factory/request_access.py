@@ -224,7 +224,9 @@ def ensure(config, root):
         userns = ['--userns=keep-id:uid=1000,gid=1000'] if config['engine'] == 'podman' else []
         for volume, mode in ((public, 0o755), (private, 0o700)):
             _volume(config, root, volume)
-            sandbox.run(_run_isolated(config, '--rm', '--network=none', '--cap-drop=ALL', '--cap-add=CHOWN',
+            # Replacement reuses volumes owned by the unprivileged receiver.
+            # The fixed initializer needs FOWNER to chmod that existing root.
+            sandbox.run(_run_isolated(config, '--rm', '--network=none', '--cap-drop=ALL', '--cap-add=CHOWN', '--cap-add=FOWNER',
                              '--security-opt=no-new-privileges', '--user=0:0', *userns,
                              '-v', f'{volume}:/owned:rw,z', '--entrypoint=python3', image, '-c',
                              'import os,sys;os.chmod("/owned",int(sys.argv[3]));os.chown("/owned",int(sys.argv[1]),int(sys.argv[2]))',

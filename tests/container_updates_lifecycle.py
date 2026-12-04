@@ -194,7 +194,7 @@ def check(root, fresh_image=None, *, previous_request_source=None, previous_imag
                         arguments=['podman','exec',workspace,'sandbox-request','schema']
                     schema=json.loads(sandbox.run(arguments,capture=True).stdout)
                     assert schema['capabilities']==older_capabilities,schema
-                    current=settings_requests.Requests(operations.Service(state.parent)).show(name)
+                    current=settings_requests.Requests(operations.Service(state.parent)).show(config['name'])
                     assert current['id']==pending_request and current['state']=='pending',current
                 elif previous_image:
                     assert not (request_access.runtime(state,saved())/'settings-request.json').exists()
@@ -336,10 +336,10 @@ def check(root, fresh_image=None, *, previous_request_source=None, previous_imag
                 assert 'install_system_packages' in schema['capabilities'],schema
                 manager=settings_requests.Requests(operations.Service(state.parent))
                 if pending_request:
-                    current=manager.show(name)
+                    current=manager.show(config['name'])
                     assert current['id']==pending_request and current['state']=='pending',current
                     assert request_access.enrollment(saved(),state)['instance']==instance
-                    manager.reject(name,pending_request)
+                    manager.reject(config['name'],pending_request)
                     print('PASS helper upgrade preserves the pending request, instance, data and authenticated editor while adding package requests.',flush=True)
                 else:
                     print('PASS released workspace gains package requests through reviewed update; data and authenticated editor survive.',flush=True)
@@ -412,8 +412,8 @@ with operation_locks.sandbox(config['name'], 'test interrupted container update'
             assert crashed.returncode == -signal.SIGKILL, crashed.stdout + crashed.stderr
             assert (state / 'profile-preparation/record.json').is_file()
             profile_replacement.recover_preparation(saved(), state)
-            for name, info in before_crash.items():
-                assert sandbox.inspect(saved(), name)['Id'] == info['Id'], name
+            for container_name, info in before_crash.items():
+                assert sandbox.inspect(saved(), container_name)['Id'] == info['Id'], container_name
             assert sandbox.inspect(saved(), workspace)['State']['StartedAt'] == before_crash[workspace]['State']['StartedAt']
             verify_editor()
             assert container_updates.plan(saved(), state)['roles'] == ['gateway']
@@ -451,9 +451,9 @@ with operation_locks.sandbox(config['name'], 'test interrupted container update'
                     assert 'fixture stopped readiness fault' in str(error), error
                 else:
                     raise AssertionError('Stopped update ignored the readiness fault')
-            for name, previous in stopped.items():
-                after = sandbox.inspect(saved(), name)
-                assert after['Id'] == previous['Id'] and not after['State']['Running'], name
+            for container_name, previous in stopped.items():
+                after = sandbox.inspect(saved(), container_name)
+                assert after['Id'] == previous['Id'] and not after['State']['Running'], container_name
             assert browser_editor.runtime(state) is None
             assert set(container_updates.plan(saved(), state)['roles']) == {base_role, 'gateway'}
             print('PASS stopped rollback preserves exact original IDs, stopped state and pending updates', flush=True)
@@ -475,9 +475,9 @@ with operation_locks.sandbox(config['name'], 'test interrupted container update'
             verify_previous_requests(stopped=True)
             print('PASS stopped post-registration rollback restores the previous request capabilities without starting the workspace.',flush=True)
             container_update_apply.apply(saved(), state, container_updates.plan(saved(), state))
-            for name, previous in stopped.items():
-                after = sandbox.inspect(saved(), name)
-                assert after['Id'] != previous['Id'] and not after['State']['Running'], name
+            for container_name, previous in stopped.items():
+                after = sandbox.inspect(saved(), container_name)
+                assert after['Id'] != previous['Id'] and not after['State']['Running'], container_name
             assert browser_editor.runtime(state) is None
             assert container_updates.plan(saved(), state)['status'] == 'current'
             print('PASS mixed update kept the workspace, gateway and editor stopped', flush=True)

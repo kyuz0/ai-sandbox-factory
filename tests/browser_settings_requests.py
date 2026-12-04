@@ -108,7 +108,7 @@ async def check(output):
                     try:
                         await page.goto(shell.pair())
                         await expect(page.locator('#handle')).to_be_visible()
-                        assert await page.title() == state.name + ' · Factory'
+                        await expect(page).to_have_title(state.name + ' · Factory')
                         await expect(page.locator('#request-alert')).to_be_hidden()
                         await geometry()
                         initial_focus = await page.evaluate('document.activeElement.tagName')

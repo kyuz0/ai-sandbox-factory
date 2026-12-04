@@ -128,8 +128,11 @@ acknowledged token withdrawal proves revocation only; completing rollback
 also needs the current helper probe. Distinguish an absent prior workspace from
 an unaffected workspace when reconciling authority. Take
 lifecycle and job ownership before claiming it. Preserve a separate durable job
-receipt through worker failure and browser-job rotation. Treat the agent's reason
-as plain text and test a permitted request alongside forged decisions and stale reviews.
+receipt through worker failure and browser-job rotation. Test managed-volume
+initialization on new roots and roots already owned by the service during
+replacement. Keep any required ownership capabilities on the initializer only.
+Treat the agent's reason as plain text and test a permitted request alongside
+forged decisions and stale reviews.
 Persist registration attempts before sending them: a lost reply or unfinished
 setup is not proof that no capability exists. Test deletion both before registration
 and after a registered token's reply is lost. An unreadable sibling makes shared

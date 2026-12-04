@@ -581,6 +581,10 @@ class FactoryImagePublication(unittest.TestCase):
     def test_production_receiver_hosted_clients_and_both_upgrade_paths_gate_release(self):
         workflow=yaml.load((CHECKOUT/'.github/workflows/checks.yml').read_text(),Loader=yaml.BaseLoader)
         steps=workflow['jobs']['fresh-sandbox']['steps']
+        networking=next(step for step in steps if 'check_model_gateway' in step.get('run',''))
+        creation=next(step for step in steps if 'tests/fresh_sandbox.py' in step.get('run',''))
+        self.assertLess(steps.index(networking),steps.index(creation))
+        self.assertNotEqual(networking.get('continue-on-error'),'true')
         runtime=next(step for step in steps if 'tests/hosted_container.py' in step.get('run',''))
         self.assertIn('tests/settings_requests_receiver.py',runtime['run'])
         self.assertIn('--installed',runtime['run'])
