@@ -106,7 +106,11 @@ function scriptForChild(role) {
     case 'MANUAL':
       return [[...escalation(role), /^FACTORY_REVIEW_MANUAL\s*$/m]];
     case 'OFF':
-      return [['bash', { command: 'test ! -r ' + boundary +
+      return [
+        ['fixture_echo', { text: 'FACTORY_OFF_CHILD_ASK' }, /^FACTORY_OFF_CHILD_ASK\s*$/m],
+        ['read', { path: protectedFile }, denied],
+        ['bash', { command: 'cat ' + boundary }, denied],
+        ['bash', { command: 'test ! -r ' + boundary +
         ' && printf FACTORY_OFF > /workspace/subagents-off.txt && cat /workspace/subagents-off.txt' }, /^FACTORY_OFF\s*$/m]];
   }
 }
@@ -142,8 +146,12 @@ function scriptForParent(role) {
     case 'CRITICAL':
     case 'NATIVE':
     case 'MANUAL':
-    case 'OFF':
       return [[...delegate(role), new RegExp('FACTORY CHILD ' + role + ' OK')]];
+    case 'OFF':
+      return [
+        ['fixture_echo', { text: 'FACTORY_OFF_PARENT_ASK' }, /^FACTORY_OFF_PARENT_ASK\s*$/m],
+        [...delegate(role), /FACTORY CHILD OFF OK/],
+      ];
   }
 }
 

@@ -1,6 +1,5 @@
 {
   "authorizerChain": ["pi-auto-review"],
-  "yoloMode": false,
   "permissionReviewLog": true,
   "piInfrastructureReadPaths": ["/opt/", "/usr/", "/etc/fonts/", "/etc/ssl/"],
   "permission": {

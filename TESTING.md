@@ -134,7 +134,9 @@ For a security-package candidate, run:
 
 It installs the candidate over the released Pi image using the production security installer,
 verifies Factory's complete managed inputs and archive-bound package manifests,
-then exercises delegated work and approvals in both Pi and FrostPi. Install
+then exercises delegated work and approvals in both Pi and FrostPi. Off mode
+also exercises local and forwarded permission requests, protected-file denials
+and refused inner-sandbox boundary access. Install
 Playwright's Chromium and the host `podman` and `socat` tools first. The fixture
 uses synthetic model responses, removes its own test resources and retains
 diagnostics in the output directory. Run `test_security_overlay` on the minimum

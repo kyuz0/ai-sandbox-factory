@@ -192,8 +192,11 @@ def main():
         revision = subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip()
         (args.output / 'image.json').write_text(json.dumps({'source': source, 'base': base, 'image': image,
             'factory_revision': revision, 'index_sha256': digest(index), 'platform': platform}, indent=2) + '\n')
-        run([sys.executable, ROOT / 'tests/frostpi_editor.py', '--image', image, '--subagents', 'assisted',
-             '--subagent-case', 'background', '--output', args.output / 'clients'], args.output / 'clients.log', 'Pi and FrostPi consumer check')
+        for mode, case in (('assisted', 'background'), ('off', 'off')):
+            target = args.output / ('clients' if mode == 'assisted' else 'clients-off')
+            run([sys.executable, ROOT / 'tests/frostpi_editor.py', '--image', image, '--subagents', mode,
+                 '--subagent-case', case, '--output', target],
+                args.output / f'clients-{mode}.log', f'Pi and FrostPi {mode} consumer check')
     finally:
         if tag:
             cleanup = subprocess.run(['podman', 'image', 'rm', tag], text=True, capture_output=True)
