@@ -49,6 +49,10 @@ jobs retain their results and abandoned staging is closed:
 PYTHONPATH=.:tests .venv/bin/python -m unittest discover -s tests -p 'test_*lifetimes.py'
 ```
 
+Refresh checks await the new worker and inspect its new result, rather than
+accepting state left by the previous review. Layout checks require the expected
+input IDs in the geometry helper’s result so hidden controls cannot pass unseen.
+
 The job cases exercise hidden jobs through completion and retry. They preserve
 newer screens and selections and retain completed results.
 

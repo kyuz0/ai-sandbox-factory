@@ -16,6 +16,7 @@ from ai_sandbox_factory.sandbox_tui import (
 )
 from ai_sandbox_factory.tui_widgets import Checkbox
 from test_tui import FakeService
+from test_sandbox_jobs import wait_for
 
 
 class PrimaryAgentsUI(unittest.TestCase):
@@ -316,6 +317,8 @@ class PrimaryAgentsUI(unittest.TestCase):
                     feedback = ssh.query_one('#create-ssh-key-file-error')
                     self.assertIn('Choose a private key file.', str(feedback.render()))
                     self.assertIs(ssh.focused, key_file)
+                    await wait_for(pilot, lambda: ssh.query_one(VerticalScroll).content_region.contains_region(key_file.region)
+                                   and ssh.query_one(VerticalScroll).content_region.contains_region(feedback.region))
                     viewport = ssh.query_one(VerticalScroll).content_region
                     self.assertLessEqual(viewport.y, key_file.region.y)
                     self.assertLessEqual(feedback.region.bottom, viewport.bottom)
