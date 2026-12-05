@@ -1920,7 +1920,7 @@ def prepare_settings(config, state, changes):
     old_text = (state / 'allowlist.txt').read_text()
     text = changes.get('allowlist', old_text)
     from . import voice_input
-    text = voice_input.allowlist(updated, text)
+    text = voice_input.allowlist(updated, text, config)
     rules = parse_rules(text)
     configure_local_gateway(updated, updated.get('local_model_ports'), rules)
     if network_mode(updated) == 'unrestricted' and rules:

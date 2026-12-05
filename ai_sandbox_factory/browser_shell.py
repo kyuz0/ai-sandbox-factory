@@ -31,7 +31,7 @@ ASSETS = Path(__file__).with_name('browser_assets')
 def code_revision():
     digest = hashlib.sha256()
     request_sources = [Path(__file__).with_name(name) for name in
-                       ('settings_jobs.py', 'settings_requests.py', 'request_access.py', 'request_feed.py', 'system_packages.py')]
+                       ('settings_jobs.py', 'settings_requests.py', 'request_access.py', 'request_feed.py', 'system_packages.py', 'voice_input.py')]
     request_sources.append(Path(__file__).parent / 'containers/dev/shared/request_contract.py')
     request_sources.append(Path(__file__).parent / 'containers/dev/shared/debian_packages.py')
     for path in [*sorted(ASSETS.iterdir()), Path(__file__), Path(browser_features.__file__), Path(settings_controls.__file__), *request_sources]:
@@ -319,6 +319,14 @@ class Shell:
             return {'token': self.bearer}
         if target == '/state' and body == {}:
             return await self.snapshot()
+        if target == '/voice-models':
+            from . import voice_input
+            from .containers.dev.shared import request_contract as contract
+            contract.exact(body, ('source',), ('port', 'url'), label='Find speech models')
+            if any(not isinstance(value, str) for value in body.values()):
+                raise ValueError('Speech discovery accepts a service, port and API base URL as text.')
+            return {'models': await asyncio.to_thread(voice_input.catalogue, body['source'],
+                                                     port=body.get('port', ''), url=body.get('url', ''))}
         if target == '/skills-discover':
             if set(body) not in ({'source','ref'},{'source','ref','request'}) or ('request' in body and not isinstance(body['request'],str)):
                 raise ValueError('Find skills accepts a source and an optional branch, tag or commit.')

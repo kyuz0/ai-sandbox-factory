@@ -3059,6 +3059,8 @@ class SettingsForm(Screen):
             origin = ' · from ' + value['reuse_from'] if value.get('reuse_from') else ''
             yield Label('Review sandbox · 2 of 2' + origin, classes='title focused-settings-title')
         with VerticalScroll(classes='form'):
+            if value.get('_voice_copy_notice'):
+                yield Static(value['_voice_copy_notice'], id='voice-copy-notice', classes='setting-help', markup=False)
             if not self.setting and not review:
                 yield Label('Defaults for new sandboxes' if self.defaults_mode else 'Sandbox settings', classes='title')
             if self.defaults_mode:
@@ -3351,13 +3353,8 @@ class SettingsForm(Screen):
     def compose_voice_input(self, category, value, selected):
         with Collapsible(title=category.label, collapsed=True, id=category.section, classes='spaced-form-fields'):
             yield Checkbox('Enable voice input in FrostPi', value=selected['voice_input'], id='voice-enabled')
-            with Vertical(id='voice-fields', classes='spaced-form-fields'):
-                yield Label('Speech-to-text server port')
-                yield Input(selected['voice_input_port'], placeholder='8081', id='voice-port')
-                yield Label('Speech-to-text model ID')
-                yield Input(selected['voice_input_model'], id='voice-model')
-                yield Label('Language (optional)')
-                yield Input(selected['voice_input_language'], placeholder='Automatic', id='voice-language')
+            from .voice_input_ui import VoiceInputFields
+            yield VoiceInputFields(selected)
 
     def compose_editor_settings(self, category, value, selected):
         if not self.editing:
@@ -3953,8 +3950,8 @@ class SettingsForm(Screen):
                         goals=check('goals'), scheduling=check('scheduling'), question_forms=check('question-forms'), browser=check('browser'),
                         compaction_recall=self.query_one('#compaction-recall', Select).value,
                         **self.document_search)
-        selected.update(voice_input=check('voice-enabled'), voice_input_port=inp('voice-port'),
-                        voice_input_model=inp('voice-model'), voice_input_language=inp('voice-language'))
+        from .voice_input_ui import VoiceInputFields
+        selected.update(voice_input=check('voice-enabled'), **self.query_one(VoiceInputFields).collect())
         selected['disabled_skills'] = [s for s in SKILLS if
             (s in PROFILE_SKILLS.get(self.profile_name, []) and not check('skill-' + s))
             or (s not in PROFILE_SKILLS.get(self.profile_name, []) and s in selected['disabled_skills'])]

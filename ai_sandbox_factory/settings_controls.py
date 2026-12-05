@@ -6,7 +6,7 @@ shared settings, network and package operations, not in browser handlers.
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import folders, image_sources, primary_workspace, profile_edit, profile_services, settings_catalog
+from . import voice_input, folders, image_sources, primary_workspace, profile_edit, profile_services, settings_catalog
 from .sandbox_options import APPROVAL_MODES, options
 
 NATIVE_APPROVAL_LABELS = {'codex': 'Approve for me', 'claude': 'Auto', 'agy': 'Allow configured tools'}
@@ -35,7 +35,8 @@ class Field:
             value = image_sources.mode(config)
         elif self.key == 'working_directory':
             value = config.get(self.key, '.')
-        return {'key': self.key, 'label': self.label, 'type': self.kind,
+        visibility = {'visible_when': {'voice_input_source': 'local' if self.key == 'voice_input_port' else 'custom'}} if self.key in ('voice_input_port', 'voice_input_url') else {}
+        return {**visibility, 'key': self.key, 'label': self.label, 'type': self.kind,
                 'value': bool(value) if self.kind == 'checkbox' else (value or [] if self.kind == 'multi' else value or ''),
                 'choices': self.choices, 'help': self.help, 'depends': self.depends,
                 'groups': self.choice_groups}
@@ -89,6 +90,8 @@ def groups(config):
         result['features'] = (settings_catalog.PI_FEATURES_LABEL, FEATURES)
         result['voice-input'] = ('Voice input', (
             Field('voice_input', 'Enable voice input in FrostPi', option=True),
+            Field('voice_input_source', 'Speech service', 'select', True, voice_input.SOURCES, depends='voice_input'),
+            Field('voice_input_url', 'Transcription API base URL', 'text', True, depends='voice_input'),
             Field('voice_input_port', 'Speech-to-text server port', 'text', True, depends='voice_input'),
             Field('voice_input_model', 'Speech-to-text model ID', 'text', True, depends='voice_input'),
             Field('voice_input_language', 'Language (optional)', 'text', True, depends='voice_input'),

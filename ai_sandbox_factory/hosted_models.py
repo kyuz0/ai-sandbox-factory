@@ -173,6 +173,9 @@ def remove(config, state, provider):
     from . import inference, sandbox
     from .sandbox_options import check_reviewer_provider
     check_reviewer_provider(config, provider)
+    from . import voice_input
+    if voice_input.provider(config) == provider:
+        raise ValueError('Voice input uses this provider. Choose a different speech service or turn off Voice input before removing it.')
     if inference.embedding_provider(config) == provider:
         raise ValueError('Document search uses this provider. In Settings → Document search, '
                          'choose a different provider or switch to keyword search before removing it.')

@@ -37,11 +37,6 @@ def _provider_routes(config):
     if config.get('local_model_ports'):
         result.update({local_route_id(port): local_route(port)
                        for port in sandbox.local_model_ports(config['local_model_ports'])})
-    from . import voice_input
-    if port := voice_input.port(config):
-        name = local_route_id(port)
-        route = result.get(name, {**local_route(port), 'operations': []})
-        result[name] = {**route, 'operations': [*route['operations'], {'method': 'POST', 'path': '/v1/audio/transcriptions', 'streamUpload': True}]}
     def op(method, path, query=None):
         return {'method': method, 'path': path, **({'query': query} if query else {})}
     for provider, value in config.get('hosted_connections', {}).items():
@@ -92,6 +87,24 @@ def _provider_routes(config):
             if row['name'] in result:
                 raise ValueError('Duplicate inference connection: ' + row['name'])
             result[row['name']] = route
+    from . import voice_input
+    base, selected_voice = voice_input.target(config)
+    if selected_voice:
+        url = urlsplit(base)
+        if selected_voice in voice_input.ENDPOINTS and selected_voice not in result:
+            raise ValueError('Connect the selected voice provider in Model providers before applying Voice input.')
+        if selected_voice == 'voice-custom' and selected_voice in result:
+            raise ValueError('The provider name voice-custom is reserved for the manual speech endpoint. Rename that provider before configuring Voice input.')
+        expected_origin = f'{url.scheme}://{url.netloc}'
+        if selected_voice.startswith('local-') and selected_voice in result and any(
+                result[selected_voice].get(key) != expected for key, expected in (
+                    ('origin', expected_origin), ('local', True), ('auth', {'type': 'bearer'}), ('basePath', '/v1'))):
+            raise ValueError('The selected local speech port conflicts with an installed provider route. Rename that provider before applying Voice input.')
+        route = result.get(selected_voice, {'origin': f'{url.scheme}://{url.netloc}',
+            'local': url.hostname == 'local-model.internal', 'auth': {'type': 'none' if selected_voice == 'voice-custom' else 'bearer'},
+            'basePath': url.path, 'operations': []})
+        operation = {'method': 'POST', 'path': url.path.rstrip('/') + '/audio/transcriptions', 'streamUpload': True}
+        result[selected_voice] = {**route, 'operations': [*route['operations'], operation]}
     for provider, route in result.items():
         if route.get('credentialCheck') and route['auth']['type'] in ('bearer', 'header'):
             identity = {key: route.get(key) for key in ('origin', 'auth', 'basePath', 'credentialCheck')}

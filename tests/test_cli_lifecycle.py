@@ -390,6 +390,24 @@ class PortableSettingsCLI(CliCase):
         self.assertEqual(selected['mode'], 'browser')
         self.assertFalse(selected['allow_uploads'])
 
+    def test_copy_with_hosted_voice_keeps_model_but_requires_a_fresh_connection(self):
+        self.config.update(hosted_connections={'huggingface': {}}, options={
+            'voice_input': True, 'voice_input_source': 'huggingface', 'voice_input_model': 'fixture-asr'})
+        (self.state / 'source/config.json').write_text(json.dumps(self.config))
+        seen = []
+        with patch.object(operations.Service, 'check_creation', return_value=creation.ResourceConflicts('docker', None, (), ())), \
+                patch.object(operations.Service, 'create', side_effect=lambda draft, *args, **kwargs: seen.append(draft)):
+            code, _, error = self.cli('copy', 'source', 'speech-copy', '--workspace', str(self.workspace), '--json')
+        self.assertEqual(code, 0, error)
+        draft = seen[0]
+        self.assertFalse(draft['options']['voice_input'])
+        self.assertEqual(draft['options']['voice_input_model'], 'fixture-asr')
+        self.assertEqual(draft['options']['voice_input_source'], 'huggingface')
+        self.assertFalse(draft.get('hosted_connections'))
+        self.assertFalse(draft.get('_hosted_changes'))
+        self.assertIn('Voice input is off in this copy', error)
+        self.assertIn('Connect it in Model providers', error)
+
     def test_import_agent_switch_resets_pi_choices_before_explicit_native_overrides(self):
         from ai_sandbox_factory import cli_recipes, model_providers
         self.config.update(model_providers=model_providers.prepare({'local': {}}, self.state / 'source'),

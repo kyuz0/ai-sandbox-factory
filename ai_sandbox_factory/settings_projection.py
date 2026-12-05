@@ -35,7 +35,7 @@ OPTION_POLICY = {
         'protect_credentials', 'protect_browser_credentials', 'compaction_recall', 'disabled_skills',
         'website_groups', 'communications', 'knowledge_embedding', 'knowledge_embedding_provider',
         'knowledge_embedding_url', 'knowledge_embedding_model', 'voice_input', 'voice_input_port',
-        'voice_input_model', 'voice_input_language'}),
+        'voice_input_model', 'voice_input_language', 'voice_input_source', 'voice_input_url'}),
     'recipient': frozenset({'git_identity'}),
     'without_keys': frozenset({'web_access'}),
 }
@@ -73,6 +73,10 @@ def local_copy(config, state):
         value['extra_skills'] = copy.deepcopy(config['extra_skills'])
     value['working_directory'] = '.'
     value['options']['approval_model'] = 'current'
+    from . import voice_input
+    if voice_input.provider(config):
+        # Copies need a fresh hosted sign-in; retain the service/model for setup.
+        value['options']['voice_input'] = False
     for row in value['options']['web_access']['providers'].values():
         row['has_key'] = False
     return value

@@ -551,6 +551,29 @@
       }
       return group;
     }));
+    if (section.id === 'voice-input') {
+      const picker = element('select'); picker.id = 'voice-discovered-model'; picker.setAttribute('aria-label','Discovered speech models'); picker.hidden = true;
+      const result = element('p', '', 'secondary'); result.id = 'voice-model-status'; result.setAttribute('role','status');
+      const discover = element('button','Find speech models'); discover.id = 'voice-model-discover'; discover.type = 'button';
+      let scan = 0;
+      const invalidate = () => { ++scan; picker.hidden = true; result.textContent = ''; discover.disabled = false; };
+      for (const key of ['voice_input_source','voice_input_port','voice_input_url']) document.getElementById(key).addEventListener('input',invalidate);
+      picker.onchange = () => { document.getElementById('voice_input_model').value = picker.value; dirty(); };
+      discover.onclick = async () => {
+        const attempt = ++scan, current = values();
+        discover.disabled = true; result.textContent = 'Finding speech models…';
+        try {
+          const reply = await request('/voice-models',{source:current.voice_input_source,port:current.voice_input_port,url:current.voice_input_url});
+          if (attempt !== scan || !discover.isConnected) return;
+          picker.replaceChildren(new Option('Choose a speech model',''),...reply.models.map(model=>new Option(model,model)));
+          picker.hidden = !reply.models.length;
+          result.textContent = reply.models.length ? '' : 'No speech capability was advertised. Enter the service’s model ID manually.';
+        } catch (error) { if (attempt === scan && discover.isConnected) result.textContent = error.message; }
+        finally { if (attempt === scan && discover.isConnected) discover.disabled = false; }
+      };
+      const modelGroup = document.getElementById('voice_input_model').closest('.setting');
+      modelGroup.before(discover,result,picker);
+    }
     for (const group of section.groups || []) {
       const fields = section.fields.filter(field=>field.group === group.id);
       if (!fields.length) continue;

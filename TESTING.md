@@ -2559,3 +2559,25 @@ inside a cross-origin wrapper both without microphone delegation and with the
 production toolbar's exact-origin delegation; inspecting only the VS Code wrapper
 frame does not establish the content frame's microphone access. Keep the general
 code-server port proxy disabled. Never restart a user's sandbox for this check.
+
+## Voice provider checks
+
+Run `test_voice_input`, `test_voice_input_ui`, the speech discovery cases in
+`test_browser_shell`, and `node --test tests/test_inference_broker.mjs`.
+These use synthetic data and no account credentials. The existing browser CI
+job also runs:
+
+```sh
+PYTHONPATH=.:tests python tests/browser_voice_input.py --output /tmp/factory-voice-controls
+```
+
+Browser checks edit
+the source/port before discovery, switch sections while it is in flight, retain
+typed model IDs on failure, and choose the newly returned speech model.
+
+For an explicitly authorized live check, use a short synthetic spoken phrase
+with the chosen service through the inference companion. Verify that the
+transcript reaches FrostPi's draft without being sent and that provider keys
+are absent from client settings, environment and returned diagnostics. A public
+catalogue response alone does not establish transcription support. Exercise
+both browser recording codecs and WAV where the provider supports them.

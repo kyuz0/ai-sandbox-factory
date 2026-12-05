@@ -26,6 +26,11 @@ def register(subparsers):
     models = subparsers.add_parser('models', help='Manage hosted model connections and model selection')
     actions = models.add_subparsers(dest='models_command', metavar='COMMAND', required=True)
 
+    command = _leaf(actions, 'speech', 'Discover speech models without changing chat models', speech_models)
+    command.add_argument('--source', choices=('local', 'openrouter', 'huggingface', 'custom'), required=True)
+    command.add_argument('--port', default='')
+    command.add_argument('--url', default='')
+
     command = _leaf(actions, 'connections', 'Show the hosted model connections of a sandbox', connections)
     command.add_argument('name')
 
@@ -448,3 +453,10 @@ def forget_credential(args):
     provider_credentials.forget(args.ref)
     cli_support.emit(args, {'ref': args.ref, 'forgotten': True} if args.json else
                      f'Forgot saved key {args.ref}. Sandboxes that use it keep their copy of the key.')
+
+
+def speech_models(args):
+    from . import voice_input
+    models = voice_input.catalogue(args.source, port=args.port, url=args.url)
+    return cli_support.emit(args, {'models': models} if args.json else '\n'.join(models) or
+                            'No speech capability was advertised. Enter the speech model ID manually.')

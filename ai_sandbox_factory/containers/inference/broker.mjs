@@ -50,11 +50,14 @@ export function compileRoutes(values, {allowHttpFixture=false}={}) {
     if (!idPattern.test(id)) throw Error('Invalid route ID.');
     const origin = new URL(value.origin);
     const local = value.local === true;
+    const unauthenticatedVoice = id === 'voice-custom' && value.auth.type === 'none' &&
+      value.operations.length === 1 && value.operations[0].method === 'POST' &&
+      /^\/(?:[A-Za-z0-9._~-]+\/)*audio\/transcriptions$/.test(value.operations[0].path) && !value.operations[0].upstreamPath;
     if (local && (origin.protocol !== 'http:' || origin.hostname !== 'local-model.internal' ||
-        id !== 'local-' + (origin.port || '80') || value.auth.type !== 'bearer')) throw Error('Invalid local model route.');
-    if ((origin.protocol !== 'https:' && !local && !(allowHttpFixture && origin.protocol === 'http:')) ||
+        (!unauthenticatedVoice && (id !== 'local-' + (origin.port || '80') || value.auth.type !== 'bearer')))) throw Error('Invalid local model route.');
+    if ((!['http:', 'https:'].includes(origin.protocol) || (origin.protocol !== 'https:' && !local && !unauthenticatedVoice && !(allowHttpFixture && origin.protocol === 'http:'))) ||
         origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash) throw Error('Invalid upstream origin.');
-    if (!['bearer', 'header', 'sigv4'].includes(value.auth.type)) throw Error('Invalid authentication type.');
+    if (!['bearer', 'header', 'sigv4'].includes(value.auth.type) && !unauthenticatedVoice) throw Error('Invalid authentication type.');
     if (value.auth.type === 'header' && !['api-key', 'x-api-key'].includes(value.auth.header)) throw Error('Invalid authentication header.');
     if (value.auth.type === 'sigv4' && !/^[a-z]{2}(?:-[a-z]+)+-\d+$/.test(value.auth.region)) throw Error('Invalid AWS region.');
     if (value.credentialCheckId !== undefined && (local || value.auth.type === 'sigv4' ||
@@ -68,9 +71,9 @@ export function compileRoutes(values, {allowHttpFixture=false}={}) {
       if (!['GET','POST'].includes(op.method) || !op.path.startsWith('/') || op.path.includes('..')) throw Error('Invalid route operation.');
       if (op.upstreamPath && (!op.upstreamPath.startsWith('/') || /[?%\\{}]/.test(op.upstreamPath) || op.upstreamPath.includes('..') || op.upstreamPath.includes('//'))) throw Error('Invalid upstream path.');
       if (op.streamUpload !== undefined && typeof op.streamUpload !== 'boolean') throw Error(`Inference route ${id}, ${op.method} ${op.path}: streamUpload must be a boolean; received ${typeof op.streamUpload}.`);
-      if (op.streamUpload && (op.method !== 'POST' || op.path !== '/v1/audio/transcriptions' ||
-          (op.upstreamPath || op.path) !== '/v1/audio/transcriptions' || value.auth.type === 'sigv4'))
-        throw Error(`Inference route ${id}, ${op.method} ${op.path} to ${op.upstreamPath || op.path}: Streaming uploads require POST /v1/audio/transcriptions to the same path with bearer or header authentication.`);
+      if (op.streamUpload && (op.method !== 'POST' || !/^\/(?:[A-Za-z0-9._~-]+\/)*audio\/transcriptions$/.test(op.path) ||
+          (op.upstreamPath || op.path) !== op.path || value.auth.type === 'sigv4'))
+        throw Error(`Inference route ${id}, ${op.method} ${op.path} to ${op.upstreamPath || op.path}: Streaming uploads require POST to a fixed /audio/transcriptions endpoint without a path rewrite or AWS request signing.`);
       const pattern = op.path.split('{model}').map(escape).join('(?:[A-Za-z0-9._-]|%[a-fA-F0-9]{2})+');
       for (const [key, values] of Object.entries(op.query || {})) {
         if (!/^[a-z][a-z0-9_-]*$/.test(key) || !Array.isArray(values) || values.some(v => typeof v !== 'string')) throw Error('Invalid query rule.');
@@ -198,11 +201,11 @@ export function createBroker(routes, credentials, {idleMs=0, totalMs=0, maxBody=
       for (const [key,value] of query) {
         if (!op.query?.[key]?.includes(value) || query.getAll(key).length !== 1) return fail(res,400);
       }
-      const secret = credentials(match[1]) || {};
+      const secret = route.auth.type === 'none' ? {} : credentials(match[1]) || {};
       for (const field of credentialFields) if (secret[field]) secrets.push(secret[field]);
-      if ((!route.local || secret.key) && secret.origin !== route.origin.origin) return fail(res,503);
-      if (!matchesCredentialScope(route, secret)) return fail(res,503);
-      if (!route.local && (route.auth.type === 'sigv4' ? !(secret.accessKeyId && secret.secretAccessKey) : !secret.key)) return fail(res,503);
+      if (route.auth.type !== 'none' && (!route.local || secret.key) && secret.origin !== route.origin.origin) return fail(res,503);
+      if (route.auth.type !== 'none' && !matchesCredentialScope(route, secret)) return fail(res,503);
+      if (!route.local && route.auth.type !== 'none' && (route.auth.type === 'sigv4' ? !(secret.accessKeyId && secret.secretAccessKey) : !secret.key)) return fail(res,503);
       streamingUpload = op.streamUpload === true;
       if (!streamingUpload && Number(req.headers['content-length']) > maxBody) return fail(res,413);
       active++; counted = true;
@@ -247,8 +250,8 @@ export function createBroker(routes, credentials, {idleMs=0, totalMs=0, maxBody=
           method:req.method,path:upstreamPath,query:Object.fromEntries(query),headers,body});
         headers = signed.headers;
       } else if (route.auth.type === 'header') headers[route.auth.header] = secret.key;
-      else if (secret.key) headers.authorization = 'Bearer '+secret.key;
-      else if (route.local && req.headers.authorization && req.headers.authorization !== 'Bearer not-needed') {
+      else if (route.auth.type !== 'none' && secret.key) headers.authorization = 'Bearer '+secret.key;
+      else if (route.auth.type !== 'none' && route.local && req.headers.authorization && req.headers.authorization !== 'Bearer not-needed') {
         // A manually configured Pi key still works on its fixed local port.
         headers.authorization = req.headers.authorization;
       }

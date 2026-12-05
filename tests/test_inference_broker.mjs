@@ -567,3 +567,39 @@ test('streaming transport failures flush diagnostics and close unfinished upload
   assert.match(error.message,failure==='connection'?/ECONNREFUSED|connect/:/timeout|deadline/);
  });
 });
+
+test('manual speech endpoints never borrow credentials and reject non-HTTP schemes or extra authority', async t => {
+  let authenticated = true;
+  const upstream=http.createServer((req,res)=>{
+    authenticated=Boolean(req.headers.authorization);req.resume();res.end('{"text":"manual speech"}');
+  });
+  await listen(upstream);t.after(()=>close(upstream));
+  const origin='http://127.0.0.1:'+upstream.address().port;
+  const route={origin,auth:{type:'none'},operations:[{method:'POST',path:'/api/v1/audio/transcriptions',streamUpload:true}]};
+  const compiled=compileRoutes({'voice-custom':route});
+  // Even an existing key under this ID must never be consulted or attached.
+  const broker=createBroker(compiled,()=>{throw Error('Credential lookup is forbidden for custom speech');});
+  await listen(broker);t.after(()=>close(broker));
+  const res=await fetch('http://127.0.0.1:'+broker.address().port+'/r/voice-custom/api/v1/audio/transcriptions',
+    {method:'POST',body:'synthetic audio',headers:{authorization:'Bearer hostile-client-key'}});
+  assert.equal(res.status,200);assert.deepEqual(await res.json(),{text:'manual speech'});assert.equal(authenticated,false);
+  for(const scheme of ['ftp:','file:','ws:']) assert.throws(()=>compileRoutes({'voice-custom':{...route,origin:scheme+'//example.test'}}),/upstream origin/);
+  assert.throws(()=>compileRoutes({arbitrary:route}),/upstream origin|authentication/);
+  assert.throws(()=>compileRoutes({'voice-custom':{...route,operations:[...route.operations,operation]}}),/upstream origin|authentication/);
+  assert.equal(compileRoutes({'voice-custom':{...route,origin:'http://local-model.internal:8081',local:true}}).get('voice-custom').local,true);
+});
+
+test('hosted transcription preserves the OpenRouter API prefix and rejects unselected operations', async t => {
+  let path='';
+  const upstream=http.createServer((req,res)=>{path=req.url;req.resume();res.end('{"text":"prefixed speech"}');});
+  await listen(upstream);t.after(()=>close(upstream));
+  const origin='http://127.0.0.1:'+upstream.address().port;
+  const routes=compileRoutes({openrouter:{origin,basePath:'/api/v1',auth:{type:'bearer'},operations:[{method:'POST',path:'/api/v1/audio/transcriptions',streamUpload:true}]},
+    unselected:{origin,auth:{type:'bearer'},operations:[operation]}},{allowHttpFixture:true});
+  const broker=createBroker(routes,()=>({key:secret,origin,scope:{basePath:'/api/v1',auth:'bearer',header:null}}));
+  await listen(broker);t.after(()=>close(broker));
+  const base='http://127.0.0.1:'+broker.address().port;
+  assert.equal((await fetch(base+'/r/openrouter/api/v1/audio/transcriptions',{method:'POST',body:'synthetic audio'})).status,200);
+  assert.equal(path,'/api/v1/audio/transcriptions');
+  assert.equal((await fetch(base+'/r/unselected/api/v1/audio/transcriptions',{method:'POST',body:'synthetic audio'})).status,404);
+});
