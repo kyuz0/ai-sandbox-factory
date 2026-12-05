@@ -626,7 +626,7 @@ command and removed when it ends.
 
 ## Voice input in FrostPi
 
-In **Settings → Voice input**, choose a local speech server, a connected OpenRouter or Hugging Face provider, or a manual API endpoint. **Find speech models** lists transcription models separately from chat models; you can also enter the ID manually. Local services such as Gufo require rootless Podman with Restricted networking. Hosted speech services use their existing credential companion. See [Voice input](voice-input.md) for setup and CLI discovery.
+In **Settings → Model Providers**, expand **Voice input** and choose a local speech server, a connected OpenRouter or Hugging Face provider, or a manual API endpoint. **Find speech models** lists transcription models separately from chat models; you can also enter the ID manually. Local services such as Gufo require rootless Podman with Restricted networking. Hosted speech services use their existing credential companion. See [Voice input](voice-input.md) for setup and CLI discovery.
 
 Factory configures FrostPi’s standard transcription settings to use the existing inference gateway. Only the selected server gets a transcription route; provider credentials stay in the inference companion. A speech-only port is kept out of the chat-model catalogue. Audio uploads stream through the gateway with backpressure; Factory does not impose an additional byte limit on this route. The speech service may enforce its own limits, which are returned in the error diagnostic.
 
