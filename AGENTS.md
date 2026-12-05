@@ -743,6 +743,9 @@ Image integration fixtures must work with both local tags and published digests.
 Pass the tested image explicitly between steps; do not assume a preceding check
 left a locally built tag in the engine. Candidate browser checks use the editor
 bundled in that image.
+For bundled library updates, run the existing functional probe in mandatory
+image verification. A client version or unrelated CLI check does not exercise
+the updated library.
 When moving an upstream image, update its Dockerfile and automated pin resolver
 together. CI registry authentication must reach base-image pulls and metadata
 resolution, not just pushes. Test authenticated builds and anonymous access to

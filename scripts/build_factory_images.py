@@ -31,7 +31,8 @@ NATIVE_VERSION = ('/usr/local/bin/factory-agent', '--version')
 # Each command runs in its own disposable container, with networking disabled.
 SMOKE = {
     'gateway': [('squid', '-v'), ('bash', '-n', '/usr/local/bin/proxy-entrypoint')],
-    'pi-common': [('pi', '--version'), ('python3', '/opt/cli-tools/check.py')],
+    'pi-common': [('pi', '--version'), ('python3', '/opt/cli-tools/check.py'),
+                  ('python3', '/opt/document-tools/check.py')],
     'pi-stock': [
         ('pi', '--version'), sdk_check(), (browser_editor.INSTALL + '/bin/code-server', '--version'),
         ('python3', '/usr/local/lib/patch-code-server-workspace.py', '--verify', browser_editor.INSTALL),
