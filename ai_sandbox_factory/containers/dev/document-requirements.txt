@@ -39,7 +39,7 @@ pcodedmp==1.2.6
 pdf2image==1.17.1
 pdfminer-six==20260107
 pdfplumber==0.11.11
-pikepdf==10.18.3
+pikepdf==10.18.4
 pillow==13.0.0
 playa-pdf==1.1.0
 protobuf==7.36.2
