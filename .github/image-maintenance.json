@@ -1,6 +1,6 @@
 {
-  "checked_at": "2026-12-05T07:06:13.623783+00:00",
-  "candidate_run": "47492003634",
+  "checked_at": "2026-12-05T11:57:23.006449+00:00",
+  "candidate_run": "47516770775",
   "components": {
     "pi": {
       "current": "1.8.0",
@@ -40,9 +40,11 @@
     },
     "npm": {
       "current": "locked packages",
-      "available": "unchanged",
-      "changed": false,
-      "status": "current"
+      "available": [
+        "ai_sandbox_factory/containers/dev/web-access/package.json: compatible dependency lock refreshed"
+      ],
+      "changed": true,
+      "status": "updated"
     },
     "python": {
       "current": "resolved document and AWS SDK packages",
@@ -58,8 +60,8 @@
     },
     "security": {
       "current": "3ec446543ebcbc3c59e4a44726021d1ead37c704",
-      "available": "3ec446543ebcbc3c59e4a44726021d1ead37c704",
-      "changed": false,
+      "available": "6ed936342b36a12566dc8ecdf2c1875f2f287dbf",
+      "changed": true,
       "checked_dependencies": {
         "@anthropic-ai/sandbox-runtime": "0.0.83",
         "@earendil-works/pi-ai": "1.8.0",
@@ -84,7 +86,7 @@
           "sha256": "b14d917140deeee7c0696feb49a93699f1a4c745125d28e9dc8d8775ac7a5a45"
         }
       },
-      "status": "current"
+      "status": "updated"
     },
     "extensions": {
       "current": "reviewed extension sources",
@@ -119,19 +121,19 @@
       },
       "status": "current"
     },
-    "installers": {
-      "current": "recipe installer versions and verified npm archives",
-      "available": "unchanged",
-      "changed": false,
-      "status": "current"
-    },
     "ci-tools": {
       "current": "CI scanner and setup action",
       "available": "Trivy 0.77.0, setup-trivy v0.3.1",
       "changed": false,
       "status": "current"
+    },
+    "installers": {
+      "current": "recipe installer versions and verified npm archives",
+      "available": "unchanged",
+      "changed": false,
+      "status": "current"
     }
   },
-  "base_commit": "feb5e95b6a3fdd56ed7c39dd686782ddafef06cd",
-  "review_head": ""
+  "base_commit": "c9c2ce2f454e34b5950d44caeedd2d00c055260a",
+  "review_head": "6c275db69d8d049ed4d9f17b487c12822c70ce2e"
 }
