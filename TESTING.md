@@ -159,6 +159,9 @@ Stock-image smoke checks open an in-memory SQLite database and execute a query,
 and run Bun to verify its selected version. These checks run against the final
 image after dependency installation and pruning, so a skipped native installer
 cannot pass through a JavaScript import or an existing launcher file alone.
+Pi common-image smoke checks also run the bundled document toolkit's PDF, OCR
+and Office round trips, including opening a generated PDF with pikepdf. Mandatory
+published-image verification runs the same probe against the selected digest.
 
 The native candidate fixture runs real client binaries with synthetic auth and
 the shipped workspace hooks. A missing model request fails explicitly.
