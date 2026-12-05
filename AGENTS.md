@@ -83,6 +83,12 @@ never flatten an organised control without the user's explicit consent and a
 concrete reason. Share grouping metadata across the TUI and browser. Grouped
 choices need visible group names and select-all/clear-all controls, with tests
 for partial selection, filtering and preserved drafts.
+Compile combined forms against one saved baseline and merge their deltas, including
+removals. An unchanged snapshot must not overwrite another section's edit. Keep
+required membership alongside connector operation changes even when it is unchanged.
+Review the combined operation's actual effects, including imports alongside settings
+that normally save without replacement. Exercise public preview and Apply together;
+accepting a combination in one must not route it to a single-section-only handler.
 
 Profiles provide tools, skills and instructions. Providers configure models.
 Neither requires a new launcher branch for a particular company or use case.
@@ -222,6 +228,17 @@ native tool activation and formatting when wrapping execution.
 ## Async work and test isolation
 
 - Verify changed test harnesses on the declared minimum and latest stable Python before publishing.
+  Mock shared operation boundaries with their real signatures, including keyword-only
+  parameters, and keep a permitted call through the actual entry point. Arrange a
+  rendered control's initial value explicitly so the tested action really changes it.
+  When changing a form or review contract, update affected fixture request shapes,
+  job stage receipts and navigation assumptions together. Keep focused component
+  coverage alongside a test through the actual user entry point. A launched job
+  or missing stage list does not prove that its changes completed.
+  A read-only helper probe must not inherit stdin intended for a later credential
+  write. Use DEVNULL for noninteractive probes, and test the probe-then-write path
+  with a real subprocess pipe; replacing sys.stdin with StringIO does not exercise
+  the descriptor inherited by a container-engine client using exec -i.
   Resolve child-script and fixture paths from their owning module, and exercise
   the harness through its actual test runner. A direct run from the checkout
   root does not cover a runner that changes the working directory.

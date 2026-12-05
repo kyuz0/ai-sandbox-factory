@@ -67,7 +67,7 @@ jobs:
             echo 'Select main, or a prepared maintenance branch with the full verified candidate commit SHA.' >&2
             exit 1
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.sha }}
           fetch-depth: 0
@@ -101,7 +101,7 @@ jobs:
           if [[ -n "${REGISTRY_AUTH_FILE:-}" ]]; then args+=(--authfile "$REGISTRY_AUTH_FILE"); fi
           echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
           python scripts/plan_factory_images.py plan --directory "$RUNNER_TEMP/reused" "${args[@]}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: success()
         with:
           name: planned-image-reuse
@@ -114,13 +114,13 @@ jobs:
     if: needs.plan.outputs.reuse_count != '0'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.source_commit }}
           persist-credentials: false
       - uses: ./.github/actions/setup-python
       - run: python -m pip install -e .
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: planned-image-reuse
           path: ${{ runner.temp }}/reused
@@ -129,7 +129,7 @@ jobs:
           version: v0.77.0
       - name: Scan retained inventories with the current database and policy
         run: python scripts/plan_factory_images.py scan --directory "$RUNNER_TEMP/reused"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: image-candidate-reused
@@ -148,7 +148,7 @@ jobs:
       ROLES: ${{ matrix.roles }}
       PUBLISH: ${{ needs.plan.outputs.publish }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.source_commit }}
           persist-credentials: false
@@ -171,7 +171,7 @@ jobs:
           : "${DOCKERHUB_TOKEN:?Set the DOCKERHUB_TOKEN GitHub Actions secret for Docker Hub login.}"
           printf '%s' "$DOCKERHUB_TOKEN" | podman login --authfile "$RUNNER_TEMP/candidate-auth.json" --username "$DOCKERHUB_USERNAME" --password-stdin docker.io
           echo "REGISTRY_AUTH_FILE=$RUNNER_TEMP/candidate-auth.json" >> "$GITHUB_ENV"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: planned-image-reuse
           path: ${{ runner.temp }}/reused
@@ -192,7 +192,7 @@ jobs:
           trap 'kill "$service_pid" 2>/dev/null || true' EXIT
           while [[ ! -S "$RUNNER_TEMP/trivy-podman.sock" ]]; do kill -0 "$service_pid"; sleep 0.1; done
           python scripts/plan_factory_images.py scan --directory "$RUNNER_TEMP/image-result" --podman-socket "$RUNNER_TEMP/trivy-podman.sock"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: image-candidate-${{ matrix.name }}
@@ -208,13 +208,13 @@ jobs:
       ((needs.plan.outputs.build_count == '0' && needs.candidate.result == 'skipped') || needs.candidate.result == 'success')
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.source_commit }}
           persist-credentials: false
       - uses: ./.github/actions/setup-python
       - run: python -m pip install -e .
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: image-candidate-*
           path: ${{ runner.temp }}/image-fragments
@@ -223,7 +223,7 @@ jobs:
           BUILD_MATRIX: ${{ needs.plan.outputs.matrix }}
           PLANNED_RECIPES: ${{ needs.plan.outputs.recipes }}
         run: python scripts/plan_factory_images.py index --directory "$RUNNER_TEMP/image-fragments" --output "$RUNNER_TEMP/images.lock.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: candidate-image-index
           path: ${{ runner.temp }}/images.lock.json
@@ -238,7 +238,7 @@ jobs:
       actions: read
       issues: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false

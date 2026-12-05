@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import secrets
 
-from . import operation_locks, primary_workspace, request_access, settings_jobs, settings_plan, system_packages, web_access
+from . import operation_locks, primary_workspace, request_access, settings_batch, settings_jobs, settings_plan, system_packages, web_access
 from .containers.dev.shared import request_contract as contract
 from .sandbox_options import options
 
@@ -35,9 +35,32 @@ def presentation(value):
     elif isinstance(intent, dict) and kind == contract.PACKAGES:
         result['summary'] = list(intent['packages'])
     result['change_heading'] = 'Packages to install' if kind == contract.PACKAGES else 'Requested change'
+    if value.get('request', {}).get('version') == contract.REQUEST_VERSION:
+        groups = request_groups(value['request'])
+        result.update(label='Settings request', change_heading='Requested changes', groups=groups,
+                      summary=[line for group in groups for line in group['summary']])
     result['attention'] = value.get('state') in ('pending', 'applying', 'failed', 'interrupted') or (
         value.get('state') == 'unavailable' and (value.get('previous') or {}).get('state') in ('pending', 'applying'))
     return result
+
+
+def request_groups(request):
+    groups = []
+    for intent in contract.intents(request):
+        kind = intent['type']
+        if kind == contract.DESTINATIONS:
+            lines = [f'Allow {row["host"]}:{row["port"]}' for row in intent['destinations']]
+        elif kind == contract.SEARCH:
+            lines = [f'Turn Web Search {"on" if intent["enabled"] else "off"}']
+        else:
+            lines = list(intent['packages'])
+        groups.append({'label': contract.INTENTS[kind]['title'], 'summary': lines})
+    return groups
+
+
+def intent_fields(request):
+    return ({'intents': request['changes']} if request['version'] == contract.REQUEST_VERSION
+            else {'intent': request['intent']})
 
 
 def _read(path):
@@ -121,6 +144,11 @@ def execution(plan):
         return plan['changes']
     if operation == 'install-system-packages':
         return {'operation': operation, 'packages': system_packages.package_names(plan['packages'])}
+    if operation == 'batch':
+        if plan.get('profile') or plan.get('skill_import') or plan.get('web_keys') or plan.get('clear_keys'):
+            raise ValueError('Settings requests cannot change profiles, import skills or supply credentials.')
+        return {'operation': operation, 'changes': plan['changes'],
+                'packages': system_packages.package_names(plan['packages']) if plan.get('packages') else []}
     raise ValueError(f'Settings requests cannot run operation {operation!r}. Review the request again.')
 
 
@@ -141,7 +169,7 @@ def completed(state, binding, job):
     if receipt.get('state') != 'prepared':
         return  # A stale worker callback cannot replace a saved terminal result.
     succeeded = job['status'] == 'succeeded'
-    title = contract.INTENTS[receipt['intent']['type']]['title']
+    title = 'Settings' if 'intents' in receipt else contract.INTENTS[receipt['intent']['type']]['title']
     code = job.get('exit_code')
     # Raw host diagnostics belong to the user's review, never to the sandbox.
     public = (job.get('completion') or 'Settings updated.') if succeeded else (
@@ -149,6 +177,9 @@ def completed(state, binding, job):
         + (f' (exit {code})' if type(code) is int else '')
         + '. Ask the user to open this settings request in Factory for the diagnostic and review the current settings before retrying.')
     receipt.update(state='applied' if succeeded else 'interrupted' if type(code) is int and code < 0 else 'failed', message=public)
+    if job.get('steps'):
+        receipt['steps'] = [{**row, 'status': 'uncertain' if row['status'] == 'running' and not succeeded else row['status']}
+                            for row in job['steps']]
     if job.get('error'):
         receipt['host_error'] = job['error'] + ('\n' + job['output'] if job.get('output') else '')
     write_json(path, receipt)
@@ -177,6 +208,23 @@ class Requests:
         self.service = service
 
     def _plan(self, name, config, state, request):
+        if request['version'] == contract.REQUEST_VERSION:
+            sections, extra = [], []
+            for intent in contract.intents(contract.validate(request)):
+                title = contract.INTENTS[intent['type']]['title']
+                if intent['type'] == contract.PACKAGES:
+                    prepared = {**system_packages.preview(intent['packages']), 'title': title}
+                else:
+                    changes, summary, notes = translate(config, state,
+                        {'version': contract.VERSION, 'intent': intent, 'reason': request['reason']})
+                    extra.extend(notes)
+                    prepared = {'operation': 'update', 'title': title, 'changes': changes,
+                                'summary': [{'label': title, 'type': 'multi', 'before': [], 'after': summary}] if changes else []}
+                sections.append((intent['type'], prepared))
+            plan = settings_batch.preview(self.service, name, settings_batch.compose(config, state, sections))
+            groups = request_groups(request)
+            plan['request_groups'] = groups
+            return plan, [line for group in groups for line in group['summary']], list(dict.fromkeys(extra + plan['notes'])), plan['runtime_effect'] != 'none'
         intent = contract.validate(request)['intent']
         if intent['type'] == contract.PACKAGES:
             plan = {**system_packages.preview(intent['packages']), 'revision': settings_plan.revision(state)}
@@ -281,6 +329,23 @@ class Requests:
                             details = [receipt_error, job_error]
                             if job and job.get('id') == current['job_id'] and job.get('request_id') == current['id']:
                                 details += [job.get('error', ''), settings_jobs.diagnostic_output(state)]
+                            result_file = settings_batch.receipt_path(state, binding['job'])
+                            try:
+                                result = settings_batch.read_result(state, binding['job'])
+                            except (OSError, ValueError) as error:
+                                result = None
+                                details.append(f'Cannot read combined settings result at {result_file}: {error}')
+                            if (result and result.get('binding') == binding
+                                    and result.get('revision') == receipt.get('revision')
+                                    and result.get('operation_digest') == receipt.get('operation_digest')):
+                                receipt['steps'] = [{**row, 'status': 'uncertain' if row['status'] == 'running' else row['status']}
+                                                    for row in result['steps']]
+                                if result.get('status') == 'succeeded':
+                                    receipt.update(state='applied', message='All approved settings changes applied.')
+                                elif result.get('status') == 'failed':
+                                    receipt.update(state='failed', message='The approved settings update stopped. Ask the user to review its completed and remaining changes in Factory before retrying.')
+                                if result.get('error'):
+                                    details.append(result['error'])
                             if any(details):
                                 receipt['host_error'] = '\n'.join(detail for detail in details if detail)
                             write_json(request_access.directory(state) / 'job.json', receipt)
@@ -303,6 +368,9 @@ class Requests:
         if (receipt and receipt.get('binding', {}).get('id') == current['id']
                 and receipt.get('binding', {}).get('instance') == value['instance'] and receipt.get('host_error')):
             result['host_error'] = receipt['host_error']
+        if (receipt and receipt.get('binding', {}).get('id') == current['id']
+                and receipt.get('binding', {}).get('instance') == value['instance'] and receipt.get('steps')):
+            result['steps'] = receipt['steps']
         return presentation(result)
 
     def review(self, name, request_id):
@@ -318,13 +386,16 @@ class Requests:
                 return {'name': name, 'id': request_id, 'ready': False, 'message': str(error),
                         'setup_section': error.section,
                         'setup_action': error.action,
-                        'summary': ['Turn Web Search on'], 'notes': [],
+                        'summary': [line for group in request_groups(current['request']) for line in group['summary']],
+                        **({'groups': request_groups(current['request'])} if current['request']['version'] == contract.REQUEST_VERSION else {}),
+                        'notes': [],
                         'reason': contract.visible_text(current['request']['reason'])}
             review = {'review_id': secrets.token_hex(32), 'instance': value['instance'], 'id': request_id,
                       'hash': current['hash'], 'revision': plan['revision'],
                       'operation_digest': operation_digest(execution(plan)),
-                      'approve_label': 'Approve installation' if current['request']['intent']['type'] == contract.PACKAGES else 'Approve changes' if needed else 'Confirm available',
-                      'intent': current['request']['intent'], 'summary': summary,
+                      'approve_label': 'Approve installation' if all(row['type'] == contract.PACKAGES for row in contract.intents(current['request'])) else 'Approve changes' if needed else 'Confirm available',
+                      **intent_fields(current['request']), 'summary': summary,
+                      **({'groups': plan['request_groups']} if plan.get('request_groups') else {}),
                       'notes': notes, 'information': plan.get('information', []),
                       'runtime_effect': plan['runtime_effect'], 'completion': plan.get('completion', 'Settings updated.')}
             write_json(request_access.directory(state) / 'review.json', review)
@@ -367,6 +438,7 @@ class Requests:
             plan, summary, notes, needed = self._plan(name, config, state, current['request'])
             if (summary != review['summary'] or plan['runtime_effect'] != review['runtime_effect']
                     or operation_digest(execution(plan)) != review['operation_digest']
+                    or plan.get('request_groups', []) != review.get('groups', [])
                     or notes != review['notes'] or plan.get('information', []) != review.get('information', [])):
                 raise ValueError('The effects changed after review. Review the pending request again before approving.')
             plan.setdefault('operation', 'update')
@@ -375,7 +447,7 @@ class Requests:
                 job = secrets.token_hex(16)
                 binding = _binding(value['instance'], current, job)
                 receipt = {'binding': binding, 'state': 'prepared', 'revision': review['revision'],
-                           'intent': review['intent'], 'summary': review['summary'],
+                           **{key:review[key] for key in ('intent', 'intents', 'groups') if key in review}, 'summary': review['summary'],
                            'operation_digest': review['operation_digest']}
                 receipt_path = request_access.directory(state) / 'job.json'
                 write_json(receipt_path, receipt)

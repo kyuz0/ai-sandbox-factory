@@ -68,6 +68,27 @@ class RequestUI(unittest.IsolatedAsyncioTestCase):
         await wait_for(pilot, lambda: screen.region.width > 0 and screen.query_one('#request-back', Button).region.height == 1)
         return screen
 
+    async def test_combined_review_keeps_headings_members_and_one_approval_at_80_columns(self):
+        manager = Manager()
+        request = {'version': 2, 'changes': [
+            {'type': 'add_destinations', 'destinations': [{'host': 'docs.example', 'port': 443}]},
+            {'type': 'set_web_search_enabled', 'enabled': True},
+            {'type': 'install_system_packages', 'packages': ['jq', 'poppler-utils']}],
+            'reason': 'Read documentation and extract report data.'}
+        manager.current = settings_requests.presentation({**manager.current, 'request': request})
+        manager.reviewed.update(summary=manager.current['summary'], groups=manager.current['groups'])
+        app = Cockpit(self.root, FakeService([]))
+        async with app.run_test(size=(80, 24)) as pilot:
+            screen = await self.page(app, manager, pilot)
+            blocks = list(screen.query_one('#request-changes').query('.request-group'))
+            self.assertEqual(len(blocks), 3)
+            self.assertIn('Allowed destinations', str(blocks[0].children[0].render()))
+            self.assertIn('Web Search', str(blocks[1].children[0].render()))
+            self.assertIn('Install system packages', str(blocks[2].children[0].render()))
+            self.assertIn('poppler-utils', '\n'.join(str(child.render()) for child in blocks[2].query(Static)))
+            self.assertTrue(screen.query_one('#request-approve', Button).visible)
+            self.assertEqual(str(screen.query_one('#request-approve', Button).label), 'Approve changes')
+
     async def test_package_review_keeps_names_effects_and_approval_visible_at_small_size(self):
         from ai_sandbox_factory.system_packages import INSTALL_NOTES, REQUEST_NOTES
         manager=Manager()

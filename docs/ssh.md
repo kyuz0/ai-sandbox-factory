@@ -37,7 +37,11 @@ public half for you to register with the Git server.
 
 ![Configuring SSH destinations and choosing a key during sandbox creation](ssh-destinations.png)
 
-For GitHub or GitLab, use **Add repository…** and follow [repository setup](repository-access.md).
+Choose **How to set up SSH & Git** in the terminal form for its setup guide.
+**Add GitHub** fills in a destination for an existing account key. For access
+to one GitHub or GitLab repository, use **Add SSH repository…** with a deploy key.
+An imported account key keeps its account permissions; adding a URL does not
+restrict it. See [repository setup](repository-access.md#use-your-existing-github-ssh-key).
 
 1. Open **Settings → Connectors → SSH & Git**. Import aliases from your host's SSH configuration, or enter one destination per line: `alias username hostname port`.
 2. Supply trusted host keys through your existing `known_hosts` file, then **Apply**. Applying destinations restarts the sandbox processes and preserves the workspace and private home.

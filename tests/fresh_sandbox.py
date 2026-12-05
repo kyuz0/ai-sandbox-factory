@@ -40,6 +40,8 @@ def main():
         image = sandbox.image_names(config)[0]
     else:
         image = args.image
+    from settings_batch_ownership import check as check_batch_ownership
+    check_batch_ownership(image)
     with tempfile.TemporaryDirectory(prefix='factory-fresh-editor-') as tmp:
         code_server = args.code_server.resolve() if args.code_server else None
         if code_server is None and not args.candidate_index:

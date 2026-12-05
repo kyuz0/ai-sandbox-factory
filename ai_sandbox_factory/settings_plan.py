@@ -20,28 +20,43 @@ def check(state, expected):
                          'Review the current settings before applying again.')
 
 
+def native_preferences(config, changes):
+    """Identify native approval/search preferences that need no replacement."""
+    from . import primary_workspace
+    from .sandbox_options import options
+    agent = primary_workspace.agent(config)
+    if agent == 'pi' or not isinstance(changes, dict) or set(changes) != {'options'}:
+        return None
+    before, after = options(config.get('options')), options(changes['options'])
+    changed = {key for key in after if after[key] != before[key]}
+    allowed = {'native_approval', primary_workspace.WEB_SEARCH_OPTIONS[agent]}
+    return changed if changed <= allowed else None
+
+
 def normalize_mode(config, state, changes):
-    """A mode-only edit has the same destination semantics as the settings form."""
-    if not isinstance(changes, dict) or set(changes) != {'network'}:
+    """A mode edit keeps its destination semantics when combined with other edits."""
+    if not isinstance(changes, dict) or 'network' not in changes:
         return changes
     mode = changes['network']
     if not isinstance(mode, str) or mode not in dict((value, label) for label, value in settings_catalog.NETWORK_MODES):
         raise ValueError(f'Unknown Network mode {mode!r}. Choose allowlist (Restricted) or unrestricted.')
     if mode == config.get('network', 'allowlist'):
-        return {}
-    if mode == 'unrestricted' and config.get('local_model_ports'):
+        return {key:value for key,value in changes.items() if key != 'network'}
+    if mode == 'unrestricted' and changes.get('local_model_ports', config.get('local_model_ports')):
         raise ValueError(f'Turn off Local models in {settings_catalog.LOCAL_MODELS_PATH} '
                          'before choosing Unrestricted.')
-    text = ''
+    text = changes.get('allowlist', '')
     if mode == 'allowlist':
         from .sandbox import parse_rules
-        text = (Path(state) / 'allowlist.txt').read_text()
+        text = changes.get('allowlist', (Path(state) / 'allowlist.txt').read_text())
         rules = parse_rules(text)
         for rule in parse_rules('\n'.join(model_providers.required_rules(model_providers.selections(config)))):
             if rule not in rules:
                 rules.append(rule)
         text = '\n'.join(f'{host}:{port}' for host, port in rules)
-    result = {'network': mode, 'allowlist': text}
+    # Unrestricted mode has no active allowlist, including when a destination
+    # form was edited earlier in the same draft.
+    result = {**changes, 'network': mode, 'allowlist': text if mode == 'allowlist' else ''}
     return result
 
 

@@ -11,6 +11,69 @@ from .file_browser import PathField
 from .tui_widgets import EntryDialog, Feedback, Checkbox, active_ui_owner, live_ui_owner
 
 
+class SSHAccessHelp(ModalScreen):
+    BINDINGS = [('escape', 'close', 'Close')]
+    DEFAULT_CSS = """
+    SSHAccessHelp { align: center middle; }
+    SSHAccessHelp VerticalScroll { height: 1fr; }
+    SSHAccessHelp .setting { height: auto; margin: 0 0 1 0; }
+    SSHAccessHelp .setting:last-child { margin-bottom: 0; }
+    SSHAccessHelp .setting > Label { text-style: bold; }
+    """
+
+    def __init__(self, *, creating=False):
+        super().__init__()
+        self.creating = creating
+
+    def compose(self):
+        with Vertical(id='confirm-box'):
+            yield Label('How to set up SSH & Git')
+            with VerticalScroll(id='ssh-help-body'):
+                with Vertical(classes='setting'):
+                    yield Label('Use your existing GitHub account key')
+                    yield Static('The sandbox can read or push to any repository your GitHub account allows. '
+                                 'You do not need to add each repository.')
+                with Vertical(classes='setting'):
+                    yield Label('Set up GitHub access')
+                    yield Static('• Choose Add GitHub to fill in the SSH destination.\n'
+                                 '• Open Trusted SSH host keys and select your known_hosts file. '
+                                 'It must contain GitHub’s verified host key.', markup=False)
+                    if self.creating:
+                        yield Static('• Under SSH key, choose Import and unlock. Select your existing private key file, '
+                                     'such as ~/.ssh/id_ed25519, not its .pub file.\n'
+                                     '• Save these settings, then create and start the sandbox. '
+                                     'Enter the key’s passphrase in your terminal if asked.', markup=False)
+                    else:
+                        yield Static('• Choose Apply to save the destination and restart the sandbox’s processes. '
+                                     'Project files and saved chats are kept.\n'
+                                     '• Reopen SSH & Git → SSH key. Select your existing private key file, '
+                                     'such as ~/.ssh/id_ed25519, not its .pub file. '
+                                     'Choose Import and unlock and enter its passphrase in your terminal if asked.', markup=False)
+                    yield Static('Use ordinary GitHub SSH URLs, such as git@github.com:OWNER/REPOSITORY.git.')
+                    yield Static('Keys unlock for eight hours by default. '
+                                 'Change Keep SSH key unlocked for before importing if needed.')
+                with Vertical(classes='setting'):
+                    yield Label('Limit access to one repository')
+                    yield Static('Choose Add SSH repository… and Generate repository key. Register the public key as a deploy key '
+                                 'in that repository’s GitHub or GitLab settings. Leave write access off for read-only access. '
+                                 'Adding a repository URL does not restrict an imported account key.')
+                with Vertical(classes='setting'):
+                    yield Label('Connect to another SSH server')
+                    yield Static('Enter a destination with its SSH username, hostname and port. Supply its trusted host key '
+                                 'and import a private key the server accepts. The server controls what that account can do.')
+                with Vertical(classes='setting'):
+                    yield Label('Where the private key stays')
+                    yield Static('Each sandbox uses one key, stored in a separate SSH container. Programs in the sandbox can use it '
+                                 'for the configured destinations while it is unlocked.')
+            with Horizontal(classes='buttons dialog-actions'):
+                yield Button('Close', variant='primary', id='ssh-help-close')
+
+    @on(Button.Pressed, '#ssh-help-close')
+    def action_close(self):
+        if active_ui_owner(self):
+            self.dismiss()
+
+
 class GitIdentityFields(Vertical):
     DEFAULT_CSS = '''
     GitIdentityFields { height: auto; }
@@ -92,13 +155,17 @@ class SSHDestinationFields(Vertical):
 
     def compose(self):
         with Vertical(classes='setting'):
+            yield Button('How to set up SSH & Git', id='ssh-access-help')
+        with Vertical(classes='setting'):
             yield Label('Destinations · alias username hostname-or-IP port')
             yield TextArea(self.original, id='ssh-hosts')
             yield Feedback('', id='ssh-destinations-error', markup=False)
             if not self.creating:
                 yield Static('Apply destinations before generating or importing a key.', classes='setting-help')
         with Vertical(classes='setting'):
-            yield Button('Add SSH repository…', id='ssh-repository')
+            with Horizontal(classes='buttons'):
+                yield Button('Add SSH repository…', id='ssh-repository')
+                yield Button('Add GitHub', id='ssh-github')
         with Collapsible(title='Import host SSH aliases', collapsed=True):
             with Vertical(classes='setting'):
                 yield Label('Aliases from ~/.ssh/config · separated by spaces')
@@ -112,6 +179,28 @@ class SSHDestinationFields(Vertical):
                 yield PathField('ssh-known-hosts', str(Path.home() / '.ssh/known_hosts'),
                                 title='Choose trusted known_hosts file', mode='file')
                 yield Static('Verify unknown hosts in your host terminal before saving destinations.', classes='setting-help')
+
+    @on(Button.Pressed, '#ssh-access-help')
+    def open_help(self, event):
+        event.stop()
+        if active_ui_owner(self):
+            self.app.push_screen(SSHAccessHelp(creating=self.creating))
+
+    @on(Button.Pressed, '#ssh-github')
+    def add_github(self, event):
+        event.stop()
+        if not active_ui_owner(self):
+            return
+        field = self.query_one('#ssh-hosts', TextArea)
+        rows = [row for row in field.text.splitlines() if row.strip()]
+        existing = [row.split() for row in rows if row.split()[0] == 'github.com']
+        destination = 'github.com git github.com 22'
+        if existing and existing != [destination.split()]:
+            self.notify('The github.com alias already points elsewhere. Edit Destinations to change it.', severity='error')
+        elif existing:
+            self.notify('Destination already present.')
+        else:
+            field.load_text('\n'.join([*rows, destination]))
 
     @on(Button.Pressed, '#ssh-repository')
     def repository(self, event):

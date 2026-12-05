@@ -9,6 +9,11 @@ from uuid import uuid4
 from . import profile_services, request_access, runtime_context
 
 
+def write_record(path, value):
+    """Make the recovery decision durable before allocating or retiring resources."""
+    request_access._write(path, value)
+
+
 def runtime_names(config):
     from . import aws_access, connectors, inference, primary_agents, primary_workspace, sandbox, sandbox_advisors, sandbox_ssh, repository_access
     names = set(sandbox.names(config)[:2])
@@ -61,6 +66,14 @@ def recover_preparation(config, state, *, credentials=None):
         shutil.rmtree(journal)
         return
     saved = json.loads(record.read_text())
+    if saved.get('committed'):
+        try:
+            # A caller can lose the durability acknowledgement after rename.
+            # Confirm it before recovery retires any previous container.
+            write_record(record, saved)
+        except OSError as error:
+            raise ValueError(f'Cannot confirm the committed recovery record at {record}: {error}. '
+                             'The current sandbox and previous containers were kept. Correct the storage error and retry Start.') from error
     original, updated = saved['original'], saved['updated']
     failures = []
     def restore(label, action):
@@ -188,6 +201,20 @@ def recover_preparation(config, state, *, credentials=None):
                     profile_services.check_ownership(original)
                     sandbox.run([engine, kind, 'rm', name], capture=True, stderr=subprocess.PIPE)
                 restore('unused ' + kind + ' ' + name, retire_resource)
+    if not failures and (manifests := saved.get('connector_manifests')):
+        def settle_manifests():
+            if saved.get('committed'):
+                from .connector_settings import discard_snapshots
+                discard_snapshots(manifests['removed'], state)
+            else:
+                for identifier, previous in manifests['added'].items():
+                    target = state / 'connector-manifests' / (identifier + '.json')
+                    if previous is None:
+                        target.unlink(missing_ok=True)
+                    else:
+                        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                        target.write_bytes(bytes.fromhex(previous))
+        restore('connector manifests', settle_manifests)
     if failures:
         action = f'Restore data for {restore_target!r}' if restore_target else 'the profile action'
         heading = f'Service data restore for {restore_target!r} needs attention: ' if restore_target else 'Profile recovery needs attention: '
@@ -200,7 +227,8 @@ def recover_preparation(config, state, *, credentials=None):
 
 @contextmanager
 def prepared_services(original, updated, state, *, cancelled=None, defer_preparation=False,
-                      restore_target=None, restore_sources=None, replacement_names=None, credentials=None):
+                      restore_target=None, restore_sources=None, replacement_names=None, credentials=None,
+                      connector_changes=None):
     """Journal allocations before preparation; retain old containers until commit."""
     from . import browser_editor, sandbox, service_data
     state = Path(state)
@@ -291,7 +319,19 @@ def prepared_services(original, updated, state, *, cancelled=None, defer_prepara
     added['container'] += helpers
     saved={'original':original,'updated':updated,'runtime':runtime,'services':services,'added':added,
            'restore_target':restore_target,'browser_editor':browser, 'container_update':replacement_names is not None}
-    sandbox.write_json(journal/'record.json',saved)
+    if connector_changes is not None:
+        from . import connector_settings, connectors
+        proposed = connector_settings.proposed_settings(original, connector_changes) or original
+        if (proposed.get('connector_ids', []) != updated.get('connector_ids', [])
+                or proposed.get('connector_operations', {}) != updated.get('connector_operations', {})):
+            raise ValueError('The prepared connector grants differ from the reviewed settings. Review Connectors again.')
+        old_ids, new_ids = set(original.get('connector_ids', [])), set(updated.get('connector_ids', []))
+        prior = {}
+        for identifier in sorted(new_ids - old_ids):
+            file = state / 'connector-manifests' / (identifier + '.json')
+            prior[identifier] = file.read_bytes().hex() if file.exists() else None
+        saved['connector_manifests'] = {'added': prior, 'removed': sorted(old_ids - new_ids)}
+    write_record(journal/'record.json',saved)
     def prepare():
         if cancelled and cancelled():
             from .updating import UpdateCancelled
@@ -331,6 +371,14 @@ def prepared_services(original, updated, state, *, cancelled=None, defer_prepara
                 raise ValueError(f'Cannot copy service data volume {previous!r} to {candidate!r} '
                                  f'(exit {error.returncode}): {detail}. Previous data was kept; check storage and retry {action}.') from error
     try:
+        if connector_changes is not None:
+            added_ids = list(saved['connector_manifests']['added'])
+            connector_settings.capture(added_ids, state, connector_changes.get('expected_connector_routes'),
+                                       connector_changes.get('expected_connector_instructions'))
+            if added_ids:
+                connectors.require_tokens({**updated, 'connector_ids': added_ids}, state)
+            for plugin in connectors.saved(updated, state):
+                connectors.permitted_routes(plugin, updated)
         if not defer_preparation:
             prepare()
         yield prepare
@@ -358,8 +406,23 @@ def prepared_services(original, updated, state, *, cancelled=None, defer_prepara
         if replacement_names is not None:
             operation, retry = 'container updates', 'review and retry the container update'
         try:
-            sandbox.write_json(journal/'record.json',saved)
+            write_record(journal/'record.json',saved)
         except BaseException as error:
+            import json
+            try:
+                published = json.loads((journal / 'record.json').read_text())
+            except (OSError, ValueError) as read_error:
+                raise ValueError(f'Cannot determine whether {operation} committed at {journal / "record.json"}: '
+                                 f'{error}. Reading its decision also failed: {read_error}. '
+                                 'The current and previous containers and recovery information were kept. Correct the storage error and retry Start.') from error
+            if published.get('committed'):
+                # Publication won but its acknowledgement failed. Do not call
+                # this a rollback, or retire its fallback before a durable retry.
+                if isinstance(error, Exception):
+                    raise ValueError(f'{operation.capitalize()} committed, but its recovery decision could not be confirmed '
+                                     f'at {journal / "record.json"}: {error}. The current sandbox, previous containers '
+                                     'and recovery information were kept. Correct the storage error and retry Start.') from error
+                raise
             # Until the commit marker is published, the saved journal still
             # owns rollback. Do not leave a failed Apply running its candidate.
             try:

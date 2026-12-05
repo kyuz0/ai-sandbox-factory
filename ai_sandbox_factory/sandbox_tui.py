@@ -3,6 +3,7 @@ from . import activity
 from . import container_updates
 from .container_updates_ui import ContainerUpdates
 from .settings_requests_ui import SettingsRequest
+from .settings_workspace_ui import SettingsWorkspace
 from . import cli_recipes
 from .cli_recipes_ui import CLICommands
 import json
@@ -1495,29 +1496,14 @@ class SettingsMenu(ChoiceMenu[Optional[str]]):
         if not self.current_option(event):
             return
         action = self.actions[event.option_index][1]
-        if action == 'connectors':
-            try:
-                config = self.app.service.config(self.sandbox_name)
-            except (OSError, ValueError) as error:
-                self.notify(safe_text(error), severity='error')
-                return
-            def back(_):
-                if not live_ui_owner(self):
-                    return
-                try:
-                    summary = connector_summary(self.app.service.config(self.sandbox_name), self.app.state_root / self.sandbox_name)
-                except (OSError, ValueError) as error:
-                    if self.is_active:
-                        self.notify(safe_text(error), severity='error')
-                    return
-                self.summaries[action] = summary
-                label = Text(CATEGORIES[action].label)
-                label.append(' · ' + summary, style='dim')
-                self.query_one(OptionList).replace_option_prompt_at_index(event.option_index, label)
-
-            self.app.push_screen(ConnectorSettings(self.sandbox_name, config), back)
-        else:
-            self.dismiss(action)
+        shared = {'profile-information':'profile', 'network-settings':'network',
+                  'approval-settings':'approvals', 'agent-tools':'features', 'resources':'resources',
+                  'skills':'skills', 'connectors':'connectors', 'primary-approvals':'approvals',
+                  'primary-browser':'browser'}
+        if action in shared:
+            self.app.push_screen(SettingsWorkspace(self.sandbox_name, initial=shared[action]))
+            return
+        self.dismiss(action)
 
     @on(Button.Pressed)
     def back(self, event):
@@ -4800,6 +4786,8 @@ class Cockpit(App):
     ChatTransfer, DeleteSandbox, InstallSystemPackages, JobsMenu { align: center middle; background: #000000 70%; }
     ConfirmCreationConflicts #confirm-box { width: 88; height: auto; max-height: 90%; overflow: hidden; }
     ConfirmCreationConflicts VerticalScroll { height: auto; max-height: 55vh; margin: 0 0 1 0; }
+    SSHAccessHelp #confirm-box { width: 78; height: 90%; max-height: 34; }
+    .compact-terminal SSHAccessHelp #confirm-box { height: 100%; max-height: 100%; padding: 1 2 0 2; }
     #confirm-box { width: 75; max-width: 95%; height: auto; max-height: 90%; padding: 1 2; background: #34383d; border: solid #f2b544; }
     AWSAccessDialog #confirm-box { height: auto; max-height: 90%; }
     .aws-profile-body { height: auto; max-height: 55vh; padding: 0; scrollbar-size-vertical: 1; }

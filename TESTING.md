@@ -2390,6 +2390,8 @@ establish an image-build result.
 ```sh
 PYTHONPATH=.:tests .venv/bin/python -m unittest test_browser_shell test_settings_controls
 PYTHONPATH=.:tests .venv/bin/python -m unittest test_browser_features test_skill_library test_web_access
+PYTHONPATH=.:tests .venv/bin/python -m unittest test_settings_batch test_settings_batch_recovery test_settings_workspace_ui
+PYTHONPATH=.:tests .venv/bin/python tests/browser_combined_settings.py --output /tmp/factory-combined-settings
 PYTHONPATH=. .venv/bin/python tests/browser_editor_navigation.py
 PYTHONPATH=tests .venv/bin/python tests/browser_command_palette.py
 PYTHONPATH=tests .venv/bin/python tests/browser_chat_startup.py
@@ -2402,6 +2404,27 @@ PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --features-only --o
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --agent codex --output /tmp/factory-toolbar-codex
 PYTHONPATH=.:tests .venv/bin/python tests/browser_editor_updates.py --image WORKSPACE_IMAGE --proxy-image PROXY_IMAGE
 ```
+
+Combined-settings checks exercise global drafts, grouped review, one configuration
+replacement, separate credential/package results, stale reviews and endpoint-bound
+keys. They force completion after navigation and after another job replaces the
+shared status slot. The real-engine ownership check runs during fresh-sandbox CI:
+
+```sh
+PYTHONPATH=.:tests .venv/bin/python tests/settings_batch_ownership.py --image WORKSPACE_IMAGE
+```
+
+It kills the owning worker during a controlled container command and verifies
+that the surviving engine client retains both lifecycle and job ownership until
+its command finishes. It uses no package download or account credentials.
+`settings_requests_lifecycle.py` also approves a grouped destination and Web Search
+request through the production receiver and worker, then verifies the saved rules,
+search result and a file saved through the reconnected authenticated editor.
+
+`PYTHONPATH=.:tests .venv/bin/python -m unittest test_ssh_help_ui` checks the
+SSH setup help and GitHub shortcut at 80×24, 120×40 and 220×50. It covers duplicate
+and conflicting aliases, creation and saved-sandbox instructions, scrolling,
+Close/Escape and preserved unsaved destinations without importing a private key.
 
 The editor navigation fixture runs the shipped toolbar and relay against a temporary
 editor that redirects to a saved folder or workspace. Install the Playwright browsers

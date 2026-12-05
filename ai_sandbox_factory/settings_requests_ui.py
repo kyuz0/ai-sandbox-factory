@@ -19,6 +19,8 @@ class SettingsRequest(Screen):
     SettingsRequest #request-refresh { width: auto; padding: 0 2; margin: 0 0 1 0; }
     SettingsRequest #request-setup { width: auto; padding: 0 2; margin: 0 0 1 0; }
     SettingsRequest #request-decision-buttons Button { width: auto; }
+    SettingsRequest .request-group { height:auto; margin:0 0 1 0; }
+    SettingsRequest .request-group Label { text-style:bold; }
     '''
 
     def __init__(self, record, *, manager=None):
@@ -50,6 +52,7 @@ class SettingsRequest(Screen):
                 yield Label('Agent’s reason', classes='request-heading')
                 yield Static('', id='request-reason', markup=False)
             yield Feedback('', id='request-message')
+            yield Details([], id='request-results')
             with WrappingCollapsible(title='Diagnostic output', collapsed=True, id='request-diagnostic'):
                 yield Static('', id='request-diagnostic-text', markup=False)
             with Vertical(classes='setting', id='request-setup-block'):
@@ -119,13 +122,22 @@ class SettingsRequest(Screen):
             await target.remove_children()
             if not live_ui_owner(self) or (owner is not None and self._request_owner is not owner):
                 return
-            if lines:
-                await target.mount(*(Bullet(line) for line in lines))
+            groups = (reviewed or {}).get('groups', current.get('groups')) if identifier == 'request-changes' else None
+            if lines or groups:
+                children = ([Vertical(Label(group['label'], markup=False), *(Bullet(line) for line in group['summary']),
+                                      classes='request-group') for group in groups]
+                            if groups else [Bullet(line) for line in lines])
+                await target.mount(*children)
                 if not live_ui_owner(self) or (owner is not None and self._request_owner is not owner):
                     return
             self.query_one('#request-change-block' if identifier == 'request-changes' else '#request-effect-block').display = bool(lines)
         reason = (reviewed or {}).get('reason', current.get('request', {}).get('reason', ''))
         self.query_one('#request-reason', Static).update(reason)
+        outcomes = {'pending':'Not started', 'running':'In progress', 'completed':'Completed', 'failed':'Failed',
+                    'uncertain':'Outcome unknown', 'restored':'Restored'}
+        self.query_one('#request-results', Details).set_rows([
+            (row['label'], outcomes.get(row['status'], row['status'])) for row in current.get('steps', [])])
+        self.query_one('#request-results').display = bool(current.get('steps'))
         self.query_one('#request-reason-block').display = bool(reason)
         message = (reviewed or {}).get('message') or current.get('message', '')
         self.query_one('#request-message', Feedback).update(message)

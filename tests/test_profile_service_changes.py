@@ -104,7 +104,7 @@ class ServiceChanges(unittest.TestCase):
             directory = state / 'profile-services'
             directory.mkdir()
             (directory / 'values.json').write_text('{"database:password":"synthetic-value"}')
-            write_json = sandbox.write_json
+            write_json = profile_replacement.write_record
             def publish(path, value):
                 if commit_failure and Path(path).name == 'record.json' and value.get('committed'):
                     raise OSError(errno.ENOSPC,'No space left while committing profile settings')
@@ -115,7 +115,7 @@ class ServiceChanges(unittest.TestCase):
                     patch.object(browser_editor,'runtime',return_value=None), \
                     patch.object(browser_editor,'stop') as stop_editor, \
                     patch.object(browser_editor,'resume_connection') as resume_editor, \
-                    patch.object(sandbox, 'write_json', side_effect=publish):
+                    patch.object(profile_replacement, 'write_record', side_effect=publish):
                 def transaction():
                     with profile_replacement.prepared_services(original, updated, state):
                         self.assertFalse(inspect(original, 'previous-database')['State']['Running'])

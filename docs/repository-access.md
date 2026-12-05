@@ -150,6 +150,22 @@ test results. It leaves approval and merging to the user unless instructed
 otherwise. User instructions and project contribution rules take precedence
 within the granted permissions.
 
+## Use your existing GitHub SSH key
+
+Open **How to set up SSH & Git** in the terminal setup form for the full guide.
+Choose **Add GitHub** to fill in the destination, then supply GitHub's verified
+host key under **Trusted SSH host keys**. Review and apply the destination before
+opening **SSH key** to import and unlock your existing private key. Select the
+private file, such as `~/.ssh/id_ed25519`, rather than its `.pub` file.
+
+An account key lets the sandbox use every repository your GitHub account allows.
+You do not need to add each repository. To give access to only one repository,
+use a separate deploy key as described below. Adding a URL does not restrict an
+account key's permissions. Each sandbox keeps one key in its SSH companion;
+importing a key replaces that sandbox's saved key.
+
+![SSH setup help](ssh-access-help.png)
+
 ## Read-only SSH repository
 
 ![Adding an SSH repository and choosing its alias](git-repository.png)

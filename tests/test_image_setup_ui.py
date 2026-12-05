@@ -72,6 +72,12 @@ class ImageSetupUI(unittest.IsolatedAsyncioTestCase):
                         await pilot.press('enter')
                         await pilot.pause()
                         page = app.screen
+                        from ai_sandbox_factory.settings_workspace_ui import SettingsWorkspace
+                        self.assertIsInstance(page, SettingsWorkspace)
+                        await app.pop_screen()
+                        app.perform_action('resources')
+                        await pilot.pause()
+                        page = app.screen
                         self.assertIsInstance(page, SettingsForm)
                         self.assertEqual(page.setting, 'resources')
                         source = page.query_one('#image-source', Select)

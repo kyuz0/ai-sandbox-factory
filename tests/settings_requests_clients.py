@@ -9,6 +9,7 @@ import tempfile
 import time
 
 from ai_sandbox_factory import operations, primary_agents, request_access, runtime_context, sandbox, settings_requests
+from ai_sandbox_factory.containers.dev.shared import request_contract as contract
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -175,11 +176,14 @@ def check(image, receiver_image, agent="pi", output=None, *, installed=False, re
         shutil.copyfile(ROOT / 'tests/settings_requests_agy.py', stage / 'settings_requests_agy.py')
         shutil.copyfile(ROOT / 'tests/request_result_probe.py', stage / 'request_result_probe.py')
         shutil.copyfile(ROOT / 'ai_sandbox_factory/containers/primary-worker/sandbox-update.py', stage / 'sandbox-update.py')
-        case = ({'action': 'submit', 'request': {'version': 1, 'intent': {'type': 'set_web_search_enabled', 'enabled': True}, 'reason': 'Synthetic request transport fixture.'}}
+        case = ({'action': 'submit', 'request': {'version': 2, 'changes': [{'type': 'set_web_search_enabled', 'enabled': True}], 'reason': 'Synthetic request transport fixture.'}}
                 if agent == 'codex' else {'action': 'cancel', 'id': 'a' * 32} if agent == 'claude' else {'action': 'schema'} if agent == 'agy' else {'action': 'status'})
         if installed:
-            case={'action':'submit','request':{'version':1,'intent':{'type':'install_system_packages','packages':['hello']},
-                                             'reason':'The synthetic task needs the hello program.'}}
+            case={'action':'submit','request':{'version':2,'changes':[
+                {'type':'add_destinations','destinations':[{'host':'docs.example.test','port':443}]},
+                {'type':'set_web_search_enabled','enabled':True},
+                {'type':'install_system_packages','packages':['hello']}],
+                'reason':'The synthetic task needs documentation, search and the hello program.'}}
             (stage/'production-receiver').touch()
         (stage / 'case.json').write_text(json.dumps(case))
         manifest = {'version':1, 'token':secrets.token_urlsafe(32)}
@@ -307,7 +311,7 @@ def check(image, receiver_image, agent="pi", output=None, *, installed=False, re
             if installed:
                 manager=settings_requests.Requests(operations.Service(root))
                 current=manager.show(name)
-                assert current['state']=='pending' and current['request']['intent']==case['request']['intent'],current
+                assert current['state']=='pending' and current['request']==contract.validate(case['request']),current
                 from request_result_probe import verify_receipts
                 observed=verify_receipts([json.loads(line) for line in engine('exec',name,'cat','/tmp/model-events.jsonl').stdout.splitlines()],current['id'])
                 manager.reject(name,current['id'])
@@ -316,8 +320,8 @@ def check(image, receiver_image, agent="pi", output=None, *, installed=False, re
                 if output is not None:
                     output.mkdir(parents=True,exist_ok=True)
                     (output/(agent+'-result.json')).write_text(json.dumps({'agent':agent,'image':image,
-                        'intent':current['request']['intent'],'model_request_ids':observed,'host_request_id':current['id'],'host_result':result['state']})+'\n')
-                print(f'PASS assembled {agent}: shipped tools submit a package request to the production receiver; native model observes its receipt and host rejection is queryable with Browser off.',flush=True)
+                        'changes':current['request']['changes'],'model_request_ids':observed,'host_request_id':current['id'],'host_result':result['state']})+'\n')
+                print(f'PASS assembled {agent}: shipped tools submit three grouped changes to the production receiver; native model observes its receipt and host rejection is queryable with Browser off.',flush=True)
             else:
                 events=[json.loads(line) for line in engine('exec',receiver,'cat','/dev/shm/events.jsonl').stdout.splitlines()]
                 body = case['request'] if case['action'] == 'submit' else {'id':case['id']} if 'id' in case else {}

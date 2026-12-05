@@ -85,10 +85,42 @@ class RequestContract(unittest.TestCase):
     def test_schema_exposes_only_registered_capabilities(self):
         for capabilities in ([contract.DESTINATIONS,contract.SEARCH], [contract.PACKAGES], []):
             schema = contract.schema(capabilities)
-            intent = schema['properties']['intent']
+            intent = schema['properties']['changes']['items']
             kinds = [row['properties']['type']['const'] for row in intent['oneOf']] if intent else []
             self.assertEqual(set(kinds),set(capabilities))
             self.assertEqual(contract.tool_schema(capabilities)['properties']['request'],schema)
+            self.assertEqual(schema['properties']['version']['const'], 2)
+
+    def test_bundle_normalizes_additive_members_and_preserves_the_saved_single_request(self):
+        saved = contract.validate(self.request)
+        saved_digest = contract.digest(saved)
+        changes = [self.request['intent'], {'type': contract.SEARCH, 'enabled': True},
+                   {'type': contract.PACKAGES, 'packages': ['jq']},
+                   {'type': contract.PACKAGES, 'packages': ['ripgrep', 'jq']},
+                   {'type': contract.DESTINATIONS, 'destinations': [{'host': 'models.example.com', 'port': 8000}]}]
+        value = {'version': 2, 'changes': changes, 'reason': 'Read documentation and extract the supplied files.'}
+        forward = contract.validate(value)
+        reverse = contract.validate({**value, 'changes': list(reversed(changes))})
+        self.assertEqual(forward, reverse)
+        self.assertEqual([row['type'] for row in forward['changes']], list(contract.INTENTS))
+        self.assertEqual(forward['changes'][2]['packages'], ['jq', 'ripgrep'])
+        self.assertEqual(len(forward['changes'][0]['destinations']), 2)
+        self.assertEqual(contract.digest(contract.validate(saved)), saved_digest)
+        self.assertEqual(contract.intents(saved), [saved['intent']])
+
+    def test_bundle_rejects_contradictions_and_forged_authority_without_weakening_other_members(self):
+        valid = {'version': 2, 'changes': [self.request['intent'], {'type': contract.SEARCH, 'enabled': True}],
+                 'reason': self.request['reason']}
+        bad = [[], [self.request['intent'], {'type': contract.SEARCH, 'enabled': 'yes'}],
+               [self.request['intent'], {'type': 'approve', 'decision': True}],
+               [{'type': contract.SEARCH, 'enabled': False}, {'type': contract.SEARCH, 'enabled': True}]]
+        for changes in bad:
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                contract.validate({**valid, 'changes': changes})
+        for key in ('approve', 'review_id', 'sandbox', 'command', 'token'):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                contract.validate({**valid, key: 'forged'})
+        self.assertEqual(len(contract.validate(valid)['changes']), 2)
 
     def test_strict_json_and_action_specific_arguments(self):
         for data in ('{"version":1,"version":1}', '{"value":NaN}', '{} {}', '[' * 2000 + ']' * 2000, b'\xff'):

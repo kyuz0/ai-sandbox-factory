@@ -236,3 +236,24 @@ def import_skills(request):
             selected.append(row)
         skill_library.install(selected)
     return [row['id'] for row in selected]
+
+
+def prepare_import(config, reviewed, body):
+    """Compile a selection from the exact discovery shown to this user."""
+    values = body['values']
+    if not reviewed or body['section'] != reviewed['descriptor']['id'] or set(values) != {'selected'}:
+        raise ValueError('This skill discovery is no longer current. Find skills again before importing.')
+    selected = values['selected']
+    choices = {row['id']:row for row in reviewed['rows'] if not row.get('error')}
+    if not isinstance(selected, list) or not selected or any(not isinstance(key,str) or key not in choices for key in selected):
+        raise ValueError('Select at least one valid skill from this discovery.')
+    rows = [choices[key] for key in dict.fromkeys(selected)]
+    names = [row['name'] for row in rows]
+    if len(names) != len(set(names)):
+        raise ValueError('Select only one version of each skill name.')
+    conflicts = set(names) & {row['name'] for row in config.get('extra_skills', [])}
+    return dict(operation='update', title='Add skills', changes={'library_skills':[], 'remove_skills':sorted(conflicts)},
+                skill_import=dict(source=reviewed['source'], ref=reviewed['ref'], rows=rows),
+                skill_replacements=sorted(conflicts),
+                summary=[dict(label='Skills to add or update', type='multi', before=[], after=names)],
+                completion='Skills added to this sandbox and its skill library.')

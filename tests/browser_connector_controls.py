@@ -8,7 +8,7 @@ import tempfile
 from unittest.mock import patch
 
 from playwright.async_api import async_playwright, expect
-from ai_sandbox_factory import browser_shell, connectors, settings_controls
+from ai_sandbox_factory import browser_shell, connectors, settings_batch, settings_controls
 from ai_sandbox_factory.sandbox_options import options, write_json
 
 
@@ -26,6 +26,7 @@ async def check(output):
                     'operations':{'status':'https://builds.example.test/status', 'apply':'https://builds.example.test/report'}}
         with patch.object(connectors, 'directory', return_value=installed), \
                 patch('ai_sandbox_factory.aws_profiles.entries', return_value={}), \
+                patch('ai_sandbox_factory.sandbox_ssh.trusted_keys', return_value=['ssh-ed25519 AAAA']), \
                 patch.object(connectors, 'has_token', return_value=False) as token:
             shell = browser_shell.Shell(state)
             current = {'name':'example', 'network':'allowlist', 'editor':None, 'job':None}
@@ -35,7 +36,9 @@ async def check(output):
             shell.snapshot = snapshot
             prepared = []
             async def preview(body):
-                value = settings_controls.prepare(config, state, body['section'], body['values'])
+                value = settings_batch.compose(config, state, [
+                    (row['section'],settings_controls.prepare(config,state,row['section'],row['values']))
+                    for row in body['sections']])
                 prepared.append(value)
                 return {**value, 'id':'review', 'revision':'test', 'runtime_effect':'connectors',
                         'notes':['Updates access for this sandbox.']}
@@ -59,7 +62,8 @@ async def check(output):
                     await page.goto(shell.pair())
                     await page.locator('#handle').click(); await page.locator('#settings').click()
                     await page.locator('[data-section=connectors]').click()
-                    await expect(page.locator('#apply')).to_be_hidden()
+                    await expect(page.locator('#apply')).to_be_visible()
+                    await expect(page.locator('#apply')).to_be_disabled()
                     await expect(page.locator('[data-connector="connector:network"]')).to_have_count(0)
                     await page.locator('[data-connector="connector:ssh"]').focus()
                     write_json(installed / 'network/connector.json', manifest); refresh()
@@ -83,7 +87,7 @@ async def check(output):
                     token.return_value = True
                     await page.locator('#apply').click()
                     await expect(page.locator('#review')).to_be_visible()
-                    await expect(page.locator('#change')).to_contain_text('Instructions for the coding agent')
+                    await expect(page.locator('#review-help')).to_contain_text('Instructions for the coding agent')
                     await page.locator('#change summary').filter(has_text='Allowed requests').click()
                     await expect(page.locator('#change')).to_contain_text('https://builds.example.test/status')
                     assert prepared[-1]['changes']['connector_operations'] == {'network':['status']}
@@ -94,7 +98,8 @@ async def check(output):
                     await expect(page.locator('#status')).to_contain_text('applying')
                     connectors.snapshot(['network'], state)
                     config.update(connector_ids=['network'], connector_operations={'network':['status']})
-                    current['job'] = {**job, 'status':'succeeded', 'completion':'Build status access saved.'}; refresh()
+                    current['job'] = {**job, 'status':'succeeded', 'completion':'Build status access saved.',
+                        'steps':[{'id':'configuration','label':'Apply settings','status':'completed'}]}; refresh()
                     await expect(page.locator('#status')).to_contain_text('access saved', timeout=10000)
                     await expect(page.locator('#apply')).to_be_disabled()
                     # Installed changes do not rewrite a sandbox's saved manifest.
@@ -111,9 +116,11 @@ async def check(output):
                     # Built-in adapters use the same renderer, including rows and conditional fields.
                     await page.locator('#section-back').click()
                     await page.locator('[data-connector="connector:ssh"]').click()
+                    await page.locator('[data-field-group=ssh-destinations] > summary').click()
                     await page.get_by_role('button', name='Add destination').click()
                     for key,value in {'alias':'build', 'user':'developer', 'hostname':'build.example.test', 'port':'2222'}.items():
                         await page.locator(f'#hosts [data-column={key}]').fill(value)
+                    await page.locator('[data-field-group=git-identity] > summary').click()
                     await page.locator('#git_enabled').check()
                     await page.locator('#git_name').fill('Example Developer'); await page.locator('#git_email').fill('developer@example.test')
                     await page.get_by_role('button', name='Add destination').click()
@@ -152,7 +159,8 @@ async def check(output):
                     await page.locator('#edit-change').click()
                     await page.locator('#access_profile').select_option('off')
                     await expect(page.locator('#role')).to_be_hidden()
-                    await expect(page.locator('#apply')).to_be_disabled()
+                    # SSH edits remain in the global draft after reverting AWS.
+                    await expect(page.locator('#apply')).to_be_enabled()
                     await page.locator('#section-back').click()
                     await expect(page.locator('[data-connector="connector:aws"]')).not_to_have_class('connector-row nav-dirty')
                     await page.locator('[data-connector="connector:ssh"]').click()
@@ -171,8 +179,14 @@ async def check(output):
                     assert not errors, errors
                     print('PASS shared row controls, conditional AWS fields, hidden-field submission, independent drafts and narrow layouts', flush=True)
                     await page.set_viewport_size({'width':1440,'height':900})
+                    # Isolate the completion-order scenario from deliberately
+                    # retained connector drafts exercised above.
+                    await page.reload()
+                    await page.locator('#handle').click()
+                    await page.locator('#settings').click()
                     await page.locator('[data-section=resources]').click()
                     current['editor'] = 'data:text/html,<p>Editor fixture</p>'
+                    current['editor_revision'] = 'fixture-before-replacement'
                     await expect(page.locator('#editor')).to_have_attribute('src',current['editor'],timeout=10000)
                     await page.evaluate("""() => {
                         window.editorReloads = 0;
@@ -185,9 +199,12 @@ async def check(output):
                         await expect(page.locator('#review')).to_be_visible()
                         terminal = {'id':f'immediate-{index}', 'status':outcome, 'effect':'replace',
                                     'title':'Resources', 'completion':'Resources saved.',
+                                    'steps':[{'id':'configuration','label':'Apply settings',
+                                              'status':'completed' if outcome == 'succeeded' else 'failed'}],
                                     'error':'Synthetic update failed (exit 7). Previous sandbox restored.'}
                         def finish(*args):
                             if outcome == 'succeeded': config['memory'] = f'{index + 2}g'
+                            current['editor_revision'] = f'fixture-after-replacement-{index}'
                             current['job'] = terminal; refresh(); return terminal
                         with patch.object(browser_shell, 'start_job', side_effect=finish), patch('ai_sandbox_factory.settings_plan.check'):
                             await page.locator('#apply').click()

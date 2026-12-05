@@ -282,6 +282,12 @@ class TUILayoutTests(unittest.TestCase):
             await pilot.press('enter')
             await pilot.pause()
             form = app.screen
+            from ai_sandbox_factory.settings_workspace_ui import SettingsWorkspace
+            self.assertIsInstance(form, SettingsWorkspace)
+            await app.pop_screen()
+            app.perform_action('network-settings')
+            await pilot.pause()
+            form = app.screen
             self.assertIsInstance(form, SettingsForm)
             self.assertTrue(form.editing)
             group = form.query_one('#network-search-section', Collapsible)
@@ -630,10 +636,12 @@ class TUILayoutTests(unittest.TestCase):
                 form = app.screen
                 self.assertFalse(form.query('#embedding-url, #embedding-model, #knowledge-embedding'))
                 if action == 'agent-tools':
-                    self.assertNotIn(form.query_one('#skills-section'), form.query_one('#document-search-section').ancestors)
-                    self.assertFalse(form.query_one('#document-search-section').display)
+                    from ai_sandbox_factory.settings_workspace_ui import SettingsWorkspace
+                    self.assertIsInstance(form, SettingsWorkspace)
+                    self.assertEqual(form.current, 'features')
+                    self.assertFalse(form.query('#document-search-section'))
                     self.assertNotIn('search', prompt.lower())
-                    self.assertNotIn('search', form.query_one('#skills-section', Collapsible).title.lower())
+                    self.assertTrue(any(row['id'] == 'skills' for row, _ in form.rows()))
                 else:
                     self.assertEqual(prompt, 'Document search · Semantic search')
                     self.assertEqual(app.focused.id, 'configure-document-search')
@@ -643,6 +651,9 @@ class TUILayoutTests(unittest.TestCase):
                     await pilot.press('escape')
                 await pilot.press('escape')
                 await pilot.pause()
+                if isinstance(app.screen, SettingsMenu):
+                    await pilot.press('escape')
+                    await pilot.pause()
 
     async def test_research_profile_picker_explains_the_sources_and_keeps_actions_visible(self):
         app = self.app()

@@ -140,6 +140,57 @@ class HostRequests(unittest.TestCase):
         return {'version': 1, 'intent': {'type': contract.PACKAGES, 'packages': names or ['hello']},
                 'reason': 'The task needs this command-line program.'}
 
+    def test_combined_request_reviews_every_area_and_launches_one_bound_job(self):
+        bundle = {'version': 2, 'changes': [self.request['intent'],
+                  {'type': contract.SEARCH, 'enabled': True}, {'type': contract.PACKAGES, 'packages': ['jq']}],
+                  'reason': 'Read documentation and extract the supplied report.'}
+        identifier = self.submit(bundle)
+        with patch.object(sandbox, 'inspect', return_value={'State': {'Running': True}}):
+            review = self.requests.review('example', identifier)
+            self.assertTrue(review['ready'])
+            self.assertEqual([row['label'] for row in review['groups']],
+                             ['Allowed destinations', 'Web Search', 'Install system packages'])
+            self.assertEqual(review['groups'][2]['summary'], ['jq'])
+            with patch.object(settings_jobs, 'start_job', autospec=True, return_value={'status': 'running'}) as launch:
+                result = self.requests.approve('example', review['review_id'])
+        self.assertEqual(result['state'], 'applying')
+        plan = launch.call_args.args[1]
+        self.assertEqual(plan['operation'], 'batch')
+        self.assertEqual(plan['packages'], ['jq'])
+        self.assertTrue(plan['changes']['options']['web_access']['enabled'])
+        self.assertIn('# Keep this comment', plan['changes']['allowlist'])
+        self.assertIn('docs.example:443', plan['changes']['allowlist'])
+        binding = launch.call_args.kwargs['request_binding']
+        settings_requests.verify_worker(self.state, binding, settings_requests.execution(plan), review['revision'])
+        changed = {**plan, 'packages': ['ripgrep']}
+        with self.assertRaisesRegex(ValueError, 'no longer matches'):
+            settings_requests.verify_worker(self.state, binding, settings_requests.execution(changed), review['revision'])
+        settings_requests.completed(self.state, binding, {'id': binding['job'], 'status': 'failed', 'exit_code': 100,
+            'steps': [{'id': 'configuration', 'label': 'Apply settings', 'status': 'completed'},
+                      {'id': 'packages', 'label': 'Install system packages', 'status': 'failed'}],
+            'error': 'Synthetic package index unavailable.'})
+        settings_requests.finish(self.state, binding, strict=True)
+        write_json(settings_jobs.directory(self.state) / 'job.json', {'id': secrets.token_hex(16), 'status': 'succeeded'})
+        current = self.requests.show('example', identifier)
+        self.assertEqual(current['state'], 'failed')
+        self.assertEqual([row['status'] for row in current['steps']], ['completed', 'failed'])
+        self.assertNotIn('Synthetic package index', self.store.public(self.store.get(self.instance))['message'])
+
+    def test_blocked_search_in_a_bundle_keeps_all_requested_areas_visible(self):
+        self.config['options'] = {'web_access': {'providers': {}, 'enabled': False}}
+        write_json(self.state / 'config.json', self.config)
+        request = {'version': 2, 'changes': [self.request['intent'],
+                   {'type': contract.SEARCH, 'enabled': True}, {'type': contract.PACKAGES, 'packages': ['jq']}],
+                   'reason': self.request['reason']}
+        identifier = self.submit(request)
+        review = self.requests.review('example', identifier)
+        self.assertFalse(review['ready'])
+        self.assertEqual([row['label'] for row in review['groups']],
+                         ['Allowed destinations', 'Web Search', 'Install system packages'])
+        self.assertIn('jq', review['summary'])
+        self.assertIn('no ready provider', review['message'])
+        self.assertFalse((self.state / 'settings-requests/review.json').exists())
+
     def test_package_request_reviews_and_launches_only_the_exact_install(self):
         identifier = self.submit(self.packages(['jq', 'hello', 'jq']))
         with patch.object(system_packages, 'install') as install:

@@ -15,6 +15,11 @@ In FrostPi, Enter sends your prompt and Shift+Enter inserts a newline. To use
 Enter for newlines instead, turn off **FrostPi: Composer: Send On Enter** in
 VS Code Settings. Factory preserves your choice when reopening the editor.
 
+FrostPi saves your unsent prompt as you type, separately for each saved chat.
+Reopening the chat restores its draft. With an empty composer, press Up to
+recover the last prompt you were typing. Temporary chats do not keep drafts
+after they close.
+
 ## Open a sandbox
 
 Leave **Open the browser editor when ready** checked to open the selected agent's editor when the sandbox
@@ -44,7 +49,7 @@ reasoning and approval controls remain available.
 Select the small tab at the top centre of the page to open **Settings** or
 **Full screen**. The toolbar hides while you work in the editor. Escape closes
 the settings panel without applying its draft. Drafts remain while this page is open;
-**Discard edits** resets the current section.
+**Discard section** resets the current section.
 
 Settings shows the choices relevant to this sandbox:
 
@@ -68,12 +73,21 @@ and **Topics**. Expand a group to choose individual categories, or use its check
 to select or clear the entire group. Search keeps matching categories under their
 group headings; group checkboxes still affect the whole group.
 
-Choose a setting, make your changes, then select **Review changes**. The review
-explains whether applying will interrupt work or take effect on a later launch.
+Edit any number of sections, then select **Review changes**. Switching sections
+keeps your edits; each changed area is marked **Changed**. The grouped review
+shows the current and proposed values for every edited section. Choose **Apply
+changes** once to apply the entire review. Going back keeps the draft, and
+**Discard section** clears only the section you are viewing.
+
+The review explains whether applying will interrupt work or take effect on a later launch.
 The editor reconnects at its original address after a successful replacement.
 Package installation and live destination changes leave it running.
 Failures keep their diagnostic output in the panel so you can correct the input
 and retry. Closing the panel or reloading the page does not cancel an accepted job.
+When a later step fails, the result lists completed and remaining steps. Review
+the remaining changes before retrying. Edits made while an update runs remain in
+your next draft. Factory’s terminal Settings screen uses the same grouped review
+and keeps its draft when you close and reopen it during that Factory session.
 
 Under **Container profile**, choose **Create editable copy** to create a
 separate copy outside your project. Your agent can edit it at

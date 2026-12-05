@@ -186,7 +186,9 @@ pre { white-space:pre-wrap; padding:12px; background:var(--brand-ink); max-heigh
 .feedback:has(#status:empty):has(#export-status:empty):has(#connection:empty) { display:none; }
 #status,#export-status,#connection { margin:12px 24px; }
 #discard { font-size:13px; }
-.nav-dirty::after { content:" •"; color:var(--brand-gold); }
+.changed-label { color:var(--brand-gold); font-size:.8em; font-weight:600; }
+.request-group { list-style:none; }
+.request-group h3 { margin-top:16px; }
 .nav-chevron { display:none; }
 @media(max-width:700px) {
   #drawer { height:calc(100dvh - 10px); }

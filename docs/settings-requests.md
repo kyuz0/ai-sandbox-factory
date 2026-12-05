@@ -67,7 +67,7 @@ review instead of automatically repeating the change.
   dependencies in the running sandbox. Package scripts can run as root inside the
   sandbox, and APT can upgrade installed packages. This operation cannot remove
   packages or change repositories or network access. If a repository is blocked,
-  review its hostname and port separately in Allowed destinations.
+  include its hostname and port as an Allowed destinations change in the request.
 
 Installed packages remain until the container is replaced. To include them in
 future builds, edit the container profile. A failed or interrupted install can
@@ -85,11 +85,11 @@ For example:
 {
   "action": "submit",
   "request": {
-    "version": 1,
-    "intent": {
+    "version": 2,
+    "changes": [{
       "type": "add_destinations",
       "destinations": [{"host": "docs.python.org", "port": 443}]
-    },
+    }],
     "reason": "Read the API documentation needed for this task."
   }
 }
@@ -99,7 +99,7 @@ Use `{"action":"status"}` to check the current result, or
 `{"action":"cancel","id":"REQUEST_ID"}` to cancel a pending request.
 Submitting the same request again while pending or applying returns its existing ID.
 
-To request a package, use the same `submit` envelope with this intent and a reason
+To request packages, include this change in the same `changes` list, with a reason
 that explains why the task needs it:
 
 ```json
@@ -107,8 +107,15 @@ that explains why the task needs it:
 ```
 
 Use package names only. Commands, version constraints, options, URLs and local
-package files are not accepted. A request contains one kind of change; request
-repository network access separately if needed.
+package files are not accepted. A request can combine additional destinations,
+Web Search and package installation. Factory shows every change under its own
+heading for one approval. For example, an agent can request access to a package
+repository and the packages it needs together.
+
+Factory validates all changes before starting. Settings are applied before
+package installation, so the installation uses the approved network rules.
+If a later step fails, the result identifies completed and remaining steps;
+completed settings remain applied. Review the remaining work before retrying.
 
 The tool works with the browser disabled. Call it directly; ordinary shell tools
 inside Pi’s inner sandbox cannot connect to the request socket. The installed

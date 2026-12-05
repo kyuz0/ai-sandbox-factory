@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from ai_sandbox_factory import creation, sandbox
 from ai_sandbox_factory.chat_history_ui import ChatTransfer, DeleteSandbox
+from ai_sandbox_factory.connector_fields import connector_summary
 from ai_sandbox_factory.sandbox_jobs_ui import JobDetails
 from ai_sandbox_factory.sandbox_tui import Cockpit, Confirm, NewSandbox, SettingsForm, CreationRequest, DEFAULT_SETTINGS, Service, SettingsMenu, MoreActions, SandboxTable
 from textual.widgets import Input, Button, Collapsible, DataTable, Checkbox, TextArea, OptionList, Static, Label
@@ -124,10 +125,16 @@ class TUITests(unittest.TestCase):
         await pilot.pause()
 
     async def settings_page(self, app, pilot, action="approval-settings"):
-        await pilot.click('#settings');await pilot.pause()
-        menu=app.screen.query_one('#settings-actions',OptionList)
-        menu.highlighted=next(i for i, (_, key) in enumerate(SettingsMenu.ACTIONS) if key == action);menu.focus()
-        await pilot.press('enter');await pilot.pause()
+        # These tests exercise focused forms also used by creation, defaults
+        # and private setup. Global Settings navigation and combined Apply have
+        # rendered integration coverage in test_settings_workspace_ui.
+        if action == 'connectors':
+            from ai_sandbox_factory.connector_dialogs import ConnectorSettings
+            record=app.selected()
+            app.push_screen(ConnectorSettings(record['name'],app.service.config(record['name'])))
+        else:
+            app.perform_action(action)
+        await pilot.pause()
 
     async def delete_menu(self, app, pilot):
         await self.choose_more_action(app, pilot, 'delete')
@@ -604,8 +611,7 @@ class TUITests(unittest.TestCase):
             await pilot.press('escape');await pilot.pause()
             self.assertEqual(app.focused.id, 'connector-ssh')
             await pilot.press('escape')
-            self.assertIsInstance(app.screen, SettingsMenu)
-            await pilot.press('escape')
+            self.assertIs(app.screen, app.screen_stack[0])
             self.assertFalse(service.calls)
             await pilot.press('q')
 
@@ -691,8 +697,8 @@ class TUITests(unittest.TestCase):
                 self.assertIs(app.screen, menu)
                 self.assertIn('1 of 2', str(menu.query_one('#connector-status-release').render()))
                 await pilot.press('escape')
-                self.assertEqual(app.screen.summaries['connectors'], 'Release status')
-                await pilot.press('enter')
+                self.assertEqual(connector_summary(service.config(record['name']), self.root / record['name']), 'Release status')
+                await self.settings_page(app, pilot, action='connectors')
                 menu = app.screen
                 menu.query_one('#connector-release', Button).focus()
                 await pilot.press('enter')
@@ -748,12 +754,12 @@ class TUITests(unittest.TestCase):
                 await pilot.pause()
                 self.assertFalse(menu.query('#connector-release'))
                 await pilot.press('escape')
-                self.assertIsInstance(app.screen, SettingsMenu)
+                self.assertNotIsInstance(app.screen, ConnectorSettings)
                 # A lost local manifest must still leave the user a way to revoke access.
                 record['config']['connector_ids'] = ['release']
                 record['config']['connector_operations'] = {'release': ['status']}
                 (self.root / record['name'] / 'connector-manifests/release.json').write_text('{')
-                await pilot.press('enter')
+                await self.settings_page(app, pilot, action='connectors')
                 app.screen.query_one('#connector-release', Button).press()
                 await pilot.pause()
                 self.assertIsInstance(app.screen, ExternalConnectorDialog)
@@ -1818,6 +1824,15 @@ class TUITests(unittest.TestCase):
             self.assertIs(app.screen.get_widget_at(close.region.x, close.region.y)[0], close)
             menu.highlighted = labels.index('Approvals & sandbox')
             await pilot.press('enter')
+            await pilot.pause()
+            form = app.screen
+            # The menu now opens the global workspace. Retain this detailed
+            # approval-help regression on the focused form used by setup.
+            from ai_sandbox_factory.settings_workspace_ui import SettingsWorkspace
+            self.assertIsInstance(form, SettingsWorkspace)
+            await app.pop_screen()
+            await app.pop_screen()
+            app.perform_action('approval-settings')
             await pilot.pause()
             form = app.screen
             choice=form.query_one('#approval',Select)

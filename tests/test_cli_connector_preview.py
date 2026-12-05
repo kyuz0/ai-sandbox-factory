@@ -47,10 +47,9 @@ class ConnectorPreview(CliCase):
         self.assertEqual(self.preview({'connector_ids': []}), 'connectors')
         self.assertEqual(before, self.tree(self.saved))
 
-    def test_preview_and_apply_refuse_the_same_incomplete_or_mixed_grants(self):
+    def test_preview_and_apply_refuse_the_same_incomplete_grants(self):
         for changes, reason in (
             ({'connector_operations': {}}, 'include connector_ids'),
-            ({'connector_ids': [], 'memory': '2g'}, 'memory'),
             ({'connector_ids': [], 'connector_operations': {'other': ['latest']}}, 'other'),
             ({'connector_ids': [self.identifier], 'connector_operations': {}}, self.identifier),
         ):
@@ -84,11 +83,21 @@ class ConnectorPreview(CliCase):
                                                       'manifest': {'network': ['example.com:443']}}]}
         self.config_file.write_text(json.dumps(config))
         for changes, reason in (({'allowlist': ''}, 'example.com:443'),
-                                ({'local_model_ports': '8000'}, 'local-model.internal:8000'),
-                                ({'network': 'unrestricted', 'allowlist': 'example.com:443'}, 'Unrestricted networking')):
+                                ({'local_model_ports': '8000'}, 'local-model.internal:8000')):
             with self.subTest(changes=changes):
                 error = self.fails('update', 'demo', '--preview', '--settings-file', '-', stdin=json.dumps(changes))
                 self.assertIn(reason, error)
         mode_only, _ = self.json_ok('update', 'demo', '--preview', '--settings-file', '-',
                                     stdin=json.dumps({'network':'unrestricted'}))
         self.assertEqual(mode_only['changes'], {'network':'unrestricted', 'allowlist':''})
+        combined, _ = self.json_ok('update', 'demo', '--preview', '--settings-file', '-',
+            stdin=json.dumps({'network':'unrestricted', 'allowlist':'example.com:443'}))
+        self.assertEqual(combined['changes'], mode_only['changes'])
+
+    def test_mixed_connector_preview_validates_grants_and_ordinary_settings(self):
+        self.assertEqual(self.preview({'connector_ids': [], 'memory': '2g'}), 'replace')
+        for changes, reason in (({'connector_ids': [], 'memory': 'broken'}, 'Memory'),
+                                ({'connector_ids': [], 'unknown': True}, 'unknown'),
+                                ({'connector_ids': [self.identifier], 'connector_operations': {}, 'memory': '2g'}, self.identifier)):
+            with self.subTest(changes=changes):
+                self.assertIn(reason, self.fails('update', 'demo', '--preview', '--settings-file', '-', stdin=json.dumps(changes)))

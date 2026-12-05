@@ -392,6 +392,9 @@ class Service:
         if {'connector_ids', 'connector_operations'} & changes.keys():
             allowed |= {'expected_connector_ids', 'expected_connector_operations',
                         'expected_connector_routes', 'expected_connector_instructions'}
+            connector_settings.preview(config, self.state / name, {
+                key: value for key, value in changes.items()
+                if key.startswith(('connector_', 'expected_connector_'))})
         unknown = set(changes) - allowed
         if unknown:
             raise ValueError('Unknown editable sandbox settings: ' + ', '.join(sorted(unknown)))
@@ -476,7 +479,9 @@ class Service:
                     notes.append('Active network connections will close when the gateway restarts.')
                 notes.extend(['Files stored only in the old container, including manually installed system packages, will be removed.',
                               'Project files, the sandbox home folder and saved chats are kept.'])
-        elif {'connector_ids', 'connector_operations'} & changes.keys():
+        elif ({'connector_ids', 'connector_operations'} & changes.keys()
+              and set(changes) <= {'connector_ids', 'connector_operations', 'expected_connector_ids',
+                                  'expected_connector_operations', 'expected_connector_routes', 'expected_connector_instructions'}):
             if connector_settings.preview(config, self.state / name, changes):
                 effect, notes = 'connectors', ['Updates connector services and grants. Required mounts are checked before applying.']
             else:
@@ -495,6 +500,13 @@ class Service:
             effect, notes = 'none', ['No SSH or Git settings changed.']
         elif set(changes) <= {'working_directory', 'extra_folders'} and candidate.get('extra_folders', []) == config.get('extra_folders', []):
             effect, notes = 'next-launch', ['Saves the starting directory for the next client or terminal launch.']
+        elif (preferences := settings_plan.native_preferences(config, changes)) is not None:
+            if not preferences:
+                effect, notes = 'none', ['No agent approval or Web Search settings changed.']
+            elif 'native_approval' in preferences:
+                effect, notes = 'restart', ['Saves the selected approval and Web Search settings without replacing the main agent sandbox. Restart this sandbox to use them.']
+            else:
+                effect, notes = 'next-launch', ['Saves Web Search without replacing the main agent sandbox. Restart the selected agent to use it.']
         elif native and set(changes) == {'native_approval'}:
             effect, notes = 'restart', ['Saves the approval mode; restart this sandbox to use it.']
         elif native and set(changes) <= set(primary_workspace.WEB_SEARCH_OPTIONS.values()):

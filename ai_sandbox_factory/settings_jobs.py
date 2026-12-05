@@ -8,7 +8,7 @@ import re
 import secrets
 import subprocess
 
-from . import browser_features, host_platform, operation_locks, operations, settings_controls, settings_plan
+from . import browser_features, host_platform, operation_locks, operations, settings_batch, settings_controls, settings_plan
 from .sandbox_options import write_json
 
 
@@ -44,6 +44,20 @@ def job_status(state):
         job.update(status='interrupted', error='The update worker stopped without reporting a result. '
                    + ('Factory is still finishing the operation. ' if operation_locks.in_use(Path(state).name) else '')
                    + f'Check {path / "job.log"}, then review the sandbox settings before retrying.')
+    if job.get('operation') == 'batch':
+        result = settings_batch.read_result(state, job['id'])
+        if result:
+            job['steps'] = result['steps']
+            if not running and job['status'] == 'interrupted' and result.get('status') in ('succeeded', 'failed'):
+                job.update(status=result['status'], exit_code=0 if result['status'] == 'succeeded' else 1)
+                if result['status'] == 'succeeded':
+                    job.pop('error', None)
+                else:
+                    job['error'] = result.get('error') or 'The combined settings update failed. Review its completed and remaining changes before retrying.'
+            if not running:
+                for step in job['steps']:
+                    if step['status'] == 'running':
+                        step['status'] = 'uncertain'
     if job.get('status') == 'failed' and operation_locks.in_use(Path(state).name):
         job['error'] += ' Factory is still finishing an operation for this sandbox. Wait for it before retrying.'
     if job['status'] in ('failed','interrupted'):
@@ -82,13 +96,15 @@ def start_job(state, plan, *, lock_fd=None, identifier=None, request_binding=Non
         identifier = identifier or secrets.token_hex(16)
         changes = plan.get('changes', {})
         replaces_editor = isinstance(changes, dict) and changes.get('expected_aws_installation') == 'restart'
-        if plan.get('operation', 'update') == 'update':
+        if plan.get('operation', 'update') in ('update', 'batch'):
             write_json(path / 'changes.json', plan.get('changes', {}))
-        request = {key:plan[key] for key in ('operation','packages','destination','profile_revision','skill_import') if key in plan}
+        request = {key:plan[key] for key in ('operation','packages','destination','profile_revision','skill_import',
+                                             'profile','groups','sections','clear_keys') if key in plan}
         if request_binding:
             request['settings_request'] = request_binding
         write_json(path / 'request.json', request)
         write_json(path / 'job.json', {'id': identifier, 'status': 'running',
+            'operation': plan.get('operation', 'update'),
             **({'request_id': request_binding['id']} if request_binding else {}),
             'network_before': json.loads((Path(state) / 'config.json').read_text()).get('network', 'allowlist'),
             'controls_before': settings_controls.describe(json.loads((Path(state) / 'config.json').read_text()),state),
@@ -122,7 +138,7 @@ def apply_search(state, argv, keys, revision, lock_fd, changes, clear_keys=()):
         child = operation_locks.factory_child(state.name)
         child['pass_fds'] = tuple(dict.fromkeys((*child.get('pass_fds', ()), lock_fd)))
         exported = subprocess.run(command(state,'web-key',state.name,'--export-keys'),
-                                  capture_output=True,text=True,**child)
+                                  stdin=subprocess.DEVNULL,capture_output=True,text=True,**child)
         if exported.returncode:
             raise ValueError(f'Cannot preserve Web Search keys before updating (exit {exported.returncode}): '
                              + exported.stderr.strip())
@@ -199,16 +215,17 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=()):
                 if job.get('request_id') or request.get('settings_request'):
                     raise ValueError(f'Cannot verify the approved settings-request receipt: {error}. Review the request again') from error
             changes_file = path / 'changes.json'
-            changes = json.loads(changes_file.read_text()) if request.get('operation', 'update') == 'update' and changes_file.exists() else None
+            changes = json.loads(changes_file.read_text()) if request.get('operation', 'update') in ('update', 'batch') and changes_file.exists() else None
             if binding or job.get('request_id') or request.get('settings_request'):
                 operation = request.get('operation', 'update')
-                allowed = {'operation', 'settings_request'} | ({'packages'} if operation == 'install-system-packages' else set())
+                allowed = {'operation', 'settings_request'} | ({'packages'} if operation == 'install-system-packages' else
+                    {'packages', 'groups', 'sections', 'clear_keys'} if operation == 'batch' else set())
                 if (not binding or request.get('settings_request') != binding or job.get('request_id') != binding.get('id')
                         or job['id'] != binding.get('job') or set(request) != allowed or keys or clear_keys):
                     raise ValueError('The settings-request worker input changed. Review the request again before applying it.')
                 settings_requests.verify_worker(state, binding,
                     settings_requests.execution({**request, 'changes': changes}), revision)
-            if request.get('skill_import'):
+            if request.get('skill_import') and request.get('operation') != 'batch':
                 scope.enter_context(operation_locks.sandbox(state.name,'add skills to'))
                 settings_plan.check(state,revision)
                 identifiers = browser_features.import_skills(request['skill_import'])
@@ -216,7 +233,9 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=()):
                 changes['library_skills'] = identifiers
                 changes['expected_library_skills'] = {row['id']:row['digest'] for row in request['skill_import']['rows']}
                 write_json(path / 'changes.json', changes)
-            if request.get('operation', 'update') == 'update':
+            if request.get('operation') == 'batch':
+                argv = None
+            elif request.get('operation', 'update') == 'update':
                 argv = ['update', Path(state).name, '--settings-file', str(path / 'changes.json'), '--revision', revision]
             elif request['operation'] == 'install-system-packages':
                 from . import system_packages
@@ -231,8 +250,19 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=()):
                 raise ValueError('Unknown browser operation. Review the requested action again.')
             child = operation_locks.factory_child(state.name)
             child['pass_fds'] = tuple(dict.fromkeys((*child.get('pass_fds',()),lock_fd)))
-            result = (apply_search(state,argv,keys,revision,lock_fd,changes,clear_keys) if keys or clear_keys else
-                      subprocess.run(command(state, *argv), **child))
+            if request.get('operation') == 'batch':
+                executable = host_platform.python_command('ai_sandbox_factory.settings_batch',
+                    str(state), revision, job['id'], str(lock_fd))
+                result = subprocess.run(executable, input=json.dumps({'plan': {**request, 'changes': changes}, 'keys': keys}),
+                                        text=True, **child)
+                receipt = settings_batch.read_result(state, job['id'])
+                if receipt:
+                    job['steps'] = receipt['steps']
+                elif not result.returncode:
+                    raise ValueError(f'Settings job {job["id"]} returned success without its execution receipt. Review current settings before retrying.')
+            else:
+                result = (apply_search(state,argv,keys,revision,lock_fd,changes,clear_keys) if keys or clear_keys else
+                          subprocess.run(command(state, *argv), **child))
             if keys or clear_keys:
                 diagnostic = getattr(result,'stderr','') or getattr(result,'stdout','') or ''
                 for secret in keys.values():

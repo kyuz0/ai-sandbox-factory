@@ -34,7 +34,7 @@ jobs:
       test: ${{ steps.plan.outputs.test }}
       matrix: ${{ steps.inventory.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -73,7 +73,7 @@ jobs:
       pull-requests: read
       actions: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -99,7 +99,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/update_image_dependencies.py --output /tmp/factory-version-check.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: daily-image-versions
@@ -115,7 +115,7 @@ jobs:
       pull-requests: read
       actions: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Check the weekly maintenance cadence
@@ -130,7 +130,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
@@ -141,7 +141,7 @@ jobs:
         env:
           IMAGE: ${{ matrix.image }}
         run: echo "digest=${IMAGE##*@sha256:}" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           key: factory-image-sbom-${{ steps.inventory.outputs.digest }}
           path: /tmp/factory-image.cdx.json
@@ -154,7 +154,7 @@ jobs:
           if [[ ! -s /tmp/factory-image.cdx.json ]]; then trivy image --format cyclonedx --output /tmp/factory-image.cdx.json "$IMAGE"; fi
           trivy sbom --format json --output /tmp/factory-image-scan.json /tmp/factory-image.cdx.json
           python3 scripts/check_image_scan.py --report /tmp/factory-image-scan.json --output /tmp/factory-image-review.json --image "$IMAGE" --current "$CURRENT" --enforce false --kind "$KIND"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: image-scan-${{ steps.inventory.outputs.digest }}
@@ -170,10 +170,10 @@ jobs:
     outputs:
       urgent: ${{ steps.review.outputs.urgent }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: image-scan-*
           path: /tmp/factory-scan-reviews
@@ -193,7 +193,7 @@ jobs:
       ref: ${{ steps.branch.outputs.ref }}
       branch: ${{ steps.branch.outputs.branch }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -221,7 +221,7 @@ jobs:
           args=()
           if [[ "$TEST_RUN" == true ]]; then args+=(--test); fi
           python3 scripts/image_maintenance.py prepare --report /tmp/factory-version-updates.json "${args[@]}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: weekly-image-versions
@@ -249,11 +249,11 @@ jobs:
     outputs:
       ref: ${{ steps.index.outputs.ref }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.ref }}
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: candidate-image-index
           path: /tmp/factory-index
@@ -290,12 +290,12 @@ jobs:
       statuses: write
       pull-requests: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.index.outputs.ref }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: image-*
           path: /tmp/factory-promotion-inventories

@@ -41,6 +41,28 @@ class RequestStore(unittest.TestCase):
             self.store.decide(self.instance, first['id'], 'rejected')
         self.assertEqual(self.store.get(self.instance)['state'], 'pending')
 
+    def test_every_bundle_member_is_checked_before_submission_and_again_at_claim(self):
+        bundle = {'version': 2, 'changes': [self.request['intent'],
+            {'type': 'install_system_packages', 'packages': ['jq']},
+            {'type': 'set_web_search_enabled', 'enabled': True}], 'reason': self.request['reason']}
+        with self.assertRaisesRegex(ValueError, 'not available'):
+            self.store.submit(self.instance, bundle)
+        self.assertIsNone(self.store.get(self.instance))
+        capabilities = ['install_system_packages', 'add_destinations', 'set_web_search_enabled']
+        digest = hashlib.sha256(self.token.encode()).hexdigest()
+        self.store.register(self.instance, digest, capabilities)
+        submitted = self.store.submit(self.instance, bundle)
+        self.assertEqual(set(submitted['intent_types']), set(capabilities))
+        self.assertEqual(self.store.submit(self.instance, {**bundle, 'changes': list(reversed(bundle['changes']))}), submitted)
+        self.store.register(self.instance, digest, ['install_system_packages', 'set_web_search_enabled'])
+        current = self.store.get(self.instance)
+        with self.assertRaisesRegex(ValueError, 'no longer available'):
+            self.store.claim(self.instance, current['id'], current['hash'], secrets.token_hex(16))
+        self.assertEqual(self.store.get(self.instance)['state'], 'pending')
+        self.store.register(self.instance, digest, list(reversed(capabilities)))
+        claimed = self.store.claim(self.instance, current['id'], current['hash'], secrets.token_hex(16))
+        self.assertEqual(claimed['state'], 'applying')
+
     def test_namespaces_tokens_and_rotation_do_not_mix_requests(self):
         peer, peer_token = secrets.token_hex(16), secrets.token_urlsafe(32)
         self.store.register(peer, hashlib.sha256(peer_token.encode()).hexdigest(), self.capabilities)

@@ -140,6 +140,35 @@ async def capture(size):
                     print(p.name, flush=True)
                     if screen:
                         await app.pop_screen()
+                if args.only and all(name.startswith('ssh-access-') for name in args.only):
+                    hosts = {'hosts': [dict(alias='github.com', user='git', hostname='github.com', port=22,
+                                            host_keys=['ssh-ed25519 AAAA'])]}
+                    for creating in (True, False):
+                        draft = {**c, 'ssh': hosts, '_ssh_key': 'import',
+                                 '_ssh_key_file': '/home/sam/.ssh/id_ed25519'}
+                        mode = 'create' if creating else 'saved'
+                        form = CreateSSHDialog(draft, 'SSH & Git') if creating else SSHScreen({**record, 'config': draft})
+                        await app.push_screen(form)
+                        await pilot.pause()
+                        await shot('ssh-access-' + mode, focus='#ssh-access-help')
+                        await shot('ssh-access-' + mode + '-key',
+                                   focus='#create-ssh-key-file' if creating else '#ssh-key-file')
+                        form.query_one('#ssh-access-help', Button).press()
+                        await pilot.pause()
+                        await shot('ssh-access-' + mode + '-help')
+                        app.screen.query_one('#ssh-help-body', VerticalScroll).scroll_end(animate=False)
+                        await pilot.pause()
+                        await shot('ssh-access-' + mode + '-help-bottom')
+                        await pilot.press('escape')
+                        form.query_one('#ssh-hosts', TextArea).load_text('invalid! git github.com 22')
+                        save = form.query_one('#create-ssh-save' if creating else '#ssh-apply', Button)
+                        save.press()
+                        await pilot.pause(save.active_effect_duration)
+                        form.query_one('#ssh-destinations-error').parent.scroll_visible(top=True, animate=False)
+                        await pilot.pause()
+                        await shot('ssh-access-' + mode + '-error')
+                        await app.pop_screen()
+                    return
                 async def vault_shots(template):
                     for browser, protected, inner, name in (
                         (False, True, True, 'disabled'), (True, True, True, 'protected'),

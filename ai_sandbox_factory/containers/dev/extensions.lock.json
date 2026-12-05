@@ -29,7 +29,7 @@
     },
     "frostpi": {
       "repository": "https://github.com/kyuz0/pi-vscode-ui.git",
-      "commit": "28acb8d462852f10de336147de8f1d862e5e4464"
+      "commit": "bf0e27bec5446459ff4e16c60a1e8180a773847a"
     }
   }
 }
