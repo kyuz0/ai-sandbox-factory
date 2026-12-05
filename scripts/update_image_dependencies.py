@@ -642,20 +642,32 @@ def ci_tools(edits):
         ref = request(ref['url'])['object']
     if ref['type'] != 'commit' or not re.fullmatch('[a-f0-9]{40}', ref['sha']):
         raise ValueError('setup-trivy release tag does not resolve to an immutable commit.')
+    workflows = sorted((edits.root / '.github/workflows').glob('*.yml'))
+    lint_prefix = 'uses: docker://rhysd/actionlint:'
+    lint_version = None
+    if any(lint_prefix in edits.read(str(path.relative_to(edits.root))) for path in workflows):
+        lint_version = stable(request('https://api.github.com/repos/rhysd/actionlint/releases/latest')['tag_name'].removeprefix('v'))
     changed = []
-    for path in sorted((edits.root / '.github/workflows').glob('*.yml')):
+    for path in workflows:
         name = str(path.relative_to(edits.root))
         original = edits.read(name)
-        if 'uses: aquasecurity/setup-trivy@' not in original:
-            continue
+        revised = original
+        if lint_prefix in original:
+            pattern = r'(uses: docker://rhysd/actionlint:)([^\s#]+)'
+            for current in re.findall(pattern, original):
+                newer(lint_version, current[1])
+            revised, count = re.subn(pattern, lambda match: match[1] + lint_version, revised)
+            if count != original.count(lint_prefix):
+                raise ValueError(f'{name}: cannot identify every actionlint version; update its version resolver.')
         pattern = r'(uses: aquasecurity/setup-trivy@)[^\n]+\n(\s+with:\n\s+version: )v[\d.]+'
-        revised, count = re.subn(pattern, lambda match: match[1] + ref['sha'] + ' # ' + tag + '\n' + match[2] + 'v' + latest, original)
+        revised, count = re.subn(pattern, lambda match: match[1] + ref['sha'] + ' # ' + tag + '\n' + match[2] + 'v' + latest, revised)
         if count != original.count('uses: aquasecurity/setup-trivy@'):
             raise ValueError(f'{name}: scanner setup format changed; update its version resolver before claiming current.')
         if revised != original:
             edits.write(name, revised)
             changed.append(name)
-    return {'current': 'CI scanner and setup action', 'available': f'Trivy {latest}, setup-trivy {tag}', 'changed': bool(changed)}
+    available = f'Trivy {latest}, setup-trivy {tag}' + (f', actionlint {lint_version}' if lint_version else '')
+    return {'current': 'CI scanner, setup action and workflow linter', 'available': available, 'changed': bool(changed)}
 
 
 def lock_python_version(root):

@@ -31,6 +31,30 @@ class DependencyUpdates(unittest.TestCase):
             shutil.copyfile(ROOT / name, target)
         self.pins = json.loads((self.root / updates.AGENTS).read_text())
 
+    def test_ci_tools_refresh_workflow_linter_with_scanner_and_keep_failure_atomic(self):
+        workflow = self.root / '.github/workflows/checks.yml'
+        workflow.parent.mkdir(parents=True)
+        original = ('steps:\n  - uses: docker://rhysd/actionlint:1.7.11\n'
+                    '  - uses: aquasecurity/setup-trivy@' + 'a' * 40 + ' # v0.3.0\n'
+                    '    with:\n      version: v0.76.0\n')
+        workflow.write_text(original)
+        replies = [{'tag_name': 'v0.77.0'}, {'tag_name': 'v0.3.1'},
+                   {'object': {'type': 'commit', 'sha': 'b' * 40}}, {'tag_name': 'v1.7.12'}]
+        with patch.object(updates, 'request', side_effect=replies):
+            result = updates.update(self.root, apply=True, components=['ci-tools'])
+        self.assertEqual(result['ci-tools']['status'], 'updated')
+        revised = workflow.read_text()
+        self.assertIn('actionlint:1.7.12', revised)
+        self.assertIn('setup-trivy@' + 'b' * 40, revised)
+        self.assertIn('version: v0.77.0', revised)
+        with patch.object(updates, 'request', side_effect=replies):
+            self.assertEqual(updates.update(self.root, components=['ci-tools'])['ci-tools']['status'], 'current')
+        for last in ({'tag_name': 'v1.7.10'}, {'tag_name': 'v2.0.0-beta.1'}, ValueError('HTTP 503')):
+            with self.subTest(last=last), patch.object(updates, 'request', side_effect=[*replies[:3], last]):
+                result = updates.update(self.root, apply=True, components=['ci-tools'])
+                self.assertEqual(result['ci-tools']['status'], 'failed')
+                self.assertEqual(workflow.read_text(), revised)
+
     def test_available_update_does_not_claim_to_have_applied_or_write_files(self):
         path = self.root / updates.AGENTS
         before = path.read_bytes()

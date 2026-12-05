@@ -101,6 +101,16 @@ class ReleaseRetry(unittest.TestCase):
         for name in ('published-native', 'published-helpers'):
             self.assertEqual(jobs[name]['needs'], 'published-plan', name)
         preflight = jobs['release-preflight']['steps']
+        fast = next(step for step in preflight if '--preflight' in step.get('run', ''))
+        self.assertNotIn('if', fast)
+        setup = next(step for step in preflight if step.get('uses') == './.github/actions/setup-python')
+        self.assertEqual(setup['with']['minimum'], 'true')
+        self.assertNotIn('if', setup)
+        for command in ('scripts/check_dependency_main.py', 'validate_index(path)'):
+            check_input = next(step for step in preflight if command in step.get('run', ''))
+            self.assertNotIn('if', check_input)
+        self.assertTrue(any(step.get('uses', '').startswith('docker://rhysd/actionlint:') for step in preflight))
+        self.assertFalse(any('check_dependency_main.py' in step.get('run', '') for step in jobs['package']['steps']))
         classify = next(step for step in preflight if step.get('id') == 'package')
         for condition in ("github.event_name == 'push'", "github.ref == 'refs/heads/main'", "inputs.candidate_index == ''"):
             self.assertIn(condition, classify['if'])
@@ -112,6 +122,16 @@ class ReleaseRetry(unittest.TestCase):
         final = next(step for step in jobs['release']['steps'] if step.get('id') == 'release')
         self.assertIn('--freshness-report', final['run'])
         self.assertNotIn('--check-only', final['run'])
+
+    def test_only_normal_pull_requests_cancel_superseded_checks(self):
+        import yaml
+        workflow = yaml.safe_load((ROOT / '.github/workflows/checks.yml').read_text())
+        concurrency = workflow['concurrency']
+        guard = "github.event_name == 'pull_request' && inputs.ref == '' && inputs.candidate_index == ''"
+        self.assertEqual(concurrency['cancel-in-progress'], '${{ ' + guard + ' }}')
+        self.assertIn(guard, concurrency['group'])
+        self.assertIn("format('pr-{0}', github.event.pull_request.number)", concurrency['group'])
+        self.assertIn("format('ref-{0}', inputs.ref || github.ref)", concurrency['group'])
 
     def test_failed_final_freshness_cannot_create_a_stable_tag(self):
         freshness = Mock(side_effect=ValueError('sandbox-runtime newer stable version'))

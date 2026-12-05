@@ -10,6 +10,7 @@ From the checkout, install the package into a virtual environment:
 ```sh
 python3 -m venv .venv
 .venv/bin/pip install -e .
+.venv/bin/python tests/check_button_heights.py --preflight
 .venv/bin/python -m unittest discover -s tests -p 'test_*.py'
 npm ci --prefix ai_sandbox_factory/containers/inference --ignore-scripts
 node --test tests/test_knowledge_policy.mjs tests/test_provider_runtime.mjs tests/test_web_search_policy.mjs tests/test_inference_broker.mjs tests/test_editor_watch_fallback.cjs tests/test_sandbox_context.mjs tests/test_reviewed_actions.mjs
@@ -23,6 +24,21 @@ export TMPDIR="$HOME/Projects/pi-sandbox-test-tmp"
 mkdir -p "$TMPDIR"
 .venv/bin/python -m unittest discover -s tests -p 'test_*.py'
 ```
+
+Run `tests/check_button_heights.py --preflight` before pushing. It checks Python
+syntax without executing files or writing bytecode, then runs the shared settings
+navigation, CLI parity and settings coverage checks. It also includes new,
+non-ignored Python files. CI runs this gate on the declared minimum Python before
+starting the complete minimum/latest suites and container jobs. The same gate
+checks that Git dependencies are on their main branches and promoted images match
+their build inputs. These checks supplement the full suites and final release
+freshness check.
+
+Workflow changes also require `actionlint .github/workflows/*.yml`. CI uses the
+official actionlint image at an explicit release version; the existing daily
+`ci-tools` dependency refresh updates it alongside the scanner. Corrected PR
+commits cancel superseded PR checks. Main, manual and reusable candidate runs
+retain their jobs and release recovery.
 
 Before long container runs, check free space on the filesystem holding the VM
 disk as well as inside the guest. In WSL2, check the Windows volume containing

@@ -1,4 +1,6 @@
 """Run the Python suite and fail on oversized buttons in any rendered test screen."""
+from pathlib import Path
+import subprocess
 import sys
 import unittest
 from unittest.mock import patch
@@ -8,6 +10,36 @@ from textual.widgets import Button
 
 # Exceptions require explicit user approval. Key by (screen class, button ID).
 APPROVED_HEIGHTS = {}
+ROOT = Path(__file__).resolve().parents[1]
+# Keep this small and unconditional: producer-path filters can miss a new caller.
+PREFLIGHT_TESTS = (
+    'test_tui_layout.TUILayoutTests.test_create_and_edit_share_category_names_and_order',
+    'test_cli_parity',
+    'test_settings_controls.Controls.test_every_setting_is_exposed_or_has_an_explicit_dedicated_flow',
+)
+
+
+def check_syntax(root):
+    """Compile maintained sources without executing them or writing bytecode."""
+    files = subprocess.check_output(
+        ['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], cwd=root
+    ).decode().split('\0')
+    errors = []
+    checked = 0
+    for name in sorted(set(files)):
+        path = root / name
+        if (Path(name).parts[:1] not in [('ai_sandbox_factory',), ('scripts',), ('tests',)]
+                or path.suffix != '.py' or not path.is_file()):
+            continue
+        checked += 1
+        try:
+            compile(path.read_bytes(), str(path), 'exec')
+        except (SyntaxError, ValueError) as error:
+            errors.append(f'{name}:{getattr(error, "lineno", 0) or 0}: {error}')
+    print(f'Python syntax: {checked} files, {len(errors)} errors', flush=True)
+    for error in errors:
+        print(error, file=sys.stderr)
+    return not errors
 
 
 def test_cases(suite):
@@ -19,6 +51,10 @@ def test_cases(suite):
 
 
 def run_tests():
+    if sys.argv[1:] == ['--preflight']:
+        sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
+        suite = unittest.defaultTestLoader.loadTestsFromNames(PREFLIGHT_TESTS)
+        return unittest.TextTestRunner(verbosity=2).run(suite)
     if sys.argv[1:2] != ['--shard']:
         return unittest.main(module=None, exit=False).result
 
@@ -32,6 +68,8 @@ def run_tests():
 
 
 def main():
+    if sys.argv[1:] == ['--preflight'] and not check_syntax(ROOT):
+        return False
     resize = Button._size_updated
     violations = set()
 
