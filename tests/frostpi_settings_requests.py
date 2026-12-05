@@ -9,6 +9,7 @@ import time
 from playwright.sync_api import expect
 
 from ai_sandbox_factory import operations, request_access, sandbox, settings_requests
+from ai_sandbox_factory.containers.dev.shared import request_contract
 
 
 def prepare(root, image, resources, container):
@@ -35,8 +36,9 @@ def check(frame, send, inside, state, output):
     manager = settings_requests.Requests(operations.Service(state.parent))
     current = manager.show(state.name)
     assert current['state'] == 'pending', current
-    assert current['request']['intent'] == {'type':'add_destinations',
-        'destinations':[{'host':'docs.example.test','port':443}]}, current
+    assert current['request']['version'] == request_contract.REQUEST_VERSION, current
+    assert request_contract.intents(current['request']) == [{'type':'add_destinations',
+        'destinations':[{'host':'docs.example.test','port':443}]}], current
     assert json.loads(inside('sandbox-request','status'))['id'] == current['id']
     # Unrestricted networking already satisfies this request. Exercise the real
     # CLI's immutable review and exact approval, without an engine update stub.
@@ -70,7 +72,8 @@ def check(frame, send, inside, state, output):
         raise AssertionError((value,(state/'browser-controls/job.log').read_text()))
     def approve():
         current = manager.show(state.name)
-        assert current['request']['intent'] == {'type':'install_system_packages','packages':['hello']},current
+        assert current['request']['version'] == request_contract.REQUEST_VERSION, current
+        assert request_contract.intents(current['request']) == [{'type':'install_system_packages','packages':['hello']}],current
         review = cli('review',state.name,current['id'])
         assert review['approve_label']=='Approve installation' and review['runtime_effect']=='install',review
         cli('approve',state.name,'--review',review['review_id'])

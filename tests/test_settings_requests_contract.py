@@ -1,7 +1,9 @@
 """Hostile settings-request inputs and the shared destination policy."""
 import copy
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -90,6 +92,70 @@ class RequestContract(unittest.TestCase):
             self.assertEqual(set(kinds),set(capabilities))
             self.assertEqual(contract.tool_schema(capabilities)['properties']['request'],schema)
             self.assertEqual(schema['properties']['version']['const'], 2)
+
+    @unittest.skipUnless(shutil.which('node'), 'The installed synthetic model requires Node.js')
+    def test_browser_model_submissions_follow_the_advertised_request_schema(self):
+        # Call the actual synthetic HTTP model, not a duplicate request builder.
+        # Host compatibility validation alone would also accept obsolete v1 calls
+        # that the current client's advertised tool schema correctly rejects.
+        driver = '''
+          import {once} from 'node:events';
+          const {server} = await import(process.argv[1]);
+          try {
+            if (!server.listening) await once(server, 'listening');
+            const chunks = [];
+            for await (const chunk of process.stdin) chunks.push(chunk);
+            const tools = JSON.parse(Buffer.concat(chunks));
+            const calls = [];
+            for (const prompt of ['Factory settings request fixture', 'Factory package request fixture']) {
+              const response = await fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+                method:'POST', body:JSON.stringify({tools, messages:[
+                  {role:'system',content:'Use sandbox_request'}, {role:'user',content:prompt}]})});
+              const reply = (await response.text()).split('\\n').find(line => line.includes('tool_calls'));
+              calls.push(JSON.parse(JSON.parse(reply.slice(6)).choices[0].delta.tool_calls[0].function.arguments));
+            }
+            console.log(JSON.stringify(calls));
+          } finally { server.closeIdleConnections?.(); server.close(); }
+        '''
+        schema = contract.tool_schema()
+        result = subprocess.run(['node', '--input-type=module', '-e', driver,
+                                 (ROOT / 'tests/frostpi_model.mjs').as_uri()],
+                                input=json.dumps([{'type':'function','function':{
+                                    'name':'sandbox_request','parameters':schema}}]),
+                                env={**os.environ, 'FACTORY_MODEL_PORT':'0'},
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        calls = json.loads(result.stdout.splitlines()[-1])
+        expected = [contract.DESTINATIONS, contract.PACKAGES]
+        self.assertEqual(len(calls), len(expected))
+        def check_fields(value, advertised):
+            # Check every emitted object's advertised shape, including nested
+            # destination fields; compatibility validation below checks values.
+            if 'oneOf' in advertised:
+                advertised, = [choice for choice in advertised['oneOf']
+                               if choice['properties']['type']['const'] == value['type']]
+            if isinstance(value, dict):
+                self.assertLessEqual(set(advertised.get('required', ())), set(value))
+                self.assertLessEqual(set(value), set(advertised['properties']))
+                for key, item in value.items():
+                    check_fields(item, advertised['properties'][key])
+            elif isinstance(value, list):
+                for item in value:
+                    check_fields(item, advertised['items'])
+            elif 'const' in advertised:
+                self.assertEqual(value, advertised['const'])
+            elif 'enum' in advertised:
+                self.assertIn(value, advertised['enum'])
+        for call, kind in zip(calls, expected):
+            with self.subTest(kind=kind):
+                check_fields(call, schema)
+                request = call['request']
+                advertised = schema['properties']['request']
+                self.assertEqual(request['version'], advertised['properties']['version']['const'])
+                self.assertEqual(set(request), set(advertised['required']))
+                action, normalized = contract.tool_call(call)
+                self.assertEqual(action, 'submit')
+                self.assertEqual([item['type'] for item in contract.intents(normalized)], [kind])
 
     def test_bundle_normalizes_additive_members_and_preserves_the_saved_single_request(self):
         saved = contract.validate(self.request)

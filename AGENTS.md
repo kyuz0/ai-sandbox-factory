@@ -241,6 +241,10 @@ native tool activation and formatting when wrapping execution.
   Adding an engine-backed phase to a fixture also requires updating its
   orchestration tests: mock that exact boundary and assert the selected image
   reaches it, rather than passing a synthetic digest to a real engine.
+  When a model tool's schema changes, check the synthetic model's emitted calls
+  against the schema advertised to that client. Host compatibility validation
+  can accept an older payload that the current client's tool schema rejects.
+  Keep deliberate older-client compatibility cases separate from current calls.
   A read-only helper probe must not inherit stdin intended for a later credential
   write. Use DEVNULL for noninteractive probes, and test the probe-then-write path
   with a real subprocess pipe; replacing sys.stdin with StringIO does not exercise

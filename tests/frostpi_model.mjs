@@ -185,7 +185,7 @@ function knowledgeReply(messages, tools) {
   return delta;
 }
 
-http.createServer((request, response) => {
+export const server = http.createServer((request, response) => {
   let body = '';
   request.on('data', chunk => body += chunk);
   request.on('end', async () => {
@@ -400,16 +400,16 @@ http.createServer((request, response) => {
       return;
     } else if (userText === 'Factory package request fixture') {
       if (!tools.includes('sandbox_request')) throw new Error('Factory request tool missing');
-      delta = choice('sandbox_request', {action:'submit',request:{version:1,
-        intent:{type:'install_system_packages',packages:['hello']},reason:'The synthetic task needs the hello program.'}});
+      delta = choice('sandbox_request', {action:'submit',request:{version:2,
+        changes:[{type:'install_system_packages',packages:['hello']}],reason:'The synthetic task needs the hello program.'}});
     } else if (userText === 'Factory package request status fixture') {
       delta = choice('sandbox_request',{action:'status'});
     } else if (userText === 'Factory settings request fixture') {
       if (!tools.includes('sandbox_request')) throw new Error('Factory request tool missing');
       if (!JSON.stringify(messages.filter(message=>message.role === 'system')).includes('Use sandbox_request'))
         throw new Error('Factory request guidance missing from the model request');
-      delta = choice('sandbox_request', {action:'submit',request:{version:1,
-        intent:{type:'add_destinations',destinations:[{host:'docs.example.test',port:443}]},
+      delta = choice('sandbox_request', {action:'submit',request:{version:2,
+        changes:[{type:'add_destinations',destinations:[{host:'docs.example.test',port:443}]}],
         reason:'Read the API documentation for this synthetic task.'}});
     } else if (userText === 'Factory settings request status fixture') {
       delta = choice('sandbox_request',{action:'status'});
@@ -577,4 +577,4 @@ http.createServer((request, response) => {
     }
     sendReply(response, delta);
   });
-}).listen(19381, '127.0.0.1', () => console.log('READY'));
+}).listen(Number(process.env.FACTORY_MODEL_PORT ?? 19381), '127.0.0.1', () => console.log('READY'));
