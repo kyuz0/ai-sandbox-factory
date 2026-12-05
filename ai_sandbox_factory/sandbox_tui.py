@@ -1496,7 +1496,7 @@ class SettingsMenu(ChoiceMenu[Optional[str]]):
         if not self.current_option(event):
             return
         action = self.actions[event.option_index][1]
-        shared = {'profile-information':'profile', 'network-settings':'network',
+        shared = {'profile-information':'profile', 'network-settings':'network', 'models':'models',
                   'approval-settings':'approvals', 'agent-tools':'features', 'resources':'resources',
                   'skills':'skills', 'connectors':'connectors', 'primary-approvals':'approvals',
                   'primary-browser':'browser'}
@@ -3349,12 +3349,22 @@ class SettingsForm(Screen):
                                                  + f'Optional. Configure later in {MODEL_PROVIDERS_PATH}.', classes='setting-help')
                                     yield Feedback('', id='source-'+name+'-'+key+'-error', markup=False)
             yield Static('Open Library… from the home screen to install provider plugins.', classes='setting-help')
+            from .settings_catalog import VOICE_INPUT
+            yield from self.compose_voice_input(VOICE_INPUT, value, selected)
 
     def compose_voice_input(self, category, value, selected):
-        with Collapsible(title=category.label, collapsed=True, id=category.section, classes='spaced-form-fields'):
+        from . import voice_input
+        with Collapsible(title=voice_input.title(selected), collapsed=True, id=category.section, classes='spaced-form-fields'):
             yield Checkbox('Enable voice input in FrostPi', value=selected['voice_input'], id='voice-enabled')
             from .voice_input_ui import VoiceInputFields
             yield VoiceInputFields(selected)
+
+    @on(Checkbox.Changed, '#voice-enabled')
+    def voice_input_changed(self, event):
+        if not live_event_control(self, event.checkbox) or event.value != event.checkbox.value:
+            return
+        from . import voice_input
+        self.query_one('#voice-input-section', Collapsible).title = voice_input.title({'voice_input': event.value})
 
     def compose_editor_settings(self, category, value, selected):
         if not self.editing:

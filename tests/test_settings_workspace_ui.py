@@ -6,7 +6,7 @@ from threading import Event
 import unittest
 from unittest.mock import patch
 
-from textual.widgets import Button, Input, OptionList, Static
+from textual.widgets import Button, Checkbox, Input, OptionList, Static
 
 from ai_sandbox_factory import settings_controls, settings_draft
 from ai_sandbox_factory.settings_workspace_ui import Review, SettingsWorkspace
@@ -206,6 +206,44 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
                 app.push_screen(SettingsWorkspace('demo'))
                 await self.ready(app,pilot)
                 self.assertEqual(app.screen.fields[0].query_one(Input).value,'12g')
+
+    async def test_voice_is_collapsed_under_models_and_edits_survive_navigation(self):
+        from ai_sandbox_factory.tui_widgets import WrappingCollapsible
+        state = self.root / 'demo'
+        state.mkdir()
+        (state / 'allowlist.txt').write_text('')
+        config = {'name':'demo', 'primary_agent':'pi', 'network':'allowlist', 'options':{}}
+        self.described.side_effect = lambda *_: self.real_describe(config, state)
+        app = WorkspaceApp(self.root)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await wait_for(pilot, lambda:isinstance(app.screen, SettingsWorkspace) and bool(app.screen.current)
+                           and not app.screen._render_owner)
+            screen = app.screen
+            await screen.show_section('models')
+            await pilot.pause()
+            fold = screen.query_one('#settings-group-voice-input', WrappingCollapsible)
+            self.assertTrue(fold.collapsed)
+            self.assertEqual(fold.title, 'Voice input · Off')
+            self.assertNotIn('voice-input', {row['id'] for row, _ in screen.rows()})
+            manage = screen.query_one('#settings-dedicated', Button)
+            self.assertEqual(str(manage.label), 'Manage provider connections…')
+            self.assertTrue(manage.region.overlaps(app.screen.region))
+            fold.collapsed = False
+            await pilot.pause()
+            enabled = next(field for field in screen.fields if field.descriptor['key'] == 'voice_input')
+            enabled.query_one(Checkbox).value = True
+            model = next(field for field in screen.fields if field.descriptor['key'] == 'voice_input_model')
+            model.query_one(Input).value = 'speech-demo'
+            await pilot.pause()
+            self.assertEqual(fold.title, 'Voice input · On')
+            await screen.show_section('resources')
+            await screen.show_section('models')
+            await pilot.pause()
+            self.assertFalse(screen.query_one('#settings-group-voice-input', WrappingCollapsible).collapsed)
+            model = next(field for field in screen.fields if field.descriptor['key'] == 'voice_input_model')
+            self.assertEqual(model.query_one(Input).value, 'speech-demo')
+            self.assertFalse(screen.query_one('#settings-review', Button).disabled)
+            self.assertEqual(screen.model.forms()[0]['section'], 'models')
 
     async def test_group_selection_filtering_and_rows_keep_hierarchy(self):
         app=WorkspaceApp(self.root)

@@ -12,6 +12,10 @@ SOURCES = (('Local speech server', 'local'), ('OpenRouter', 'openrouter'),
 ENDPOINTS = {'openrouter': 'https://openrouter.ai/api/v1', 'huggingface': 'https://router.huggingface.co/v1'}
 
 
+def title(selected):
+    return 'Voice input · ' + ('On' if selected.get('voice_input') else 'Off')
+
+
 def endpoint(value):
     try:
         url = urlsplit(value)

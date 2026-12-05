@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from ai_sandbox_factory import inference, sandbox, settings_controls, settings_plan, voice_input
+from ai_sandbox_factory import inference, sandbox, settings_catalog, settings_controls, settings_plan, voice_input
 from ai_sandbox_factory.sandbox_options import options
 
 
@@ -84,9 +84,24 @@ class VoiceInput(unittest.TestCase):
             sandbox.configure_local_gateway(config, None, [('local-model.internal', 8081)])
 
     def test_both_user_interfaces_expose_the_same_voice_choices(self):
-        fields = settings_controls.groups(self.config())['voice-input'][1]
+        fields = settings_controls.groups(self.config())['models'][1]
         self.assertEqual({field.key for field in fields}, set(voice_input.DEFAULTS))
-        self.assertNotIn('voice-input', settings_controls.groups(self.config(primary_agent='claude')))
+        self.assertNotIn('models', settings_controls.groups(self.config(primary_agent='claude')))
+        self.assertNotIn('voice-input', settings_catalog.CATEGORIES)
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            (state / 'allowlist.txt').write_text('')
+            for enabled in (False, True):
+                config = self.config()
+                config['options']['voice_input'] = enabled
+                controls = settings_controls.describe(config, state)
+                self.assertNotIn('voice-input', {row['id'] for row in controls})
+                models = next(row for row in controls if row['id'] == 'models')
+                self.assertEqual(models['groups'], [{'id':'voice-input', 'label':'Voice input',
+                    'state_field':'voice_input', 'collapsed':True}])
+                self.assertTrue(all(field['group'] == 'voice-input' for field in models['fields']))
+                prepared = settings_controls.prepare(config, state, 'models', {'voice_input':not enabled})
+                self.assertEqual(prepared['changes']['options']['voice_input'], not enabled)
 
 
 if __name__ == '__main__':

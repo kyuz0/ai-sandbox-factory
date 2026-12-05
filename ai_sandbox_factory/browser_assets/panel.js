@@ -117,6 +117,10 @@
       document.getElementById(field.key).disabled = pending || Boolean(field.depends && !current[field.depends]);
       if (field.depends) document.getElementById(field.key+'-dependency').hidden = Boolean(current[field.depends]);
     }
+    for (const group of section?.groups || []) {
+      if (group.state_field) document.querySelector(`[data-field-group="${group.id}"] > summary`).textContent =
+        group.label + ' · ' + (current[group.state_field] ? 'On' : 'Off');
+    }
     $('#apply').hidden = false;
     $('#apply').disabled = pending || applying || !changed();
     $('#apply').textContent = applying ? 'Applying…' : pending ? 'Checking…' : plan ? 'Apply changes' : 'Review changes';
@@ -551,7 +555,16 @@
       }
       return group;
     }));
-    if (section.id === 'voice-input') {
+    for (const group of section.groups || []) {
+      const fields = section.fields.filter(field=>field.group === group.id);
+      if (!fields.length) continue;
+      const fold = element('details',undefined,'field-group'); fold.dataset.fieldGroup = group.id;
+      fold.append(element('summary',group.label));
+      fold.open = !group.collapsed || Boolean(saved && fields.some(field=>modified(field,saved[field.key])));
+      document.getElementById(fields[0].key).closest('.setting').before(fold);
+      for (const field of fields) fold.append(document.getElementById(field.key).closest('.setting'));
+    }
+    if (section.fields.some(field=>field.key === 'voice_input_model')) {
       const picker = element('select'); picker.id = 'voice-discovered-model'; picker.setAttribute('aria-label','Discovered speech models'); picker.hidden = true;
       const result = element('p', '', 'secondary'); result.id = 'voice-model-status'; result.setAttribute('role','status');
       const discover = element('button','Find speech models'); discover.id = 'voice-model-discover'; discover.type = 'button';
@@ -573,15 +586,6 @@
       };
       const modelGroup = document.getElementById('voice_input_model').closest('.setting');
       modelGroup.before(discover,result,picker);
-    }
-    for (const group of section.groups || []) {
-      const fields = section.fields.filter(field=>field.group === group.id);
-      if (!fields.length) continue;
-      const fold = element('details',undefined,'field-group'); fold.dataset.fieldGroup = group.id;
-      fold.append(element('summary',group.label));
-      fold.open = !group.collapsed || Boolean(saved && fields.some(field=>modified(field,saved[field.key])));
-      document.getElementById(fields[0].key).closest('.setting').before(fold);
-      for (const field of fields) fold.append(document.getElementById(field.key).closest('.setting'));
     }
     if (section.children) {
       const list = element('div',undefined,'connector-list');

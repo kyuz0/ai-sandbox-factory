@@ -4,11 +4,11 @@ FrostPi can record from your browser's microphone, transcribe through a selected
 speech service, and insert the text into the current chat draft. You can edit the
 text before sending it. Choosing a speech model does not change your chat model.
 
-In Factory, open **Settings → Voice input**, enable voice input and choose:
+In Factory, open **Settings → Model Providers**, expand **Voice input**, enable it and choose:
 
 - **Local speech server:** enter the host port, then **Find speech models**.
   For Gufo on port 8081, select its advertised ASR model.
-- **OpenRouter** or **Hugging Face:** connect the provider in **Model providers**
+- **OpenRouter** or **Hugging Face:** connect the provider in **Model Providers**
   first. Choose **Find speech models**, then select a transcription model.
   The provider's normal chat catalogue is separate.
 - **Manual endpoint:** enter an OpenAI-compatible API base URL and model ID.
@@ -64,7 +64,7 @@ turning voice input off first.
 
 Copies keep the selected speech service and model, but do not copy provider
 credentials. Hosted voice input is off in the copy until you connect that
-provider in **Model providers** and enable **Voice input**. The copy wizard and
+provider in **Model Providers** and enable **Voice input**. The copy wizard and
 CLI show this setup requirement. Local and credential-free manual endpoints
 keep their enabled setting.
 

@@ -136,6 +136,63 @@ class TUITests(unittest.TestCase):
             app.perform_action(action)
         await pilot.pause()
 
+    async def test_creation_keeps_voice_collapsed_inside_model_providers(self):
+        from ai_sandbox_factory.sandbox_tui import preset
+        draft = preset('base', DEFAULT_SETTINGS)
+        draft.update(name='voice-demo', workspace=str(self.root))
+        app = Cockpit(self.root, FakeService(self.records))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.ready(app, pilot)
+            form = SettingsForm(draft)
+            await app.push_screen(form)
+            await pilot.pause()
+            models = form.query_one('#hosted-section', Collapsible)
+            voice = form.query_one('#voice-input-section', Collapsible)
+            self.assertIn(models, voice.ancestors)
+            self.assertTrue(voice.collapsed)
+            self.assertEqual(voice.title, 'Voice input · Off')
+            models.collapsed = False
+            voice.collapsed = False
+            await pilot.pause()
+            form.query_one('#voice-enabled', Checkbox).value = True
+            form.query_one('#voice-model', Input).value = 'speech-demo'
+            await pilot.pause()
+            self.assertEqual(voice.title, 'Voice input · On')
+            voice.collapsed = True
+            await pilot.pause()
+            voice.collapsed = False
+            await pilot.pause()
+            field = form.query_one('#voice-model', Input)
+            field.scroll_visible(animate=False)
+            await pilot.pause()
+            self.assertEqual(field.value, 'speech-demo')
+            self.assertGreater(field.region.width, 15)
+            self.assertTrue(field.region.overlaps(app.screen.region))
+
+    async def test_models_menu_keeps_provider_connections_accessible(self):
+        from ai_sandbox_factory.sandbox_tui import ModelsScreen
+        from ai_sandbox_factory.settings_workspace_ui import SettingsWorkspace
+        from test_sandbox_jobs import wait_for
+        app = Cockpit(self.root, FakeService(self.records))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.ready(app, pilot)
+            await pilot.click('#settings')
+            await pilot.pause()
+            menu = app.screen
+            self.assertIsInstance(menu, SettingsMenu)
+            self.assertNotIn('voice-input', {action for _, action in menu.actions})
+            choices = menu.query_one('#settings-actions', OptionList)
+            choices.highlighted = next(index for index, (_, action) in enumerate(menu.actions) if action == 'models')
+            choices.focus()
+            await pilot.press('enter')
+            await wait_for(pilot, lambda:isinstance(app.screen, SettingsWorkspace) and app.screen.current == 'models'
+                           and not app.screen._render_owner)
+            self.assertTrue(app.screen.query_one('#settings-group-voice-input', Collapsible).collapsed)
+            await pilot.click('#settings-dedicated')
+            await wait_for(pilot, lambda:isinstance(app.screen, ModelsScreen))
+            self.assertEqual(app.screen.record['name'], 'alpha')
+            self.assertTrue(app.screen.query_one('#model-sources', Button).is_mounted)
+
     async def delete_menu(self, app, pilot):
         await self.choose_more_action(app, pilot, 'delete')
 

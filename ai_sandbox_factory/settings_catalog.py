@@ -20,6 +20,7 @@ SYSTEM_PROMPT_LABEL = 'Custom system prompt add-on'
 SYSTEM_PROMPT_LIBRARY_LABEL = 'System prompt add-ons'
 NO_SYSTEM_PROMPT_ADD_ON = 'No add-on'
 PI_FEATURES_LABEL = 'Pi features'
+VOICE_INPUT = Category('Voice input', 'voice-input-section', 'voice-enabled')
 INSTALL_SYSTEM_PACKAGES = 'Install system packages…'
 
 CONTROL_LABELS = {
@@ -47,7 +48,6 @@ def network_mode_label(mode):
 # sandbox. Other categories have a dedicated page for live operations.
 CATEGORIES = {
     'models': Category('Model Providers', 'hosted-section'),
-    'voice-input': Category('Voice input', 'voice-input-section', 'voice-enabled'),
     'editor-settings': Category('Editor', 'editor-section'),
     'folders': Category('Folders', 'folders-section'),
     'network-settings': Category(f'{NETWORK_LABEL} and {WEB_SEARCH_LABEL}', 'network-search-section', 'network-section'),

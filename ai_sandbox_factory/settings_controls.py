@@ -88,7 +88,7 @@ def groups(config):
               ((NATIVE_APPROVAL_LABELS[selected], 'automatic'), ('Ask for approval', 'manual'))),))
     if selected == 'pi':
         result['features'] = (settings_catalog.PI_FEATURES_LABEL, FEATURES)
-        result['voice-input'] = ('Voice input', (
+        result['models'] = (settings_catalog.CATEGORIES['models'].label, (
             Field('voice_input', 'Enable voice input in FrostPi', option=True),
             Field('voice_input_source', 'Speech service', 'select', True, voice_input.SOURCES, depends='voice_input'),
             Field('voice_input_url', 'Transcription API base URL', 'text', True, depends='voice_input'),
@@ -113,6 +113,12 @@ def describe(config, state):
     controls = [{'id': key, 'label': label, 'fields': [field.describe(config,state) for field in fields]}
             for key,(label,fields) in groups(config).items()]
     if primary_workspace.agent(config) == 'pi':
+        models = next(row for row in controls if row['id'] == 'models')
+        models['status'] = ''
+        models['groups'] = [{'id': 'voice-input', 'label': settings_catalog.VOICE_INPUT.label,
+                             'state_field': 'voice_input', 'collapsed': True}]
+        for field in models['fields']:
+            field['group'] = 'voice-input'
         index = next(index for index,row in enumerate(controls) if row['id'] == 'approvals')
         controls.insert(index,browser_features.web_search(config))
     index = next(index for index,row in enumerate(controls) if row['id'] == 'resources')
