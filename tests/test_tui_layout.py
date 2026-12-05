@@ -316,7 +316,7 @@ class TUILayoutTests(unittest.TestCase):
 
     async def test_create_and_edit_share_category_names_and_order(self):
         from ai_sandbox_factory.settings_catalog import CATEGORIES
-        expected_order = ['Model Providers', 'Editor', 'Folders', 'Network and Web Search', 'Approvals & sandbox',
+        expected_order = ['Model Providers', 'Voice input', 'Editor', 'Folders', 'Network and Web Search', 'Approvals & sandbox',
                           'Pi features', 'Custom system prompt add-on', 'Advisors (Codex/Claude/Antigravity)', 'Communications',
                           'Skills', 'Connectors', 'Document search', 'Resources & environment']
         app = self.app()

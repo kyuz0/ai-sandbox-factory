@@ -37,6 +37,11 @@ def _provider_routes(config):
     if config.get('local_model_ports'):
         result.update({local_route_id(port): local_route(port)
                        for port in sandbox.local_model_ports(config['local_model_ports'])})
+    from . import voice_input
+    if port := voice_input.port(config):
+        name = local_route_id(port)
+        route = result.get(name, {**local_route(port), 'operations': []})
+        result[name] = {**route, 'operations': [*route['operations'], {'method': 'POST', 'path': '/v1/audio/transcriptions', 'streamUpload': True}]}
     def op(method, path, query=None):
         return {'method': method, 'path': path, **({'query': query} if query else {})}
     for provider, value in config.get('hosted_connections', {}).items():
@@ -267,7 +272,7 @@ def up(config, state):
                 '-v', socket + ':/run/inference:z', '-v', keys + ':/private:z', '-v', str(target) + ':/config:ro,Z']
         if config['engine'] == 'podman':
             args += ['--userns=keep-id:uid=1000,gid=1000']
-        if config.get('local_model_ports'):
+        if config.get('local_model_gateway'):
             args += ['-v', sandbox.names(config)[2] + ':/run/egress:ro,z']
         subprocess.run(args + image_sources.container_labels(config, 'inference') + [runtime_image], check=True, capture_output=True)
     for _ in range(80):

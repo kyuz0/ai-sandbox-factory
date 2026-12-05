@@ -67,6 +67,10 @@ export function compileRoutes(values, {allowHttpFixture=false}={}) {
     const operations = value.operations.map(op => {
       if (!['GET','POST'].includes(op.method) || !op.path.startsWith('/') || op.path.includes('..')) throw Error('Invalid route operation.');
       if (op.upstreamPath && (!op.upstreamPath.startsWith('/') || /[?%\\{}]/.test(op.upstreamPath) || op.upstreamPath.includes('..') || op.upstreamPath.includes('//'))) throw Error('Invalid upstream path.');
+      if (op.streamUpload !== undefined && typeof op.streamUpload !== 'boolean') throw Error(`Inference route ${id}, ${op.method} ${op.path}: streamUpload must be a boolean; received ${typeof op.streamUpload}.`);
+      if (op.streamUpload && (op.method !== 'POST' || op.path !== '/v1/audio/transcriptions' ||
+          (op.upstreamPath || op.path) !== '/v1/audio/transcriptions' || value.auth.type === 'sigv4'))
+        throw Error(`Inference route ${id}, ${op.method} ${op.path} to ${op.upstreamPath || op.path}: Streaming uploads require POST /v1/audio/transcriptions to the same path with bearer or header authentication.`);
       const pattern = op.path.split('{model}').map(escape).join('(?:[A-Za-z0-9._-]|%[a-fA-F0-9]{2})+');
       for (const [key, values] of Object.entries(op.query || {})) {
         if (!/^[a-z][a-z0-9_-]*$/.test(key) || !Array.isArray(values) || values.some(v => typeof v !== 'string')) throw Error('Invalid query rule.');
@@ -121,11 +125,12 @@ export function createBroker(routes, credentials, {idleMs=0, totalMs=0, maxBody=
       if (res.headersSent) { res.destroy(); return; }
       const cause = diagnostic?.error;
       const safeMessage = redact(cause ? `${message} ${cause.code ? '['+cause.code+'] ' : ''}${cause.message}` : message,secrets);
+      if (streamingUpload && !req.readableEnded) { res.shouldKeepAlive = false; res.setHeader('connection','close'); }
       res.writeHead(status, {'content-type':'application/json'});
       res.end(JSON.stringify({error:{type:'upstream_error',message:safeMessage,status,request_id:requestId,
         ...(cause ? {details:cause} : {})}}));
     }
-    let upstream, deadline, admission, body, held = 0, counted = false, finished = false;
+    let upstream, deadline, admission, body, held = 0, counted = false, finished = false, streamingUpload = false, responseStarted = false;
     const releaseBody = () => {
       body = undefined;
       if (!admission) return;
@@ -142,6 +147,7 @@ export function createBroker(routes, credentials, {idleMs=0, totalMs=0, maxBody=
       if (finished) return;
       finished = true;
       clearTimeout(deadline);
+      if (streamingUpload && upstream) { req.unpipe(upstream); req.pause(); }
       if (upstream && !upstream.destroyed) upstream.destroy();
       if (counted) active--;
       releaseBody();
@@ -197,35 +203,41 @@ export function createBroker(routes, credentials, {idleMs=0, totalMs=0, maxBody=
       if ((!route.local || secret.key) && secret.origin !== route.origin.origin) return fail(res,503);
       if (!matchesCredentialScope(route, secret)) return fail(res,503);
       if (!route.local && (route.auth.type === 'sigv4' ? !(secret.accessKeyId && secret.secretAccessKey) : !secret.key)) return fail(res,503);
-      if (Number(req.headers['content-length']) > maxBody) return fail(res,413);
+      streamingUpload = op.streamUpload === true;
+      if (!streamingUpload && Number(req.headers['content-length']) > maxBody) return fail(res,413);
       active++; counted = true;
       if (totalMs > 0) deadline = setTimeout(() => {
         fail(res,504,`Inference request exceeded its configured ${totalMs} ms total deadline.`,undefined,'total_timeout'); cleanup();
       },totalMs);
-      // Reserve upload space before reading. Waiting sockets apply backpressure;
-      // a burst must not turn valid requests into misleading size errors.
-      const declared = Number(req.headers['content-length']);
-      const bytes = Math.min(Number.isFinite(declared) ? declared : req.headers['transfer-encoding'] ? maxBody : 0, maxBuffered);
-      const admitted = await new Promise(resolve => {
-        admission = {bytes, resolve, granted:false};
-        uploads.push(admission);
-        admitUploads();
-      });
-      if (!admitted || finished) return;
-      const chunks = [];
-      for await (const chunk of req) {
-        if (finished) return;
-        if (held + chunk.length > maxBody) return fail(res,413);
-        if (held + chunk.length > admission.bytes) {
-          res.setHeader('retry-after','1');
-          return fail(res,503,'Inference upload buffer is busy. Retry shortly.');
+      if (!streamingUpload) {
+        // Reserve upload space before reading. Waiting sockets apply backpressure;
+        // a burst must not turn valid requests into misleading size errors.
+        const declared = Number(req.headers['content-length']);
+        const bytes = Math.min(Number.isFinite(declared) ? declared : req.headers['transfer-encoding'] ? maxBody : 0, maxBuffered);
+        const admitted = await new Promise(resolve => {
+          admission = {bytes, resolve, granted:false};
+          uploads.push(admission);
+          admitUploads();
+        });
+        if (!admitted || finished) return;
+        const chunks = [];
+        for await (const chunk of req) {
+          if (finished) return;
+          if (held + chunk.length > maxBody) return fail(res,413);
+          if (held + chunk.length > admission.bytes) {
+            res.setHeader('retry-after','1');
+            return fail(res,503,'Inference upload buffer is busy. Retry shortly.');
+          }
+          held += chunk.length; chunks.push(chunk);
         }
-        held += chunk.length; chunks.push(chunk);
+        if (finished) return;
+        body = Buffer.concat(chunks);
+        chunks.length = 0;
       }
-      if (finished) return;
-      body = Buffer.concat(chunks);
-      chunks.length = 0;
-      let headers = {'accept-encoding':'identity', 'content-length':String(body.length)};
+      let headers = {'accept-encoding':'identity'};
+      if (streamingUpload) {
+        if (req.headers['content-length'] !== undefined && !req.headers['transfer-encoding']) headers['content-length'] = req.headers['content-length'];
+      } else headers['content-length'] = String(body.length);
       for (const key of requestHeaders) if (req.headers[key]) headers[key] = req.headers[key];
       const url = route.origin;
       headers.host = url.host;
@@ -246,6 +258,13 @@ export function createBroker(routes, credentials, {idleMs=0, totalMs=0, maxBody=
         : {protocol:url.protocol,hostname:url.hostname,port:url.port,path:upstreamRequestPath};
       upstream = (url.protocol === 'https:' ? https : http).request({
         ...destination, method:req.method, headers, timeout:idleMs}, async response => {
+        if (finished) { response.destroy(); return; }
+        responseStarted = true;
+        if (streamingUpload) {
+          req.unpipe(upstream);
+          req.pause();
+          if (!req.readableEnded) { res.shouldKeepAlive = false; res.setHeader('connection','close'); }
+        }
         if (response.statusCode < 200 || response.statusCode >= 300) {
           if (response.headers['retry-after']) res.setHeader('retry-after',response.headers['retry-after']);
           const status=response.statusCode;
@@ -287,8 +306,15 @@ export function createBroker(routes, credentials, {idleMs=0, totalMs=0, maxBody=
       });
       upstream.on('socket',socket=>socket.setKeepAlive(true,30000));
       upstream.on('timeout',()=>{ fail(res,504,`Upstream connection exceeded its configured ${idleMs} ms idle timeout.`,undefined,'idle_timeout'); cleanup(); });
-      upstream.on('error',error=>{if(!finished)fail(res,502,'Upstream connection failed.',error,'upstream_connection');});
-      upstream.end(body, releaseBody);
+      upstream.on('error',error=>{if(!finished && !responseStarted)fail(res,502,'Upstream connection failed.',error,'upstream_connection');});
+      if (streamingUpload) {
+        req.once('aborted', cleanup);
+        req.once('error',error=>{
+          if (!finished && !responseStarted) fail(res,502,'Audio upload was interrupted.',error,'client_upload');
+          cleanup();
+        });
+        req.pipe(upstream);
+      } else upstream.end(body, releaseBody);
     } catch(error) { fail(res,502,'Inference proxy failed while processing the request.',error,'proxy'); }
   });
   server.headersTimeout = 15000;

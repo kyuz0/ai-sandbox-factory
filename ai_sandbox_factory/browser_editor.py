@@ -433,6 +433,9 @@ async def serve(container, cwd, preferences, state, ready=None, connection=None)
         from . import primary_workspace, native_editor
         selected = primary_workspace.agent(config)
         settings.update(agent=selected, native_settings=native_editor.settings(selected))
+        if selected == 'pi':
+            from . import voice_input
+            settings['native_settings'].update(voice_input.editor_settings(config))
         settings.update(binary=INSTALL + '/bin/code-server', password_hash=preferences['password_hash'],
                         allow_uploads=preferences.get('allow_uploads', False),
                         watch_fallback=(source / 'watch-fallback.cjs').read_text())

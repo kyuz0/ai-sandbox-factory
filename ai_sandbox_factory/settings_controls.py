@@ -87,6 +87,12 @@ def groups(config):
               ((NATIVE_APPROVAL_LABELS[selected], 'automatic'), ('Ask for approval', 'manual'))),))
     if selected == 'pi':
         result['features'] = (settings_catalog.PI_FEATURES_LABEL, FEATURES)
+        result['voice-input'] = ('Voice input', (
+            Field('voice_input', 'Enable voice input in FrostPi', option=True),
+            Field('voice_input_port', 'Speech-to-text server port', 'text', True, depends='voice_input'),
+            Field('voice_input_model', 'Speech-to-text model ID', 'text', True, depends='voice_input'),
+            Field('voice_input_language', 'Language (optional)', 'text', True, depends='voice_input'),
+        ))
     else:
         result['web-search'] = (settings_catalog.WEB_SEARCH_LABEL, (
             Field(primary_workspace.WEB_SEARCH_OPTIONS[selected], settings_catalog.CONTROL_LABELS['native_web_search'], option=True),))

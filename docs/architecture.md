@@ -72,7 +72,7 @@ The host manager, container runtime and configured upstream service remain trust
 
 Inference streams have no concurrency cap, idle cutoff or total-duration deadline.
 Client cancellation closes the upstream request; TCP keepalive detects dead peers.
-Each upload may contain up to 32 MiB; the companion buffers up to 64 MiB of concurrent uploads, releasing each
+Transcription uploads use a fixed, authenticated route and stream with backpressure instead of whole-body buffering; they have no additional Factory upload-size cap. Other inference uploads may contain up to 32 MiB; the companion buffers up to 64 MiB of concurrent buffered uploads, releasing each
 body after forwarding it. Additional uploads wait for buffer space; cancellation
 releases their reservations.
 

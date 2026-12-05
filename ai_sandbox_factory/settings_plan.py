@@ -87,6 +87,14 @@ def curlie_needed(config, changes):
 
 def normalize(config, state, changes):
     result = normalize_mode(config,state,changes)
+    if isinstance(result, dict) and result:
+        from . import voice_input
+        candidate = {**config, **result}
+        if voice_input.port(candidate):
+            original = result.get('allowlist', (Path(state) / 'allowlist.txt').read_text())
+            selected = voice_input.allowlist(candidate, original)
+            if selected != original:
+                result = {**result, 'allowlist': selected}
     if result and curlie_needed(config,result):
         from . import curlie_catalog
         if cached := curlie_catalog.metadata():

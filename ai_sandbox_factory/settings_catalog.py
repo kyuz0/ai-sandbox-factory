@@ -47,6 +47,7 @@ def network_mode_label(mode):
 # sandbox. Other categories have a dedicated page for live operations.
 CATEGORIES = {
     'models': Category('Model Providers', 'hosted-section'),
+    'voice-input': Category('Voice input', 'voice-input-section', 'voice-enabled'),
     'editor-settings': Category('Editor', 'editor-section'),
     'folders': Category('Folders', 'folders-section'),
     'network-settings': Category(f'{NETWORK_LABEL} and {WEB_SEARCH_LABEL}', 'network-search-section', 'network-section'),

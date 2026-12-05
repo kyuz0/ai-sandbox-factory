@@ -623,3 +623,11 @@ Local browser pages, API requests, WebSockets and popup tabs work without networ
 approval. External websites still use your network rules. Container `/tmp` is
 writable scratch space shared between commands; `$TMPDIR` is private to one
 command and removed when it ends.
+
+## Voice input in FrostPi
+
+In **Settings → Voice input**, enable voice input and enter the speech-to-text server port, model ID and optional language. For Gufo, select a server running an ASR model; a text-to-speech model cannot transcribe a recording. Voice input requires rootless Podman with Restricted networking.
+
+Factory configures FrostPi’s standard transcription settings to use the existing inference gateway. Only the selected server gets a transcription route; provider credentials stay in the inference companion. A speech-only port is kept out of the chat-model catalogue. Audio uploads stream through the gateway with backpressure; Factory does not impose an additional byte limit on this route. The speech service may enforce its own limits, which are returned in the error diagnostic.
+
+In FrostPi, click the microphone beside the prompt, allow microphone access, speak, then click the checkmark (**Stop recording and transcribe**). The waveform and elapsed time show recording activity against the configured limit. FrostPi finishes and transcribes the recording automatically after 10 minutes by default; change `frostpi.voiceInput.maxRecordingSeconds` in its settings to use another duration. Review and edit the resulting draft before sending it. If you edit or switch chats during transcription, choose **Insert transcript into this chat** to insert the saved result. **Cancel voice input** stops recording or cancels transcription. If the service fails, **Retry transcription** reuses the recording kept in the open view, and the information button reopens the diagnostic. **Discard recording** releases it. Audio is not saved in the chat or draft; closing the view loses any recording kept for retry.

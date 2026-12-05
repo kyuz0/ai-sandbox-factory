@@ -34,7 +34,8 @@ OPTION_POLICY = {
         'scheduling', 'question_forms', 'browser', 'codex_web_search', 'claude_web_search', 'agy_web_search',
         'protect_credentials', 'protect_browser_credentials', 'compaction_recall', 'disabled_skills',
         'website_groups', 'communications', 'knowledge_embedding', 'knowledge_embedding_provider',
-        'knowledge_embedding_url', 'knowledge_embedding_model'}),
+        'knowledge_embedding_url', 'knowledge_embedding_model', 'voice_input', 'voice_input_port',
+        'voice_input_model', 'voice_input_language'}),
     'recipient': frozenset({'git_identity'}),
     'without_keys': frozenset({'web_access'}),
 }

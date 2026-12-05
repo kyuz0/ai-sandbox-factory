@@ -30,9 +30,14 @@ import fs from 'node:fs';
 import {compileRoutes,createBroker} from '/app/broker.mjs';
 import {readCredentials} from '/app/credentials.mjs';
 const upstream=https.createServer({key:fs.readFileSync('/fixture/tls.key'),cert:fs.readFileSync('/fixture/tls.crt')},(req,res)=>{
- req.resume();req.on('end',()=>{
+ const chunks=[];req.on('data',chunk=>chunks.push(chunk));req.on('end',()=>{
   const key=readCredentials('/private/credentials.json').sample?.key;
   if(!key||req.headers.authorization!=='Bearer '+key){res.writeHead(401);return res.end();}
+  if(req.method==='POST' && req.url==='/v1/audio/transcriptions'){
+   const body=Buffer.concat(chunks);
+   if(!req.headers['content-type']?.startsWith('multipart/form-data; boundary=')||!body.includes(Buffer.from([0,255,1,128,13,10,0,31]))||!body.includes(Buffer.from('synthetic-asr'))){res.writeHead(400);return res.end('Multipart audio was altered');}
+   res.writeHead(200,{'content-type':'application/json'});return res.end(JSON.stringify({text:'Synthetic transcript'}));
+  }
   if(req.method==='GET' && req.url==='/v1/key'){
    res.writeHead(200,{'x-private':key});return res.end(key);
   }
@@ -40,7 +45,7 @@ const upstream=https.createServer({key:fs.readFileSync('/fixture/tls.key'),cert:
  });
 });
 await new Promise(resolve=>upstream.listen(18444,'127.0.0.1',resolve));
-const routes=compileRoutes({sample:{origin:'https://127.0.0.1:18444',auth:{type:'bearer'},operations:[{method:'POST',path:'/v1/chat/completions'}],credentialCheck:{path:'/v1/key'},credentialCheckId:'a'.repeat(64)}});
+const routes=compileRoutes({sample:{origin:'https://127.0.0.1:18444',auth:{type:'bearer'},operations:[{method:'POST',path:'/v1/chat/completions'},{method:'POST',path:'/v1/audio/transcriptions',streamUpload:true}],credentialCheck:{path:'/v1/key'},credentialCheckId:'a'.repeat(64)}});
 const server=createBroker(routes,id=>readCredentials('/private/credentials.json')[id]);
 fs.rmSync('/run/inference/proxy.sock',{force:true});server.listen('/run/inference/proxy.sock',()=>fs.chmodSync('/run/inference/proxy.sock',0o666));
 ''')
@@ -54,7 +59,12 @@ const check=http.get({socketPath:'/run/inference/proxy.sock',path:'/check/sample
 check.on('error',error=>{throw error;});
 const req=http.request({socketPath:'/run/inference/proxy.sock',path:'/r/sample/v1/chat/completions',method:'POST',headers:{authorization:'hostile',host:'attacker.invalid'}},res=>{
  let body='';res.on('data',chunk=>body+=chunk);res.on('end',()=>{assert.equal(res.statusCode,200);assert.equal(body,'data: authenticated\\n\\ndata: done\\n\\n');console.log('PASS agent request: authenticated stream, no key file/env, hostile headers replaced');});
-});req.on('error',error=>{throw error;});req.end('{}');
+ });req.on('error',error=>{throw error;});req.end('{}');
+const boundary='factory-synthetic-audio';
+const audio=Buffer.concat([Buffer.from('--'+boundary+'\\r\\nContent-Disposition: form-data; name="model"\\r\\n\\r\\nsynthetic-asr\\r\\n--'+boundary+'\\r\\nContent-Disposition: form-data; name="file"; filename="recording.webm"\\r\\nContent-Type: audio/webm\\r\\n\\r\\n'),Buffer.from([0,255,1,128,13,10,0,31]),Buffer.from('\\r\\n--'+boundary+'--\\r\\n')]);
+const speech=http.request({socketPath:'/run/inference/proxy.sock',path:'/r/sample/v1/audio/transcriptions',method:'POST',headers:{'content-type':'multipart/form-data; boundary='+boundary,authorization:'hostile'}},res=>{
+ let body='';res.on('data',chunk=>body+=chunk);res.on('end',()=>{assert.equal(res.statusCode,200);assert.deepEqual(JSON.parse(body),{text:'Synthetic transcript'});assert(!body.includes('hidden-inference-fixture'));console.log('PASS binary audio multipart through private authenticated companion');});
+});speech.on('error',error=>{throw error;});speech.end(audio);
 '''
         try:
             run('run', '-d', '--name', broker, *base, '--read-only', '-v', keys + ':/private', '-v', socket + ':/run/inference',

@@ -3348,6 +3348,17 @@ class SettingsForm(Screen):
                                     yield Feedback('', id='source-'+name+'-'+key+'-error', markup=False)
             yield Static('Open Library… from the home screen to install provider plugins.', classes='setting-help')
 
+    def compose_voice_input(self, category, value, selected):
+        with Collapsible(title=category.label, collapsed=True, id=category.section, classes='spaced-form-fields'):
+            yield Checkbox('Enable voice input in FrostPi', value=selected['voice_input'], id='voice-enabled')
+            with Vertical(id='voice-fields', classes='spaced-form-fields'):
+                yield Label('Speech-to-text server port')
+                yield Input(selected['voice_input_port'], placeholder='8081', id='voice-port')
+                yield Label('Speech-to-text model ID')
+                yield Input(selected['voice_input_model'], id='voice-model')
+                yield Label('Language (optional)')
+                yield Input(selected['voice_input_language'], placeholder='Automatic', id='voice-language')
+
     def compose_editor_settings(self, category, value, selected):
         if not self.editing:
             mode = value.get('editor', editor_settings.DEFAULTS)['mode']
@@ -3942,6 +3953,8 @@ class SettingsForm(Screen):
                         goals=check('goals'), scheduling=check('scheduling'), question_forms=check('question-forms'), browser=check('browser'),
                         compaction_recall=self.query_one('#compaction-recall', Select).value,
                         **self.document_search)
+        selected.update(voice_input=check('voice-enabled'), voice_input_port=inp('voice-port'),
+                        voice_input_model=inp('voice-model'), voice_input_language=inp('voice-language'))
         selected['disabled_skills'] = [s for s in SKILLS if
             (s in PROFILE_SKILLS.get(self.profile_name, []) and not check('skill-' + s))
             or (s not in PROFILE_SKILLS.get(self.profile_name, []) and s in selected['disabled_skills'])]
@@ -3964,6 +3977,9 @@ class SettingsForm(Screen):
         draft['allowlist'] = self.query_one('#allowlist', TextArea).text if draft['network'] == 'allowlist' else ''
         # Local model ports are controlled by their labelled field; other rules stay intact.
         rules = [r for r in self.network_rules(draft['allowlist']) if r[0] != 'local-model.internal']
+        from . import voice_input
+        if port := voice_input.port({'options': selected}):
+            rules.append(('local-model.internal', port))
         if draft['local_model_ports']:
             rules += [('local-model.internal', p) for p in sandbox.local_model_ports(draft['local_model_ports'])]
             if draft['network'] == 'unrestricted':

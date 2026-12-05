@@ -991,7 +991,7 @@ def _up(config, state, *, prepare_sign_in=True, workspace_only=False):
                 validate_env(config['env_file'])
                 args += ['--env-file', config['env_file']]
             runtime_env = RUNTIME_ENV if restricted else {**LOOPBACK_ENV, 'NODE_USE_ENV_PROXY': '1'}
-            if config.get('local_model_gateway'):
+            if config.get('local_model_ports'):
                 args += ['--env', 'LOCAL_MODEL_PORTS=' + config['local_model_ports']]
             args += ['--env', 'SANDBOX_NETWORK_MODE=' + network_mode(config)]
             selected = options(config.get('options'))
@@ -1198,13 +1198,15 @@ def local_model_ports(value):
 
 def configure_local_gateway(config, value, rules):
     config['local_model_ports'] = value or None
-    config['local_model_gateway'] = bool(value)
-    if not value:
+    from . import voice_input
+    voice_port = voice_input.port(config)
+    config['local_model_gateway'] = bool(value or voice_port)
+    if not config['local_model_gateway']:
         return
     if config['engine'] != 'podman' or network_mode(config) != 'allowlist':
         raise ValueError('Host-local models require rootless Podman with restricted networking')
     allowed = set(rules)
-    for port in local_model_ports(value):
+    for port in sorted(set(local_model_ports(value) if value else []) | ({voice_port} if voice_port else set())):
         if ('local-model.internal', port) not in allowed:
             raise ValueError(f'Add local-model.internal:{port} to the allowlist')
 
@@ -1352,8 +1354,11 @@ def _create(args, state):
             raise ValueError('Pi configuration, model providers, local models and advisors apply to Pi sandboxes.')
         primary_workspace.validate_mounts(config, state.parent)
     model_ports = getattr(args, 'local_model_ports', None)
-    configure_local_gateway(config, model_ports, rules)
     config['options'] = selected_options
+    from . import voice_input
+    policy_text = voice_input.allowlist(config, policy_text)
+    rules = parse_rules(policy_text)
+    configure_local_gateway(config, model_ports, rules)
     if getattr(args, 'browser', None) is not None:
         config['options'] = options({**config.get('options', {}), 'browser': args.browser})
     if getattr(args, 'aws_access_file', None):
@@ -1914,6 +1919,8 @@ def prepare_settings(config, state, changes):
     validate_env(updated.get('env_file'))
     old_text = (state / 'allowlist.txt').read_text()
     text = changes.get('allowlist', old_text)
+    from . import voice_input
+    text = voice_input.allowlist(updated, text)
     rules = parse_rules(text)
     configure_local_gateway(updated, updated.get('local_model_ports'), rules)
     if network_mode(updated) == 'unrestricted' and rules:

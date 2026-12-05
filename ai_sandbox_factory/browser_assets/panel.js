@@ -747,7 +747,12 @@
     // A request, CLI job or rollback can replace it while keeping the same URL.
     const editorChanged = state.editor && ($('#editor').getAttribute('src') !== state.editor ||
       Boolean(editorRevision && state.editor_revision && editorRevision !== state.editor_revision));
-    if (editorChanged) $('#editor').src = state.editor;
+    if (editorChanged) {
+      // Delegate only to the authenticated editor's exact origin. The browser
+      // still asks the user before granting microphone access.
+      $('#editor').allow = `clipboard-read; clipboard-write; microphone ${new URL(state.editor).origin}`;
+      $('#editor').src = state.editor;
+    }
     if (state.editor && state.editor_revision) editorRevision = state.editor_revision;
     $('#connection').textContent = state.editor || applying ? '' : 'The browser editor is not running. Open this sandbox from Factory to reconnect.';
     if (applying && !state.job.request_id) {
