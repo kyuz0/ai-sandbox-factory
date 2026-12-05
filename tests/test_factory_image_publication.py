@@ -568,7 +568,8 @@ class FactoryImagePublication(unittest.TestCase):
                              for step in jobs['fresh-sandbox']['steps']))
         self.assertIn('prebuilt-images', jobs['test']['needs'])
         self.assertIn('needs.prebuilt-images.result', jobs['test']['steps'][0]['run'])
-        self.assertEqual(jobs['release']['needs'], ['test', 'package'])
+        self.assertCountEqual(jobs['release']['needs'], ['test', 'release-preflight'])
+        self.assertIn("needs.release-preflight.outputs.package_changed == 'true'", jobs['release']['if'])
 
     def test_request_runtime_checks_gate_release_from_the_installed_package(self):
         workflow = yaml.load((CHECKOUT / '.github/workflows/checks.yml').read_text(), Loader=yaml.BaseLoader)
@@ -604,7 +605,7 @@ class FactoryImagePublication(unittest.TestCase):
         self.assertNotEqual(upgrades.get('continue-on-error'),'true')
         self.assertNotIn('--previous-image',upgrades['run'])
         released=workflow['jobs']['released-upgrade']
-        self.assertNotIn('needs',released)
+        self.assertEqual(released.get('needs'), 'release-preflight')
         self.assertEqual(released['env']['CANDIDATE_INDEX_FILE'],workflow['jobs']['fresh-sandbox']['env']['CANDIDATE_INDEX_FILE'])
         checkout=next(step for step in released['steps'] if step.get('uses','').startswith('actions/checkout@'))
         self.assertEqual(checkout['with']['fetch-depth'],'0')
