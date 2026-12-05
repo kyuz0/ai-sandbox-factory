@@ -238,6 +238,9 @@ native tool activation and formatting when wrapping execution.
   Screen fixtures must load the production application styles. Run changed TUI
   fixtures through the CI geometry runner; plain unittest does not enforce its
   button-layout checks, and Textual's unstyled defaults are not Factory's layout.
+  Adding an engine-backed phase to a fixture also requires updating its
+  orchestration tests: mock that exact boundary and assert the selected image
+  reaches it, rather than passing a synthetic digest to a real engine.
   A read-only helper probe must not inherit stdin intended for a later credential
   write. Use DEVNULL for noninteractive probes, and test the probe-then-write path
   with a real subprocess pipe; replacing sys.stdin with StringIO does not exercise
