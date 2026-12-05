@@ -2206,6 +2206,10 @@ browser editor, a profile guide and alerts.
 
 The prebuilt-images CI job runs the Pi profile lifecycle below. The fresh-sandbox
 job runs Codex commit recovery and saved-service-data checks. Both must pass before release.
+The fast service transaction test and Codex integration share the same disk-full
+fault at journal publication. Both verify that it fires before the committed
+record replaces the durable rollback decision, then check recovery. The integration
+also retries the same review and verifies the preserved database and editor connection.
 
 ```sh
 PYTHONPATH=.:tests .venv/bin/python -m unittest test_profile_edit test_profile_edit_ui test_profile_replacement test_profile_service_changes test_updating
@@ -2408,7 +2412,9 @@ PYTHONPATH=.:tests .venv/bin/python tests/browser_editor_updates.py --image WORK
 Combined-settings checks exercise global drafts, grouped review, one configuration
 replacement, separate credential/package results, stale reviews and endpoint-bound
 keys. They force completion after navigation and after another job replaces the
-shared status slot. The real-engine ownership check runs during fresh-sandbox CI:
+shared status slot. Request controls also verify that editor reconnection preserves
+the next editable draft while Apply waits for the active job to finish.
+The real-engine ownership check runs during fresh-sandbox CI:
 
 ```sh
 PYTHONPATH=.:tests .venv/bin/python tests/settings_batch_ownership.py --image WORKSPACE_IMAGE

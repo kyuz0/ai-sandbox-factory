@@ -143,10 +143,14 @@ async def check(output):
                 await page.locator('#apply').click()
                 await expect(page.locator('#review')).to_be_visible()
                 assert len(received) == 1
-                assert received[0]['section'] == 'destinations'
-                assert set(received[0]['values']) == {'website_groups'}
-                assert set(received[0]['values']['website_groups']) == expected
-                assert 'on' not in received[0]['values']['website_groups']
+                assert set(received[0]) == {'sections'}, received[0]
+                change, = received[0]['sections']
+                assert change['section'] == 'destinations', change
+                assert set(change['values']) == {'website_groups'}, change
+                selected_groups = change['values']['website_groups']
+                assert set(selected_groups) == expected, selected_groups
+                assert len(selected_groups) == len(expected), selected_groups
+                assert 'on' not in selected_groups
                 await page.locator('#edit-change').click()
                 assert set(await selected()) == expected
                 await page.locator('#close').click(); await open_categories()

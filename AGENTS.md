@@ -756,6 +756,12 @@ tree, not the staged fixture; test that a newly added managed input arrives
 without a fixture allowlist change. Verify installed inputs before starting
 clients. Stop dependent steps on the first setup failure. Inspect the actual
 tool reply before attributing a fixture failure to production behavior.
+Fault injection must target the current publisher and assert that it fired.
+Share transaction faults between the fast transaction test and real-engine fixture
+so a writer refactor cannot silently disable recovery coverage in one of them.
+Inspect completed step conclusions even while a CI job is running: a workflow
+can continue after a failed step. A later step starting does not prove earlier
+checks passed.
 Async, thread-pool, browser and proxy checks require local socket IPC. A restricted
 shell can allow creating a socket pair but block writes, leaving Python waiting
 at thread-pool shutdown. Use execution permissions that allow local sockets;

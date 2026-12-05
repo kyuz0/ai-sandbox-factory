@@ -1,5 +1,6 @@
 """Service reconciliation retains recoverable data and restores interrupted changes."""
 import copy
+from contextlib import nullcontext
 import errno
 import json
 from pathlib import Path
@@ -9,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from ai_sandbox_factory import browser_editor, profile_replacement, profile_services, sandbox, updating
+from profile_commit_fault import fail_profile_commit
 
 
 class ServiceChanges(unittest.TestCase):
@@ -104,18 +106,13 @@ class ServiceChanges(unittest.TestCase):
             directory = state / 'profile-services'
             directory.mkdir()
             (directory / 'values.json').write_text('{"database:password":"synthetic-value"}')
-            write_json = profile_replacement.write_record
-            def publish(path, value):
-                if commit_failure and Path(path).name == 'record.json' and value.get('committed'):
-                    raise OSError(errno.ENOSPC,'No space left while committing profile settings')
-                return write_json(path, value)
             with patch.object(sandbox, 'inspect', side_effect=inspect), patch.object(sandbox, 'run', side_effect=run), \
                     patch.object(sandbox, 'image_names', return_value=('workspace-image', 'copy-image')), \
                     patch.object(browser_editor,'replacement_connection',return_value={'url':'http://127.0.0.1:12345','preferences':{}}), \
                     patch.object(browser_editor,'runtime',return_value=None), \
                     patch.object(browser_editor,'stop') as stop_editor, \
                     patch.object(browser_editor,'resume_connection') as resume_editor, \
-                    patch.object(profile_replacement, 'write_record', side_effect=publish):
+                    (fail_profile_commit(state) if commit_failure else nullcontext([])) as failures:
                 def transaction():
                     with profile_replacement.prepared_services(original, updated, state):
                         self.assertFalse(inspect(original, 'previous-database')['State']['Running'])
@@ -148,6 +145,8 @@ class ServiceChanges(unittest.TestCase):
                                       'Free storage space', 'retry the same profile review'):
                             self.assertIn(value, message)
                         self.assertIsInstance(failure.exception.__cause__, OSError)
+                        self.assertEqual(failure.exception.__cause__.errno, errno.ENOSPC)
+                        self.assertEqual(len(failures), 1)
                     self.assertEqual(containers, before)
                     self.assertEqual(volumes, {} if missing_volume else {old_volume: b'original database'})
                     self.assertEqual(json.loads((directory / 'values.json').read_text()), {'database:password': 'synthetic-value'})

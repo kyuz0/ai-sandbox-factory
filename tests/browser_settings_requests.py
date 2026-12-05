@@ -365,11 +365,16 @@ async def check(output):
                             if phase != 'rotated-live-job':
                                 assert await page.evaluate('document.activeElement.id') == 'memory'
                             else:
-                                await expect(page.locator('#memory')).to_be_disabled()
+                                # A running job owns Apply, not the user's next draft.
+                                await expect(page.locator('#memory')).to_be_enabled()
+                                await expect(page.locator('#apply')).to_be_disabled()
+                                await page.locator('#memory').fill('10g')
                             assert await page.locator('#review').is_hidden()
                             await asyncio.sleep(1.1)
                             assert editor_loads[0] == before+1,(phase,editor_loads,before)
                         job[0] = None
+                        await expect(page.locator('#apply')).to_be_enabled()
+                        await expect(page.locator('#memory')).to_have_value('10g')
                         await page.locator('#close').click()
                         store.submit(instance,{'version':1,'intent':{'type':contract.PACKAGES,'packages':['jq','poppler-utils']},
                             'reason':'Extract text from the supplied PDFs and read JSON results.'})
