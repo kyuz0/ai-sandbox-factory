@@ -35,8 +35,9 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: checks-${{ inputs.ref || github.ref }}
-  cancel-in-progress: false
+  # Reusable candidate checks retain their owner; only ordinary PR heads supersede one another.
+  group: checks-${{ github.event_name == 'pull_request' && inputs.ref == '' && inputs.candidate_index == '' && format('pr-{0}', github.event.pull_request.number) || format('ref-{0}', inputs.ref || github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && inputs.ref == '' && inputs.candidate_index == '' }}
 jobs:
   release-preflight:
     name: Release dependency preflight
@@ -81,8 +82,31 @@ jobs:
           if [[ -n "$retained" ]]; then
             echo 'exists=true' >> "$GITHUB_OUTPUT"
           fi
+      - name: Lint workflow files
+        uses: docker://rhysd/actionlint:1.7.12
+        with:
+          args: -color
       - uses: ./.github/actions/setup-python
-        if: steps.package.outputs.changed == 'true' && steps.retained.outputs.exists != 'true'
+        with:
+          minimum: 'true'
+      - run: python -m pip install -e .
+      - name: Check Python syntax and shared settings navigation
+        run: python tests/check_button_heights.py --preflight
+      - name: Require dependency pins on main
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/check_dependency_main.py
+      - name: Require the promoted index to match current build sources
+        run: |
+          python - <<'PYTHON'
+          import json, sys
+          from pathlib import Path
+          sys.path.insert(0, 'scripts')
+          from build_factory_images import validate_index
+          path = Path('ai_sandbox_factory/images.lock.json')
+          if json.loads(path.read_text())['images']:
+              validate_index(path)
+          PYTHON
       - uses: ./.github/actions/setup-release-inspection
         if: steps.package.outputs.changed == 'true' && steps.retained.outputs.exists != 'true'
         with:
@@ -130,10 +154,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
-      - name: Require dependency pins on main
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python scripts/check_dependency_main.py
       - run: npm ci --prefix ai_sandbox_factory/containers/inference --ignore-scripts
       - run: node --test tests/test_knowledge_policy.mjs tests/test_provider_runtime.mjs tests/test_web_search_policy.mjs tests/test_inference_broker.mjs tests/test_editor_watch_fallback.cjs tests/test_sandbox_context.mjs tests/test_reviewed_actions.mjs
       - run: |
@@ -442,18 +462,14 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-python
       - run: python -m pip install -e .
-      - name: Require the promoted index to match current build sources
+      - name: Select published-image checks
         id: plan
         run: |
           python - <<'PYTHON'
-          import json, os, sys
+          import json, os
           from pathlib import Path
-          sys.path.insert(0, 'scripts')
-          from build_factory_images import validate_index
           path = Path('ai_sandbox_factory/images.lock.json')
           enabled = bool(json.loads(path.read_text())['images'])
-          if enabled:
-              validate_index(path)
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write('enabled=' + str(enabled).lower() + '\n')
           PYTHON

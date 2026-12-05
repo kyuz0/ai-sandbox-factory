@@ -180,7 +180,8 @@ jobs:
           args=()
           if [[ "$PUBLISH" == true ]]; then args+=(--publish --authfile "$REGISTRY_AUTH_FILE"); fi
           read -ra roles <<< "$ROLES"
-          export FACTORY_SOURCE_SHA="$(git rev-parse HEAD)"
+          FACTORY_SOURCE_SHA=$(git rev-parse HEAD)
+          export FACTORY_SOURCE_SHA
           python scripts/plan_factory_images.py build --roles "${roles[@]}" --plan "$RUNNER_TEMP/reused/plan.json" --directory "$RUNNER_TEMP/image-result" "${args[@]}"
       - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with:
