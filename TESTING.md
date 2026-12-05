@@ -2564,6 +2564,9 @@ code-server port proxy disabled. Never restart a user's sandbox for this check.
 
 Run `test_voice_input`, `test_voice_input_ui`, the speech discovery cases in
 `test_browser_shell`, and `node --test tests/test_inference_broker.mjs`.
+For settings navigation changes, also run the complete `test_tui_layout` and
+`test_cli_parity` suites through `tests/check_button_heights.py` on minimum and
+latest stable Python; these retain the independent category-order contracts.
 These use synthetic data and no account credentials. The existing browser CI
 job also runs:
 

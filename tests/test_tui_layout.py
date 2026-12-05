@@ -316,7 +316,7 @@ class TUILayoutTests(unittest.TestCase):
 
     async def test_create_and_edit_share_category_names_and_order(self):
         from ai_sandbox_factory.settings_catalog import CATEGORIES
-        expected_order = ['Model Providers', 'Voice input', 'Editor', 'Folders', 'Network and Web Search', 'Approvals & sandbox',
+        expected_order = ['Model Providers', 'Editor', 'Folders', 'Network and Web Search', 'Approvals & sandbox',
                           'Pi features', 'Custom system prompt add-on', 'Advisors (Codex/Claude/Antigravity)', 'Communications',
                           'Skills', 'Connectors', 'Document search', 'Resources & environment']
         app = self.app()
@@ -334,6 +334,10 @@ class TUILayoutTests(unittest.TestCase):
             self.assertIn(app.screen.query_one('#connectors-section'), app.screen.query_one('#connector-aws').ancestors)
             models = app.screen.query_one('#hosted-section', Collapsible)
             self.assertFalse(models.collapsed)
+            voice = app.screen.query_one('#voice-input-section', Collapsible)
+            self.assertIn(models, voice.ancestors)
+            self.assertTrue(voice.collapsed)
+            self.assertEqual(voice.title, 'Voice input · Off')
             for before, after in zip(category_widgets, category_widgets[1:]):
                 self.assertEqual(after.region.y - before.region.bottom, 1, (before.id, after.id))
             self.assertIs(app.focused, models.query_one('CollapsibleTitle'))
