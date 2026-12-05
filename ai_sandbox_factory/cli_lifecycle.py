@@ -539,6 +539,8 @@ def copy_sandbox(args):
             row['has_key'] = bool(source_keys.get(provider))
     else:
         source_keys = None
+    if notice := draft.get('_voice_copy_notice'):
+        print(notice, file=sys.stderr)
     # Preserve the same immutable source snapshot through creation, rechecked by create --reuse-from.
     original_secrets = secrets(args)
     if source_keys:

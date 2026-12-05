@@ -166,3 +166,5 @@ For a walkthrough, choose **Getting started…** beside either profile or type
 - [Browser editor](docs/browser-editor.md) · [Agent browser and vault protection](docs/usage.md#see-and-interact-with-the-agents-browser) · [Slack](docs/communications.md)
 - [Approval modes](docs/approvals.md) · [SSH](docs/ssh.md) · [Git repository permissions](docs/repository-access.md) · [AWS access](docs/aws-access.md) · [Advisors](docs/advisors.md)
 - [Development and tests](TESTING.md) · [Agent guide](AGENTS.md)
+
+See [Voice input](docs/voice-input.md) for local discovery, hosted speech services and CLI configuration.

@@ -87,6 +87,24 @@ def _provider_routes(config):
             if row['name'] in result:
                 raise ValueError('Duplicate inference connection: ' + row['name'])
             result[row['name']] = route
+    from . import voice_input
+    base, selected_voice = voice_input.target(config)
+    if selected_voice:
+        url = urlsplit(base)
+        if selected_voice in voice_input.ENDPOINTS and selected_voice not in result:
+            raise ValueError('Connect the selected voice provider in Model providers before applying Voice input.')
+        if selected_voice == 'voice-custom' and selected_voice in result:
+            raise ValueError('The provider name voice-custom is reserved for the manual speech endpoint. Rename that provider before configuring Voice input.')
+        expected_origin = f'{url.scheme}://{url.netloc}'
+        if selected_voice.startswith('local-') and selected_voice in result and any(
+                result[selected_voice].get(key) != expected for key, expected in (
+                    ('origin', expected_origin), ('local', True), ('auth', {'type': 'bearer'}), ('basePath', '/v1'))):
+            raise ValueError('The selected local speech port conflicts with an installed provider route. Rename that provider before applying Voice input.')
+        route = result.get(selected_voice, {'origin': f'{url.scheme}://{url.netloc}',
+            'local': url.hostname == 'local-model.internal', 'auth': {'type': 'none' if selected_voice == 'voice-custom' else 'bearer'},
+            'basePath': url.path, 'operations': []})
+        operation = {'method': 'POST', 'path': url.path.rstrip('/') + '/audio/transcriptions', 'streamUpload': True}
+        result[selected_voice] = {**route, 'operations': [*route['operations'], operation]}
     for provider, route in result.items():
         if route.get('credentialCheck') and route['auth']['type'] in ('bearer', 'header'):
             identity = {key: route.get(key) for key in ('origin', 'auth', 'basePath', 'credentialCheck')}
@@ -267,7 +285,7 @@ def up(config, state):
                 '-v', socket + ':/run/inference:z', '-v', keys + ':/private:z', '-v', str(target) + ':/config:ro,Z']
         if config['engine'] == 'podman':
             args += ['--userns=keep-id:uid=1000,gid=1000']
-        if config.get('local_model_ports'):
+        if config.get('local_model_gateway'):
             args += ['-v', sandbox.names(config)[2] + ':/run/egress:ro,z']
         subprocess.run(args + image_sources.container_labels(config, 'inference') + [runtime_image], check=True, capture_output=True)
     for _ in range(80):

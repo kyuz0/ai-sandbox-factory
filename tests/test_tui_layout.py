@@ -334,6 +334,10 @@ class TUILayoutTests(unittest.TestCase):
             self.assertIn(app.screen.query_one('#connectors-section'), app.screen.query_one('#connector-aws').ancestors)
             models = app.screen.query_one('#hosted-section', Collapsible)
             self.assertFalse(models.collapsed)
+            voice = app.screen.query_one('#voice-input-section', Collapsible)
+            self.assertIn(models, voice.ancestors)
+            self.assertTrue(voice.collapsed)
+            self.assertEqual(voice.title, 'Voice input · Off')
             for before, after in zip(category_widgets, category_widgets[1:]):
                 self.assertEqual(after.region.y - before.region.bottom, 1, (before.id, after.id))
             self.assertIs(app.focused, models.query_one('CollapsibleTitle'))

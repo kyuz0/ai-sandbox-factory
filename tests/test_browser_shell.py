@@ -68,6 +68,26 @@ class ShellFixture(unittest.IsolatedAsyncioTestCase):
 
 
 class ShellCase(ShellFixture):
+    async def test_speech_discovery_is_authenticated_finite_and_keeps_provider_errors(self):
+        from ai_sandbox_factory import voice_input
+        body = {'source': 'local', 'port': '8081', 'url': ''}
+        with patch.object(voice_input, 'catalogue', return_value=['fixture-asr']) as catalogue:
+            code, _, reply = await self.request('/voice-models', body)
+            self.assertEqual(code, 200)
+            self.assertEqual(json.loads(reply), {'models': ['fixture-asr']})
+            catalogue.assert_called_once_with('local', port='8081', url='')
+            for headers, expected in (({key: value for key, value in self.headers.items() if key != 'Authorization'}, 403),
+                                      ({**self.headers, 'Origin': 'https://different.example'}, 400)):
+                code, _, _ = await self.request('/voice-models', body, headers=headers)
+                self.assertEqual(code, expected)
+            self.assertEqual(catalogue.call_count, 1)
+        with patch.object(voice_input, 'catalogue', side_effect=ValueError('Speech discovery HTTP 503: fixture restarting. Retry.')):
+            code, _, reply = await self.request('/voice-models', body)
+            self.assertEqual(code, 400)
+            self.assertIn('HTTP 503: fixture restarting', json.loads(reply)['error'])
+        code, _, _ = await self.request('/voice-models', {**body, 'key': 'forbidden'})
+        self.assertEqual(code, 400)
+
     async def test_authenticated_state_and_static_response_headers(self):
         code, head, body = await self.request()
         self.assertEqual(code, 200)

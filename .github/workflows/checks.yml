@@ -232,6 +232,7 @@ jobs:
         shell: bash
         run: |
           python tests/browser_category_hierarchy.py --output /tmp/factory-fresh-sandbox/category-hierarchy
+          python tests/browser_voice_input.py --output /tmp/factory-fresh-sandbox/voice-controls
           python tests/browser_settings_requests.py --output /tmp/factory-fresh-sandbox/request-controls
           python tests/browser_toolbar.py --features-only --output /tmp/factory-fresh-sandbox/browser-features
       - name: Verify shipped hosted providers and receiver recovery

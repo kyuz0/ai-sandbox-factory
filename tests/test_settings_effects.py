@@ -15,6 +15,13 @@ class SettingsEffectsTests(unittest.TestCase):
     def test_every_managed_option_has_an_effect_assessment(self):
         self.assertEqual(set(settings_effects.OPTION_GROUPS),set(DEFAULTS))
 
+    def test_voice_choices_are_included_in_the_settings_review_summary(self):
+        before = {'options': {}}
+        for key, value in {'voice_input_source': 'custom', 'voice_input_url': 'https://speech.example/v1',
+                           'voice_input_port': '8081', 'voice_input_model': 'fixture-asr', 'voice_input_language': 'en'}.items():
+            with self.subTest(key=key):
+                self.assertEqual(settings_effects.configuration_changes(before, {'options': {key: value}}), ['Voice input'])
+
     def test_changes_are_specific_and_never_include_credentials(self):
         before={'options':{'browser':False},'model_providers':[{'name':'local','settings':{}}], 'allowlist':'example.com:443'}
         draft=copy.deepcopy(before);draft['model_providers']={'local':{}}

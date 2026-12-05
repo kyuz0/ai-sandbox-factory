@@ -2540,3 +2540,47 @@ connector digest. The fresh-sandbox CI job runs these checks and the browser
 repository flows. The fixture removes its containers and private volumes. The native connector
 fixture also checks repository instructions in the actual client launch; pass
 `--agent codex --image codex=TESTED_WORKSPACE_IMAGE` to reuse a tested image.
+
+## Voice input
+
+`test_voice_input` checks the selected local transcription route, speech-only versus
+shared chat ports, generated FrostPi settings, network grants, invalid choices and
+disabling the feature. Run it with `test_settings_controls`, `test_copy_settings`,
+`test_settings_transfer`, `test_cli_local_models`, `test_frostpi_editor_defaults`
+and the inference broker suite. The broker suite checks multipart audio bytes,
+content-type boundaries and companion-only credentials alongside denied paths. Streaming checks send 96 MiB without whole-body buffering, preserve an early split server rejection before upload EOF, and cancel a backpressured upload before completing the next request. The existing buffered-route limits remain covered separately.
+
+FrostPi owns browser capture, transcript delivery and their unit/DOM tests.
+For an installed-editor check, use a disposable editor profile and a deterministic
+browser microphone. Confirm spoken audio reaches the selected ASR service and
+returns to the existing draft without sending it. Check typing, switching chats,
+cancellation and a late permission result. Test the actual FrostPi content frame
+inside a cross-origin wrapper both without microphone delegation and with the
+production toolbar's exact-origin delegation; inspecting only the VS Code wrapper
+frame does not establish the content frame's microphone access. Keep the general
+code-server port proxy disabled. Never restart a user's sandbox for this check.
+
+## Voice provider checks
+
+Run `test_voice_input`, `test_voice_input_ui`, the speech discovery cases in
+`test_browser_shell`, and `node --test tests/test_inference_broker.mjs`.
+For settings navigation changes, also run the complete `test_tui_layout` and
+`test_cli_parity` suites through `tests/check_button_heights.py` on minimum and
+latest stable Python; these retain the independent category-order contracts.
+These use synthetic data and no account credentials. The existing browser CI
+job also runs:
+
+```sh
+PYTHONPATH=.:tests python tests/browser_voice_input.py --output /tmp/factory-voice-controls
+```
+
+Browser checks edit
+the source/port before discovery, switch sections while it is in flight, retain
+typed model IDs on failure, and choose the newly returned speech model.
+
+For an explicitly authorized live check, use a short synthetic spoken phrase
+with the chosen service through the inference companion. Verify that the
+transcript reaches FrostPi's draft without being sent and that provider keys
+are absent from client settings, environment and returned diagnostics. A public
+catalogue response alone does not establish transcription support. Exercise
+both browser recording codecs and WAV where the provider supports them.

@@ -117,6 +117,10 @@
       document.getElementById(field.key).disabled = pending || Boolean(field.depends && !current[field.depends]);
       if (field.depends) document.getElementById(field.key+'-dependency').hidden = Boolean(current[field.depends]);
     }
+    for (const group of section?.groups || []) {
+      if (group.state_field) document.querySelector(`[data-field-group="${group.id}"] > summary`).textContent =
+        group.label + ' · ' + (current[group.state_field] ? 'On' : 'Off');
+    }
     $('#apply').hidden = false;
     $('#apply').disabled = pending || applying || !changed();
     $('#apply').textContent = applying ? 'Applying…' : pending ? 'Checking…' : plan ? 'Apply changes' : 'Review changes';
@@ -560,6 +564,29 @@
       document.getElementById(fields[0].key).closest('.setting').before(fold);
       for (const field of fields) fold.append(document.getElementById(field.key).closest('.setting'));
     }
+    if (section.fields.some(field=>field.key === 'voice_input_model')) {
+      const picker = element('select'); picker.id = 'voice-discovered-model'; picker.setAttribute('aria-label','Discovered speech models'); picker.hidden = true;
+      const result = element('p', '', 'secondary'); result.id = 'voice-model-status'; result.setAttribute('role','status');
+      const discover = element('button','Find speech models'); discover.id = 'voice-model-discover'; discover.type = 'button';
+      let scan = 0;
+      const invalidate = () => { ++scan; picker.hidden = true; result.textContent = ''; discover.disabled = false; };
+      for (const key of ['voice_input_source','voice_input_port','voice_input_url']) document.getElementById(key).addEventListener('input',invalidate);
+      picker.onchange = () => { document.getElementById('voice_input_model').value = picker.value; dirty(); };
+      discover.onclick = async () => {
+        const attempt = ++scan, current = values();
+        discover.disabled = true; result.textContent = 'Finding speech models…';
+        try {
+          const reply = await request('/voice-models',{source:current.voice_input_source,port:current.voice_input_port,url:current.voice_input_url});
+          if (attempt !== scan || !discover.isConnected) return;
+          picker.replaceChildren(new Option('Choose a speech model',''),...reply.models.map(model=>new Option(model,model)));
+          picker.hidden = !reply.models.length;
+          result.textContent = reply.models.length ? '' : 'No speech capability was advertised. Enter the service’s model ID manually.';
+        } catch (error) { if (attempt === scan && discover.isConnected) result.textContent = error.message; }
+        finally { if (attempt === scan && discover.isConnected) discover.disabled = false; }
+      };
+      const modelGroup = document.getElementById('voice_input_model').closest('.setting');
+      modelGroup.before(discover,result,picker);
+    }
     if (section.children) {
       const list = element('div',undefined,'connector-list');
       for (const child of section.children) {
@@ -747,7 +774,12 @@
     // A request, CLI job or rollback can replace it while keeping the same URL.
     const editorChanged = state.editor && ($('#editor').getAttribute('src') !== state.editor ||
       Boolean(editorRevision && state.editor_revision && editorRevision !== state.editor_revision));
-    if (editorChanged) $('#editor').src = state.editor;
+    if (editorChanged) {
+      // Delegate only to the authenticated editor's exact origin. The browser
+      // still asks the user before granting microphone access.
+      $('#editor').allow = `clipboard-read; clipboard-write; microphone ${new URL(state.editor).origin}`;
+      $('#editor').src = state.editor;
+    }
     if (state.editor && state.editor_revision) editorRevision = state.editor_revision;
     $('#connection').textContent = state.editor || applying ? '' : 'The browser editor is not running. Open this sandbox from Factory to reconnect.';
     if (applying && !state.job.request_id) {

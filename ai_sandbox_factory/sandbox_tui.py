@@ -1496,7 +1496,7 @@ class SettingsMenu(ChoiceMenu[Optional[str]]):
         if not self.current_option(event):
             return
         action = self.actions[event.option_index][1]
-        shared = {'profile-information':'profile', 'network-settings':'network',
+        shared = {'profile-information':'profile', 'network-settings':'network', 'models':'models',
                   'approval-settings':'approvals', 'agent-tools':'features', 'resources':'resources',
                   'skills':'skills', 'connectors':'connectors', 'primary-approvals':'approvals',
                   'primary-browser':'browser'}
@@ -3059,6 +3059,8 @@ class SettingsForm(Screen):
             origin = ' · from ' + value['reuse_from'] if value.get('reuse_from') else ''
             yield Label('Review sandbox · 2 of 2' + origin, classes='title focused-settings-title')
         with VerticalScroll(classes='form'):
+            if value.get('_voice_copy_notice'):
+                yield Static(value['_voice_copy_notice'], id='voice-copy-notice', classes='setting-help', markup=False)
             if not self.setting and not review:
                 yield Label('Defaults for new sandboxes' if self.defaults_mode else 'Sandbox settings', classes='title')
             if self.defaults_mode:
@@ -3347,6 +3349,22 @@ class SettingsForm(Screen):
                                                  + f'Optional. Configure later in {MODEL_PROVIDERS_PATH}.', classes='setting-help')
                                     yield Feedback('', id='source-'+name+'-'+key+'-error', markup=False)
             yield Static('Open Library… from the home screen to install provider plugins.', classes='setting-help')
+            from .settings_catalog import VOICE_INPUT
+            yield from self.compose_voice_input(VOICE_INPUT, value, selected)
+
+    def compose_voice_input(self, category, value, selected):
+        from . import voice_input
+        with Collapsible(title=voice_input.title(selected), collapsed=True, id=category.section, classes='spaced-form-fields'):
+            yield Checkbox('Enable voice input in FrostPi', value=selected['voice_input'], id='voice-enabled')
+            from .voice_input_ui import VoiceInputFields
+            yield VoiceInputFields(selected)
+
+    @on(Checkbox.Changed, '#voice-enabled')
+    def voice_input_changed(self, event):
+        if not live_event_control(self, event.checkbox) or event.value != event.checkbox.value:
+            return
+        from . import voice_input
+        self.query_one('#voice-input-section', Collapsible).title = voice_input.title({'voice_input': event.value})
 
     def compose_editor_settings(self, category, value, selected):
         if not self.editing:
@@ -3942,6 +3960,8 @@ class SettingsForm(Screen):
                         goals=check('goals'), scheduling=check('scheduling'), question_forms=check('question-forms'), browser=check('browser'),
                         compaction_recall=self.query_one('#compaction-recall', Select).value,
                         **self.document_search)
+        from .voice_input_ui import VoiceInputFields
+        selected.update(voice_input=check('voice-enabled'), **self.query_one(VoiceInputFields).collect())
         selected['disabled_skills'] = [s for s in SKILLS if
             (s in PROFILE_SKILLS.get(self.profile_name, []) and not check('skill-' + s))
             or (s not in PROFILE_SKILLS.get(self.profile_name, []) and s in selected['disabled_skills'])]
@@ -3964,6 +3984,9 @@ class SettingsForm(Screen):
         draft['allowlist'] = self.query_one('#allowlist', TextArea).text if draft['network'] == 'allowlist' else ''
         # Local model ports are controlled by their labelled field; other rules stay intact.
         rules = [r for r in self.network_rules(draft['allowlist']) if r[0] != 'local-model.internal']
+        from . import voice_input
+        if port := voice_input.port({'options': selected}):
+            rules.append(('local-model.internal', port))
         if draft['local_model_ports']:
             rules += [('local-model.internal', p) for p in sandbox.local_model_ports(draft['local_model_ports'])]
             if draft['network'] == 'unrestricted':

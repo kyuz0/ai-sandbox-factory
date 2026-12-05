@@ -77,6 +77,19 @@ protocol and keyring identifiers unchanged; they preserve live environments.
 
 ## Design
 
+HARD GATE — FrostPi product features must work independently of Factory and be
+designed for upstream FrostPi. Factory may configure them through their supported
+settings or public interfaces; it must not supply a required recorder, broker,
+authentication service or other feature runtime. Keep Factory deployment adapters
+separate from FrostPi's implementation. Reuse FrostPi's existing owners and keep
+integration points small instead of introducing a general extension framework.
+Validate the feature in standalone FrostPi without Factory before claiming it
+works; a Factory-only integration test cannot establish this boundary.
+In Factory deployments, route speech-to-text through the existing inference
+companion and gateway, with only the selected transcription operation enabled.
+Configure FrostPi's standard endpoint; never pass upstream credentials to its
+editor container or browser, or introduce a second inference proxy.
+
 HARD GATE — preserve information hierarchy across interfaces and iterations.
 Keep or improve existing sections, subcategories, ordering and group selection;
 never flatten an organised control without the user's explicit consent and a

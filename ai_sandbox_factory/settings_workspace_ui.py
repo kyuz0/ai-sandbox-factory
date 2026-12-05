@@ -349,6 +349,10 @@ class SettingsWorkspace(Screen):
             return
         descriptor = next(row for row, _ in self.rows() if row['id'] == self.current)
         values = {**self.model.values(self.current), **{field.descriptor['key']:field.value() for field in self.fields}}
+        for group in descriptor.get('groups', []):
+            if group.get('state_field'):
+                self.query_one('#settings-group-' + group['id'], WrappingCollapsible).title = (
+                    group['label'] + ' · ' + ('On' if values[group['state_field']] else 'Off'))
         for field in self.fields:
             field.conditional(values)
         if descriptor.get('action') not in ('discover-skills', 'profile-fork', 'profile-apply'):
@@ -411,7 +415,11 @@ class SettingsWorkspace(Screen):
         for group in row.get('groups', []):
             edited = any(values.get(field['key']) != field['value'] for field in row.get('fields', [])
                          if field.get('group') == group['id'])
-            group_view = WrappingCollapsible(title=group['label'], collapsed=group.get('collapsed', False) and not edited)
+            title = group['label']
+            if group.get('state_field'):
+                title += ' · ' + ('On' if values[group['state_field']] else 'Off')
+            group_view = WrappingCollapsible(title=title, collapsed=group.get('collapsed', False) and not edited,
+                                            id='settings-group-' + group['id'])
             containers[group['id']] = group_view
         for descriptor in row.get('fields', []):
             field = Field(descriptor, values.get(descriptor['key'], descriptor['value']))
@@ -427,11 +435,16 @@ class SettingsWorkspace(Screen):
             label = ('Find skills' if row['action'] == 'discover-skills' else
                      'Add profile changes to review' if identifier == 'profile' else 'Add to review')
             children.append(Button(label, id='settings-section-action'))
-        if identifier in ('resources', 'approvals', 'connector:ssh'):
+        if identifier in ('models', 'resources', 'approvals', 'connector:ssh'):
             label = {'resources':'Environment file…', 'approvals':'Reviewer model…',
+                     'models':'Manage provider connections…',
                      'connector:ssh':'SSH key and repository token setup…'}[identifier]
             if identifier != 'approvals' or 'features' in self.model.base:
-                children.append(Button(label, id='settings-dedicated'))
+                button = Button(label, id='settings-dedicated')
+                if identifier == 'models':
+                    children.insert(1, button)
+                else:
+                    children.append(button)
         help_text = '\n\n'.join(value for value in (row.get('description'), row.get('help')) if value)
         if help_text or row.get('setup_command') or row.get('instructions') or row.get('setup_actions'):
             help_children = [Static(help_text, markup=False)] if help_text else []
@@ -655,7 +668,7 @@ class SettingsWorkspace(Screen):
             if self.current == 'resources':
                 from .sandbox_tui import SettingsForm
                 self.app.push_screen(SettingsForm(self.app.configuration_draft(record), editing=True, setting='resources'))
-            elif self.current == 'approvals':
+            elif self.current in ('models', 'approvals'):
                 self.app.perform('models', record=record)
             else:
                 from .sandbox_tui import SSHScreen

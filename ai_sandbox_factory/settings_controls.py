@@ -6,7 +6,7 @@ shared settings, network and package operations, not in browser handlers.
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import folders, image_sources, primary_workspace, profile_edit, profile_services, settings_catalog
+from . import voice_input, folders, image_sources, primary_workspace, profile_edit, profile_services, settings_catalog
 from .sandbox_options import APPROVAL_MODES, options
 
 NATIVE_APPROVAL_LABELS = {'codex': 'Approve for me', 'claude': 'Auto', 'agy': 'Allow configured tools'}
@@ -35,7 +35,8 @@ class Field:
             value = image_sources.mode(config)
         elif self.key == 'working_directory':
             value = config.get(self.key, '.')
-        return {'key': self.key, 'label': self.label, 'type': self.kind,
+        visibility = {'visible_when': {'voice_input_source': 'local' if self.key == 'voice_input_port' else 'custom'}} if self.key in ('voice_input_port', 'voice_input_url') else {}
+        return {**visibility, 'key': self.key, 'label': self.label, 'type': self.kind,
                 'value': bool(value) if self.kind == 'checkbox' else (value or [] if self.kind == 'multi' else value or ''),
                 'choices': self.choices, 'help': self.help, 'depends': self.depends,
                 'groups': self.choice_groups}
@@ -87,6 +88,14 @@ def groups(config):
               ((NATIVE_APPROVAL_LABELS[selected], 'automatic'), ('Ask for approval', 'manual'))),))
     if selected == 'pi':
         result['features'] = (settings_catalog.PI_FEATURES_LABEL, FEATURES)
+        result['models'] = (settings_catalog.CATEGORIES['models'].label, (
+            Field('voice_input', 'Enable voice input in FrostPi', option=True),
+            Field('voice_input_source', 'Speech service', 'select', True, voice_input.SOURCES, depends='voice_input'),
+            Field('voice_input_url', 'Transcription API base URL', 'text', True, depends='voice_input'),
+            Field('voice_input_port', 'Speech-to-text server port', 'text', True, depends='voice_input'),
+            Field('voice_input_model', 'Speech-to-text model ID', 'text', True, depends='voice_input'),
+            Field('voice_input_language', 'Language (optional)', 'text', True, depends='voice_input'),
+        ))
     else:
         result['web-search'] = (settings_catalog.WEB_SEARCH_LABEL, (
             Field(primary_workspace.WEB_SEARCH_OPTIONS[selected], settings_catalog.CONTROL_LABELS['native_web_search'], option=True),))
@@ -104,6 +113,12 @@ def describe(config, state):
     controls = [{'id': key, 'label': label, 'fields': [field.describe(config,state) for field in fields]}
             for key,(label,fields) in groups(config).items()]
     if primary_workspace.agent(config) == 'pi':
+        models = next(row for row in controls if row['id'] == 'models')
+        models['status'] = ''
+        models['groups'] = [{'id': 'voice-input', 'label': settings_catalog.VOICE_INPUT.label,
+                             'state_field': 'voice_input', 'collapsed': True}]
+        for field in models['fields']:
+            field['group'] = 'voice-input'
         index = next(index for index,row in enumerate(controls) if row['id'] == 'approvals')
         controls.insert(index,browser_features.web_search(config))
     index = next(index for index,row in enumerate(controls) if row['id'] == 'resources')

@@ -20,6 +20,7 @@ SYSTEM_PROMPT_LABEL = 'Custom system prompt add-on'
 SYSTEM_PROMPT_LIBRARY_LABEL = 'System prompt add-ons'
 NO_SYSTEM_PROMPT_ADD_ON = 'No add-on'
 PI_FEATURES_LABEL = 'Pi features'
+VOICE_INPUT = Category('Voice input', 'voice-input-section', 'voice-enabled')
 INSTALL_SYSTEM_PACKAGES = 'Install system packages…'
 
 CONTROL_LABELS = {

@@ -2,6 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
+import {once} from 'node:events';
+import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,6 +14,34 @@ const listen = server => new Promise(resolve => server.listen(0,'127.0.0.1',reso
 const close = server => {server.closeAllConnections();return new Promise(resolve=>server.close(resolve));};
 const secret = 'fixture-secret-that-must-stay-private';
 const operation = {method:'POST',path:'/v1/chat/completions'};
+
+test('transcription uses the existing credential boundary and preserves multipart audio', async t => {
+  let received;
+  const upstream=http.createServer((req,res)=>{
+    const chunks=[];req.on('data',chunk=>chunks.push(chunk));req.on('end',()=>{
+      received={path:req.url,headers:req.headers,body:Buffer.concat(chunks)};
+      res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({text:'Synthetic transcript'}));
+    });
+  });
+  await listen(upstream);
+  const origin='http://127.0.0.1:'+upstream.address().port;
+  const routes=compileRoutes({speech:{origin,basePath:'/v1',auth:{type:'bearer'},
+    operations:[{method:'POST',path:'/v1/audio/transcriptions',streamUpload:true}]}},{allowHttpFixture:true});
+  const broker=createBroker(routes,()=>({key:secret,origin,scope:{basePath:'/v1',auth:'bearer',header:null}}));
+  await listen(broker);t.after(async()=>{await close(broker);await close(upstream);});
+  const base='http://127.0.0.1:'+broker.address().port;
+  const audio=Buffer.from([0,255,1,128,13,10,0,31]);
+  const form=new FormData();form.set('model','synthetic-asr');form.set('file',new Blob([audio],{type:'audio/webm'}),'recording.webm');
+  const response=await fetch(base+'/r/speech/v1/audio/transcriptions',{method:'POST',headers:{authorization:'Bearer not-needed'},body:form});
+  assert.equal(response.status,200);assert.deepEqual(await response.json(),{text:'Synthetic transcript'});
+  assert.equal(received.path,'/v1/audio/transcriptions');assert.equal(received.headers.authorization,'Bearer '+secret);
+  assert.match(received.headers['content-type'],/^multipart\/form-data; boundary=/);
+  assert(received.body.includes(audio));assert(received.body.includes(Buffer.from('synthetic-asr')));
+  assert(!received.body.includes(Buffer.from(secret)));assert.equal(response.headers.get('authorization'),null);
+  for(const path of ['/r/speech/v1/chat/completions','/r/speech/v1/audio/translations','/r/other/v1/audio/transcriptions']) {
+    assert.equal((await fetch(base+path,{method:'POST',body:'{}'})).status,404);
+  }
+});
 
 test('HTTP model routes are limited to a matching local gateway port', () => {
   const route = { local:true, origin:'http://local-model.internal:8000', auth:{type:'bearer'}, operations:[operation] };
@@ -430,4 +460,146 @@ test('cancelling a waiting upload does not consume the next request budget',asyn
   assert.equal(response.status,200);assert.equal(await response.text(),'ok');
   assert.equal(f.received.length,1);
  }finally{first.destroy();queued.destroy();}
+});
+
+async function streamingSpeech(t, handler, options={}) {
+ const source=http.createServer(handler);await listen(source);
+ const origin='http://127.0.0.1:'+source.address().port;
+ const routes=compileRoutes({speech:{origin,auth:{type:'bearer'},operations:[{method:'POST',path:'/v1/audio/transcriptions',streamUpload:true}]}},{allowHttpFixture:true});
+ const logs=[];
+ const server=createBroker(routes,()=>({key:secret,origin}),{logError:entry=>logs.push(entry),...options});await listen(server);
+ t.after(async()=>{await close(server);await close(source);});
+ return {server,source,logs,url:'http://127.0.0.1:'+server.address().port+'/r/speech/v1/audio/transcriptions'};
+}
+
+test('streaming uploads are restricted to unsigned transcription operations',()=>{
+ const route={origin:'https://example.test',auth:{type:'bearer'},operations:[{method:'POST',path:'/v1/audio/transcriptions',streamUpload:true}]};
+ for(const change of [{method:'GET'},{path:'/v1/chat/completions'},{upstreamPath:'/v1/chat/completions'}]) {
+  assert.throws(()=>compileRoutes({speech:{...route,operations:[{...route.operations[0],...change}]}}),/Inference route speech, .*Streaming uploads require/);
+ }
+ assert.throws(()=>compileRoutes({speech:{...route,auth:{type:'sigv4',region:'eu-west-1'}}}),/Inference route speech, .*Streaming uploads require/);
+ assert.throws(()=>compileRoutes({speech:{...route,operations:[{...route.operations[0],streamUpload:'yes'}]}}),/Inference route speech, POST \/v1\/audio\/transcriptions: streamUpload must be a boolean; received string/);
+ assert.equal(compileRoutes({speech:route}).size,1);
+});
+
+test('speech streams a 96 MiB upload beyond buffered limits with unchanged bytes and authentication', async t=>{
+ const bytes=96*1024*1024, chunk=Buffer.alloc(1024*1024,0xa5);
+ const expected=createHash('sha256');for(let i=0;i<96;i++)expected.update(chunk);
+ let received=0, authentication, contentType;
+ const f=await streamingSpeech(t,(req,res)=>{
+  authentication=req.headers.authorization;contentType=req.headers['content-type'];
+  const hash=createHash('sha256');req.on('data',part=>{received+=part.length;hash.update(part);});
+  req.on('end',()=>res.end(hash.digest('hex')));
+ },{maxBody:4,maxBuffered:4});
+ const completed=new Promise((resolve,reject)=>{
+  const request=http.request(f.url,{method:'POST',headers:{'content-length':String(bytes),'content-type':'multipart/form-data; boundary=synthetic-audio'}},res=>{
+   let body='';res.on('data',part=>body+=part);res.on('end',()=>resolve({status:res.statusCode,body}));res.on('error',reject);
+  });
+  request.on('error',reject);
+  void (async()=>{for(let i=0;i<96;i++)if(!request.write(chunk))await once(request,'drain');request.end();})().catch(reject);
+ });
+ assert.deepEqual(await completed,{status:200,body:expected.digest('hex')});
+ assert.equal(received,bytes);assert.equal(authentication,'Bearer '+secret);
+ assert.equal(contentType,'multipart/form-data; boundary=synthetic-audio');
+});
+
+test('an early ASR rejection keeps its complete diagnostic before upload EOF',async t=>{
+ let rejectionStarted;const started=new Promise(resolve=>{rejectionStarted=resolve;});
+ let finishError;const finish=new Promise(resolve=>{finishError=resolve;});
+ const f=await streamingSpeech(t,(req,res)=>{
+  req.once('data',()=>{
+   res.writeHead(413,{'content-type':'application/json'});
+   res.write('{"error":{"message":"Service upload constraint '+secret);rejectionStarted();
+   void finish.then(()=>res.end('"}}'));
+  });
+ });
+ let upload;
+ const completed=new Promise((resolve,reject)=>{
+  upload=http.request(f.url,{method:'POST'},res=>{
+   let body='';res.on('data',part=>body+=part);res.on('end',()=>resolve({status:res.statusCode,headers:res.headers,body}));res.on('error',reject);
+  });
+  upload.on('error',reject);upload.write('first audio bytes');
+ });
+ t.after(()=>upload.destroy());
+ // Finish the split rejection while the client deliberately never ends its upload.
+ await started;finishError();const result=await completed;
+ assert.equal(upload.writableEnded,false);assert.equal(result.status,413);
+ assert.equal(result.headers.connection,'close');assert(result.headers['x-factory-request-id']);
+ assert.equal(JSON.parse(result.body).error.message,'Service upload constraint [redacted]');
+ assert.equal(f.logs[0].request_id,result.headers['x-factory-request-id']);
+ assert(!JSON.stringify(f.logs).includes(secret));
+});
+
+test('cancelling a backpressured speech upload frees the next request',async t=>{
+ let admitted, closed, paused;const started=new Promise(resolve=>{admitted=resolve;});const stopped=new Promise(resolve=>{closed=resolve;});
+ let count=0;
+ const f=await streamingSpeech(t,(req,res)=>{
+  if(++count===1){paused=req;req.pause();req.socket.once('close',closed);admitted();}
+  else{req.resume();req.on('end',()=>res.end('next transcript'));}
+ },{concurrency:1});
+ let cancelled;const cancellation=new Promise(resolve=>{cancelled=resolve;});
+ f.server.once('request',req=>req.once('aborted',cancelled));
+ const first=http.request(f.url,{method:'POST'},res=>res.resume());first.on('error',()=>{});first.write(Buffer.alloc(1024*1024));
+ await started;first.destroy();await cancellation;
+ // A paused upstream must read its queued bytes before Node observes peer EOF.
+ paused.resume();await stopped;
+ const response=await fetch(f.url,{method:'POST',body:'next recording'});
+ assert.equal(response.status,200);assert.equal(await response.text(),'next transcript');
+});
+
+test('streaming transport failures flush diagnostics and close unfinished uploads',async t=>{
+ for(const failure of ['connection','idle','total'])await t.test(failure,async t=>{
+  const f=await streamingSpeech(t,req=>req.resume(),failure==='idle'?{idleMs:40}:failure==='total'?{totalMs:40}:{});
+  if(failure==='connection')await close(f.source);
+  let upload;
+  const completed=new Promise((resolve,reject)=>{
+   upload=http.request(f.url,{method:'POST'},res=>{
+    let body='';res.on('data',part=>body+=part);res.on('end',()=>resolve({status:res.statusCode,headers:res.headers,body}));res.on('error',reject);
+   });upload.on('error',reject);upload.write('incomplete audio');
+  });
+  t.after(()=>upload.destroy());
+  const result=await completed;
+  assert.equal(upload.writableEnded,false);
+  assert.equal(result.status,failure==='connection'?502:504);
+  assert.equal(result.headers.connection,'close');
+  const error=JSON.parse(result.body).error;
+  assert.equal(error.request_id,result.headers['x-factory-request-id']);
+  assert.match(error.message,failure==='connection'?/ECONNREFUSED|connect/:/timeout|deadline/);
+ });
+});
+
+test('manual speech endpoints never borrow credentials and reject non-HTTP schemes or extra authority', async t => {
+  let authenticated = true;
+  const upstream=http.createServer((req,res)=>{
+    authenticated=Boolean(req.headers.authorization);req.resume();res.end('{"text":"manual speech"}');
+  });
+  await listen(upstream);t.after(()=>close(upstream));
+  const origin='http://127.0.0.1:'+upstream.address().port;
+  const route={origin,auth:{type:'none'},operations:[{method:'POST',path:'/api/v1/audio/transcriptions',streamUpload:true}]};
+  const compiled=compileRoutes({'voice-custom':route});
+  // Even an existing key under this ID must never be consulted or attached.
+  const broker=createBroker(compiled,()=>{throw Error('Credential lookup is forbidden for custom speech');});
+  await listen(broker);t.after(()=>close(broker));
+  const res=await fetch('http://127.0.0.1:'+broker.address().port+'/r/voice-custom/api/v1/audio/transcriptions',
+    {method:'POST',body:'synthetic audio',headers:{authorization:'Bearer hostile-client-key'}});
+  assert.equal(res.status,200);assert.deepEqual(await res.json(),{text:'manual speech'});assert.equal(authenticated,false);
+  for(const scheme of ['ftp:','file:','ws:']) assert.throws(()=>compileRoutes({'voice-custom':{...route,origin:scheme+'//example.test'}}),/upstream origin/);
+  assert.throws(()=>compileRoutes({arbitrary:route}),/upstream origin|authentication/);
+  assert.throws(()=>compileRoutes({'voice-custom':{...route,operations:[...route.operations,operation]}}),/upstream origin|authentication/);
+  assert.equal(compileRoutes({'voice-custom':{...route,origin:'http://local-model.internal:8081',local:true}}).get('voice-custom').local,true);
+});
+
+test('hosted transcription preserves the OpenRouter API prefix and rejects unselected operations', async t => {
+  let path='';
+  const upstream=http.createServer((req,res)=>{path=req.url;req.resume();res.end('{"text":"prefixed speech"}');});
+  await listen(upstream);t.after(()=>close(upstream));
+  const origin='http://127.0.0.1:'+upstream.address().port;
+  const routes=compileRoutes({openrouter:{origin,basePath:'/api/v1',auth:{type:'bearer'},operations:[{method:'POST',path:'/api/v1/audio/transcriptions',streamUpload:true}]},
+    unselected:{origin,auth:{type:'bearer'},operations:[operation]}},{allowHttpFixture:true});
+  const broker=createBroker(routes,()=>({key:secret,origin,scope:{basePath:'/api/v1',auth:'bearer',header:null}}));
+  await listen(broker);t.after(()=>close(broker));
+  const base='http://127.0.0.1:'+broker.address().port;
+  assert.equal((await fetch(base+'/r/openrouter/api/v1/audio/transcriptions',{method:'POST',body:'synthetic audio'})).status,200);
+  assert.equal(path,'/api/v1/audio/transcriptions');
+  assert.equal((await fetch(base+'/r/unselected/api/v1/audio/transcriptions',{method:'POST',body:'synthetic audio'})).status,404);
 });

@@ -129,6 +129,10 @@ def copy_draft(record, state_root):
     value.update(name='', workspace=config['workspace'], workspace_parent=config['workspace'],
                  env_file='', pi_config='', working_directory='.',
                  reuse_from=record['name'], reused_profile=copy.deepcopy(config['profile']))
+    from . import voice_input
+    if provider := voice_input.provider(config):
+        value['_voice_copy_notice'] = (f'Voice input is off in this copy because {hosted_models.PROVIDERS[provider]} needs a new connection. '
+            'Connect it in Model providers, then enable Voice input. The selected speech model has been kept.')
     value['_reuse_config_revision'] = sandbox.config_revision(config)
     value['share_editable_profile'] = False
     value['source_editable_profile'] = copy.deepcopy(config.get(profile_edit.EDIT))
@@ -158,6 +162,7 @@ def copy_for_agent(value, agent):
     # Hosted model setup belongs to Pi, in both saved declarations and review drafts.
     draft.pop('hosted_connections', None)
     draft.pop('_hosted_changes', None)
+    draft.pop('_voice_copy_notice', None)
     draft['allowlist'] = '\n'.join(
         f'{host}:{port}' for host, port in sandbox.parse_rules(draft.get('allowlist', ''))
         if host != 'local-model.internal')
@@ -630,7 +635,11 @@ class Service:
             raise ValueError('That sandbox name is already saved; choose another name.')
         with tempfile.TemporaryDirectory(prefix='pi-sandbox-cockpit-') as temp:
             selected = Path(temp) / 'options.json'
-            write_json(selected, draft['options'])
+            # Hosted connections are saved after create, before any runtime starts.
+            initial_options = dict(draft['options'])
+            if initial_options.get('voice_input_source') in pending:
+                initial_options['voice_input'] = False
+            write_json(selected, initial_options)
             args = ['create', name, '--profile', draft['profile'], '--workspace', draft['workspace'],
                     '--engine', draft['engine'], '--image-source',
                     image_sources.choice(draft.get('image_source', DEFAULT_SETTINGS['image_source'])),
@@ -711,6 +720,8 @@ class Service:
             if pending:
                 config = self.config(name)
                 config['hosted_connections'] = {p: hosted_models.connection(v) for p,v in pending.items()}
+                if draft['options'].get('voice_input_source') in pending:
+                    config['options']['voice_input'] = draft['options']['voice_input']
                 activity.save_config(state, config)
                 (state / 'squid.conf').write_text(sandbox.network_policy(config, sandbox.parse_rules(draft['allowlist'])))
             editor_settings.save(state, draft.get('editor', editor_settings.DEFAULTS))
