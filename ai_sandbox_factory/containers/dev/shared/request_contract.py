@@ -11,6 +11,7 @@ else:  # The same maintained files are installed beside the isolated client/brok
     from debian_packages import PACKAGE_PATTERN, package_names
 
 VERSION = 1
+REQUEST_VERSION = 2
 # One JSON line uses the standard asyncio stream buffer budget. This is a wire
 # format limit, not a limit on the sandbox's saved rules or available settings.
 FRAME_BYTES = 65536
@@ -81,9 +82,34 @@ def frame(value):
 
 
 def validate(value):
+    if isinstance(value, dict) and type(value.get('version')) is int and value['version'] == REQUEST_VERSION:
+        exact(value, ('version', 'changes', 'reason'))
+        frame(value)
+        if not isinstance(value['changes'], list) or not value['changes']:
+            raise ValueError('Settings changes must contain at least one change from sandbox-request schema.')
+        combined = {}
+        reason = None
+        for change in value['changes']:
+            normalized = validate({'version': VERSION, 'intent': change, 'reason': value['reason']})
+            reason = normalized['reason']
+            item = normalized['intent']
+            kind = item['type']
+            previous = combined.get(kind)
+            if previous is None:
+                combined[kind] = item
+            elif kind == SEARCH and previous != item:
+                raise ValueError('Web Search cannot be both enabled and disabled in one request. Choose its final setting.')
+            elif kind == DESTINATIONS:
+                entries = {(row['host'], row['port']) for row in [*previous['destinations'], *item['destinations']]}
+                previous['destinations'] = [{'host': host, 'port': port} for host, port in sorted(entries)]
+            elif kind == PACKAGES:
+                previous['packages'] = package_names([*previous['packages'], *item['packages']])
+        result = {'version': REQUEST_VERSION, 'changes': [combined[kind] for kind in INTENTS if kind in combined], 'reason': reason}
+        frame(result)
+        return result
     exact(value, ('version', 'intent', 'reason'))
     if type(value['version']) is not int or value['version'] != VERSION:
-        raise ValueError(f'Settings request version must be {VERSION}. Run sandbox-request schema for the current format.')
+        raise ValueError(f'Unsupported settings request version {value["version"]!r}. Run sandbox-request schema for the current format.')
     reason = value['reason']
     if not isinstance(reason, str) or not reason.strip():
         raise ValueError('Explain why the task needs this settings change in reason.')
@@ -131,20 +157,29 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(',', ':')).encode()).hexdigest()
 
 
-def schema(capabilities=None):
+def intents(value):
+    """Return every change in an already validated request, including a saved v1 request."""
+    return value['changes'] if value['version'] == REQUEST_VERSION else [value['intent']]
+
+
+def schema(capabilities=None, *, request_version=REQUEST_VERSION):
     available = set(INTENTS if capabilities is None else capabilities)
     intents = [row['schema'] for name, row in INTENTS.items() if name in available]
+    if request_version not in (VERSION, REQUEST_VERSION):
+        raise ValueError(f'Unsupported settings request schema version {request_version!r}.')
+    key = 'changes' if request_version == REQUEST_VERSION else 'intent'
+    choice = {'oneOf': intents} if intents else False
     return {'$schema': 'https://json-schema.org/draft/2020-12/schema', 'type': 'object',
-            'properties': {'version': {'type': 'integer', 'const': VERSION},
-                           'intent': {'oneOf': intents} if intents else False,
+            'properties': {'version': {'type': 'integer', 'const': request_version},
+                           key: {'type': 'array', 'minItems': 1, 'items': choice} if key == 'changes' else choice,
                            'reason': {'type': 'string', 'minLength': 1}},
-            'required': ['version', 'intent', 'reason'], 'additionalProperties': False}
+            'required': ['version', key, 'reason'], 'additionalProperties': False}
 
 
-def tool_schema(capabilities=None):
+def tool_schema(capabilities=None, *, request_version=REQUEST_VERSION):
     return {'type': 'object', 'properties': {
         'action': {'type': 'string', 'enum': ['schema', 'submit', 'status', 'cancel']},
-        'request': schema(capabilities), 'id': {'type': 'string'}}, 'required': ['action'], 'additionalProperties': False}
+        'request': schema(capabilities, request_version=request_version), 'id': {'type': 'string'}}, 'required': ['action'], 'additionalProperties': False}
 
 
 def tool_call(value):

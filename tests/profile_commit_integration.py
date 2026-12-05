@@ -11,8 +11,9 @@ import threading
 from urllib.parse import urlencode
 from pathlib import Path
 import tempfile
-from unittest.mock import patch
 from uuid import uuid4
+
+from profile_commit_fault import fail_profile_commit
 
 from ai_sandbox_factory import browser_editor, editor_settings, operation_locks, profile_edit, profile_replacement, profile_services, sandbox
 from ai_sandbox_factory.sandbox_tui import DEFAULT_SETTINGS, Service, preset
@@ -135,14 +136,7 @@ def main():
             manifest['services']['database']['environment']['EXAMPLE_VERSION'] = 'updated'
             (folder/'profile.json').write_text(json.dumps(manifest))
             review = service.review_profile(name)
-            write_json = sandbox.write_json
-            failures = []
-            def publish(path, value):
-                if Path(path) == state/'profile-preparation/record.json' and value.get('committed'):
-                    failures.append(path)
-                    raise OSError(errno.ENOSPC, 'No space left while committing profile settings')
-                return write_json(path, value)
-            with operation_locks.sandbox(name,'test profile commit failure for'), patch.object(sandbox,'write_json',side_effect=publish):
+            with operation_locks.sandbox(name,'test profile commit failure for'), fail_profile_commit(state) as failures:
                 try:
                     profile_edit.apply(original,state,review['revision'])
                 except ValueError as error:

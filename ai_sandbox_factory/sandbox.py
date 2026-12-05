@@ -1731,6 +1731,33 @@ def apply_settings(config, state, changes, *, apply_gate=None, revision=None):
                 print('Image setup saved. It applies to future builds; running containers were unchanged.')
             return
     native = primary_workspace.agent(config) != 'pi'
+    preferences = settings_plan.native_preferences(config, changes)
+    if preferences is not None:
+        if not preferences or not updating.begin_apply(apply_gate):
+            return
+        selected = options(changes['options'])
+        updated = {**config, 'options': selected}
+        search = primary_workspace.WEB_SEARCH_OPTIONS[primary_workspace.agent(config)]
+        if search in preferences:
+            from . import primary_agents
+            try:
+                primary_agents.prepare_workspace(updated, state)
+                primary_agents.write_context(updated, state)
+                primary_agents.refresh_workspace_settings(updated)
+                activity.save_config(state, updated)
+            except Exception as error:
+                try:
+                    primary_agents.prepare_workspace(config, state)
+                    primary_agents.write_context(config, state)
+                    primary_agents.refresh_workspace_settings(config)
+                except Exception as rollback:
+                    raise ValueError(f'{error}\nCould not restore the previous agent settings: {rollback}') from error
+                raise
+        else:
+            activity.save_config(state, updated)
+        print('Agent settings saved. Restart the sandbox to use them.' if 'native_approval' in preferences
+              else 'Web Search saved. Restart the selected agent to use it.')
+        return
     search_keys = {key: agent for agent, key in primary_workspace.WEB_SEARCH_OPTIONS.items()}
     if isinstance(changes, dict) and len(changes) == 1 and next(iter(changes)) in search_keys:
         key = next(iter(changes))
@@ -1763,7 +1790,15 @@ def apply_settings(config, state, changes, *, apply_gate=None, revision=None):
             print('Approval mode saved. Restart the sandbox to use it.')
         return
     if isinstance(changes, dict) and {'connector_ids', 'connector_operations'} & changes.keys():
-        connector_settings.apply(config, state, changes, apply_gate)
+        connector_fields = {'connector_ids', 'connector_operations', 'expected_connector_ids',
+                            'expected_connector_operations', 'expected_connector_routes',
+                            'expected_connector_instructions'}
+        if changes.keys() <= connector_fields:
+            connector_settings.apply(config, state, changes, apply_gate)
+        else:
+            from . import operations, settings_batch
+            operations.Service(state.parent)._preview_settings(config['name'], changes)
+            settings_batch.apply_configuration(config, state, {'changes': changes}, apply_gate=apply_gate)
         return
     if not native and isinstance(changes, dict) and set(changes) == {'options'}:
         previous = options(config.get('options'))
@@ -1830,6 +1865,28 @@ def apply_settings(config, state, changes, *, apply_gate=None, revision=None):
         if ssh == config.get('ssh', {'hosts': []}) and options(changes.get('options', saved_options)) == saved_options:
             print('No SSH or Git settings changed.')
             return
+    if set(changes) <= {'working_directory', 'extra_folders'}:
+        updated = {**config, **changes}
+        updated['working_directory'] = folders.working_directory(updated['workspace'], updated.get('working_directory', '.'))
+        updated['extra_folders'] = folders.validate_config(updated, state.parent)
+        if native:
+            primary_workspace.validate_mounts(updated, state.parent)
+        if updated['extra_folders'] == config.get('extra_folders', []):
+            if not updating.begin_apply(apply_gate):
+                return
+            activity.save_config(state, updated)
+            if native:
+                from . import primary_agents
+                primary_agents.prepare_workspace(updated, state)
+            print('Starting folder saved. Open a new terminal to use it.' if native
+                  else 'Starting folder saved. Open a new Pi session or reopen VS Code to use it.')
+            return
+    _apply_replacement_settings(config, state, changes, apply_gate)
+
+
+def prepare_settings(config, state, changes):
+    """Prepare one final configuration without stopping or saving the live sandbox."""
+    native = primary_workspace.agent(config) != 'pi'
     updated = dict(config)
     updated.update({k: v for k, v in changes.items() if k not in
                     ('allowlist', 'skill_source', 'skill_path', 'remove_skills', 'library_skills', 'expected_library_skills', 'curlie_list')})
@@ -1837,16 +1894,6 @@ def apply_settings(config, state, changes, *, apply_gate=None, revision=None):
     updated['extra_folders'] = folders.validate_config(updated, state.parent)
     if native:
         primary_workspace.validate_mounts(updated, state.parent)
-    if set(changes) <= {'working_directory', 'extra_folders'} and updated['extra_folders'] == config.get('extra_folders', []):
-        if not updating.begin_apply(apply_gate):
-            return
-        activity.save_config(state, updated)
-        if native:
-            from . import primary_agents
-            primary_agents.prepare_workspace(updated, state)
-        print('Starting folder saved. Open a new terminal to use it.' if native
-              else 'Starting folder saved. Open a new Pi session or reopen VS Code to use it.')
-        return
     updated['extra_skills'] = [s for s in config.get('extra_skills', []) if s['name'] not in changes.get('remove_skills', [])]
     if 'ssh' in updated:
         updated['ssh'] = sandbox_ssh.validate(updated['ssh'])
@@ -1886,6 +1933,11 @@ def apply_settings(config, state, changes, *, apply_gate=None, revision=None):
     model_providers.validate_network(updated, rules)
     # Refresh common inputs so old sandboxes acquire configurable bootstrap.
     updated['common'] = snapshot_profile(common_profile(), state)
+    return updated, text
+
+
+def _apply_replacement_settings(config, state, changes, apply_gate):
+    updated, text = prepare_settings(config, state, changes)
     build(updated, state)  # Leave the old running container intact if the build fails.
     if not updating.begin_apply(apply_gate):
         return
@@ -2200,6 +2252,8 @@ def main(*, startup_notice=''):
             cmd.add_argument('--provider', choices=list(web_access.SERVICES))
             cmd.add_argument('--keys-stdin', action='store_true', help=argparse.SUPPRESS)
             cmd.add_argument('--export-keys', action='store_true', help=argparse.SUPPRESS)
+            cmd.add_argument('--bindings', action='store_true', help=argparse.SUPPRESS)
+            cmd.add_argument('--expected-endpoints', help=argparse.SUPPRESS)
             cmd.add_argument('--status', action='store_true', help='Show saved-key status without revealing keys')
             cmd.add_argument('--key-stdin', action='store_true', help='Read a key from stdin instead of a masked prompt')
             cmd.add_argument('--prompt-provider', action='append', choices=list(web_access.SERVICES), default=[], help='Prompt for this configured provider; repeat for several keys')
@@ -2593,7 +2647,8 @@ def sandbox_command(args, state, parser):
                     changes[field] = '' if value == '-' else value
             payload = json.dumps(changes)
         result = subprocess.run(command + (['--status'] if args.status else []),
-                                input=payload, text=True, capture_output=True)
+                                **({'input':payload} if payload is not None else {'stdin':subprocess.DEVNULL}),
+                                text=True, capture_output=True)
         if result.returncode:
             detail = model_providers.diagnostic(result.stderr or result.stdout)
             if payload:
@@ -2612,6 +2667,32 @@ def sandbox_command(args, state, parser):
         search = selected['web_access']
         command = [config['engine'], 'exec', '-i', names(config)[0], 'python3',
                    '/usr/local/lib/sandbox-web-access.py']
+        if args.bindings or args.expected_endpoints is not None:
+            probe = subprocess.run(command + ['--describe-bindings'], stdin=subprocess.DEVNULL, text=True, capture_output=True)
+            if probe.returncode:
+                raise ValueError(f'Cannot verify Web Search endpoints in {names(config)[0]} (exit {probe.returncode}): '
+                                 + model_providers.diagnostic(probe.stderr or probe.stdout))
+            try:
+                binding = json.loads(probe.stdout)
+            except ValueError:
+                binding = None
+            if (not isinstance(binding, dict) or binding.get('version') != 1
+                    or binding.get('expected_endpoints') is not True or not isinstance(binding.get('providers'), dict)):
+                raise ValueError(f'The Web Search helper in {names(config)[0]} cannot verify reviewed endpoints. '
+                                 'Apply Container updates in Factory before changing keys in a combined settings review. No keys were sent.')
+            if args.bindings:
+                print(json.dumps(binding))
+                return
+            try:
+                expected = json.loads(args.expected_endpoints)
+            except ValueError as error:
+                raise ValueError(f'Cannot read reviewed Web Search endpoints: {error}. Supply a JSON object mapping provider names to endpoints.') from None
+            if not isinstance(expected, dict) or any(not isinstance(name, str) or not isinstance(endpoint, str) for name, endpoint in expected.items()):
+                raise ValueError('Reviewed Web Search endpoints must map provider names to endpoint strings.')
+            for name, endpoint in expected.items():
+                if binding['providers'].get(name) != endpoint:
+                    raise ValueError(f'Cannot send a key for Web Search provider {name!r}: its running endpoint differs from the reviewed endpoint. Review Web Search again. No keys were sent.')
+            command += ['--expected-endpoints', json.dumps(expected)]
         changed = {}
         def credential_diagnostic(result):
             # Even a truncated export on stdout can contain private keys.
@@ -2621,7 +2702,8 @@ def sandbox_command(args, state, parser):
             return model_providers.diagnostic(detail)
 
         if args.status or args.export_keys:
-            result = subprocess.run(command + ['--export-keys' if args.export_keys else '--status'], text=True, capture_output=True)
+            result = subprocess.run(command + ['--export-keys' if args.export_keys else '--status'],
+                                    stdin=subprocess.DEVNULL, text=True, capture_output=True)
         else:
             if args.keys_stdin:
                 try:
@@ -2669,7 +2751,7 @@ def sandbox_command(args, state, parser):
             else:
                 activity.save_config(state, updated)
             prepare_options(updated, state)
-            result = subprocess.run(command, text=True, capture_output=True)
+            result = subprocess.run(command, stdin=subprocess.DEVNULL, text=True, capture_output=True)
             if result.returncode:
                 raise ValueError(f'Web Search key saved, but configuration refresh in {names(config)[0]} '
                                  f'exited with status {result.returncode}: '

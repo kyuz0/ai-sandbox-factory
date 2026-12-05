@@ -22,8 +22,23 @@ def write(path, value):
     temporary.replace(path)
 
 
-def configure(agent, runtime, updates=None, status_only=False, export_keys=False):
+def bindings(runtime):
     selection = json.loads((runtime / 'web-providers.json').read_text())
+    return {'version': 1, 'expected_endpoints': True,
+            'providers': {name: row['endpoint'] for name, row in selection['providers'].items()}}
+
+
+def configure(agent, runtime, updates=None, status_only=False, export_keys=False, expected_endpoints=None):
+    selection = json.loads((runtime / 'web-providers.json').read_text())
+    if expected_endpoints is not None:
+        if (not isinstance(expected_endpoints, dict)
+                or any(not isinstance(name, str) or not isinstance(endpoint, str) for name, endpoint in expected_endpoints.items())
+                or updates is not None and set(expected_endpoints) != set(updates)):
+            raise ValueError('Reviewed Web Search endpoints must name every provider whose key is being changed.')
+        for name, endpoint in expected_endpoints.items():
+            if name not in selection['providers'] or selection['providers'][name]['endpoint'] != endpoint:
+                raise ValueError(f'Cannot change the key for Web Search provider {name!r}: '
+                                 'its running endpoint differs from the reviewed endpoint. Review Web Search again.')
     key_path = agent / 'sandbox-web-keys.json'
     config_path = agent / 'web-search.json'
     for path in (key_path, config_path):
@@ -98,8 +113,13 @@ def configure(agent, runtime, updates=None, status_only=False, export_keys=False
 
 if __name__ == '__main__':
     os.umask(0o077)
+    if '--describe-bindings' in sys.argv:
+        print(json.dumps(bindings(Path('/opt/pi-security/config'))))
+        raise SystemExit(0)
     updates = None
     if '--keys-stdin' in sys.argv:
         updates = json.load(sys.stdin)
-    statuses = configure(Path('/home/node/.pi/agent'), Path('/opt/pi-security/config'), updates, '--status' in sys.argv, '--export-keys' in sys.argv)
+    expected = json.loads(sys.argv[sys.argv.index('--expected-endpoints') + 1]) if '--expected-endpoints' in sys.argv else None
+    statuses = configure(Path('/home/node/.pi/agent'), Path('/opt/pi-security/config'), updates,
+                         '--status' in sys.argv, '--export-keys' in sys.argv, expected)
     print(json.dumps(statuses))

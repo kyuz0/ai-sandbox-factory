@@ -355,9 +355,13 @@ def _prepare(config, state, workspace, image):
     schema=None
     try:
         schema = json.loads(checked.stdout)
-        capabilities = [row['properties']['type']['const'] for row in schema['properties']['request']['properties']['intent']['oneOf']]
+        fields = schema['properties']['request']['properties']
+        version = fields['version']['const']
+        choice = fields['changes']['items'] if version == contract.REQUEST_VERSION else fields['intent']
+        capabilities = [row['properties']['type']['const'] for row in choice['oneOf']]
         matching = (bool(capabilities) and len(capabilities) == len(set(capabilities))
-                    and set(capabilities) <= contract.INTENTS.keys() and schema == contract.tool_schema(capabilities))
+                    and set(capabilities) <= contract.INTENTS.keys()
+                    and schema == contract.tool_schema(capabilities, request_version=version))
     except (ValueError, KeyError, TypeError):
         matching = False
     if not matching:

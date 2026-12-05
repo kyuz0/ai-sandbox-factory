@@ -414,6 +414,72 @@ class WebKeyCommands(CliCase):
         inspect.start()
         self.addCleanup(inspect.stop)
 
+    def test_old_helpers_and_mismatched_running_endpoints_receive_no_keys(self):
+        cases = [({'exa': False}, 'cannot verify reviewed endpoints'),
+                 ({'version': 1, 'expected_endpoints': True, 'providers': {'exa': 'https://other.example'}},
+                  'running endpoint differs')]
+        for value, expected in cases:
+            with self.subTest(expected=expected), patch.object(sandbox.subprocess, 'run',
+                    return_value=subprocess.CompletedProcess([], 0, json.dumps(value), '')) as helper:
+                error = self.fails('web-key', 'demo', '--keys-stdin', '--expected-endpoints', '{"exa":""}',
+                                   stdin='{"exa":"synthetic-bound-key"}')
+                self.assertIn(expected, error)
+                self.assertIn('No keys were sent', error)
+                self.assertEqual(helper.call_count, 1)
+                self.assertIn('--describe-bindings', helper.call_args.args[0])
+                self.assertNotIn('input', helper.call_args.kwargs)
+                self.assertNotIn('synthetic-bound-key', error)
+
+    def test_bindings_are_read_without_requesting_or_exporting_keys(self):
+        value = {'version': 1, 'expected_endpoints': True, 'providers': {'exa': ''}}
+        with patch.object(sandbox.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, json.dumps(value), '')) as helper:
+            result, _ = self.ok('web-key', 'demo', '--bindings')
+        self.assertEqual(json.loads(result), value)
+        self.assertIn('--describe-bindings', helper.call_args.args[0])
+        self.assertNotIn('input', helper.call_args.kwargs)
+        self.assertEqual(helper.call_args.kwargs['stdin'],subprocess.DEVNULL)
+
+    def test_endpoint_probe_does_not_consume_the_real_credential_pipe(self):
+        binary=self.root/'bin'
+        binary.mkdir()
+        engine=binary/'podman'
+        events=self.root/'engine-events.jsonl'
+        engine.write_text('''#!/usr/bin/env python3
+import json,os,sys
+from pathlib import Path
+payload=sys.stdin.read()
+kind='probe' if '--describe-bindings' in sys.argv else 'save' if '--keys-stdin' in sys.argv else 'refresh'
+event={'kind':kind,'bytes':len(payload)}
+if kind=='save':
+    event['matches']=json.loads(payload)=={'exa':'synthetic-pipe-key'}
+with Path(os.environ['FACTORY_WEB_KEY_TEST_EVENTS']).open('a') as log:
+    log.write(json.dumps(event)+'\\n')
+print(json.dumps({'version':1,'expected_endpoints':True,'providers':{'exa':''}} if kind=='probe' else {'exa':True}))
+''')
+        engine.chmod(0o700)
+        driver='''
+import sys
+from pathlib import Path
+from unittest.mock import patch
+from ai_sandbox_factory import cli,operation_locks,sandbox
+root=Path(sys.argv[1])
+sys.argv=['ai-sandbox-factory','--state-dir',str(root/'state'),'web-key','demo',
+          '--keys-stdin','--expected-endpoints','{"exa":""}']
+with patch.object(operation_locks,'private_runtime_dir',return_value=root/'locks'), \\
+     patch.object(sandbox,'inspect',return_value={'State':{'Running':True}}), \\
+     patch.object(sandbox,'update_network'),patch.object(sandbox,'prepare_options'):
+    cli.main()
+'''
+        environment={**os.environ,'PATH':str(binary)+os.pathsep+os.environ['PATH'],
+                     'FACTORY_WEB_KEY_TEST_EVENTS':str(events)}
+        result=subprocess.run([sys.executable,'-c',driver,str(self.root)],cwd=ROOT,env=environment,
+                              input='{"exa":"synthetic-pipe-key"}',text=True,capture_output=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        observed=[json.loads(line) for line in events.read_text().splitlines()]
+        self.assertEqual([row['kind'] for row in observed],['probe','save','refresh'])
+        self.assertEqual([row['bytes'] for row in observed if row['kind']!='save'],[0,0])
+        self.assertTrue(observed[1]['matches'])
+
     def test_invalid_bulk_keys_are_rejected_before_running_the_helper(self):
         cases = [
             ('{"exa":"synthetic-private"', 'invalid JSON at line 1, column'),

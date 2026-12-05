@@ -150,7 +150,9 @@ class Store:
             return {'state': 'none'}
         result = {key: value[key] for key in ('id', 'state', 'created_at', 'updated_at', 'message') if key in value}
         # Status stays compact even when the submitted destination list is long.
-        result['intent'] = value['request']['intent']['type']
+        types = [item['type'] for item in contract.intents(value['request'])]
+        result['intent'] = types[0] if len(types) == 1 else 'settings_changes'
+        result['intent_types'] = types
         return result
 
     def submit(self, instance, value):
@@ -160,7 +162,7 @@ class Store:
             row = self._instance(instance)
             if not row['enabled']:
                 raise ValueError('This sandbox is being deleted or has been disconnected from settings requests. Reopen it from Factory before requesting changes.')
-            if value['intent']['type'] not in _read(row['capabilities']):
+            if any(item['type'] not in _read(row['capabilities']) for item in contract.intents(value)):
                 raise ValueError('This settings change is not available for this sandbox. Check sandbox_request schema.')
             active = _read(row['active'])
             if active:
@@ -193,6 +195,9 @@ class Store:
         contract.identifier(job_id)
         with self.transaction():
             active = self._pending(instance, request_id)
+            available = _read(self._instance(instance)['capabilities'])
+            if any(item['type'] not in available for item in contract.intents(active['request'])):
+                raise ValueError('One or more requested settings are no longer available for this sandbox. Review its current settings before approving.')
             if not isinstance(digest, str) or not hmac.compare_digest(active['hash'], digest):
                 raise ValueError('The request changed after review. Review it again in Factory.')
             active.update(state='applying', job_id=job_id, updated_at=timestamp())

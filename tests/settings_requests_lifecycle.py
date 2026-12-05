@@ -81,7 +81,8 @@ def exercise(state, output, model, server, retry, fault, launcher):
         host,port=endpoint(key)
         return inside('curl','--max-time','15','--noproxy','','--proxy','http://127.0.0.1:3128','-sS','-w','\n%{http_code}',f'http://{host}:{port}/probe')
     def submit(intent):
-        value=json.loads(inside('sandbox-request','submit','--stdin',input=json.dumps({'version':1,'reason':'Synthetic settings-request lifecycle test.','intent':intent})))
+        payload = ({'version':2, 'changes':intent} if isinstance(intent,list) else {'version':1, 'intent':intent})
+        value=json.loads(inside('sandbox-request','submit','--stdin',input=json.dumps({**payload,'reason':'Synthetic settings-request lifecycle test.'})))
         return value
     def terminal(identifier):
         deadline = time.monotonic()+300
@@ -151,10 +152,15 @@ def exercise(state, output, model, server, retry, fault, launcher):
             unchanged(); passed('failed gateway application preserves prior access and the authenticated editor; a fresh request succeeds on retry')
             prior_document=page.frames[1].evaluate('performance.timeOrigin')
             prior_revision=hashlib.sha256(browser_editor.runtime(state)['token'].encode()).hexdigest()
-            current=submit({'type':'set_web_search_enabled','enabled':True})
-            review=cli('review',state.name,current['id']); cli('approve',state.name,'--review',review['review_id'])
+            current=submit([{'type':'add_destinations','destinations':[{'host':'bundle.example.test','port':443}]},
+                            {'type':'set_web_search_enabled','enabled':True}])
+            review=cli('review',state.name,current['id'])
+            assert [group['label'] for group in review['groups']]==['Allowed destinations','Web Search'],review
+            cli('approve',state.name,'--review',review['review_id'])
             assert terminal(current['id'])['state']=='applied'
             assert saved()['options']['web_access']['enabled']
+            assert 'bundle.example.test:443' in (state/'allowlist.txt').read_text()
+            assert sandbox.inspect(saved(),sandbox.names(saved())[0])['Id'] != original
             unchanged()
             revision=hashlib.sha256(browser_editor.runtime(state)['token'].encode()).hexdigest()
             record('host-completed',revision=revision,request=current['id'])
@@ -187,7 +193,7 @@ def exercise(state, output, model, server, retry, fault, launcher):
             output_text=inside('pi','--no-session','--mode','json','--provider','request-fixture','--model','fixture','Use web_search once for the fixture.')
             assert 'FACTORY_SEARCH_DONE' in output_text,output_text
             assert any(path.startswith('/search') for path in server.events),server.events
-            unchanged(); passed('approved Web Search enables the saved provider; the installed Pi queries the synthetic search service and observes its result')
+            unchanged(); passed('one grouped approval applies destinations and Web Search together; the reconnected editor saves a file and installed Pi observes the synthetic search result')
             launcher.send_signal(signal.SIGINT)
             assert launcher.wait(timeout=30) == 0
             assert browser_editor.runtime(state) is None

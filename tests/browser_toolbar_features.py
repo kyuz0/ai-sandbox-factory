@@ -8,6 +8,7 @@ from playwright.sync_api import Error, expect
 from ai_sandbox_factory import browser_editor, browser_shell, sandbox
 from browser_editor_lifecycle import request
 from browser_command_palette import accept_selected_command
+from browser_settings_jobs import expect_completion
 
 
 def exercise_features(state,page,section,apply,editor,cookie,output,chat,passed):
@@ -78,7 +79,7 @@ def exercise_features(state,page,section,apply,editor,cookie,output,chat,passed)
     assert 'synthetic-brave-one' not in page.locator('#review').inner_text()
     page.screenshot(path=str(output/'provider-review.png'))
     page.locator('#apply').click()
-    expect(page.locator('#status')).to_have_text('Web Search updated.',timeout=300000)
+    expect_completion(page,'Web Search updated.')
     connected()
     assert saved()['options']['web_access']['providers']['brave']['has_key']
     assert 'synthetic-brave-one' in read('/home/node/.pi/agent/web-search.json')
@@ -158,7 +159,7 @@ def exercise_features(state,page,section,apply,editor,cookie,output,chat,passed)
     section('skills')
     page.locator('[data-connector="skills-source"]').click()
     page.locator('#source').fill(str(source))
-    page.locator('#apply').click()
+    page.locator('#section-action').click()
     expect(page.locator('#section-title')).to_have_text('Choose skills to add',timeout=120000)
     expect(page.locator('#apply')).to_be_disabled()
     page.locator('#selected input[type=checkbox]').check()
@@ -173,13 +174,13 @@ def exercise_features(state,page,section,apply,editor,cookie,output,chat,passed)
     (source / 'SKILL.md').write_text((source / 'SKILL.md').read_text() + 'Updated example skill.\n')
     page.locator('[data-connector="skills-source"]').click()
     page.locator('#source').fill(str(source))
-    page.locator('#apply').click()
+    page.locator('#section-action').click()
     expect(page.locator('#section-title')).to_have_text('Choose skills to add',timeout=120000)
     page.locator('#selected input[type=checkbox]').check()
     page.locator('#apply').click()
     expect(page.locator('#effect')).to_contain_text('Replaces the installed versions of: toolbar-example.')
     page.locator('#apply').click()
-    expect(page.locator('#status')).to_have_text('Skills added to this sandbox and its skill library.',timeout=300000)
+    expect_completion(page,'Skills added to this sandbox and its skill library.')
     connected()
     assert len(saved()['extra_skills']) == 1
     assert 'Updated example skill.' in read('/opt/extra-skills/toolbar-example/SKILL.md')

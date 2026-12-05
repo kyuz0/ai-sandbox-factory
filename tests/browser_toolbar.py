@@ -20,6 +20,7 @@ from playwright.sync_api import sync_playwright, expect
 from ai_sandbox_factory import browser_editor, browser_shell, editor_settings, sandbox
 from browser_editor_lifecycle import request
 from browser_frostpi_chat import chat_composer
+from browser_settings_jobs import expect_completion
 
 
 def exercise(state, output, *, headed=False, connectors_only=False, features_only=False, categories_only=False, overlay_only=False):
@@ -78,7 +79,7 @@ def exercise(state, output, *, headed=False, connectors_only=False, features_onl
             page.locator('#apply').click()
             expect(page.locator('#review')).to_be_visible()
             page.locator('#apply').click()
-            expect(page.locator('#status')).to_have_text(completion,timeout=300000)
+            expect_completion(page,completion)
         try:
             page.goto(browser_shell.control(state,'pair'))
             expect(page.locator('#editor')).to_have_attribute('src', editor)
@@ -367,7 +368,7 @@ def exercise(state, output, *, headed=False, connectors_only=False, features_onl
             page.locator('#destination').fill(str(profile_folder))
             replacing = True
             apply('Editable profile ready.')
-            expect(page.locator('#apply')).to_have_text('Review profile changes')
+            expect(page.locator('#section-action')).to_have_text('Add profile changes to review')
             assert browser_editor.runtime(state)['url'] == editor
             assert request(editor,headers={'Cookie':cookie})[0] == 200
             page.locator('#cancel').click(); chat()
@@ -377,6 +378,7 @@ def exercise(state, output, *, headed=False, connectors_only=False, features_onl
             with dockerfile.open('a') as file:
                 file.write("\nUSER root\nRUN printf 'profile-browser-test\\n' > /opt/factory-profile-test\nUSER node\n")
             section('profile')
+            page.locator('#section-action').click()
             page.locator('#apply').click()
             page.locator('#review-files summary').click()
             expect(page.locator('#review-files')).to_contain_text('factory-profile-test')
@@ -392,6 +394,7 @@ def exercise(state, output, *, headed=False, connectors_only=False, features_onl
             page.locator('#cancel').click(); chat()
             replacing = False
             section('profile')
+            page.locator('#section-action').click()
             page.locator('#apply').click()
             expect(page.locator('#effect')).to_contain_text('no changes to apply')
             expect(page.locator('#apply')).to_be_disabled()

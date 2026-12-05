@@ -82,7 +82,10 @@ class PublishedStockToolWiring(unittest.TestCase):
                     fresh=importlib.util.module_from_spec(spec);spec.loader.exec_module(fresh)
                 args=['fresh_sandbox.py','--image','exact-stock-digest','--code-server',temporary,'--output',temporary]
                 if enabled:args.append('--stock-tools')
-                with patch.object(sys,'argv',args),redirect_stdout(io.StringIO()):fresh.main()
+                with patch.object(sys,'argv',args), patch('settings_batch_ownership.check', autospec=True) as ownership, \
+                        redirect_stdout(io.StringIO()):
+                    fresh.main()
+                ownership.assert_called_once_with('exact-stock-digest')
                 self.assertEqual((Path(temporary) / 'image-reference.txt').read_text(), 'exact-stock-digest\n')
                 calls = module.check.call_args_list
                 expected = [
@@ -124,8 +127,10 @@ class PublishedStockToolWiring(unittest.TestCase):
             args = ['fresh_sandbox.py', '--candidate-index', str(index), '--output', temporary]
             with patch.object(sys, 'argv', args), patch.object(image_sources, 'INDEX', root / 'unused-index.json'), \
                     patch.object(fresh.browser_editor, 'checked_archive') as archive, \
+                    patch('settings_batch_ownership.check', autospec=True) as ownership, \
                     patch.object(image_sources, 'ensure', return_value=reference) as ensure, redirect_stdout(io.StringIO()):
                 fresh.main()
+            ownership.assert_called_once_with(reference)
             self.assertEqual((root / 'image-reference.txt').read_text(), reference + '\n')
             archive.assert_not_called()
             ensure.assert_called_once()
@@ -144,12 +149,14 @@ class PublishedStockToolWiring(unittest.TestCase):
             index.write_text(json.dumps({'version': 1, 'images': {key: {'linux/arm64': reference}}}))
             editor.check.reset_mock()
             with patch.object(sys, 'argv', args), patch.object(image_sources, 'INDEX', index), \
+                    patch('settings_batch_ownership.check', autospec=True) as ownership, \
                     patch.object(image_sources, '_platform', return_value='linux/amd64'):
                 with self.assertRaisesRegex(ValueError, 'linux/amd64') as error:
                     fresh.main()
             self.assertIn(str(index), str(error.exception))
             self.assertIn(key, str(error.exception))
             editor.check.assert_not_called()
+            ownership.assert_not_called()
             self.assertFalse((alternate_output / 'image-reference.txt').exists())
 
 

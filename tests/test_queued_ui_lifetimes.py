@@ -105,32 +105,47 @@ class QueuedScreenUpdates(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((operation, name, saved['network']), ('update', 'alpha', 'allowlist'))
                 self.assertEqual(saved['allowlist'], 'example.test:443')
 
-    async def test_connector_menu_error_belongs_to_its_current_screen(self):
-        with tempfile.TemporaryDirectory() as tmp, patch('ai_sandbox_factory.updates.available_update', return_value=None):
-            app = Cockpit(Path(tmp), FakeService(records()))
-            async with app.run_test() as pilot:
-                await wait_for(pilot, lambda: bool(app.records))
-                app.perform('settings', record=app.records[0])
-                await pilot.pause()
-                menu = app.screen
-                choices = menu.query_one(OptionList)
-                for covered in (True, False):
-                    choices.highlighted = next(i for i, (_, action) in enumerate(menu.actions) if action == 'connectors')
-                    choices.focus()
-                    await pilot.press('enter')
-                    with patch.object(menu, 'notify') as notify, patch.object(
-                            app.service, 'config', side_effect=OSError('Cannot read connector settings')):
-                        app.screen.dismiss()
-                        if covered:
-                            cover = Screen()
-                            app.push_screen(cover)
-                        await pilot.pause()
-                        if covered:
-                            self.assertIs(app.screen, cover)
-                            notify.assert_not_called()
-                            await app.pop_screen()
-                        else:
-                            notify.assert_called_once_with('Cannot read connector settings', severity='error')
+    async def test_connector_load_error_belongs_to_its_current_screen(self):
+        from threading import Event
+        from ai_sandbox_factory.settings_workspace_ui import SettingsWorkspace
+        from ai_sandbox_factory.tui_widgets import Feedback
+        for dismissed in (True, False):
+            with self.subTest(dismissed=dismissed), tempfile.TemporaryDirectory() as tmp, patch(
+                    'ai_sandbox_factory.updates.available_update', return_value=None):
+                app = Cockpit(Path(tmp), FakeService(records()))
+                async with app.run_test() as pilot:
+                    await wait_for(pilot, lambda: bool(app.records))
+                    started, release, returned = Event(), Event(), Event()
+                    def load(_name):
+                        started.set()
+                        try:
+                            if not release.wait(10):
+                                raise AssertionError('The test did not release the settings load')
+                            raise OSError('Cannot read connector settings')
+                        finally:
+                            returned.set()
+                    view = SettingsWorkspace('alpha', initial='connectors')
+                    with patch.object(app.service, 'config', side_effect=load):
+                        try:
+                            app.push_screen(view)
+                            self.assertTrue(await asyncio.to_thread(started.wait, 10))
+                            feedback = view.query_one('#settings-message', Feedback)
+                            with patch.object(feedback, 'update', wraps=feedback.update) as update:
+                                if dismissed:
+                                    app.pop_screen()
+                                    cover = Screen()
+                                    app.push_screen(cover)
+                                release.set()
+                                self.assertTrue(await asyncio.to_thread(returned.wait, 10))
+                                await pilot.pause()
+                                if dismissed:
+                                    self.assertIs(app.screen, cover)
+                                    update.assert_not_called()
+                                else:
+                                    self.assertIs(app.screen, view)
+                                    update.assert_called_once_with('Cannot read connector settings')
+                        finally:
+                            release.set()
 
     async def test_dashboard_menu_returns_before_a_newer_dialog_and_starts_an_accepted_job_once(self):
         with tempfile.TemporaryDirectory() as tmp, patch('ai_sandbox_factory.updates.available_update', return_value=None):

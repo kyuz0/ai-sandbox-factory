@@ -218,6 +218,15 @@ class Shell:
         network = job.get('network_before', config.get('network', 'allowlist')) if job and job['status'] == 'running' else config.get('network', 'allowlist')
         controls = job.get('controls_before') if job and job['status'] == 'running' else None
         controls = controls or settings_controls.describe(config,self.state)
+        if self.skill_discovery and self.skill_discovery.get('job'):
+            identifier = self.skill_discovery['job']
+            result = job if job and job['id'] == identifier else None
+            if result is None:
+                from . import settings_batch
+                result = settings_batch.read_result(self.state, identifier)
+            if result and (result['status'] == 'succeeded' or any(
+                    step['id'] == 'configuration' and step['status'] == 'completed' for step in result.get('steps', []))):
+                self.skill_discovery = None
         if self.skill_discovery:
             next(group for group in controls if group['id'] == 'skills')['children'].append(self.skill_discovery['descriptor'])
         return {'name': self.state.name, 'network': network,
@@ -230,8 +239,12 @@ class Shell:
                 'job': job}
 
     async def preview(self, body):
-        if set(body) != {'section','values'} or not isinstance(body['section'],str) or not isinstance(body['values'],dict):
-            raise ValueError('Choose a settings section and its values, then review the change.')
+        def form(value):
+            return (isinstance(value, dict) and set(value) == {'section', 'values'}
+                    and isinstance(value['section'], str) and isinstance(value['values'], dict))
+        if not (form(body) or isinstance(body, dict) and set(body) == {'sections'}
+                and isinstance(body['sections'], list) and body['sections'] and all(form(row) for row in body['sections'])):
+            raise ValueError('Review settings as sections, each with its section name and selected values.')
         return await asyncio.to_thread(self.prepare_preview, body)
 
     def prepare_preview(self, body):
@@ -241,6 +254,10 @@ class Shell:
         # the saved options between translation and revision capture.
         with operation_locks.sandbox(self.state.name, 'review browser settings for'):
             config = json.loads((self.state/'config.json').read_text())
+            if 'sections' in body:
+                from . import settings_batch
+                return settings_batch.prepare_forms(operations.Service(self.state.parent), self.state.name,
+                                                    body['sections'], discovery=self.skill_discovery)
             if body['section'] == 'profile':
                 return self.prepare_profile(config, body['values'])
             if body['section'].startswith('skills-candidates:'):
@@ -275,48 +292,11 @@ class Shell:
             return plan
 
     def prepare_skill_import(self, config, body):
-        reviewed = self.skill_discovery
-        values = body['values']
-        if not reviewed or body['section'] != reviewed['descriptor']['id'] or set(values) != {'selected'}:
-            raise ValueError('This skill discovery is no longer current. Find skills again before importing.')
-        selected = values['selected']
-        choices = {row['id']:row for row in reviewed['rows'] if not row.get('error')}
-        if not isinstance(selected, list) or not selected or any(not isinstance(key,str) or key not in choices for key in selected):
-            raise ValueError('Select at least one valid skill from this discovery.')
-        rows = [choices[key] for key in dict.fromkeys(selected)]
-        names = [row['name'] for row in rows]
-        if len(names) != len(set(names)):
-            raise ValueError('Select only one version of each skill name.')
-        conflicts = set(names) & {row['name'] for row in config.get('extra_skills', [])}
-        return dict(operation='update', title='Add skills', changes={'library_skills':[], 'remove_skills':sorted(conflicts)},
-                    skill_import=dict(source=reviewed['source'], ref=reviewed['ref'], rows=rows),
-                    skill_replacements=sorted(conflicts),
-                    summary=[dict(label='Skills to add or update', type='multi', before=[], after=names)],
-                    completion='Skills added to this sandbox and its skill library.')
+        return browser_features.prepare_import(config, self.skill_discovery, body)
 
     def prepare_profile(self, config, values):
-        plan = {'revision': settings_plan.revision(self.state), 'id': secrets.token_hex(16),
-                'runtime_effect': 'replace'}
-        if not config.get(profile_edit.EDIT):
-            if (not isinstance(values, dict) or set(values) != {'destination'}
-                    or not isinstance(values['destination'], str) or not values['destination'].strip()):
-                raise ValueError('Enter a new or empty folder in Folder for editable copy.')
-            folder, _ = profile_edit.fork_destination(config, self.state, values['destination'].strip())
-            return {**plan, 'operation': 'profile-fork', 'destination': str(folder),
-                    'title': profile_edit.MAKE_EDITABLE.removesuffix('…'), 'completion': 'Editable profile ready.',
-                    'notes': [f'Factory will attach {folder} as {profile_edit.PATH} in the sandbox.',
-                              *profile_edit.consequences(config)]}
-        if values != {}:
-            raise ValueError('Review profile changes uses the attached profile folder and accepts no other settings. Reload the form.')
-        reviewed = operations.Service(self.state.parent).review_profile(self.state.name)
-        return {**plan, 'operation': 'profile-apply', 'title': profile_edit.APPLY_CHANGES,
-                'completion': 'Profile changes applied.', 'profile_revision': reviewed['revision'],
-                'runtime_effect': 'replace' if reviewed['changes'] else 'none',
-                'notes': (['Factory builds images first, then prepares services before replacing the main agent sandbox.',
-                           *profile_edit.consequences(config, reviewed)] if reviewed['changes'] else
-                          ['These files match the applied profile. There are no changes to apply.']),
-                **{key: reviewed[key] for key in ('changes', 'diff', 'added_services', 'removed_services',
-                                                  'replaced_services', 'retained_volumes', 'shared_with')}}
+        from . import settings_batch
+        return settings_batch.prepare_profile(operations.Service(self.state.parent), config, self.state, values)
 
     async def route(self, target, body):
         if target in ('/request-status', '/request-review', '/request-approve', '/request-reject'):
@@ -389,10 +369,16 @@ class Shell:
             if self.plan is not owner:
                 raise ValueError('A newer review replaced this one. Review the selected settings again.')
             self.plan = plan
-            public = ('id','title','operation','notes','runtime_effect','summary','packages','instructions')
+            public = ('id','title','operation','notes','runtime_effect','summary','packages','instructions',
+                      'groups','review_groups','sections','section_steps','information')
             if plan.get('operation') == 'profile-apply':
                 public += ('changes','diff','added_services','removed_services','replaced_services','retained_volumes','shared_with')
-            return {key:plan[key] for key in public if key in plan}
+            result = {key:plan[key] for key in public if key in plan}
+            if plan.get('profile'):
+                result['profile'] = {key:value for key,value in plan['profile'].items()
+                    if key in ('title','diff','changes','added_services','removed_services',
+                               'replaced_services','retained_volumes','shared_with')}
+            return result
         if target == '/apply':
             if not isinstance(self.plan, dict) or body != {'plan': self.plan['id']}:
                 raise ValueError('This review is no longer current. Review the change again before applying.')
@@ -403,7 +389,7 @@ class Shell:
                 return {'job': None, 'notes': notes}
             job = start_job(self.state, self.plan)
             if self.plan.get('skill_import'):
-                self.skill_discovery = None
+                self.skill_discovery['job'] = job['id']
             self.plan = None
             return {'job': job}
         raise ValueError(f'Unknown browser control request {target!r}. Reload the Factory toolbar.')

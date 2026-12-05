@@ -23,6 +23,31 @@ def project_search(root, selection, changes=None):
 
 
 class WebAccessTests(unittest.TestCase):
+    def test_reviewed_endpoint_is_checked_by_the_actual_helper_before_any_credential_write(self):
+        import runpy
+        helper = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+            'ai_sandbox_factory/containers/dev/web-access-config.py'))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            selected = web_access.settings({'enabled': True, 'providers': {
+                'openai': {'endpoint': 'https://old.example/v1/responses', 'has_key': True}}})
+            project_search(root, selected, {'openai': 'synthetic-old-key'})
+            agent, runtime = root / 'agent', root / 'runtime'
+            files = {path: path.read_bytes() for path in agent.iterdir()}
+            selected['providers']['openai']['endpoint'] = 'https://new.example/v1/responses'
+            (runtime / 'web-providers.json').write_text(json.dumps(selected))
+            self.assertEqual(helper['bindings'](runtime)['providers'],
+                             {'openai': 'https://new.example/v1/responses'})
+            with self.assertRaisesRegex(ValueError, 'running endpoint differs'):
+                helper['configure'](agent, runtime, {'openai': 'synthetic-old-key'},
+                                    expected_endpoints={'openai': 'https://old.example/v1/responses'})
+            self.assertEqual({path: path.read_bytes() for path in agent.iterdir()}, files)
+            statuses = helper['configure'](agent, runtime, {'openai': 'synthetic-new-key'},
+                expected_endpoints={'openai': 'https://new.example/v1/responses'})
+            self.assertTrue(statuses['openai'])
+            self.assertEqual(helper['configure'](agent, runtime, export_keys=True)['openai'],
+                {'endpoint': 'https://new.example/v1/responses', 'key': 'synthetic-new-key'})
+
     def test_service_permissions_follow_selection(self):
         exa = {'enabled': True}
         self.assertEqual(web_access.destinations(exa), [('mcp.exa.ai', 443), ('api.exa.ai', 443)])

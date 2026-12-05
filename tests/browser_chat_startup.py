@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from playwright.sync_api import Locator, TimeoutError, expect, sync_playwright
 
-from browser_frostpi_chat import chat_composer
+from browser_frostpi_chat import chat_composer, new_session
 
 
 HTML = """<style>.monaco-workbench{width:900px;height:500px}</style>
@@ -40,6 +40,32 @@ document.querySelector('#other').onkeydown = event => {
   if(event.key === 'Enter') window.otherEnter++;
 };
 </script>"""
+
+NEW_SESSION = '''<button aria-label="New or resume session" onclick="document.querySelector('#launcher').hidden=false">New</button>
+<div id="launcher" hidden><button onclick="start()">New session Start a clean Pi conversation</button></div>
+<button class="session-heading"><span class="session-title">Previous chat</span><span class="status-dot" aria-label="ready"></span></button>
+<article>Previous reply</article><div contenteditable="true" role="textbox" aria-label="Message Pi"><span id="draft">Previous draft</span><span class="cm-placeholder" hidden>Ask Pi about this workspace…</span></div>
+<button aria-label="Send to Pi">Send</button>
+<script>
+window.sessions = 0; window.ready = false;
+function start() {
+  window.sessions++;
+  document.querySelector('#launcher').hidden = true;
+  document.querySelector('.session-title').textContent = 'New session';
+  document.querySelector('.status-dot').setAttribute('aria-label', window.phase);
+  const clear = () => {
+    document.querySelector('article')?.remove();
+    document.querySelector('#draft')?.remove();
+    document.querySelector('.cm-placeholder').hidden = false;
+  };
+  if (window.phase === 'starting') clear();
+  setTimeout(() => {
+    clear();
+    document.querySelector('.status-dot').setAttribute('aria-label', 'ready');
+    window.ready = true;
+  }, 400);
+}
+</script>'''
 
 
 def check(output, browsers):
@@ -92,8 +118,14 @@ def check(output, browsers):
                     assert document.evaluate('window.sessions') == (0 if mode in ('restored', 'onboarding-replaced') else 1)
                     assert document.evaluate('window.otherEnter') == 0
                     page.screenshot(path=str(output / f'{name}-{mode}.png'))
+                for phase in ('stopped', 'queued', 'starting'):
+                    document.set_content(NEW_SESSION)
+                    document.evaluate('phase => window.phase = phase', phase)
+                    new_session(document)
+                    assert document.evaluate('window.ready') is True
+                    assert document.evaluate('window.sessions') == 1
                 assert not errors, errors
-                print(f'PASS {name}: retained draft, visible onboarding and command-to-onboarding-to-focused-composer', flush=True)
+                print(f'PASS {name}: retained draft, onboarding, focused composer and fresh-session process readiness', flush=True)
             finally:
                 browser.close()
 

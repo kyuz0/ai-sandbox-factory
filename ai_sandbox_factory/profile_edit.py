@@ -335,8 +335,9 @@ def fork_destination(config, state, destination):
     return destination, retry
 
 
-def fork(config, state, destination, gate=None):
-    from . import sandbox, profile_replacement, updating
+def prepare_fork(config, state, destination):
+    """Create the editable copy without replacing or saving the live sandbox."""
+    from . import sandbox
     state = Path(state)
     destination, retry = fork_destination(config, state, destination)
     pending = state / 'editable-profile-pending.json'
@@ -368,6 +369,13 @@ def fork(config, state, destination, gate=None):
     updated = copy.deepcopy(config)
     updated[EDIT] = {'path': str(destination), 'origin_name': config['profile']['name'],
                      'origin_digest': config['profile']['digest']}
+    return updated, pending, destination
+
+
+def fork(config, state, destination, gate=None):
+    from . import sandbox, profile_replacement, updating
+    state = Path(state)
+    updated, pending, destination = prepare_fork(config, state, destination)
     with sandbox.image_graph(updated):
         pointer = state / 'profile-runtime/applied.json'
         previous = pointer.read_bytes() if pointer.exists() else None
@@ -387,9 +395,9 @@ def fork(config, state, destination, gate=None):
     print(f'Profile folder ready at {destination}. The coding agent can edit {PATH}.', flush=True)
 
 
-def apply(config, state, revision, gate=None):
-    from . import sandbox, profile_replacement, updating
-    from .job_progress import Progress
+def prepare_apply(config, state, revision):
+    """Revalidate the reviewed profile without building or changing live services."""
+    from . import sandbox
     if not re.fullmatch(r'[a-f0-9]{16}', revision):
         raise ValueError(f'Unknown profile review {revision!r}. Choose Review changes again.')
     file = Path(state) / 'profile-reviews' / (revision + '.json')
@@ -411,6 +419,13 @@ def apply(config, state, revision, gate=None):
         raise ValueError(f'Saved profile review {revision} was modified. Choose Review changes again.')
     profile_services.validate(updated)
     profile_services.validate_update(config, updated, allow_service_changes=True)
+    return updated, reviewed
+
+
+def apply(config, state, revision, gate=None):
+    from . import sandbox, profile_replacement, updating
+    from .job_progress import Progress
+    updated, reviewed = prepare_apply(config, state, revision)
     if reviewed['base_build'] == reviewed['proposed_build']:
         print('The edited profile already matches the applied revision; no containers changed.', flush=True)
         return

@@ -73,7 +73,7 @@ def command(config, container, packages):
             '/bin/sh', '-c', INSTALL, 'factory-apt', *packages]
 
 
-def install(config, requested, apply_gate):
+def install(config, requested, apply_gate, *, pass_fds=()):
     from . import sandbox
 
     progress = job_progress.Progress(('Check running sandbox', 'Install packages with APT'))
@@ -85,7 +85,7 @@ def install(config, requested, apply_gate):
     if not updating.begin_apply(apply_gate):
         return
     with progress.stage('Install packages with APT'):
-        result = sandbox.run(command(config, container, packages), check=False)
+        result = sandbox.run(command(config, container, packages), check=False, **({'pass_fds': pass_fds} if pass_fds else {}))
         if result.returncode:
             advice = (f' If the gateway blocked a repository, allow its hostname and port in {NETWORK_PATH} and retry.'
                       if sandbox.network_mode(config) == 'allowlist' else '')

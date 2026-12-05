@@ -55,6 +55,8 @@
   }
   document.querySelectorAll('[data-icon]').forEach(node=>node.replaceChildren(icon(node.dataset.icon)));
   const drafts = new Map();
+  let reviewedDrafts = {};
+  let reviewedValues = {}, reviewedBindings = {}, submittedValues = null;
   const choiceViews = new Map();
   const view = name => { $('#drawer').dataset.view = name; $('#welcome').hidden = name !== 'categories'; };
   let state, section, plan, pending = false, applying = false, submitting = false, exporting = false, generation = 0, displayedJob, categoryKey, editorRevision;
@@ -72,7 +74,13 @@
   }
   const visible = (field,current) => Object.entries(field.visible_when || {}).every(([key,value])=>current[key] === value);
   const hasEdits = (group,current) => group.fields.some(field=>visible(field,current) && modified(field,current[field.key]));
-  const draftEdited = id => { const draft = drafts.get(id); return draft && hasEdits(draft.section,draft.values); };
+  const draftEdited = id => { const draft = drafts.get(id); return draft && draft.section.action !== 'discover-skills' && (draft.staged || hasEdits(draft.section,draft.values)); };
+  function markChanged(button, edited) {
+    if (!button) return;
+    button.classList.toggle('nav-dirty',Boolean(edited));
+    button.querySelector('.changed-label')?.remove();
+    if (edited) button.append(element('span','Changed','changed-label'));
+  }
   function status(text, error = false) {
     if ($('#status').textContent !== text) $('#status').textContent = text;
     $('#status').setAttribute('role',error ? 'alert' : 'status');
@@ -94,9 +102,7 @@
     }));
   }
   function changed() {
-    if (!section) return false;
-    const current = values();
-    return Boolean(section.action) || hasEdits(section,current);
+    return Boolean(section && section.action !== 'discover-skills' && hasEdits(section,values())) || [...drafts.keys()].some(draftEdited);
   }
   function modified(field,value) {
     const normalized = item => field.type === 'multi' ? [...item].sort()
@@ -108,23 +114,22 @@
     const current = section ? values() : {};
     for (const field of section?.fields || []) {
       document.getElementById(field.key).closest('.setting').hidden = !visible(field,current);
-      document.getElementById(field.key).disabled = pending || applying || Boolean(field.depends && !current[field.depends]);
+      document.getElementById(field.key).disabled = pending || Boolean(field.depends && !current[field.depends]);
       if (field.depends) document.getElementById(field.key+'-dependency').hidden = Boolean(current[field.depends]);
     }
-    $('#apply').hidden = !section || (!section.fields.length && !section.action);
-    $('#apply').disabled = pending || applying || !changed() || Boolean(plan && plan.operation === 'profile-apply' && !plan.changes?.length) || Boolean(!plan && section?.action === 'import-skills' && !current.selected?.length);
-    $('#apply').textContent = applying ? 'Applying…' : pending ? 'Checking…' : plan ? (['profile-fork','profile-apply'].includes(plan.operation) ? plan.title : section?.id === 'packages' ? 'Install packages' : 'Apply changes') : (section?.action_label || 'Review changes');
+    $('#apply').hidden = false;
+    $('#apply').disabled = pending || applying || !changed();
+    $('#apply').textContent = applying ? 'Applying…' : pending ? 'Checking…' : plan ? 'Apply changes' : 'Review changes';
     $('#cancel').textContent = 'Close';
-    $('#discard').hidden = !section || Boolean(plan) || applying || !section.fields.some(field=>modified(field,current[field.key]));
+    $('#discard').hidden = !section || Boolean(plan) || applying || !(draftEdited(section.id) || hasEdits(section,current));
+    const action = $('#section-action');
+    if (action) action.disabled = pending || applying || Boolean(section?.action === 'import-skills' && !current.selected?.length);
     for (const button of document.querySelectorAll('#categories button,.connector-row,#close,#cancel,#discard,#section-back,#edit-change')) button.disabled = submitting;
     if (section) {
-      const parent = parentSection(section.id);
       const button = [...$('#categories').children].find(node=>node.dataset.section === categoryFor(section.id));
-      const edited = hasEdits(section,current) || (parent?.children || section.children)?.some(child=>child.id !== section.id && draftEdited(child.id));
-      button?.classList.toggle('nav-dirty',Boolean(edited));
-      button?.querySelector('.unsaved')?.remove();
-      if (edited) button?.append(element('span','Unsaved changes','visually-hidden unsaved'));
-      if (button) button.title = edited ? 'Unsaved changes' : '';
+      const edited = hasEdits(section,current) || draftEdited(section.id) || flatten([findSection(categoryFor(section.id)) || section]).some(child=>draftEdited(child.id));
+      markChanged(button,edited);
+      if (button) button.title = edited ? 'Changed' : '';
     }
     $('#request-approve').hidden = !requestView || requestView.state !== 'pending';
     $('#request-reject').hidden = !requestView || requestView.state !== 'pending';
@@ -136,6 +141,7 @@
     if (requestView) { $('#apply').hidden = true; $('#discard').hidden = true; }
   }
   function dirty() {
+    remember();
     if (discoveryRequest) {
       const requestId = discoveryRequest; discoveryRequest = null;
       void request('/skills-cancel',{request:requestId}).catch(()=>{});
@@ -154,8 +160,63 @@
   function remember() {
     if (!section) return;
     const current = values();
-    if (section.fields.some(field=>modified(field,current[field.key]))) drafts.set(section.id,{section,values:current});
+    const previous = drafts.get(section.id);
+    if (section.id.startsWith('search-provider:') && previous && current.endpoint !== previous.values.endpoint) {
+      if (current.api_key && current.api_key === previous.values.api_key) {
+        current.api_key = ''; $('#api_key').value = '';
+        status('The search endpoint changed. Re-enter its API key for the selected endpoint.');
+      }
+      if (current.remove_key && previous.values.remove_key) {
+        current.remove_key = false; $('#remove_key').checked = false;
+      }
+    }
+    const bindings = {...previous?.bindings};
+    for (const key of ['api_key','remove_key']) if (current[key] && current[key] !== previous?.values[key]) bindings[key] = current.endpoint ?? null;
+    if (previous?.staged || section.fields.some(field=>modified(field,current[field.key]))) drafts.set(section.id,{
+      section,values:current,bindings,staged:previous?.staged || false,
+      stamp: previous && JSON.stringify(previous.values) === JSON.stringify(current) ? previous.stamp : crypto.randomUUID(),
+    });
     else drafts.delete(section.id);
+  }
+  function clearSubmitted(versions, completed = null) {
+    remember();
+    for (const [id, stamp] of Object.entries(versions || {})) {
+      if (drafts.get(id)?.stamp === stamp && (!completed || completed.has(id))) drafts.delete(id);
+    }
+  }
+  function reconcileSubmitted(ownership, job) {
+    const outcomes = new Map((job.steps || []).map(step=>[step.id,step.status]));
+    for (const [id,stamp] of Object.entries(ownership.versions)) {
+      const required = ownership.section_steps[id] || [];
+      const complete = required.length > 0 && required.every(key=>outcomes.get(key) === 'completed');
+      const draft = drafts.get(id), current = findSection(id);
+      if (!draft) continue;
+      const newer = draft.stamp !== stamp;
+      if (complete && !newer) { drafts.delete(id); continue; }
+      const previous = submittedValues?.id === job.id ? submittedValues.values[id] : null;
+      const committed = required.includes('configuration') && outcomes.get('configuration') === 'completed';
+      if (!current || !previous || (!complete && !committed)) continue;
+      const next = Object.fromEntries(current.fields.map(field=>[field.key,field.value]));
+      if (!complete) {
+        if (previous.api_key && outcomes.get('save-keys') !== 'completed') next.api_key = previous.api_key;
+        if (previous.remove_key && outcomes.get('save-keys') !== 'completed') next.remove_key = true;
+      }
+      if (newer) for (const [key,value] of Object.entries(draft.values)) {
+        if (JSON.stringify(value) !== JSON.stringify(previous[key])) next[key] = value;
+      }
+      const endpoint = current.fields.find(field=>field.key === 'endpoint')?.value ?? null;
+      for (const key of ['api_key','remove_key']) if (next[key]) {
+        const oldBinding = submittedValues?.bindings[id]?.[key] ?? previous.endpoint ?? null;
+        const binding = draft.bindings?.[key] ?? oldBinding;
+        if (binding !== (next.endpoint ?? null) || (binding === oldBinding && binding !== endpoint)) {
+          next[key] = key === 'api_key' ? '' : false;
+          status('The search endpoint changed. Re-enter its API key or review key removal for the current endpoint before applying.',true);
+        }
+      }
+      if (hasEdits(current,next)) drafts.set(id,{section:current,values:next,bindings:draft.bindings,staged:false,stamp:crypto.randomUUID()});
+      else drafts.delete(id);
+    }
+    if (submittedValues?.id === job.id) submittedValues = null;
   }
   function groupValue(group) {
     if (group.status !== undefined) return group.status;
@@ -188,8 +249,8 @@
       const button = [...$('#categories').children].find(node=>node.dataset.section === group.id);
       button.querySelector('.nav-value').textContent = groupValue(group);
       const edited = flatten([group]).some(child=>draftEdited(child.id));
-      button.classList.toggle('nav-dirty',Boolean(edited));
-      button.title = edited ? 'Unsaved changes' : '';
+      markChanged(button,edited);
+      button.title = edited ? 'Changed' : '';
       if (flatten([group]).some(child=>child.id === section?.id)) button.setAttribute('aria-current','page'); else button.removeAttribute('aria-current');
     }
   }
@@ -242,7 +303,15 @@
     $('#request-change-heading').textContent = current.change_heading || 'Requested change';
     $('#request-change-block').hidden = !(reviewed?.summary || current.summary || []).length;
     $('#request-effect-block').hidden = !(reviewed?.notes || []).length;
-    $('#request-changes').replaceChildren(...(reviewed?.summary || current.summary || []).map(line=>element('li',line)));
+    const groups = reviewed?.groups || current.groups;
+    $('#request-changes').replaceChildren(...(groups ? groups.map(group=>{
+      const row = element('li',undefined,'request-group'), list = element('ul');
+      list.append(...group.summary.map(line=>element('li',line)));
+      row.append(element('h3',group.label),list); return row;
+    }) : (reviewed?.summary || current.summary || []).map(line=>element('li',line))));
+    const outcomes = {pending:'Not started',running:'In progress',completed:'Completed',failed:'Failed',uncertain:'Outcome unknown',restored:'Restored'};
+    $('#request-results').hidden = !current.steps?.length;
+    $('#request-results').replaceChildren(...(current.steps || []).map(step=>element('li',`${step.label}: ${outcomes[step.status] || step.status}`)));
     $('#request-effects').replaceChildren(...(reviewed?.notes || []).map(line=>element('li',line)));
     $('#request-information').hidden = !reviewed?.information?.length;
     $('#request-information ul').replaceChildren(...(reviewed?.information || []).map(line=>element('li',line)));
@@ -486,7 +555,8 @@
       const fields = section.fields.filter(field=>field.group === group.id);
       if (!fields.length) continue;
       const fold = element('details',undefined,'field-group'); fold.dataset.fieldGroup = group.id;
-      fold.append(element('summary',group.label)); fold.open = !group.collapsed;
+      fold.append(element('summary',group.label));
+      fold.open = !group.collapsed || Boolean(saved && fields.some(field=>modified(field,saved[field.key])));
       document.getElementById(fields[0].key).closest('.setting').before(fold);
       for (const field of fields) fold.append(document.getElementById(field.key).closest('.setting'));
     }
@@ -499,15 +569,39 @@
         if (child.status) copy.append(element('span',child.status,'secondary'));
         button.append(icon(child.icon || 'connectors'),copy,icon('chevron'));
         button.onclick = () => { remember(); choose(child.id); };
-        if (draftEdited(child.id)) {
-          button.classList.add('nav-dirty'); button.title = 'Unsaved changes';
-          button.append(element('span','Unsaved changes','visually-hidden'));
-        }
+        markChanged(button,draftEdited(child.id));
         list.append(button);
       }
       $('#fields').append(list);
     }
     for (const error of section.errors || []) $('#fields').append(element('p',error,'catalog-error'));
+    if (section.action) {
+      const action = element('button',section.action === 'discover-skills' ? 'Find skills' :
+        section.id === 'profile' ? 'Add profile changes to review' : 'Add to review');
+      action.id = 'section-action';
+      action.onclick = async () => {
+        if (section.action === 'discover-skills') {
+          const owner = ++generation, current = values();
+          const requestId = discoveryRequest = crypto.randomUUID();
+          pending = true; controls();
+          try {
+            const result = await request('/skills-discover',{...current,request:requestId});
+            if (discoveryRequest === requestId) discoveryRequest = null;
+            if (owner !== generation) return;
+            const group = state.controls.find(group=>group.id === 'skills');
+            group.children = group.children.filter(child=>!child.id.startsWith('skills-candidates:'));
+            group.children.push(result); remember(); choose(result.id);
+          } catch (error) { if (owner === generation) status(error.message,true); }
+          finally { if (owner === generation) pending = false; controls(); }
+        } else {
+          remember();
+          const current = values(), previous = drafts.get(section.id);
+          drafts.set(section.id,{section,values:current,bindings:previous?.bindings,staged:true,stamp:previous?.stamp || crypto.randomUUID()});
+          dirty(); navigation(); status(section.label + ' added to the review.');
+        }
+      };
+      $('#fields').append(action);
+    }
     const description = section.description ? element('p',section.description,'secondary') : null;
     if (description) $('#fields').prepend(description);
     if (section.id === 'profile') {
@@ -665,15 +759,19 @@
       let selected = section?.id;
       const ownership = JSON.parse(sessionStorage.getItem('factory-job-owner') || 'null');
       const applied = ownership?.id === state.job.id ? ownership.section : null;
-      if (selected && selected !== applied) remember();
+      if (selected) remember();
       if (ownership?.id === state.job.id) sessionStorage.removeItem('factory-job-owner');
+      if (ownership?.id === state.job.id && ownership.versions) {
+        reconcileSubmitted(ownership,state.job);
+      }
       if (state.job.status === 'succeeded') {
-        if (applied) drafts.delete(applied);
+        if (applied && !ownership.versions) drafts.delete(applied);
         if (selected === applied && ownership?.root &&
             (!findSection(selected) || parentSection(selected)?.id !== ownership.parent)) selected = ownership.root;
         if (selected) choose(selected); else categories();
         status(state.job.completion || 'Settings updated.');
       } else {
+        if (selected) choose(selected,false); else categories();
         status(state.job.error,true);
         $('#drawer').hidden = false;
         $('#settings').setAttribute('aria-expanded','true');
@@ -683,6 +781,13 @@
       $('#job-output').hidden = !state.job.output;
       $('#job-output pre').textContent = state.job.output || '';
     }
+    $('#job-steps').replaceChildren(...(state.job?.steps || []).map(step=>{
+      const labels = {pending:'Not started',running:'In progress',completed:'Completed',failed:'Failed',uncertain:'Outcome unknown',restored:'Restored'};
+      const row = element('li'); row.append(element('strong',step.label + ': '),document.createTextNode(labels[step.status] || step.status));
+      if (step.error) row.append(element('p',step.error));
+      return row;
+    }));
+    $('#job-steps').hidden = Boolean(plan) || Boolean(requestView) || !state.job?.steps?.length;
     const watched = state.settings_request;
     // A watch snapshot can lag a completed decision. Never move a locally
     // acknowledged outcome back to pending. Shared host status reconciles a
@@ -706,8 +811,10 @@
     }
     controls();
   }
-  function showReview(result) {
-    $('#change').replaceChildren(...(result.summary || []).map(change=>{
+  function changeNode(change) {
+      if (change.type === 'packages') {
+        const list = element('ul'); change.after.forEach(name=>list.append(element('li',name))); return list;
+      }
       const display = value => change.type === 'checkbox' ? (value ? 'On' : 'Off')
         : (change.choices?.find(([,key])=>key === value)?.[0] || value || 'None');
       if (change.type === 'textarea' || change.type === 'multi' || change.type === 'rows') {
@@ -722,27 +829,47 @@
       const values = element('div',undefined,'change-values');
       values.append(element('span',display(change.before),'change-before'),element('span','→'),element('span',display(change.after),'change-after'));
       row.append(element('strong',change.label),values); return row;
-    }));
-    if (result.packages) $('#change').append(element('p',`Install: ${result.packages.join(', ')}`));
+  }
+  function showReview(result) {
+    $('#change').replaceChildren();
+    $('#review-help').replaceChildren();
+    $('#job-steps').hidden = true;
+    if (result.groups) {
+      function groupNode(group, nested = false) {
+        const block = element('section',undefined,'review-group');
+        block.append(element(nested ? 'h4' : 'h3',group.label));
+        if (group.children) block.append(...group.children.map(child=>groupNode(child,true)));
+        else block.append(...group.changes.map(changeNode));
+        return block;
+      }
+      $('#change').append(...(result.review_groups || result.groups).map(group=>groupNode(group)));
+    } else $('#change').append(...(result.summary || []).map(changeNode));
+    if (result.packages?.length && !result.groups) $('#change').append(element('p',`Install: ${result.packages.join(', ')}`));
     if (result.instructions?.length) {
       const details = element('details'); details.append(element('summary','Instructions for the coding agent'),element('pre',Array.isArray(result.instructions) ? result.instructions.join('\n\n') : result.instructions));
-      $('#change').append(details);
+      $('#review-help').append(details);
+    }
+    if (result.information?.length) {
+      const details = element('details'); details.append(element('summary','More information'));
+      const list = element('ul'); result.information.forEach(line=>list.append(element('li',line)));
+      details.append(list); $('#review-help').append(details);
     }
     $('#effect').replaceChildren(...result.notes.map(note=>element('li',note)));
+    const profile = result.profile || result;
     for (const [key,label] of [['added_services','Services to add'],['replaced_services','Services to replace'],['removed_services','Services to remove']]) {
-      if (result[key]?.length) { const row = element('div',undefined,'change-row'); row.append(element('strong',label),element('span',result[key].join(', '))); $('#change').append(row); }
+      if (profile[key]?.length) { const row = element('div',undefined,'change-row'); row.append(element('strong',label),element('span',profile[key].join(', '))); $('#change').append(row); }
     }
-    if (result.retained_volumes?.length) {
+    if (profile.retained_volumes?.length) {
       const details = element('details'); details.append(element('summary','Service data kept for recovery'));
-      const list = element('ul'); result.retained_volumes.forEach(name=>list.append(element('li',name))); details.append(list); $('#change').append(details);
+      const list = element('ul'); profile.retained_volumes.forEach(name=>list.append(element('li',name))); details.append(list); $('#change').append(details);
     }
-    if (result.shared_with?.length) $('#change').append(element('p',`Profile folder shared with ${result.shared_with.join(', ')}. Applying here updates only this sandbox.`));
+    if (profile.shared_with?.length) $('#change').append(element('p',`Profile folder shared with ${profile.shared_with.join(', ')}. Applying here updates only this sandbox.`));
     $('#review-files').replaceChildren();
-    if (result.diff !== undefined) {
-      const details = element('details'); details.append(element('summary',`File changes (${result.changes.length})`));
-      const files = element('ul'); result.changes.forEach(name=>files.append(element('li',name))); details.append(files);
+    if (profile.diff !== undefined) {
+      const details = element('details'); details.append(element('summary',`File changes (${profile.changes.length})`));
+      const files = element('ul'); profile.changes.forEach(name=>files.append(element('li',name))); details.append(files);
       const diff = element('pre');
-      result.diff.split('\n').forEach(line=>diff.append(element('span',line+'\n',line.startsWith('---') || line.startsWith('+++') || line.startsWith('@@') ? 'diff-heading' : line.startsWith('+') ? 'diff-add' : line.startsWith('-') ? 'diff-remove' : '')));
+      profile.diff.split('\n').forEach(line=>diff.append(element('span',line+'\n',line.startsWith('---') || line.startsWith('+++') || line.startsWith('@@') ? 'diff-heading' : line.startsWith('+') ? 'diff-add' : line.startsWith('-') ? 'diff-remove' : '')));
       details.append(diff); $('#review-files').append(details);
     }
     $('#review').hidden = false; $('#section').hidden = true; view('review');
@@ -763,34 +890,35 @@
     pending = true; submitting = plan ? owner : false; controls(); status(''); $('#job-output').hidden = true;
     try {
       if (!plan) {
-        const current = values();
-        if (section.action === 'discover-skills') {
-          const requestId = discoveryRequest = crypto.randomUUID();
-          const result = await request('/skills-discover',{...current,request:requestId});
-          if (discoveryRequest === requestId) discoveryRequest = null;
-          if (owner !== generation) return;
-          const group = state.controls.find(group=>group.id === 'skills');
-          group.children = group.children.filter(child=>!child.id.startsWith('skills-candidates:'));
-          group.children.push(result);
-          remember(); choose(result.id);
-          return;
-        }
-        const edits = Object.fromEntries(section.fields.filter(field=>visible(field,current) && (section.action || modified(field,current[field.key]))).map(field=>[field.key,current[field.key]]));
-        if (section.settings_revision) edits.settings_revision = section.settings_revision;
-        const result = await request('/preview',{section:section.id, values:edits});
+        remember();
+        const selected = [...drafts].filter(([id,draft])=>draft.section.action !== 'discover-skills' && draftEdited(id));
+        const rows = selected.map(([id,draft])=>{
+          const group = draft.section, current = draft.values;
+          const edits = Object.fromEntries(group.fields.filter(field=>visible(field,current) &&
+            (group.action || modified(field,current[field.key]))).map(field=>[field.key,current[field.key]]));
+          if (group.settings_revision) edits.settings_revision = group.settings_revision;
+          return {section:id,values:edits};
+        });
+        reviewedDrafts = Object.fromEntries(selected.map(([id,draft])=>[id,draft.stamp]));
+        reviewedValues = Object.fromEntries(selected.map(([id,draft])=>[id,structuredClone(draft.values)]));
+        reviewedBindings = Object.fromEntries(selected.map(([id,draft])=>[id,structuredClone(draft.bindings || {})]));
+        const result = await request('/preview',{sections:rows});
         if (owner !== generation) return;
         plan = result; showReview(result);
       } else {
-        const submittedSection = section.id;
+        const submittedSection = section?.id;
+        const submitted = {...reviewedDrafts};
+        const sectionSteps = plan.section_steps || {};
         const result = await request('/apply',{plan:plan.id});
         if (result.job) {
-          sessionStorage.setItem('factory-job-owner',JSON.stringify({id:result.job.id,section:submittedSection,
+          submittedValues = {id:result.job.id,values:reviewedValues,bindings:reviewedBindings};
+          sessionStorage.setItem('factory-job-owner',JSON.stringify({id:result.job.id,section:submittedSection,versions:submitted,section_steps:sectionSteps,
             parent:parentSection(submittedSection)?.id,root:categoryFor(submittedSection)}));
           sessionStorage.setItem('factory-watched-job',result.job.id);
         }
         // A submitted job belongs to the sandbox even if its panel was closed.
         if (result.job) { dirty(); render({...state,job:result.job}); }
-        else { const selected = section.id; drafts.delete(selected); render(await request('/state')); choose(selected); status(result.notes.join(' ')); }
+        else { const selected = section?.id; clearSubmitted(submitted); render(await request('/state')); if (selected) choose(selected); else categories(); status(result.notes.join(' ')); }
         plan = null; $('#review').hidden = true;
       }
     } catch (error) {

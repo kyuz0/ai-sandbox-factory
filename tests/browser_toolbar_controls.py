@@ -76,7 +76,7 @@ async def check(output):
                 await page.locator('#approval').select_option('manual')
                 await page.locator('#apply').click()
                 await expect(page.locator('#review')).to_be_visible()
-                assert received==[{'section':'approvals','values':{'approval':'manual'}}],received
+                assert received==[{'sections':[{'section':'approvals','values':{'approval':'manual'}}]}],received
                 print('PASS an open form sends only edited fields, preserving changes made elsewhere',flush=True)
                 from ai_sandbox_factory import network_groups
                 config['options']['website_groups']=list(network_groups.catalog())[:2][::-1]
@@ -155,7 +155,7 @@ async def check_profile_and_job_interactions(page, shell, config, state, current
         const fetch = window.fetch;
         window.fetch = async (...args) => {
             const response = await fetch(...args);
-            if (args[0] === '/preview' && JSON.parse(args[1].body).section === 'network') {
+            if (args[0] === '/preview' && JSON.parse(args[1].body).sections?.length === 1 && JSON.parse(args[1].body).sections[0].section === 'network') {
                 const text = response.text.bind(response);
                 response.text = async () => {
                     const body = await text();
@@ -169,7 +169,7 @@ async def check_profile_and_job_interactions(page, shell, config, state, current
     preview_started, release_preview = asyncio.Event(), asyncio.Event()
     apply_started, release_apply = asyncio.Event(), asyncio.Event()
     async def preview(body):
-        if body['section'] == 'network':
+        if [row['section'] for row in body['sections']] == ['network']:
             preview_started.set()
             await release_preview.wait()
             raise ValueError('Obsolete network preview.')
@@ -229,17 +229,19 @@ async def check_profile_and_job_interactions(page, shell, config, state, current
     await expect(page.locator('#destination')).to_be_visible()
     config['editable_profile'] = {'path':'/host/synthetic/editable'}
     current['controls'] = settings_controls.describe(config, state)
-    await expect(page.locator('#apply')).to_have_text('Review profile changes')
+    await expect(page.locator('#section-action')).to_have_text('Add profile changes to review')
     await expect(page.locator('#destination')).to_have_count(0)
     await expect(page.locator('#fields')).to_contain_text('/host/synthetic/editable')
 
     async def profile_review(body):
-        assert body == {'section':'profile', 'values':{}}, body
+        assert {'section':'profile', 'values':{}} in body['sections'], body
+        assert {'resources','directory','profile'} <= {row['section'] for row in body['sections']}, body
         return {'id':'profile-review', 'title':'Apply profile changes', 'notes':[],
                 'runtime_effect':'replace', 'operation':'profile-apply', 'changes':['Added: empty.txt'],
                 'diff':'', 'added_services':[], 'replaced_services':['database'], 'removed_services':[],
                 'retained_volumes':['synthetic-database-data'], 'shared_with':[]}
     shell.preview = profile_review
+    await page.locator('#section-action').click()
     await page.locator('#apply').click()
     await expect(page.locator('#review')).to_be_visible()
     files = page.locator('#review-files details').filter(has=page.get_by_text('File changes (1)', exact=True))
@@ -259,6 +261,11 @@ async def check_profile_and_job_interactions(page, shell, config, state, current
 
 
 async def check_poll_and_apply(page, shell, config, state, current):
+    # Start this ordering scenario with a fresh browser draft. The previous
+    # scenario deliberately retains unrelated failed and unsubmitted sections.
+    await page.reload()
+    await page.locator('#handle').click()
+    await page.locator('#settings').click()
     # Hold the body of one real HTTP response after it reaches the browser.
     # The marker runs after the request and its UI handler have consumed it.
     await page.evaluate("""() => {
@@ -291,7 +298,8 @@ async def check_poll_and_apply(page, shell, config, state, current):
             window.holdResponse = path;
         }""", path)
     async def preview(body):
-        return {'id':'resources-review', 'title':'Resources', 'runtime_effect':'live', 'notes':[]}
+        return {'id':'resources-review', 'title':'Resources', 'runtime_effect':'live', 'notes':[],
+                'section_steps':{row['section']:['configuration'] for row in body['sections']}}
     original_route = shell.route
     job = {'status':'running', 'title':'Resources', 'effect':'live'}
     async def route(target, body):
@@ -319,7 +327,8 @@ async def check_poll_and_apply(page, shell, config, state, current):
         await page.evaluate('window.releaseResponse()')
         await expect(html).to_have_attribute('data-state-idle','true')
         assert await apply.text_content() == 'Applying…'
-        assert await page.locator('#memory').is_disabled()
+        # Edits remain available for the next draft while the submitted review runs.
+        await expect(page.locator('#memory')).to_be_enabled()
         current['job'] = {**job, 'status':'failed', 'error':'Memory update failed. Retry.'}
         await expect(page.locator('#status')).to_have_text('Memory update failed. Retry.')
         await expect(page.locator('#memory')).to_have_value('6g')
@@ -333,7 +342,8 @@ async def check_poll_and_apply(page, shell, config, state, current):
         await expect(html).to_have_attribute('data-state-running','true')
         config['memory'] = '6g'
         current['controls'] = settings_controls.describe(config, state)
-        current['job'] = {**job, 'status':'succeeded', 'completion':'Memory update completed.'}
+        current['job'] = {**job, 'status':'succeeded', 'completion':'Memory update completed.',
+                          'steps':[{'id':'configuration','label':'Apply settings','status':'completed'}]}
         await expect(html).to_have_attribute('data-state-succeeded','true')
         await page.evaluate('window.releaseResponse()')
         await expect(html).to_have_attribute('data-apply-running','true')

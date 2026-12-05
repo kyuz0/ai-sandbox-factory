@@ -83,6 +83,12 @@ never flatten an organised control without the user's explicit consent and a
 concrete reason. Share grouping metadata across the TUI and browser. Grouped
 choices need visible group names and select-all/clear-all controls, with tests
 for partial selection, filtering and preserved drafts.
+Compile combined forms against one saved baseline and merge their deltas, including
+removals. An unchanged snapshot must not overwrite another section's edit. Keep
+required membership alongside connector operation changes even when it is unchanged.
+Review the combined operation's actual effects, including imports alongside settings
+that normally save without replacement. Exercise public preview and Apply together;
+accepting a combination in one must not route it to a single-section-only handler.
 
 Profiles provide tools, skills and instructions. Providers configure models.
 Neither requires a new launcher branch for a particular company or use case.
@@ -222,6 +228,27 @@ native tool activation and formatting when wrapping execution.
 ## Async work and test isolation
 
 - Verify changed test harnesses on the declared minimum and latest stable Python before publishing.
+  Mock shared operation boundaries with their real signatures, including keyword-only
+  parameters, and keep a permitted call through the actual entry point. Arrange a
+  rendered control's initial value explicitly so the tested action really changes it.
+  When changing a form or review contract, update affected fixture request shapes,
+  job stage receipts and navigation assumptions together. Keep focused component
+  coverage alongside a test through the actual user entry point. A launched job
+  or missing stage list does not prove that its changes completed.
+  Screen fixtures must load the production application styles. Run changed TUI
+  fixtures through the CI geometry runner; plain unittest does not enforce its
+  button-layout checks, and Textual's unstyled defaults are not Factory's layout.
+  Adding an engine-backed phase to a fixture also requires updating its
+  orchestration tests: mock that exact boundary and assert the selected image
+  reaches it, rather than passing a synthetic digest to a real engine.
+  When a model tool's schema changes, check the synthetic model's emitted calls
+  against the schema advertised to that client. Host compatibility validation
+  can accept an older payload that the current client's tool schema rejects.
+  Keep deliberate older-client compatibility cases separate from current calls.
+  A read-only helper probe must not inherit stdin intended for a later credential
+  write. Use DEVNULL for noninteractive probes, and test the probe-then-write path
+  with a real subprocess pipe; replacing sys.stdin with StringIO does not exercise
+  the descriptor inherited by a container-engine client using exec -i.
   Resolve child-script and fixture paths from their owning module, and exercise
   the harness through its actual test runner. A direct run from the checkout
   root does not cover a runner that changes the working directory.
@@ -237,6 +264,11 @@ native tool activation and formatting when wrapping execution.
   intended result is independently observed. Force moving options, completed
   navigation, lost focus and wrong selection in regressions; do not force-click
   an unstable option or send Enter to an unrelated control.
+  A new chat title confirms selection, not a ready Pi process. Wait for the
+  selected runtime's ready status before sending fixture prompts. Force the
+  title and empty editor to appear before readiness in a regression. Match the
+  shipped editor's empty-document state: CodeMirror's placeholder is real DOM
+  text, so an empty document need not have an empty textContent.
   Chat focus can open onboarding before a composer exists. Exercise that
   transition before requiring the composer, and retain restored drafts. Use
   Explorer for a known fixture file when Quick Open itself is not under test.
@@ -345,6 +377,10 @@ native tool activation and formatting when wrapping execution.
 - Account for rootless ID-mapped image copies when adding image generations to
   CI. Run released-image upgrades separately from accumulated client fixtures;
   keep both jobs mandatory and record initial/final disk and inode usage.
+- Before starting a release PR's full checks after image-input changes, prepare
+  and verify matching candidates through the existing image workflow. Validate
+  the committed image index against the current recipes first; source-only test
+  results do not make the previous release's image index current.
 
 - HARD GATE — actionable errors throughout AI Sandbox Factory: never hide a
   failure behind “invalid”, “failed” or “unavailable” alone. Identify the operation
@@ -720,6 +756,12 @@ tree, not the staged fixture; test that a newly added managed input arrives
 without a fixture allowlist change. Verify installed inputs before starting
 clients. Stop dependent steps on the first setup failure. Inspect the actual
 tool reply before attributing a fixture failure to production behavior.
+Fault injection must target the current publisher and assert that it fired.
+Share transaction faults between the fast transaction test and real-engine fixture
+so a writer refactor cannot silently disable recovery coverage in one of them.
+Inspect completed step conclusions even while a CI job is running: a workflow
+can continue after a failed step. A later step starting does not prove earlier
+checks passed.
 Async, thread-pool, browser and proxy checks require local socket IPC. A restricted
 shell can allow creating a socket pair but block writes, leaving Python waiting
 at thread-pool shutdown. Use execution permissions that allow local sockets;

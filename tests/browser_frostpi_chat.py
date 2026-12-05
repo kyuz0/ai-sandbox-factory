@@ -1,9 +1,21 @@
 """Open the shipped chat through either its composer or its onboarding screen."""
+import re
 import time
 
 from playwright.sync_api import Error, TimeoutError, expect
 
 from browser_command_palette import accept_selected_command
+
+
+def new_session(frame):
+    """Select a fresh chat and wait for its process, not just its new title."""
+    frame.get_by_role('button', name='New or resume session', exact=True).click()
+    frame.get_by_role('button', name=re.compile(r'\bNew session Start a clean Pi conversation$')).click()
+    expect(frame.locator('button.session-heading .session-title')).to_have_text('New session', timeout=20000)
+    expect(frame.locator('button.session-heading .status-dot')).to_have_attribute(
+        'aria-label', 'ready', timeout=45000)
+    expect(frame.locator('article')).to_have_count(0)
+    expect(frame.get_by_label('Message Pi', exact=True).locator('.cm-placeholder')).to_be_visible()
 
 
 def chat_composer(page, editor, *, timeout=90000):

@@ -342,7 +342,8 @@ class FrozenInputTests(unittest.TestCase):
                 self.assertEqual(args[0], 'build')
         def capture(command, name, *flags, payload=None):
             self.assertEqual(command, 'web-key')
-            args = SimpleNamespace(command=command, name=name, status=False, export_keys=False, keys_stdin=True)
+            args = SimpleNamespace(command=command, name=name, status=False, export_keys=False,
+                                   keys_stdin=True, bindings=False, expected_endpoints=None)
             with patch.object(sys, 'stdin', io.StringIO(payload)), patch.object(
                     subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '{"brave":true}', '')):
                 sandbox.sandbox_command(args, state, None)
