@@ -2440,6 +2440,8 @@ intended result is independently visible.
 Chat startup also forces an existing draft, visible onboarding and a command that
 opens onboarding before a composer exists. Each path must end with the focused
 composer; restoring a draft must not create another session or erase its text.
+New-chat checks publish the title and an empty editor before process readiness;
+the shared helper must wait for the selected Pi process to become ready.
 Settings-request recovery opens its known root file through Explorer and verifies
 the actual saved contents, independently of Quick Open initialization.
 

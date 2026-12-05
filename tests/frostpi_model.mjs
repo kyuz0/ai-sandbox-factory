@@ -211,6 +211,10 @@ export const server = http.createServer((request, response) => {
       : '';
     const context = JSON.stringify(messages);
     const tools = input.tools?.map(tool => tool.function.name) ?? [];
+    // Retain the advertised tools for these synthetic phases in CI diagnostics.
+    if (['Factory keyword fixture', 'Factory knowledge fixture'].includes(userText)) {
+      console.log('KNOWLEDGE MODE', JSON.stringify({prompt:userText,tools}));
+    }
     const messageImages = message => Array.isArray(message?.content)
       ? message.content.filter(part => part.type === 'image_url').map(part => part.image_url.url) : [];
     // A provider that cannot embed images in tool messages receives a follow-up user image.

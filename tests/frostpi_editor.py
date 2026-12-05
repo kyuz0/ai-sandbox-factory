@@ -29,6 +29,7 @@ APPROVAL_LABELS = {
 }
 sys.path.insert(0, str(REPO))
 from knowledge_documents import write_documents
+from browser_frostpi_chat import new_session as new_ready_session
 from ai_sandbox_factory import browser_editor, connector_settings, folders, inference, prompt_library, runtime_context, sandbox
 
 
@@ -274,9 +275,7 @@ def check_session_naming(page, frame, send, inside, output):
         title.filter(has_text=re.compile('^' + re.escape(name) + '$')).wait_for(timeout=18000)
 
     def new_session():
-        frame.get_by_role('button', name='New or resume session').click()
-        frame.get_by_role('button', name=re.compile(r'\bNew session Start a clean Pi conversation$')).click()
-        expect_title('New session')
+        new_ready_session(frame)
 
     def expect_pi_name(name):
         files = inside('find', '/home/node/.pi/agent/sessions', '-name', '*.jsonl').splitlines()
@@ -712,19 +711,43 @@ try {
     success = 'FACTORY LOCAL KNOWLEDGE VERIFIED'
 
     def check_clients(prompt):
-        send(prompt)
-        frame.get_by_text(success, exact=True).wait_for(timeout=45000)
-        result = inside('pi', '--no-session', '--print', prompt)
-        assert success in result, result
+        frame.evaluate('''() => {
+            window.factoryKnowledgeSubmission?.stop();
+            const messages = [];
+            const observe = ({data}) => {
+                if (data?.type === 'promptResult' || data?.type === 'toast') messages.push(data);
+            };
+            window.addEventListener('message', observe);
+            window.factoryKnowledgeSubmission = {messages,
+                stop: () => window.removeEventListener('message', observe)};
+        }''')
+        try:
+            send(prompt)
+            frame.get_by_text(success, exact=True).wait_for(timeout=45000)
+            result = inside('pi', '--no-session', '--print', prompt)
+            assert success in result, result
+        except Exception:
+            page.screenshot(path=str(output / 'knowledge-failure.png'))
+            (output / 'knowledge-failure.txt').write_text(frame.locator('body').aria_snapshot())
+            (output / 'knowledge-submission.json').write_text(json.dumps(frame.evaluate('''() => ({
+                messages:window.factoryKnowledgeSubmission.messages,
+                composerText:document.querySelector('[aria-label="Message Pi"]')?.innerText,
+                disabled:document.querySelector('[aria-label="Send to Pi"]')?.disabled
+            })'''), indent=2))
+            (output / 'knowledge-registrations.json').write_text(inside('python3', '-c',
+                'import json;from pathlib import Path;p=Path("/home/node/.pi/agent");'
+                'print(json.dumps({n:json.loads((p/n).read_text()) for n in '
+                '["settings.json","sandbox-resources.json"] if (p/n).is_file()}))'))
+            raise
+        finally:
+            if not frame.is_detached():
+                frame.evaluate('window.factoryKnowledgeSubmission?.stop()')
 
     def reopen_with(selection):
         # The container's read-only file mount follows the original inode.
         options_file.write_text(json.dumps(selection))
         inside('python3', '/usr/local/lib/sandbox-bootstrap.py')
-        frame.get_by_role('button', name='New or resume session').click()
-        frame.get_by_role('button', name=re.compile(r'\bNew session Start a clean Pi conversation$')).click()
-        frame.locator('button.session-heading .session-title').filter(
-            has_text=re.compile('^New session$')).wait_for(timeout=20000)
+        new_ready_session(frame)
 
     check_clients(prompt)
     page.screenshot(path=str(output / 'local-knowledge.png'))

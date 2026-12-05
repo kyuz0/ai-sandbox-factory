@@ -264,6 +264,11 @@ native tool activation and formatting when wrapping execution.
   intended result is independently observed. Force moving options, completed
   navigation, lost focus and wrong selection in regressions; do not force-click
   an unstable option or send Enter to an unrelated control.
+  A new chat title confirms selection, not a ready Pi process. Wait for the
+  selected runtime's ready status before sending fixture prompts. Force the
+  title and empty editor to appear before readiness in a regression. Match the
+  shipped editor's empty-document state: CodeMirror's placeholder is real DOM
+  text, so an empty document need not have an empty textContent.
   Chat focus can open onboarding before a composer exists. Exercise that
   transition before requiring the composer, and retain restored drafts. Use
   Explorer for a known fixture file when Quick Open itself is not under test.
