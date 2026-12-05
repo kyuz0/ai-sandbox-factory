@@ -6,12 +6,12 @@ from threading import Event
 import unittest
 from unittest.mock import patch
 
-from textual.app import App
 from textual.widgets import Button, Input, OptionList, Static
 
 from ai_sandbox_factory import settings_controls, settings_draft
 from ai_sandbox_factory.settings_workspace_ui import Review, SettingsWorkspace
 from test_sandbox_jobs import wait_for
+from tui_geometry import StyledApp
 
 
 def descriptors():
@@ -145,7 +145,7 @@ class DraftTests(unittest.TestCase):
         self.assertFalse(draft.values(descriptor['id']).get('remove_key'))
 
 
-class WorkspaceApp(App):
+class WorkspaceApp(StyledApp):
     def __init__(self, root):
         super().__init__()
         self.state_root = root

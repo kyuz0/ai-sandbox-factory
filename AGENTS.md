@@ -235,6 +235,9 @@ native tool activation and formatting when wrapping execution.
   job stage receipts and navigation assumptions together. Keep focused component
   coverage alongside a test through the actual user entry point. A launched job
   or missing stage list does not prove that its changes completed.
+  Screen fixtures must load the production application styles. Run changed TUI
+  fixtures through the CI geometry runner; plain unittest does not enforce its
+  button-layout checks, and Textual's unstyled defaults are not Factory's layout.
   A read-only helper probe must not inherit stdin intended for a later credential
   write. Use DEVNULL for noninteractive probes, and test the probe-then-write path
   with a real subprocess pipe; replacing sys.stdin with StringIO does not exercise
@@ -362,6 +365,10 @@ native tool activation and formatting when wrapping execution.
 - Account for rootless ID-mapped image copies when adding image generations to
   CI. Run released-image upgrades separately from accumulated client fixtures;
   keep both jobs mandatory and record initial/final disk and inode usage.
+- Before starting a release PR's full checks after image-input changes, prepare
+  and verify matching candidates through the existing image workflow. Validate
+  the committed image index against the current recipes first; source-only test
+  results do not make the previous release's image index current.
 
 - HARD GATE — actionable errors throughout AI Sandbox Factory: never hide a
   failure behind “invalid”, “failed” or “unavailable” alone. Identify the operation
