@@ -162,6 +162,7 @@ def copy_for_agent(value, agent):
     # Hosted model setup belongs to Pi, in both saved declarations and review drafts.
     draft.pop('hosted_connections', None)
     draft.pop('_hosted_changes', None)
+    draft.pop('_voice_copy_notice', None)
     draft['allowlist'] = '\n'.join(
         f'{host}:{port}' for host, port in sandbox.parse_rules(draft.get('allowlist', ''))
         if host != 'local-model.internal')

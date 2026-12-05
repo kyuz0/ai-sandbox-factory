@@ -59,6 +59,13 @@ class VoiceInput(unittest.TestCase):
             normalized = settings_plan.normalize({**before, 'network': 'allowlist'}, state, {'options': after['options']})
             self.assertNotIn('local-model.internal:8081', normalized['allowlist'])
 
+    def test_copy_notice_is_removed_when_choosing_an_agent_without_voice_input(self):
+        from ai_sandbox_factory import operations
+        draft = {'primary_agent': 'pi', 'options': {}, '_voice_copy_notice': 'Synthetic Pi voice setup requirement.'}
+        converted = operations.copy_for_agent(draft, 'codex')
+        self.assertNotIn('_voice_copy_notice', converted)
+        self.assertFalse(converted['options']['voice_input'])
+
     def test_disabling_removes_the_route_and_clears_generated_frostpi_settings(self):
         config = self.config(options=options({'voice_input': False}))
         self.assertNotIn('local-8081', inference.routes(config))
