@@ -66,6 +66,53 @@ class ReleaseRetry(unittest.TestCase):
                 self.assertIn(cause, str(caught.exception))
                 self.assertEqual(json.loads(report.read_text())['components'], {'tools': row})
 
+    def test_cli_preflight_checks_current_checkout_without_preparing_a_release(self):
+        report = self.root / 'preflight.json'
+        index = self.checkout / 'ai_sandbox_factory/images.lock.json'
+        index.write_text('{"version":1,"images":{}}')
+        with patch.object(release.Path, 'cwd', return_value=self.checkout), \
+                patch.object(release, 'prepare', side_effect=AssertionError('publication from preflight')), \
+                patch.object(dependency_updates, 'update', return_value={'tools': {'status': 'current'}}):
+            release.main(['--check-only', '--freshness-report', str(report)])
+        receipt = json.loads(report.read_text())
+        self.assertEqual(receipt['source_commit'], self.tested)
+        self.assertEqual(receipt['image_index_sha256'], release.hashlib.sha256(index.read_bytes()).hexdigest())
+        self.assertEqual(self.git('ls-remote', 'origin', 'refs/tags/v*'), '')
+        self.assertFalse(self.output.exists())
+
+    def test_cli_preflight_rejects_stale_inputs_and_retains_the_receipt(self):
+        report = self.root / 'preflight.json'
+        (self.checkout / 'ai_sandbox_factory/images.lock.json').write_text('{}')
+        row = {'status': 'available', 'available': ['tool 1 → 2']}
+        with patch.object(release.Path, 'cwd', return_value=self.checkout), \
+                patch.object(release, 'prepare', side_effect=AssertionError('publication from preflight')), \
+                patch.object(dependency_updates, 'update', return_value={'tools': row}):
+            with self.assertRaisesRegex(ValueError, 'Release preflight failed.*tool 1 → 2'):
+                release.main(['--check-only', '--freshness-report', str(report)])
+        self.assertEqual(json.loads(report.read_text())['components'], {'tools': row})
+        self.assertEqual(self.git('ls-remote', 'origin', 'refs/tags/v*'), '')
+
+    def test_preflight_blocks_long_jobs_but_does_not_replace_final_freshness(self):
+        import yaml
+        workflow = yaml.safe_load((ROOT / '.github/workflows/checks.yml').read_text())
+        jobs = workflow['jobs']
+        for name in ('python', 'package', 'fresh-sandbox', 'prebuilt-images', 'released-upgrade', 'published-plan'):
+            self.assertEqual(jobs[name]['needs'], 'release-preflight', name)
+        for name in ('published-native', 'published-helpers'):
+            self.assertEqual(jobs[name]['needs'], 'published-plan', name)
+        preflight = jobs['release-preflight']['steps']
+        classify = next(step for step in preflight if step.get('id') == 'package')
+        for condition in ("github.event_name == 'push'", "github.ref == 'refs/heads/main'", "inputs.candidate_index == ''"):
+            self.assertIn(condition, classify['if'])
+        check = next(step for step in preflight if '--check-only' in step.get('run', ''))
+        self.assertIn("steps.retained.outputs.exists != 'true'", check['if'])
+        self.assertIn("steps.package.outputs.changed == 'true'", check['if'])
+        self.assertIn('release-preflight', jobs['test']['needs'])
+        self.assertIn('release-preflight', jobs['release']['needs'])
+        final = next(step for step in jobs['release']['steps'] if step.get('id') == 'release')
+        self.assertIn('--freshness-report', final['run'])
+        self.assertNotIn('--check-only', final['run'])
+
     def test_failed_final_freshness_cannot_create_a_stable_tag(self):
         freshness = Mock(side_effect=ValueError('sandbox-runtime newer stable version'))
         with self.assertRaisesRegex(ValueError, 'sandbox-runtime newer'):

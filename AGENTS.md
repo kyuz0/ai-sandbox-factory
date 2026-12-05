@@ -806,6 +806,13 @@ upstream versions before the first stable publication. An existing tag retry
 must finish that tag's retained evidence instead of minting a new release.
 Compare a path-scoped Git dependency using the builder’s archived and unpacked files, including executable modes and Git export attributes. Preserve its tested provenance pin when those files are identical; an unrelated repository commit is not a package update. Pair unchanged-source coverage with real content, mode, export-attribute and archive-failure regressions.
 
+For a main push that would cut a stable release, check the candidate's dependency
+freshness and record its exact source and image index before running the long
+tests. Resolve freshness again just before the first stable tag; a preflight
+receipt is not permission to publish, and an existing-tag retry must only
+resume the checked release. PR and candidate workflows still run their tests
+without the stable release gate.
+
 Keep the release guard, candidate-promotion guard and main-push triggers aligned for all source, test, action, policy and evidence inputs. A superseded run must have a replacement run. Resume only matching checked inputs; reconcile a lost publication reply against the exact remote commit and tag before retrying. Classify a remote object as absent only from an explicit not-found response, never a transport or permission error.
 
 Keep cadence monitoring separately retryable from dependency resolution and builds. Require every planned image scan before reporting coverage. Suppress a pending update only when its unmerged, verified source and non-image dependencies match as well as its images. Run affected lint checks before longer fixture tests; after a fix, test both the rejected case and the valid unchanged/retry path before publication.

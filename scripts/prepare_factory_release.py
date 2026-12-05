@@ -12,7 +12,7 @@ CHECKED_SOURCE = (*PACKAGE, 'scripts/', 'tests/', '.github/actions/', '.github/w
                   '.github/image-security-exceptions.json', '.github/image-maintenance.json')
 
 
-def check_freshness(root, report):
+def check_freshness(root, report, *, preflight=False):
     from update_image_dependencies import update
     components = ('pi', 'codex', 'claude', 'agy', 'editor', 'tools', 'npm', 'python',
                   'bases', 'security', 'extensions', 'host', 'installers')
@@ -30,11 +30,12 @@ def check_freshness(root, report):
         actions = []
         if unresolved:
             actions.append('Dependency checks could not finish: ' + '; '.join(unresolved)
-                           + '. Follow each reported recovery instruction, then rerun the final check.')
+                           + '. Follow each reported recovery instruction, then rerun the ' + ('preflight.' if preflight else 'final check.'))
         if available:
             actions.append('New dependency inputs need verification: ' + '; '.join(available)
                            + '. Prepare and test the affected update before publication.')
-        raise ValueError('Stable publication stopped. ' + ' '.join(actions) + f' Full version receipt: {report}')
+        gate = 'Release preflight failed.' if preflight else 'Stable publication stopped.'
+        raise ValueError(gate + ' ' + ' '.join(actions) + f' Full version receipt: {report}')
 
 
 def prepare(root, run_id, output, *, now=None, freshness=None):
@@ -109,10 +110,19 @@ def prepare(root, run_id, output, *, now=None, freshness=None):
         # iteration defer to their own checked release; no failed push is hidden.
 
 
-if __name__=='__main__':
+def main(argv=None):
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--freshness-report', type=Path, required=True)
-    args = parser.parse_args()
+    parser.add_argument('--check-only', action='store_true',
+                        help='Check this candidate without publishing or changing Git state')
+    args = parser.parse_args(argv)
+    if args.check_only:
+        check_freshness(Path.cwd(), args.freshness_report, preflight=True)
+        return
     prepare(Path.cwd(), os.environ['GITHUB_RUN_ID'], os.environ['GITHUB_OUTPUT'],
             freshness=lambda root: check_freshness(root, args.freshness_report))
+
+
+if __name__ == '__main__':
+    main()

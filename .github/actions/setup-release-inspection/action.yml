@@ -1,0 +1,23 @@
+name: Set up release dependency inspection
+description: Install and configure the same tools for early and final freshness checks.
+inputs:
+  dockerhub-username:
+    description: Docker Hub username for base image reads.
+    required: true
+  dockerhub-token:
+    description: Docker Hub token for base image reads.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install dependency inspection tools and authenticate image metadata reads
+      shell: bash
+      env:
+        DOCKERHUB_USERNAME: ${{ inputs.dockerhub-username }}
+        DOCKERHUB_TOKEN: ${{ inputs.dockerhub-token }}
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y podman skopeo
+        python -m pip install --upgrade packaging
+        printf '%s' "$DOCKERHUB_TOKEN" | skopeo login --authfile "$RUNNER_TEMP/release-image-auth.json" --username "$DOCKERHUB_USERNAME" --password-stdin docker.io
+        echo "REGISTRY_AUTH_FILE=$RUNNER_TEMP/release-image-auth.json" >> "$GITHUB_ENV"
