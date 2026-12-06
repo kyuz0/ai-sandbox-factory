@@ -77,6 +77,17 @@ protocol and keyring identifiers unchanged; they preserve live environments.
 
 ## Design
 
+HARD GATE — preserve user work and follow explicit user intent. Cancellation,
+failures, retries, navigation, updates and restarts must not silently discard
+user-authored prompts, queued or steering input, unsaved edits, attachments,
+workspace files or saved conversations. Retain interrupted and uncertain work in
+a recoverable form; do not automatically repeat uncertain operations. Deletion
+requires an explicit user action naming the content to remove. Tests must enforce
+these guarantees through the affected failure and interruption boundaries.
+Weakening this contract, removing its regression coverage or bypassing its
+required checks requires the repository owner's specific approval; general authorization to
+fix, merge or release is insufficient.
+
 HARD GATE — FrostPi product features must work independently of Factory and be
 designed for upstream FrostPi. Factory may configure them through their supported
 settings or public interfaces; it must not supply a required recorder, broker,
