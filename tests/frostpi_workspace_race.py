@@ -2,9 +2,6 @@
 import json
 import re
 
-from playwright.sync_api import Error, TimeoutError
-
-
 _WORKBENCH = re.compile(r'/out/vs/code/browser/workbench/workbench(?:\.factory-[0-9a-f]{64})?\.js(?:\?.*)?$')
 _GATE = 'globalThis.__factoryWorkspaceOrder'
 
@@ -36,7 +33,11 @@ def _instrument(script):
     insert(callback, callback + f'{_GATE}?.updateDone.resolve();')
 
     # Observe the arguments to the unmodified assignment and let it perform the repair.
-    assign = 'async updateWorkspaceAndInitializeConfiguration(e,t){'
+    assignments = re.findall(r'async updateWorkspaceAndInitializeConfiguration\(e,t(?:,i=!1,n=!1)?\)\{', script)
+    if len(assignments) != 1:
+        raise ValueError(f'Expected one workspace assignment test hook, found {len(assignments)}. '
+                         'Check the pinned code-server bundle.')
+    assign = assignments[0]
     insert(assign, assign + '''
         const gate = globalThis.__factoryWorkspaceOrder;
         if (gate?.id === e.id) gate.observed = {
@@ -51,6 +52,8 @@ def _instrument(script):
 
 def gate_workspace_initialization(page):
     """Install before navigation; call the returned check after navigation, before UI assertions."""
+    from playwright.sync_api import Error, TimeoutError
+
     def serve(route):
         try:
             response = route.fetch()
