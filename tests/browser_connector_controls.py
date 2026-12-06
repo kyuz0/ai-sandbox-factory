@@ -10,6 +10,7 @@ from unittest.mock import patch
 from playwright.async_api import async_playwright, expect
 from ai_sandbox_factory import browser_shell, connectors, settings_batch, settings_controls
 from ai_sandbox_factory.sandbox_options import options, write_json
+from browser_geometry import optional_boxes
 
 
 async def check(output):
@@ -53,10 +54,8 @@ async def check(output):
                     await page.screenshot(path=str(output / (name + '.png')))
                     assert await page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                     assert await page.locator('.panel-content').evaluate('(node) => node.scrollWidth <= node.clientWidth + 1')
-                    for selector in ('#close', '#cancel', '#apply'):
-                        node = page.locator(selector)
-                        if await node.is_visible():
-                            box = await node.bounding_box()
+                    for selector, box in (await optional_boxes(page, ['#close', '#cancel', '#apply'])).items():
+                        if box is not None:
                             assert box['y'] + box['height'] <= page.viewport_size['height'], (selector,box)
                 try:
                     await page.goto(shell.pair())

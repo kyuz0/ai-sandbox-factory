@@ -1,4 +1,5 @@
 """Global TUI drafts, grouped review and completion ownership."""
+import asyncio
 import copy
 from pathlib import Path
 import tempfile
@@ -334,6 +335,10 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         job={'id':'exact-job','status':'running'}
         receipt={'id':'exact-job','status':'succeeded','steps':[dict(id='configuration',label='Apply settings',status='completed')]}
         finished=Event()
+        removing, release_remove = asyncio.Event(), asyncio.Event()
+        async def hold_details_removal(details):
+            removing.set()
+            await release_remove.wait()
         current=descriptors()
         self.described.side_effect=lambda *args:copy.deepcopy(current)
         plan=dict(operation='batch',runtime_effect='live',groups=[dict(id='resources',label='Resources',changes=[
@@ -351,12 +356,21 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
                 screen.fields[0].query_one(Input).value='12g'
                 await pilot.pause()
                 screen.query_one('#settings-review',Button).press()
-                await wait_for(pilot,lambda:isinstance(app.screen,Review))
+                await wait_for(pilot,lambda:isinstance(app.screen,Review) and app.screen.is_mounted)
                 app.screen.query_one('#review-apply',Button).press()
-                await wait_for(pilot,lambda:isinstance(app.screen,JobDetails))
+                await wait_for(pilot,lambda:isinstance(app.screen,JobDetails) and app.screen.is_mounted)
                 model=screen.model
-                app.pop_screen()
-                await wait_for(pilot,lambda:app.screen is screen)
+                with patch.object(JobDetails,'on_unmount',hold_details_removal,create=True):
+                    removal=asyncio.ensure_future(app.pop_screen())
+                    try:
+                        await asyncio.wait_for(removing.wait(),12)
+                        # Stack identity changes before the old view finishes removal.
+                        self.assertIs(app.screen,screen)
+                        self.assertFalse(removal.done())
+                    finally:
+                        release_remove.set()
+                        await removal
+                self.assertIs(app.screen,screen)
                 screen.action_back()
                 await pilot.pause()
                 self.assertNotIn(screen,app.screen_stack)

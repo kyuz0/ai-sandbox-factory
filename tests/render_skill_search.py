@@ -13,6 +13,7 @@ from ai_sandbox_factory.skills_ui import ImportSkills
 from ai_sandbox_factory.tui_widgets import Checkbox
 from textual.widgets import Input
 from test_tui import FakeService
+from tui_geometry import settle_capture
 
 out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
 if '--mono' in sys.argv:
@@ -33,7 +34,7 @@ async def render(size):
                     widget = screen.query_one(focus); widget.focus()
                     await pilot.pause()
                     widget.scroll_visible(animate=False)
-                await pilot.pause()
+                await settle_capture(pilot, screen)
                 (out / f'{name}-{size[0]}x{size[1]}.svg').write_text(app.export_screenshot())
             await shot('empty', '#skill-source')
             rows = [dict(id=str(i), name=f'audit-{i}', description='Review Python code and document findings.' if i == 42 else 'Review code for security issues and verify findings.', folder=f'plugins/security-audit-{i}/skills/audit') for i in range(99)]
@@ -42,16 +43,28 @@ async def render(size):
             screen.query_one('#candidate-0', Checkbox).value = True
             await shot('populated', '#skill-search')
             search = screen.query_one('#skill-search', Input)
-            search.value = 'python'; await pilot.pause(0.1)
+            async def filter_search(value):
+                rendered = asyncio.Event()
+                show_results = screen.show_search_results
+
+                def show_and_wait_for_layout():
+                    show_results()
+                    screen.call_after_refresh(rendered.set)
+
+                with patch.object(screen, 'show_search_results', new=show_and_wait_for_layout):
+                    search.value = value
+                    await asyncio.wait_for(rendered.wait(), timeout=10)
+
+            await filter_search('python')
             await shot('filtered')
-            search.value = 'no-match'; await pilot.pause(0.1)
+            await filter_search('no-match')
             await shot('no-matches')
-            search.value = 'invalid'; await pilot.pause(0.1)
+            await filter_search('invalid')
             await shot('invalid')
-            search.value = ''; await pilot.pause()
+            await filter_search('')
             screen.query_one('#candidate-98').focus()
             screen.query_one('VerticalScroll').scroll_end(animate=False)
-            await pilot.pause()
+            await settle_capture(pilot, screen)
             (out / f'bottom-{size[0]}x{size[1]}.svg').write_text(app.export_screenshot())
             await screen.show_failure('Could not fetch the skills. Check the repository URL, revision and your Git access.')
             await shot('error', '#skill-source')

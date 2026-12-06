@@ -1,6 +1,7 @@
 {
-  "checked_at": "2026-12-06T15:38:38.068209+00:00",
-  "candidate_run": "47667751266",
+  "checked_at": "2026-12-06T19:42:53.575331+00:00",
+  "source_commit": "338ddcc73d8510a36b93502d48fbaeedd2a1dd6e",
+  "image_index_sha256": "6b1968c0f87870ef519caa09f2dd84c50831a32e17c563038cc698f2e6ae8bcc",
   "components": {
     "pi": {
       "current": "1.8.0",
@@ -27,8 +28,8 @@
       "status": "current"
     },
     "editor": {
-      "current": "4.146.0",
-      "available": "4.146.0",
+      "current": "4.149.0",
+      "available": "4.149.0",
       "changed": false,
       "status": "current"
     },
@@ -46,11 +47,9 @@
     },
     "python": {
       "current": "resolved document and AWS SDK packages",
-      "available": [
-        "ai_sandbox_factory/containers/dev/document-requirements"
-      ],
-      "changed": true,
-      "status": "updated"
+      "available": "unchanged",
+      "changed": false,
+      "status": "current"
     },
     "bases": {
       "current": "declared base tags",
@@ -121,12 +120,6 @@
       },
       "status": "current"
     },
-    "ci-tools": {
-      "current": "CI scanner, setup action and workflow linter",
-      "available": "Trivy 0.77.0, setup-trivy v0.3.1, actionlint 1.7.12",
-      "changed": false,
-      "status": "current"
-    },
     "installers": {
       "current": "recipe installer versions and verified npm archives",
       "available": "unchanged",
@@ -134,6 +127,13 @@
       "status": "current"
     }
   },
-  "base_commit": "f5c7cc40894645691a414cffd4929473f21b2d4f",
-  "review_head": "e718e7255bd3d7dfdad17d9f53cf4791b8e36a78"
+  "candidate_run": "47679390731",
+  "base_commit": "9a5ca94534836e046e108dde30d82ce13c01d781",
+  "review_head": "3b1dd8de343742115317ed494ad4ce8eb15cfe39",
+  "provenance_correction": {
+    "release_tag": "v2026.12.6.194253",
+    "tagged_report_commit": "9a5ca94534836e046e108dde30d82ce13c01d781",
+    "original_candidate_run": "47667751266",
+    "reason": "Correct the candidate run for the unchanged tagged image index."
+  }
 }

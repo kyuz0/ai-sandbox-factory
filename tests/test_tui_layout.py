@@ -18,7 +18,7 @@ from ai_sandbox_factory.sandbox_tui import (
 from ai_sandbox_factory.folders_ui import FolderEditor
 from ai_sandbox_factory.tui_widgets import Checkbox, Command, Details
 from test_tui import FakeService
-from tui_geometry import check_checkbox_alignment, check_dropdown_layout
+from tui_geometry import check_checkbox_alignment, check_dropdown_layout, settle_scroll
 
 
 class TUILayoutTests(unittest.TestCase):
@@ -329,11 +329,7 @@ class TUILayoutTests(unittest.TestCase):
                     for collapsed in (True, False):
                         with self.subTest(collapsed=collapsed):
                             voice.collapsed = collapsed
-                            revealed = asyncio.Event()
-                            # The reveal queues another callback on the scrolling form.
-                            voice.call_after_refresh(form.call_after_refresh, revealed.set)
-                            await asyncio.wait_for(revealed.wait(), timeout=12)
-                            await pilot.wait_for_scheduled_animations()
+                            await settle_scroll(pilot, voice, form)
                             hint.scroll_visible(top=True, animate=False, immediate=True)
                             await pilot.pause()
                             self.assertTrue(form.content_region.contains_region(hint.region),
@@ -341,6 +337,54 @@ class TUILayoutTests(unittest.TestCase):
                             self.assertTrue(form.content_region.contains_region(title.region),
                                             f'form={form.content_region}, title={title.region}, scroll={form.scroll_y}')
                             self.assertEqual(title.region.y - hint.region.bottom, 1)
+
+    async def test_scroll_settling_waits_for_a_delayed_section_reveal_and_its_form_scroll(self):
+        for delayed in ('section', 'form'):
+            with self.subTest(delayed=delayed):
+                app = self.app()
+                async with app.run_test(size=(80, 24)) as pilot:
+                    await self.ready(app, pilot)
+                    await app.push_screen(SettingsForm(self.draft(), section='hosted-section'))
+                    await pilot.pause()
+                    screen = app.screen
+                    form = screen.query_one('.form')
+                    voice = screen.query_one('#voice-input-section', Collapsible)
+                    await settle_scroll(pilot, voice, form)
+                    form.scroll_to(y=0, animate=False, immediate=True)
+                    held, barrier_queued = [], asyncio.Event()
+                    owner = voice if delayed == 'section' else form
+                    post = owner.call_after_refresh
+
+                    def hold(callback, *args, **kwargs):
+                        held.append((callback, args, kwargs))
+                        if ((delayed == 'section' and callback == form.call_after_refresh)
+                                or (delayed == 'form' and isinstance(getattr(callback, '__self__', None), asyncio.Event))):
+                            barrier_queued.set()
+                        return True
+
+                    with patch.object(owner, 'call_after_refresh', side_effect=hold):
+                        voice.collapsed = False
+                        settling = asyncio.create_task(settle_scroll(pilot, voice, form))
+                        try:
+                            await asyncio.wait_for(barrier_queued.wait(), timeout=12)
+                            self.assertFalse(settling.done())
+                            if delayed == 'form':
+                                self.assertTrue(any(getattr(callback, '__name__', '') == '_scroll_to'
+                                                    for callback, _, _ in held), held)
+                        finally:
+                            for callback, args, kwargs in held:
+                                post(callback, *args, **kwargs)
+                            await settling
+                    self.assertFalse(app.animator.is_being_animated(form, 'scroll_y'))
+                    self.assertEqual(form.scroll_y, form.scroll_target_y)
+                    self.assertGreater(form.scroll_y, 0)
+                    hint = screen.query_one('#provider-library-help', Static)
+                    title = voice.query_one('CollapsibleTitle')
+                    hint.scroll_visible(top=True, animate=False, immediate=True)
+                    await pilot.pause()
+                    self.assertTrue(form.content_region.contains_region(hint.region))
+                    self.assertTrue(form.content_region.contains_region(title.region))
+                    self.assertEqual(title.region.y - hint.region.bottom, 1)
 
     async def test_create_and_edit_share_category_names_and_order(self):
         from ai_sandbox_factory.settings_catalog import CATEGORIES
@@ -541,9 +585,9 @@ class TUILayoutTests(unittest.TestCase):
                 self.assertFalse(form.query_one('#hosted-section', Collapsible).collapsed)
                 self.assertNotIn(form.query_one('#skills-section'), section.ancestors)
                 section.collapsed = False
-                await pilot.pause()
+                await settle_scroll(pilot, section, form.query_one('.form'))
                 configure.focus()
-                await pilot.pause()
+                await pilot.wait_for_scheduled_animations()
                 self.assertEqual(section.title, 'Document search · Keyword search')
                 effect = str(form.query_one('#document-search-effect', Static).render())
                 self.assertIn('Keyword search is selected', effect)

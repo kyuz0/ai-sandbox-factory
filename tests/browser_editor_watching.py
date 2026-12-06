@@ -23,6 +23,7 @@ def check(image, code_server, output):
     fallback = Path(__file__).resolve().parents[1] / 'ai_sandbox_factory/containers/editor/watch-fallback.cjs'
     with tempfile.TemporaryDirectory(prefix='factory-editor-watch-') as temp, sync_playwright() as playwright:
         root = Path(temp); (root/'workspace').mkdir()
+        (root/'workspace'/'watcher-baseline.txt').write_text('Initial Explorer listing fixture\n')
         policy = root/'seccomp.json'
         policy.write_text(json.dumps({'defaultAction':'SCMP_ACT_ALLOW','syscalls':[
             {'names':['inotify_init','inotify_init1'],'action':'SCMP_ACT_ERRNO','errnoRet':24}]}))
@@ -67,7 +68,7 @@ def check(image, code_server, output):
                 page.locator('.monaco-workbench').wait_for(timeout=60000)
                 page.keyboard.press('Control+Shift+e')
                 page.locator('.explorer-viewlet').wait_for(timeout=30000)
-                page.wait_for_timeout(3000)
+                page.locator('.explorer-viewlet').get_by_text('watcher-baseline.txt', exact=True).wait_for(timeout=30000)
                 prefix = scenario + '-' + uuid.uuid4().hex[:6]
                 created, renamed = prefix+'-created.txt', prefix+'-renamed.txt'
                 operations = [('create', f'echo fixture > /workspace/{created}', created, None),

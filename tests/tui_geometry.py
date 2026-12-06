@@ -1,4 +1,5 @@
 """Layout checks for the controls in rendered Factory screens."""
+import asyncio
 from textual.app import App
 from textual.containers import Horizontal
 from textual.widgets import Button, DataTable, Input, Label, Select
@@ -8,6 +9,27 @@ from ai_sandbox_factory.sandbox_tui import Cockpit
 
 class StyledApp(App):
     CSS = Cockpit.CSS
+
+
+async def settle_scroll(pilot, owner, scroller):
+    """Finish an owner's queued reveal, its form scroll and scheduled animation."""
+    settled = asyncio.Event()
+    owner.call_after_refresh(scroller.call_after_refresh, settled.set)
+    await asyncio.wait_for(settled.wait(), timeout=12)
+    await pilot.wait_for_scheduled_animations()
+
+
+async def settle_capture(pilot, screen):
+    """Capture after section reveals, their queued scrolls and animations finish."""
+    from textual.widgets import Collapsible
+    from textual.containers import VerticalScroll
+
+    await pilot.pause()
+    for section in screen.query(Collapsible):
+        scroller = next((parent for parent in section.ancestors
+                         if isinstance(parent, VerticalScroll)), screen)
+        await settle_scroll(pilot, section, scroller)
+    await settle_scroll(pilot, screen, screen)
 
 
 def check_table_layout(screen):

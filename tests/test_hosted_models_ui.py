@@ -11,6 +11,8 @@ from ai_sandbox_factory.credentials_ui import CredentialDialog, LocalKeysDialog
 from ai_sandbox_factory.tui_widgets import Checkbox
 from ai_sandbox_factory import editor_settings, hosted_models, inference, provider_credentials
 from test_tui import FakeService
+from test_sandbox_jobs import wait_for
+from tui_geometry import settle_capture
 
 
 class ModelService(FakeService):
@@ -119,8 +121,12 @@ class HostedUITests(unittest.TestCase):
                 await app.workers.wait_for_complete()
                 await pilot.pause()
                 self.assertIsInstance(app.screen, ModelDialog)
-                app.screen.query_one('#model-results', OptionList).highlighted = 0
-                await pilot.pause()
+                model_dialog = app.screen
+                choices = model_dialog.query_one('#model-results', OptionList)
+                choices.highlighted = 0
+                await wait_for(pilot, lambda: choices.highlighted == 0
+                               and model_dialog.filtered[0]['id'] == 'model-1'
+                               and not model_dialog.query_one('#model-save', Button).disabled)
                 await pilot.click('#model-save')
                 await app.workers.wait_for_complete()
                 await pilot.pause()
@@ -168,7 +174,9 @@ class HostedUITests(unittest.TestCase):
                 await pilot.pause()
                 app.screen.query_one('#credential-apply', Button).focus()
                 await pilot.press('enter')
-                await pilot.pause(0.3)
+                await wait_for(pilot, lambda: 'Enter an API key.' in str(app.screen.query_one('#credential-input-error', Static).render())
+                               and app.focused is app.screen.query_one('#managed-key', Input))
+                await pilot.wait_for_scheduled_animations()
                 self.assertIs(app.focused, app.screen.query_one('#managed-key', Input))
                 feedback = app.screen.query_one('#credential-input-error', Static)
                 self.assertIn('Enter an API key.', str(feedback.render()))
@@ -179,9 +187,13 @@ class HostedUITests(unittest.TestCase):
                 apply = app.screen.query_one('#credential-apply', Button)
                 self.assertIs(app.screen.get_widget_at(apply.region.x, apply.region.y)[0], apply)
                 app.screen.query_one('#saved-key', Select).value = work
-                app.screen.query_one('#credential-apply', Button).focus()
-                await pilot.press('enter')
+                await wait_for(pilot, lambda: not app.screen.query_one('#credential-new').display)
+                await settle_capture(pilot, app.screen)
+                apply.focus()
                 await pilot.pause()
+                self.assertIs(app.focused, apply)
+                await pilot.press('enter')
+                await wait_for(pilot, lambda: chosen[-1] == {'ref': work})
                 self.assertEqual(chosen[-1], {'ref': work})
 
     async def test_key_only_save_does_not_show_unrelated_model_or_reload_steps(self):
@@ -252,9 +264,14 @@ class HostedUITests(unittest.TestCase):
                 apply = app.screen.query_one('#credential-apply', Button)
                 self.assertIs(app.screen.get_widget_at(apply.region.x, apply.region.y)[0], apply)
                 app.screen.query_one('#saved-key', Select).value = work
-                app.screen.query_one('#credential-apply', Button).focus()
+                await wait_for(pilot, lambda: not app.screen.query_one('#credential-new').display)
+                await settle_capture(pilot, app.screen)
+                apply.focus()
+                await pilot.pause()
+                self.assertIs(app.focused, apply)
                 await pilot.press('enter')
-                await pilot.pause(0.3)
+                await wait_for(pilot, lambda: app.screen is dialog
+                               and str(dialog.query_one('#local-key-choose', Button).label) == 'Change key…')
                 self.assertEqual(str(app.screen.query_one('#local-key-choose', Button).label), 'Change key…')
                 port.value = 8001
                 await pilot.pause()
@@ -312,6 +329,8 @@ class HostedUITests(unittest.TestCase):
                     app.screen.query_one('#hosted-key',Input).value='fixture-key'
                     app.screen.query_one('#hosted-save',Button).focus();await pilot.press('enter');await pilot.pause()
                     self.assertEqual(form.changes['openrouter']['key'],'fixture-key')
+                    await wait_for(pilot, lambda: str(names.render()) ==
+                                   'Available to connect · Together, Hugging Face, Azure / Foundry, AWS Bedrock')
                     self.assertEqual(str(names.render()), 'Available to connect · Together, Hugging Face, Azure / Foundry, AWS Bedrock')
                     form.query_one('#hosted-add', Button).focus()
                     await pilot.press('enter')
@@ -323,7 +342,12 @@ class HostedUITests(unittest.TestCase):
                     await app.push_screen(ModelDialog('test','azure'));await pilot.pause();await app.workers.wait_for_complete();await pilot.pause()
                     self.assertTrue(app.screen.query_one('#model-save',Button).disabled)
                     self.assertTrue(app.screen.query_one('#model-test',Button).disabled)
-                    app.screen.query_one('#model-results',OptionList).highlighted=0;await pilot.pause()
+                    model_dialog = app.screen
+                    choices = model_dialog.query_one('#model-results', OptionList)
+                    choices.highlighted = 0
+                    await wait_for(pilot, lambda: choices.highlighted == 0
+                                   and model_dialog.filtered[0]['id'] == 'model-1'
+                                   and not model_dialog.query_one('#model-save', Button).disabled)
                     app.screen.query_one('#model-deployment',Input).value='my-deployment'
                     app.screen.query_one('#model-test',Button).focus();await pilot.press('enter');await pilot.pause();await app.workers.wait_for_complete();await pilot.pause()
                     self.assertEqual(service.calls[-1][0],'test')

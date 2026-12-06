@@ -8,6 +8,7 @@ import tempfile
 from playwright.async_api import async_playwright, expect
 from ai_sandbox_factory import browser_shell, network_groups, settings_controls
 from ai_sandbox_factory.sandbox_options import options, write_json
+from browser_geometry import visible_box_async
 
 
 def exercise_real_categories(state, page, section, apply, editor, output, chat, passed):
@@ -171,8 +172,8 @@ async def check(output):
                         assert await members(row['id']).count() == len(names[row['id']])
                     await category('dev').locator('.choice-group-heading').scroll_into_view_if_needed()
                     await page.locator('.choice-groups').evaluate('(node)=>node.scrollTop=0')
-                    parent = await bulk('dev').bounding_box()
-                    child = await members('dev').first.bounding_box()
+                    parent = await visible_box_async(bulk('dev'))
+                    child = await visible_box_async(members('dev').first)
                     assert child['x'] > parent['x'], (width, parent, child)
                     assert await page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                     await page.screenshot(path=str(output / f'{width}-expanded.png'))

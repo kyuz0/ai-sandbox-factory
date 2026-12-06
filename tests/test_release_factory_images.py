@@ -20,6 +20,92 @@ spec.loader.exec_module(release)
 
 
 class ReleaseImageRetention(unittest.TestCase):
+    def promotion_commit(self, candidate='42'):
+        (self.root / '.github').mkdir(exist_ok=True)
+        (self.root / evidence.REPORT).write_text(json.dumps({'candidate_run': candidate}))
+        if not (self.root / '.git').exists():
+            self.git('init', '-q')
+        self.git('add', evidence.INDEX, evidence.REPORT)
+        self.git('commit', '-qm', 'Synthetic image promotion')
+        return self.git('rev-parse', 'HEAD')
+
+    def git(self, *arguments):
+        return subprocess.check_output(
+            ['git', '-c', 'commit.gpgsign=false', '-c', 'user.name=Fixture',
+             '-c', 'user.email=fixture@example.test', *arguments], cwd=self.root,
+            text=True, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL).strip()
+
+    def test_changed_index_with_previous_candidate_report_fails_before_integration(self):
+        old = {'version': 1, 'images': {'recipe': {'linux/amd64': self.reference.replace('a' * 64, 'b' * 64)}}}
+        self.index.write_text(json.dumps(old))
+        base = self.promotion_commit()
+        current = {'version': 1, 'images': {'recipe': {'linux/amd64': self.reference}}}
+        self.index.write_text(json.dumps(current))
+        self.promotion_commit()
+        with self.assertRaisesRegex(ValueError, 'differs from verified run 42'):
+            evidence.verify_promotion_change(self.root, base, run=self.candidate_run(old))
+
+    def test_changed_report_verifies_its_complete_index_against_the_main_base(self):
+        base = self.promotion_commit('41')
+        self.git('update-ref', 'refs/remotes/origin/main', base)
+        self.promotion_commit('42')
+        run = self.candidate_run(json.loads(self.index.read_text()))
+        self.assertTrue(evidence.verify_promotion_change(self.root, run=run))
+        self.assertEqual(len(run.call_args_list), 3)
+
+    def test_unchanged_pair_needs_no_live_actions_artifact_after_expiration(self):
+        base = self.promotion_commit()
+        (self.root / 'README.md').write_text('Unrelated fixture documentation')
+        self.git('add', 'README.md')
+        self.promotion_commit()
+        run = Mock(side_effect=AssertionError('Unchanged inputs must not query expired artifacts'))
+        self.assertFalse(evidence.verify_promotion_change(self.root, base, run=run))
+        run.assert_not_called()
+
+    def test_changed_bootstrap_index_and_first_push_have_explicit_behavior(self):
+        self.index.write_text(json.dumps({'version': 1, 'images': {}}))
+        base = self.promotion_commit('41')
+        self.promotion_commit('42')
+        run = Mock()
+        self.assertFalse(evidence.verify_promotion_change(self.root, base, run=run))
+        run.assert_not_called()
+        self.index.write_text(json.dumps({'version': 1, 'images': {'recipe': {'linux/amd64': self.reference}}}))
+        self.promotion_commit('43')
+        run = self.candidate_run(json.loads(self.index.read_text()))
+        # The candidate API fixture uses 42; restore that report in the first-push snapshot.
+        self.promotion_commit('42')
+        self.assertTrue(evidence.verify_promotion_change(self.root, '0' * 40, run=run))
+
+    def test_changed_promotion_cannot_omit_its_report(self):
+        base = self.promotion_commit()
+        (self.root / evidence.REPORT).unlink()
+        self.git('add', '-u')
+        self.git('commit', '-qm', 'Synthetic missing promotion report')
+        run = Mock()
+        with self.assertRaisesRegex(ValueError, 'image-maintenance.json'):
+            evidence.verify_promotion_change(self.root, base, run=run)
+        run.assert_not_called()
+
+    def test_clearing_previously_promoted_images_is_not_bootstrap(self):
+        base = self.promotion_commit('41')
+        self.index.write_text(json.dumps({'version': 1, 'images': {}}))
+        self.promotion_commit('42')
+        run = Mock()
+        with self.assertRaisesRegex(ValueError, 'empty index would remove previously promoted images'):
+            evidence.verify_promotion_change(self.root, base, run=run)
+        run.assert_not_called()
+
+    def test_malformed_promotion_is_not_accepted_as_an_empty_bootstrap_index(self):
+        base = self.promotion_commit()
+        for malformed in ({'version': 1, 'images': []}, {'version': 2, 'images': {}}, {'version': 1}):
+            with self.subTest(index=malformed):
+                self.index.write_text(json.dumps(malformed))
+                self.promotion_commit()
+                run = Mock()
+                with self.assertRaisesRegex(ValueError, 'expected version 1 and an images object'):
+                    evidence.verify_promotion_change(self.root, base, run=run)
+                run.assert_not_called()
+
     def candidate_run(self, index, *, workflow='.github/workflows/maintenance.yml', event='workflow_dispatch',
                       repository=evidence.REPOSITORY, job='candidates / candidate-index', conclusion='success',
                       download_error=None):
@@ -238,6 +324,17 @@ class ReleaseImageEvidence(unittest.TestCase):
         self.assertEqual(self.downloads, ['42'])
         self.assertEqual(self.archive_downloads, ['v2026.11.27.0', 'v2026.11.27.1'])
 
+    def test_corrected_retained_report_survives_an_immutable_stale_tag_and_artifact_expiry(self):
+        first = 'v2026.11.27.1'
+        release.evidence(first, run=self.run_command)
+        self.release_reports[first] = json.dumps({'candidate_run': 41})
+        self.candidate = None
+        release.evidence('v2026.11.27.2', run=self.run_command)
+        self.assertEqual(self.archive_downloads, [first])
+        self.assertEqual(self.downloads, ['42'])
+        with tarfile.open(fileobj=io.BytesIO(self.archives['v2026.11.27.2'])) as archive:
+            self.assertEqual(json.load(archive.extractfile('maintenance.json'))['candidate_run'], 42)
+
     def test_skips_unrelated_archive_before_reusing_a_matching_release(self):
         version = 'v2026.11.27.1'
         release.evidence(version, run=self.run_command)
@@ -395,7 +492,7 @@ class ReleaseImageEvidence(unittest.TestCase):
         self.candidate['image-editor/editor-review.json'].update(image=self.refs['editor'], current=True)
         release.evidence('v2026.11.27.2', run=self.run_command)
         self.assertEqual(self.downloads, ['42', '43'])
-        self.assertEqual(self.archive_downloads, [])
+        self.assertEqual(self.archive_downloads, ['v2026.11.27.1'])
         with tarfile.open(fileobj=io.BytesIO(self.archives['v2026.11.27.2'])) as archive:
             review = json.load(archive.extractfile('images/image-editor/editor-review.json'))
             self.assertEqual(review['image'], self.refs['editor'])

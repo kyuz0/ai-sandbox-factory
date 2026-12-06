@@ -51,18 +51,22 @@ def test_cases(suite):
 
 
 def run_tests():
+    sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
     if sys.argv[1:] == ['--preflight']:
-        sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
         suite = unittest.defaultTestLoader.loadTestsFromNames(PREFLIGHT_TESTS)
         return unittest.TextTestRunner(verbosity=2).run(suite)
     if sys.argv[1:2] != ['--shard']:
-        return unittest.main(module=None, exit=False).result
+        arguments = sys.argv if sys.argv[1:] else [sys.argv[0], 'discover', '-s', str(ROOT / 'tests')]
+        return unittest.main(module=None, argv=arguments, exit=False).result
 
     index, count = map(int, sys.argv[2:])
     if not 1 <= index <= count:
         raise ValueError('The shard number must be between 1 and the shard count.')
-    cases = sorted(test_cases(unittest.defaultTestLoader.discover('tests')), key=lambda test: test.id())
+    cases = sorted(test_cases(unittest.defaultTestLoader.discover(str(ROOT / 'tests'))), key=lambda test: test.id())
     selected = cases[index - 1::count]
+    if not selected:
+        raise ValueError(f'Group {index}/{count} selected no tests from {len(cases)} collected cases. '
+                         'Check discovery or reduce the shard count.')
     print(f'Group {index}/{count}: {len(selected)} of {len(cases)} tests', flush=True)
     return unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(selected))
 
@@ -87,7 +91,9 @@ def main():
         result = run_tests()
     for violation in sorted(violations):
         print(f'Button height violation: {violation}', file=sys.stderr)
-    return not violations and result.wasSuccessful()
+    if not result.testsRun:
+        print('Collected no tests. Check discovery or the selected test names.', file=sys.stderr)
+    return not violations and bool(result.testsRun) and result.wasSuccessful()
 
 
 if __name__ == '__main__':

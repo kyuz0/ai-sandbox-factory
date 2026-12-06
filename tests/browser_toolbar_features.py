@@ -9,6 +9,7 @@ from ai_sandbox_factory import browser_editor, browser_shell, sandbox
 from browser_editor_lifecycle import request
 from browser_command_palette import accept_selected_command
 from browser_settings_jobs import expect_completion
+from browser_geometry import visible_box
 
 
 def exercise_features(state,page,section,apply,editor,cookie,output,chat,passed):
@@ -204,12 +205,12 @@ def exercise_features(state,page,section,apply,editor,cookie,output,chat,passed)
             page.screenshot(path=str(output/f'{width}-{name}.png'))
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             for control in ('#close','#cancel','#apply'):
-                box=page.locator(control).bounding_box()
+                box=visible_box(page.locator(control))
                 assert box and box['x'] >= 0 and box['y']+box['height'] <= height,(control,box)
         page.locator('#close').click()
         if page.locator('#toolbar').is_visible():page.locator('#handle').click()
         handle=page.locator('#handle')
-        box=handle.bounding_box()
+        box=visible_box(handle)
         assert box['height'] >= 16 and box['width'] >= 80,box
         page.mouse.move(0,height/2)
         handle.evaluate('node=>node.blur()')

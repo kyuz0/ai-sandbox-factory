@@ -12,8 +12,9 @@ import threading
 from unittest.mock import patch
 
 from playwright.async_api import async_playwright, expect
-from ai_sandbox_factory import browser_shell, settings_controls, sandbox, settings_archive, settings_transfer, operation_locks
+from ai_sandbox_factory import browser_shell, settings_controls, settings_batch, sandbox, settings_archive, settings_transfer, operation_locks
 from ai_sandbox_factory.sandbox_options import options, write_json
+from browser_geometry import optional_boxes, visible_box_async
 
 
 async def check(output):
@@ -54,10 +55,8 @@ async def check(output):
             async def capture(name):
                 await page.screenshot(path=str(output/(name+'.png')))
                 assert await page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-                for target in ('#close','#cancel','#apply','#export-settings'):
-                    node=page.locator(target)
-                    if await node.is_visible():
-                        box=await node.bounding_box()
+                for target, box in (await optional_boxes(page, ['#close','#cancel','#apply','#export-settings'])).items():
+                    if box is not None:
                         assert box['x']>=0 and box['y']>=0 and box['y']+box['height']<=page.viewport_size['height'],(target,box)
                 # Navigation and fields must be actual content, not an empty panel.
                 assert await page.locator('#drawer').inner_text()
@@ -78,7 +77,7 @@ async def check(output):
                     await check_viewport()
                     await handle.hover()
                     await check_viewport()
-                    grip = await handle.bounding_box()
+                    grip = await visible_box_async(handle)
                     assert grip['width'] == 80 and grip['height'] == 16, grip
                     for x in (grip['x'] - 1, grip['x'] + grip['width'] + 1):
                         assert await page.evaluate('x => document.elementFromPoint(x,1).id', x) == 'editor'
@@ -200,10 +199,17 @@ async def check(output):
                 await select('profile')
                 await capture('profile-editable')
                 async def profile_preview(body):
-                    return {'id':'profile','operation':'profile-apply','changes':['Modified Dockerfile'],'diff':'--- applied/Dockerfile\n+++ edited/Dockerfile\n@@ -1 +1 @@\n-RUN apt-get install curl\n+RUN apt-get install curl jq\n',
+                    assert body == {'sections': [{'section': 'profile', 'values': {}}]}, body
+                    profile = {'operation':'profile-apply','title':'Container profile','runtime_effect':'replace',
+                            'summary':[{'label':'Profile files','before':'Applied profile','after':'Modified Dockerfile'}],
+                            'changes':['Modified Dockerfile'],'diff':'--- applied/Dockerfile\n+++ edited/Dockerfile\n@@ -1 +1 @@\n-RUN apt-get install curl\n+RUN apt-get install curl jq\n',
                             'added_services':['database'],'removed_services':[],'replaced_services':[],
-                            'notes':['The main agent sandbox restarts. Project files and saved chats are kept.'],'runtime_effect':'replace'}
+                            'notes':['The main agent sandbox restarts. Project files and saved chats are kept.']}
+                    return {**settings_batch.compose(config,state,[('profile',profile)]),'id':'profile',
+                            'notes':profile['notes'],'runtime_effect':'replace'}
                 shell.preview=profile_preview
+                await page.locator('#section-action').click()
+                await expect(page.locator('#apply')).to_be_enabled()
                 await page.locator('#apply').click()
                 await page.locator('#review-files summary').click()
                 await expect(page.locator('.diff-add')).to_have_count(1)
@@ -260,10 +266,10 @@ async def check(output):
                     await page.reload()
                     await page.set_viewport_size({'width':1440,'height':900})
                     await open_panel()
-                    nav=await page.locator('#categories').bounding_box()
+                    nav=await visible_box_async(page.locator('#categories'))
                     last_button=page.locator('#categories button').last
                     await last_button.scroll_into_view_if_needed()
-                    last=await last_button.bounding_box()
+                    last=await visible_box_async(last_button)
                     # Scroll/layout use fractional CSS pixels; compare the
                     # painted device pixels, not a subpixel rounding residual.
                     scale=await page.evaluate('devicePixelRatio')

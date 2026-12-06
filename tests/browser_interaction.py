@@ -139,7 +139,8 @@ try:
   page.wait_for_timeout(1200);assert len(connections)==5,connections
   print('PASS reconnect without duplicate connections',flush=True)
   page.screenshot(path=str(ARTIFACTS/'desktop.png'))
-  page.set_viewport_size({'width':390,'height':844});page.wait_for_timeout(500)
+  page.set_viewport_size({'width':390,'height':844})
+  page.wait_for_function("() => { const c=document.querySelector('canvas'); return innerWidth===390 && c?.getClientRects().length && c.getBoundingClientRect().width>0 && c.getBoundingClientRect().width<=390; }")
   assert canvas.bounding_box()['width']<=390
   eventually('()=>screen.width',1200)
   page.screenshot(path=str(ARTIFACTS/'small-window.png'));assert not errors,errors

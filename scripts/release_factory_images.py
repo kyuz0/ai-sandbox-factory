@@ -9,7 +9,7 @@ import tempfile
 
 from factory_image_evidence import (
     ARCHIVE, INDEX, REPORT, REPOSITORY, SUFFIXES, collect_roles, download_release,
-    download_run, read_object, recorded_run, release_matches, release_tags,
+    download_run, read_object, release_matches, release_tags,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,8 +77,6 @@ def evidence(version, *, run=subprocess.run):
         for count, tag in enumerate(release_tags(run)):
             if release_matches(tag, expected, run) != expected:
                 continue
-            if run_id and recorded_run(tag, run) != run_id:
-                continue
             previous = folder / ('release-' + str(count))
             try:
                 download_release(tag, previous, run)
@@ -87,8 +85,8 @@ def evidence(version, *, run=subprocess.run):
                 continue
             previous_report = previous / 'maintenance.json'
             if run_id:
-                # A different candidate run may have produced fresh scans even
-                # when it selected the same digests. Attach the promoted run's reviews.
+                # Use the archived report, which may explicitly correct the
+                # immutable tag's report. Keep the selected run's own reviews.
                 try:
                     previous_run = read_object(previous_report).get('candidate_run')
                 except ValueError as error:

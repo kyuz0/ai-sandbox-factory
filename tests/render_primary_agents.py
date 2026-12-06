@@ -18,7 +18,7 @@ from ai_sandbox_factory.sandbox_tui import (
     options, preset,
 )
 from test_tui import FakeService
-from tui_geometry import check_checkbox_alignment, check_dropdown_layout, check_input_layout
+from tui_geometry import settle_capture, check_checkbox_alignment, check_dropdown_layout, check_input_layout
 from ai_sandbox_factory.primary_workspace import WEB_SEARCH_OPTIONS
 from ai_sandbox_factory.tui_widgets import Checkbox
 from textual.widgets import Button, Collapsible, Input, Select, TextArea
@@ -45,6 +45,7 @@ async def capture(root, size, approvals_only=False, web_search_only=False, initi
                 await app.workers.wait_for_complete()
 
                 async def shot(name):
+                    await settle_capture(pilot, app.screen)
                     await pilot.pause()
                     check_checkbox_alignment(app.screen)
                     check_dropdown_layout(app.screen)

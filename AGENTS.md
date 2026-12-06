@@ -257,6 +257,27 @@ native tool activation and formatting when wrapping execution.
 
 ## Async work and test isolation
 
+- Test runners must own their imports and default discovery independently of the
+  caller's working directory or installed checkout. Empty discovery and empty
+  selected shards are failures, not successful validation. Exercise each public
+  invocation mode from another directory with a shadow package present.
+  Compare source ownership through resolved paths, including aliased temporary
+  directories; a path spelling difference alone does not imply another checkout.
+- For asynchronous test changes, identify the producer, queued consumer and
+  observable completion before choosing a wait. Independently delay each queue
+  in a regression. Keep real animations and the original behavioral assertions;
+  a longer sleep or weaker assertion does not fix ordering. Screenshot fixtures
+  use the same completion helpers as geometry tests before positioning a target.
+- Required browser controls need a current positive locator rectangle before
+  coordinate assertions. A prior visibility check can race a replacement.
+  Snapshot optional controls' visibility and geometry together; do not wait for
+  a legitimately removed control to return. Keep host-frame occlusion checks.
+- When monitoring CI, report failed steps while cleanup and recovery steps
+  finish. Read step conclusions rather than waiting for the job's final result.
+- An HTTP fixture must read an available early rejection after a broken request
+  body pipe without resending it. Preserve response status and diagnostics, and
+  keep genuine transport failure visible alongside permitted-request coverage.
+
 - Verify changed test harnesses on the declared minimum and latest stable Python before publishing.
   Mock shared operation boundaries with their real signatures, including keyword-only
   parameters, and keep a permitted call through the actual entry point. Arrange a
@@ -384,7 +405,10 @@ native tool activation and formatting when wrapping execution.
   predicate must belong to the new worker or request; a previous review can
   already satisfy a non-empty-state check. Wait for the exact refresh and
   assert its newly rendered result. Screen-stack insertion precedes
-  completed mounting; await the mounted view before a test tears it down. Test
+  completed mounting; await the mounted view before a test tears it down. Await
+  `pop_screen()` before a second removal; the underlying screen becomes current
+  before teardown finishes. Keep forced teardown gates scoped after readiness
+  and release them in `finally`. Test
   real Q/Ctrl+Q dispatch separately from forced task cancellation. For real subprocesses, wait for
   a worker milestone and include its status and recent output on timeout.
 - Give tests that mock lifecycle work a private lock directory and pass the same
@@ -414,6 +438,9 @@ native tool activation and formatting when wrapping execution.
   and verify matching candidates through the existing image workflow. Validate
   the committed image index against the current recipes first; source-only test
   results do not make the previous release's image index current.
+  Keep the promoted report and index together. Verify the report's candidate run
+  against the complete emitted index when either changes, before long checks;
+  matching recipes alone do not establish matching publication receipts.
 
 - HARD GATE — actionable errors throughout AI Sandbox Factory: never hide a
   failure behind “invalid”, “failed” or “unavailable” alone. Identify the operation
