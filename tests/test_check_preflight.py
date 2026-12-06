@@ -32,7 +32,7 @@ class RunnerOwnership(unittest.TestCase):
 
     def test_focused_and_sharded_runs_use_the_owning_checkout_from_another_directory(self):
         with tempfile.TemporaryDirectory() as temporary:
-            folder = Path(temporary)
+            folder = Path(temporary).resolve()
             root, caller, shadow = (folder / name for name in ('checkout', 'caller', 'shadow'))
             for parent in (root, shadow):
                 (parent / 'ai_sandbox_factory').mkdir(parents=True)
@@ -45,14 +45,17 @@ class RunnerOwnership(unittest.TestCase):
             (caller / 'tests/test_decoy.py').write_text('raise RuntimeError("caller test directory")\n')
             runner = root / 'tests/check_button_heights.py'
             shutil.copyfile(Path(__file__).with_name('check_button_heights.py'), runner)
+            alias = folder / 'checkout-alias'
+            alias.symlink_to(root, target_is_directory=True)
+            runner = alias / 'tests/check_button_heights.py'
             result_file = folder / 'result.json'
             (root / 'tests/test_intended.py').write_text(
                 'import json, unittest\nfrom pathlib import Path\nimport ai_sandbox_factory\n'
                 'class OwnedTarget(unittest.TestCase):\n'
                 ' def test_imported_target(self):\n'
-                f'  self.assertEqual(Path(ai_sandbox_factory.__file__), Path({str(owner)!r}))\n'
+                f'  self.assertEqual(Path(ai_sandbox_factory.__file__).resolve(), Path({str(owner)!r}).resolve())\n'
                 f'  Path({str(result_file)!r}).write_text(json.dumps('
-                '{"test": self.id(), "module": ai_sandbox_factory.__file__}))\n')
+                '{"test": self.id(), "module": str(Path(ai_sandbox_factory.__file__).resolve())}))\n')
             for arguments in ([], ['test_intended.OwnedTarget.test_imported_target'], ['--shard', '1', '1']):
                 with self.subTest(arguments=arguments):
                     result_file.unlink(missing_ok=True)

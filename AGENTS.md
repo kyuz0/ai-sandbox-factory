@@ -261,6 +261,8 @@ native tool activation and formatting when wrapping execution.
   caller's working directory or installed checkout. Empty discovery and empty
   selected shards are failures, not successful validation. Exercise each public
   invocation mode from another directory with a shadow package present.
+  Compare source ownership through resolved paths, including aliased temporary
+  directories; a path spelling difference alone does not imply another checkout.
 - For asynchronous test changes, identify the producer, queued consumer and
   observable completion before choosing a wait. Independently delay each queue
   in a regression. Keep real animations and the original behavioral assertions;
