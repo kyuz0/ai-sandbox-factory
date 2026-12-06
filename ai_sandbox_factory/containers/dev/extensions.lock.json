@@ -3,7 +3,7 @@
   "extensions": {
     "pi-local-model-manager": {
       "repository": "https://github.com/kyuz0/pi-local-model-manager.git",
-      "commit": "3f6c245c7af0ff3b675cd6b2ea9ab92937eda3a2"
+      "commit": "b679aaf3f9a9b9cea6dbd00eba3bd30565bd7294"
     },
     "pi-advisor": {
       "repository": "https://github.com/kyuz0/pi-advisor.git",
@@ -29,7 +29,7 @@
     },
     "frostpi": {
       "repository": "https://github.com/kyuz0/pi-vscode-ui.git",
-      "commit": "31770fb09426a8d87c702ab548b90b0bef955d59"
+      "commit": "8e9101215e0aa06159ce6162d443eff99fdd66fd"
     }
   }
 }
