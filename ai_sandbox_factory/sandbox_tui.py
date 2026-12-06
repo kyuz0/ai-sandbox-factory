@@ -1370,13 +1370,15 @@ class AppliedProfile(Screen):
         self.query_one('#profile-information-error', Feedback).update(error)
         if self.app.screen is self:
             self.return_focus = None
+            # Feedback can relay its layout request after this screen queues the return callback.
+            self.refresh(layout=True)
             self.call_after_refresh(self.restore_return_focus, target, request)
 
     def restore_return_focus(self, target, request):
         if live_ui_owner(self) and self.app.screen is self and self.refresh_request is request:
             control = self.query_one_optional('#' + target, Button) or self.query_one('#profile-information-back', Button)
-            control.focus()
-            control.scroll_visible(animate=False)
+            control.focus(scroll_visible=False)
+            control.scroll_visible(animate=False, immediate=True)
 
     @work(exit_on_error=False)
     async def load_status(self):
