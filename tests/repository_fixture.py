@@ -128,7 +128,12 @@ class Companion:
         client = UnixHTTP(self.socket)
         data = json.dumps(body).encode() if body is not None else None
         try:
-            client.request(method, path, body=data, headers=headers or {})
+            try:
+                client.request(method, path, body=data, headers=headers or {})
+            except BrokenPipeError:
+                # An early HTTP rejection may close the socket before its body is sent.
+                # Read that response once; never retry a potentially mutating request.
+                pass
             response = client.getresponse()
             result = response.read()
             return response.status, dict(response.getheaders()), result
