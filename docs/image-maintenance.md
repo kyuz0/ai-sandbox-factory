@@ -65,10 +65,11 @@ PRs in its own repository, retaining the fork changes for review and testing.
 User profiles and provider packages remain
 outside this workflow.
 
-Factory applies a verified [workspace-initialization correction](https://github.com/coder/code-server/pull/8178)
-to code-server 4.146.0 during installation. The original vendor script is retained; a separate
-corrected script has its own cache identity. Prebuilt images and local or existing
-installations use the same helper. A running editor is left unchanged.
+Code-server 4.149.0 includes the upstream [workspace-initialization correction](https://github.com/coder/code-server/pull/8178),
+so Factory uses its vendor assets directly. For existing code-server 4.146.0 installations,
+Factory retains the verified correction in a separate script with its own cache
+identity. Prebuilt images and local or existing installations use the same helper.
+A running editor is left unchanged.
 Editor updates check compatibility before changing either architecture's pin.
 A published build containing both upstream corrections uses the vendor assets
 directly. Unknown or incomplete implementations stop the update for compatibility
