@@ -24,6 +24,10 @@ CHANGES = (
     (REBUILD, b'!e.initialized&&e.configuration&&this.workspaceConfiguration.initialized&&'
               b'(e=this.workspaceFromConfiguration({id:e.id,configPath:e.configuration})),this.workspace=e'),
 )
+# The upstream build folds the awaited initialization and return into a comma expression.
+UPSTREAM_CREATE = (b'async createMultiFolderWorkspace(e){return await this.workspaceConfiguration.initialize('
+                   b'{id:e.id,configPath:e.configPath},this.isWorkspaceTrusted),'
+                   b'this.workspaceFromConfiguration(e)}workspaceFromConfiguration(e){')
 
 
 def verify(path, content, *expected):
@@ -66,7 +70,8 @@ def prepare(installation, *, check=False, verify_installed=False):
     # Upstream PR #8178 includes the same two corrections. Accept its emitted
     # implementation only when both are present and the stale assignment is
     # absent; an unrelated unknown build still requires compatibility review.
-    fixed_upstream = all(after in original for _, after in CHANGES) and REBUILD not in original
+    fixed_upstream = (any(create in original for create in (CHANGES[0][1], UPSTREAM_CREATE))
+                      and CHANGES[1][1] in original and REBUILD not in original)
     if fixed_upstream and b'/workbench/workbench.js"' in html and b'workbench.factory-' not in html:
         return
     verify(upstream, original, UPSTREAM_JS)

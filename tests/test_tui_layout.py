@@ -329,12 +329,17 @@ class TUILayoutTests(unittest.TestCase):
                     for collapsed in (True, False):
                         with self.subTest(collapsed=collapsed):
                             voice.collapsed = collapsed
+                            revealed = asyncio.Event()
+                            # The reveal queues another callback on the scrolling form.
+                            voice.call_after_refresh(form.call_after_refresh, revealed.set)
+                            await asyncio.wait_for(revealed.wait(), timeout=12)
+                            await pilot.wait_for_scheduled_animations()
+                            hint.scroll_visible(top=True, animate=False, immediate=True)
                             await pilot.pause()
-                            hint.scroll_visible(animate=False, immediate=True)
-                            title.scroll_visible(animate=False, immediate=True)
-                            await pilot.pause()
-                            self.assertTrue(form.content_region.contains_region(hint.region))
-                            self.assertTrue(form.content_region.contains_region(title.region))
+                            self.assertTrue(form.content_region.contains_region(hint.region),
+                                            f'form={form.content_region}, hint={hint.region}, scroll={form.scroll_y}')
+                            self.assertTrue(form.content_region.contains_region(title.region),
+                                            f'form={form.content_region}, title={title.region}, scroll={form.scroll_y}')
                             self.assertEqual(title.region.y - hint.region.bottom, 1)
 
     async def test_create_and_edit_share_category_names_and_order(self):

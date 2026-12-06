@@ -268,6 +268,9 @@ native tool activation and formatting when wrapping execution.
   Screen fixtures must load the production application styles. Run changed TUI
   fixtures through the CI geometry runner; plain unittest does not enforce its
   button-layout checks, and Textual's unstyled defaults are not Factory's layout.
+  Before positioning controls for geometry checks, finish queued section reveals
+  and scheduled scroll animations, including mount-time focus and expansion.
+  An already collapsed section need not emit another collapse event.
   Adding an engine-backed phase to a fixture also requires updating its
   orchestration tests: mock that exact boundary and assert the selected image
   reaches it, rather than passing a synthetic digest to a real engine.

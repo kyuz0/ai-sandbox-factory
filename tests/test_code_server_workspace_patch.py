@@ -73,6 +73,23 @@ class WorkspacePatchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'SHA-256'):
             editor.prepare(self.root, verify_installed=True)
 
+    def test_upstream_comma_return_uses_vendor_assets_and_still_requires_the_rebuild(self):
+        create = (b'async createMultiFolderWorkspace(e){return await this.workspaceConfiguration.initialize('
+                  b'{id:e.id,configPath:e.configPath},this.isWorkspaceTrusted),'
+                  b'this.workspaceFromConfiguration(e)}workspaceFromConfiguration(e){')
+        self.upstream.write_bytes(create + b'\n' + editor.CHANGES[1][1])
+        before = {p.name: p.read_bytes() for p in self.directory.iterdir()}
+        with patch.object(editor, 'publish', side_effect=AssertionError('patched an upstream-fixed build')):
+            editor.prepare(self.root, check=True)
+            editor.prepare(self.root)
+            editor.prepare(self.root, verify_installed=True)
+        self.assertEqual({p.name: p.read_bytes() for p in self.directory.iterdir()}, before)
+        for content in (create, create + editor.REBUILD):
+            with self.subTest(content=content):
+                self.upstream.write_bytes(content)
+                with self.assertRaisesRegex(ValueError, 'SHA-256'):
+                    editor.prepare(self.root)
+
     def test_interrupted_install_preserves_working_entry_point_and_retry_completes(self):
         publish = editor.publish
 
