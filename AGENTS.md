@@ -101,6 +101,12 @@ companion and gateway, with only the selected transcription operation enabled.
 Configure FrostPi's standard endpoint; never pass upstream credentials to its
 editor container or browser, or introduce a second inference proxy.
 
+HARD GATE — visually separate unrelated controls and settings groups. Use margins
+between semantic groups and padding within each group. Keep help text with the
+control it explains; the next setting must not appear attached to that help text.
+Preserve these boundaries in collapsed and expanded views, and check rendered
+layouts at the supported terminal sizes.
+
 HARD GATE — preserve information hierarchy across interfaces and iterations.
 Keep or improve existing sections, subcategories, ordering and group selection;
 never flatten an organised control without the user's explicit consent and a
