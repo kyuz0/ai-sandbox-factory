@@ -1,6 +1,6 @@
 {
-  "checked_at": "2026-12-06T14:30:36.517138+00:00",
-  "candidate_run": "47660885904",
+  "checked_at": "2026-12-06T15:38:38.068209+00:00",
+  "candidate_run": "47667751266",
   "components": {
     "pi": {
       "current": "1.8.0",
@@ -40,17 +40,17 @@
     },
     "npm": {
       "current": "locked packages",
-      "available": [
-        "ai_sandbox_factory/containers/dev/browser/package.json: compatible dependency lock refreshed"
-      ],
-      "changed": true,
-      "status": "updated"
-    },
-    "python": {
-      "current": "resolved document and AWS SDK packages",
       "available": "unchanged",
       "changed": false,
       "status": "current"
+    },
+    "python": {
+      "current": "resolved document and AWS SDK packages",
+      "available": [
+        "ai_sandbox_factory/containers/dev/document-requirements"
+      ],
+      "changed": true,
+      "status": "updated"
     },
     "bases": {
       "current": "declared base tags",
@@ -90,11 +90,8 @@
     },
     "extensions": {
       "current": "reviewed extension sources",
-      "available": [
-        "pi-local-model-manager: 3f6c245c7af0ff3b675cd6b2ea9ab92937eda3a2 \u2192 b679aaf3f9a9b9cea6dbd00eba3bd30565bd7294",
-        "frostpi: 31770fb09426a8d87c702ab548b90b0bef955d59 \u2192 8e9101215e0aa06159ce6162d443eff99fdd66fd"
-      ],
-      "changed": true,
+      "available": "unchanged",
+      "changed": false,
       "checked_paths": {
         "pi-session-naming": {
           "main": "4f2ca1bad44d0d30365bab68785ed3d8d3b8e932",
@@ -107,7 +104,7 @@
           "content_changed": false
         }
       },
-      "status": "updated"
+      "status": "current"
     },
     "host": {
       "current": "Factory host dependencies",
@@ -137,6 +134,6 @@
       "status": "current"
     }
   },
-  "base_commit": "e0c27e1bba07ecbaa2f0400716fc1f5d878483cb",
-  "review_head": "e8341174fd0b525e569f42d79a7fd2b47c845fd3"
+  "base_commit": "f5c7cc40894645691a414cffd4929473f21b2d4f",
+  "review_head": "e718e7255bd3d7dfdad17d9f53cf4791b8e36a78"
 }

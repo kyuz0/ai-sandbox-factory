@@ -50,7 +50,7 @@ pymupdf-layout==2.2
 pymupdf4llm==2.2
 pypandoc==1.17
 pyparsing==3.3.3
-pypdf==7.2.0
+pypdf==7.3.0
 pypdf2==3.0.1
 pypdfium2==5.15.2
 pytesseract==0.3.13
