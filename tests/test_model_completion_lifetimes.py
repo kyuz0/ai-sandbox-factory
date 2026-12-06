@@ -66,6 +66,8 @@ class HiddenModelJobs(unittest.IsolatedAsyncioTestCase):
                         saved_job = job
                     connected = operation == 'save' and not fail or operation == 'remove' and fail
                     self.assertEqual('together' in fields.saved, connected)
+                    await wait_for(pilot, lambda: any(b.name == 'edit:together'
+                                                     for b in fields.query('.hosted-row Button')) == connected)
                     buttons = [b.name for b in fields.query('.hosted-row Button')]
                     self.assertEqual('edit:together' in buttons, connected)
                     status = str(fields.query_one('#hosted-message').render())
@@ -241,9 +243,29 @@ class HiddenModelJobs(unittest.IsolatedAsyncioTestCase):
                 results.highlighted = 1
                 await pilot.pause()
                 self.assertEqual(dialog.filtered[results.highlighted]['id'], 'model-2')
+                held = []
+                post = results.post_message
+
+                def delay_highlight(message):
+                    if isinstance(message, OptionList.OptionHighlighted):
+                        held.append(message)
+                        return True
+                    return post(message)
+
+                with patch.object(results, 'post_message', side_effect=delay_highlight):
+                    release.set()
+                    await wait_for(pilot, lambda: job not in app.job_completions)
+                    self.assertEqual(results.highlighted, 0)
+                    self.assertEqual(dialog.filtered[results.highlighted]['id'], 'model-2')
+                    self.assertTrue(held, 'The refreshed selection event was not gated')
+                    self.assertTrue(dialog.query_one('#model-save', Button).disabled)
+                    for message in held:
+                        post(message)
+                    await wait_for(pilot, lambda: results.highlighted == 0 and
+                                   dialog.filtered[0]['id'] == 'model-2' and
+                                   not dialog.query_one('#model-save', Button).disabled)
             finally:
                 release.set()
-            await wait_for(pilot, lambda: job not in app.job_completions)
             self.assertEqual(results.highlighted, 0)
             self.assertEqual(dialog.filtered[results.highlighted]['id'], 'model-2')
             self.assertFalse(dialog.query_one('#model-save', Button).disabled)
