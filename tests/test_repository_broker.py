@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 import unittest
 
-from repository_fixture import Companion, Provider, broker, certificate, store
+from repository_fixture import Companion, Provider, UnixHTTP, broker, certificate, store
 
 
 class RepositoryBroker(unittest.TestCase):
@@ -64,6 +64,27 @@ class RepositoryBroker(unittest.TestCase):
             status, _, _ = self.companion.request('POST', path, {'token': 'replacement'})
             self.assertEqual(status, 404)
         self.assertEqual(self.companion.store.records[self.id]['token'], 'synthetic-private-token')
+
+    def test_early_rejection_is_read_after_the_request_body_write_breaks(self):
+        self.companion.token(self.repo)
+        send = UnixHTTP.send
+        body = json.dumps({'token': 'replacement'}).encode()
+        writes = []
+
+        def send_with_rejected_body(client, data):
+            if data == body:
+                writes.append(data)
+                raise BrokenPipeError(errno.EPIPE, 'synthetic closed request body')
+            return send(client, data)
+
+        with patch.object(UnixHTTP, 'send', send_with_rejected_body):
+            status, headers, response = self.companion.request('POST', '/_factory/save-token', {'token': 'replacement'})
+        self.assertEqual(status, 404)
+        self.assertIn(b'does not provide that route', response)
+        self.assertIn(headers['X-Factory-Request-ID'].encode(), response)
+        self.assertEqual(writes, [body])
+        self.assertEqual(self.companion.store.records[self.id]['token'], 'synthetic-private-token')
+        self.assertEqual(self.provider.events, [])
 
     def test_connection_metadata_contains_only_active_public_choices(self):
         self.companion.token(self.repo)
