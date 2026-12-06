@@ -654,7 +654,7 @@ code-server version pinned by Factory. Select only the agent being checked:
 
 ```sh
 PYTHONPATH=. .venv/bin/python tests/native_browser_editor.py claude \
-  --code-server /path/to/code-server-4.146.0-linux-amd64 --chromium /path/to/chromium \
+  --code-server /path/to/code-server-4.149.0-linux-amd64 --chromium /path/to/chromium \
   --output /tmp/factory-claude-editor \
   --controls --attachments --browser --credential-attack --deny --reload --cancel --web-search
 ```
@@ -726,7 +726,7 @@ copy once, then add `--code-server` with the same directory to the browser check
 
 ```sh
 .venv/bin/python ai_sandbox_factory/containers/dev/patch-code-server-workspace.py \
-  /path/to/code-server-4.146.0-linux-amd64
+  /path/to/code-server-4.149.0-linux-amd64
 ```
 
 The `--code-server` examples below use this prepared extraction. Fixtures verify
@@ -846,7 +846,7 @@ For authenticated local discovery, run the following after installing Playwright
 and Chromium.
 
 ```sh
-.venv/bin/python tests/local_model_keys.py --code-server-archive /path/to/code-server-4.146.0-linux-amd64.tar.gz
+.venv/bin/python tests/local_model_keys.py --code-server-archive /path/to/code-server-4.149.0-linux-amd64.tar.gz
 ```
 
 The fixture creates and deletes a Podman sandbox, serves two protected model
@@ -894,7 +894,7 @@ so a failure in one mode does not skip the rest.
 
 ```sh
 .venv/bin/python tests/frostpi_editor.py \
-  --image FACTORY_IMAGE --code-server /path/to/code-server-4.146.0-linux-amd64 \
+  --image FACTORY_IMAGE --code-server /path/to/code-server-4.149.0-linux-amd64 \
   --subagents automatic --output /tmp/factory-subagents-automatic
 ```
 
@@ -1196,7 +1196,7 @@ podman build -t localhost/factory-inference-check ai_sandbox_factory/containers/
 .venv/bin/python tests/inference_container.py --image localhost/factory-inference-check --dev-image YOUR_FACTORY_DEV_IMAGE
 .venv/bin/python tests/hosted_container.py \
   --image YOUR_FACTORY_DEV_IMAGE --inference-image localhost/factory-inference-check \
-  --code-server /path/to/code-server-4.146.0-linux-amd64 --output /tmp/factory-hosted-editor
+  --code-server /path/to/code-server-4.149.0-linux-amd64 --output /tmp/factory-hosted-editor
 .venv/bin/python tests/inference_lifecycle.py --dev-image YOUR_FACTORY_DEV_IMAGE
 ```
 
@@ -1788,7 +1788,7 @@ pinned editor archive:
 
 ```sh
 PYTHONPATH=tests:. .venv/bin/python tests/browser_editor_updates.py \
-  --image CACHED_PI_IMAGE --archive /path/to/code-server-4.146.0-linux-amd64.tar.gz
+  --image CACHED_PI_IMAGE --archive /path/to/code-server-4.149.0-linux-amd64.tar.gz
 ```
 
 This disposable fixture opens and authenticates the actual editor before updating
@@ -2033,7 +2033,7 @@ use a cached Factory image and an extracted copy of the pinned code-server:
 
 ```sh
 .venv/bin/python tests/browser_editor_watching.py \
-  --image FACTORY_IMAGE --code-server /path/to/code-server-4.146.0-linux-amd64 \
+  --image FACTORY_IMAGE --code-server /path/to/code-server-4.149.0-linux-amd64 \
   --output /tmp/factory-watcher-results
 ```
 
