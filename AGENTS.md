@@ -405,7 +405,10 @@ native tool activation and formatting when wrapping execution.
   predicate must belong to the new worker or request; a previous review can
   already satisfy a non-empty-state check. Wait for the exact refresh and
   assert its newly rendered result. Screen-stack insertion precedes
-  completed mounting; await the mounted view before a test tears it down. Test
+  completed mounting; await the mounted view before a test tears it down. Await
+  `pop_screen()` before a second removal; the underlying screen becomes current
+  before teardown finishes. Keep forced teardown gates scoped after readiness
+  and release them in `finally`. Test
   real Q/Ctrl+Q dispatch separately from forced task cancellation. For real subprocesses, wait for
   a worker milestone and include its status and recent output on timeout.
 - Give tests that mock lifecycle work a private lock directory and pass the same
