@@ -20,7 +20,11 @@ def request(url, path='/?folder=/workspace', *, method='GET', body=None, headers
     connection = (http.client.HTTPSConnection(target.hostname, target.port, context=context, timeout=20)
                   if context else http.client.HTTPConnection(host_platform.listen_address(target.hostname), target.port, timeout=20))
     try:
-        connection.request(method, path, body, headers or {})
+        try:
+            connection.request(method, path, body, headers or {})
+        except BrokenPipeError:
+            # An early rejection can close the request body before its response is read.
+            pass
         response = connection.getresponse()
         return response.status, dict(response.getheaders()), response.read()
     finally:

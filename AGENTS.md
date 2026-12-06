@@ -257,6 +257,19 @@ native tool activation and formatting when wrapping execution.
 
 ## Async work and test isolation
 
+- Test runners must own their imports and default discovery independently of the
+  caller's working directory or installed checkout. Empty discovery and empty
+  selected shards are failures, not successful validation. Exercise each public
+  invocation mode from another directory with a shadow package present.
+- For asynchronous test changes, identify the producer, queued consumer and
+  observable completion before choosing a wait. Independently delay each queue
+  in a regression. Keep real animations and the original behavioral assertions;
+  a longer sleep or weaker assertion does not fix ordering. Screenshot fixtures
+  use the same completion helpers as geometry tests before positioning a target.
+- An HTTP fixture must read an available early rejection after a broken request
+  body pipe without resending it. Preserve response status and diagnostics, and
+  keep genuine transport failure visible alongside permitted-request coverage.
+
 - Verify changed test harnesses on the declared minimum and latest stable Python before publishing.
   Mock shared operation boundaries with their real signatures, including keyword-only
   parameters, and keep a permitted call through the actual entry point. Arrange a

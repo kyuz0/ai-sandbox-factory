@@ -12,7 +12,7 @@ import subprocess
 from threading import Thread
 import time
 
-from playwright.sync_api import TimeoutError as BrowserTimeout
+from playwright.sync_api import TimeoutError as BrowserTimeout, expect
 
 MODES = {
     'disabled': ('disabled',),
@@ -751,7 +751,10 @@ def check_frostpi_subagents(page, frame, send, workspace, inside, output, mode, 
                     widget.get_by_role('button', name='View transcript for Juniper').wait_for(timeout=30_000)
                 else:
                     widget.wait_for(timeout=15_000)
-                page.wait_for_timeout(500)
+                expect(widget.get_by_role('listitem')).to_have_count(2, timeout=15_000)
+                if item == 'named':
+                    expect(widget.get_by_role('button', name='View transcript for Atlas')).to_be_visible()
+                    expect(widget).to_contain_text(re.compile(r'Running\s*·\s*(?:<1s|\d+s)'), timeout=15_000)
                 page.screenshot(path=str(output / f'frostpi-{item}-running.png'))
                 label = widget.inner_text()
                 assert 'PI_SUBAGENT_ASYNC_JSON:' not in label, 'FrostPi displayed raw subagent status JSON'

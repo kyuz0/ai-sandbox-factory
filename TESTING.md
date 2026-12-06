@@ -34,6 +34,19 @@ checks that Git dependencies are on their main branches and promoted images matc
 their build inputs. These checks supplement the full suites and final release
 freshness check.
 
+The geometry runner resolves imports and default discovery from its own checkout.
+It supports no arguments for the full suite, explicit unittest names, and
+`--shard INDEX COUNT`; an empty run or shard fails. Explicit unittest discovery
+arguments retain their selected directory. Its ownership regression runs these
+entry points from another directory with a conflicting package on `PYTHONPATH`.
+
+For section geometry, use `tui_geometry.settle_scroll(pilot, section, scroller)`
+before positioning or checking controls. It waits for the section's queued reveal,
+the scroller's queued movement, and scheduled animations. The regression delays
+each queue independently. Screenshot fixtures use `settle_capture` before final
+positioning. Wait for an exact model selection, rendered summary or debounce
+callback when that result matters; a fixed sleep is not completion evidence.
+
 Workflow changes also require `actionlint .github/workflows/*.yml`. CI uses the
 official actionlint image at an explicit release version; the existing daily
 `ci-tools` dependency refresh updates it alongside the scanner. Corrected PR

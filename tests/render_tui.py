@@ -18,7 +18,7 @@ from unittest.mock import patch
 root = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(root), str(root / 'tests')]
 from test_tui import FakeService
-from tui_geometry import check_checkbox_alignment, check_dropdown_layout, check_input_layout, check_table_layout
+from tui_geometry import settle_capture, check_checkbox_alignment, check_dropdown_layout, check_input_layout, check_table_layout
 from test_hosted_models_ui import ModelService
 from ai_sandbox_factory import sandbox, registry, host_platform
 from ai_sandbox_factory.sandbox_jobs import CreationJob, Job, RebuildJob
@@ -100,8 +100,6 @@ async def capture(size):
                             if isinstance(parent, Collapsible):
                                 parent.collapsed = False
                         s.collapsed = False
-                        await pilot.pause()
-                        s.scroll_visible(top=True, animate=False)
                     await pilot.pause()
                     await app.workers.wait_for_complete()
                     await pilot.pause()
@@ -113,6 +111,12 @@ async def capture(size):
                         await pilot.pause()
                         widget.focus()
                         await pilot.pause()
+                    await settle_capture(pilot, app.screen)
+                    target = widget if focus else s if section else None
+                    if target is not None:
+                        target.scroll_visible(top=not bool(focus), animate=False, immediate=True)
+                        await pilot.pause()
+                        assert target.region.width and target.region.overlaps(app.screen.content_region), name
                     p = out / f'{name}-{size[0]}x{size[1]}.svg'
                     p.write_text(app.export_screenshot())
                     if isinstance(app.screen, CreateSSHDialog):

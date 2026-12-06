@@ -13,6 +13,7 @@ from ai_sandbox_factory.sandbox_tui import Cockpit
 from ai_sandbox_factory.sandbox_jobs_ui import JobDetails
 from ai_sandbox_factory.tui_widgets import Checkbox
 from test_tui import FakeService
+from tui_geometry import settle_scroll
 
 
 class EditorUI(unittest.IsolatedAsyncioTestCase):
@@ -55,8 +56,8 @@ class EditorUI(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(fields.collect()['allow_uploads'])
                 screen.query_one('#editor-connection', Collapsible).collapsed = False
                 screen.query_one('#editor-auth', Checkbox).value = True
-                await pilot.pause()
-                screen.query_one('#editor-password').scroll_visible(animate=False)
+                await settle_scroll(pilot, screen.query_one('#editor-connection'), screen.query_one('.form'))
+                screen.query_one('#editor-password').scroll_visible(animate=False, immediate=True)
                 await pilot.pause()
                 password = screen.query_one('#editor-password', Input)
                 generate = screen.query_one('#editor-generate', Button)
@@ -84,6 +85,7 @@ class EditorUI(unittest.IsolatedAsyncioTestCase):
             screen = self.app.screen
             screen.query_one('#editor-connection', Collapsible).collapsed = False
             screen.query_one('#editor-port', Input).value = 'invalid'
+            await settle_scroll(pilot, screen.query_one('#editor-connection'), screen.query_one('.form'))
             await pilot.click('#editor-save')
             await pilot.pause()
             feedback = screen.query_one('#editor-port-error')
@@ -104,10 +106,10 @@ class EditorUI(unittest.IsolatedAsyncioTestCase):
             screen = self.app.screen
             screen.query_one('#editor-connection', Collapsible).collapsed = False
             screen.query_one('#editor-auth', Checkbox).value = True
-            await pilot.pause()
+            await settle_scroll(pilot, screen.query_one('#editor-connection'), screen.query_one('.form'))
             screen.query_one('#editor-auth', Checkbox).focus()
             await pilot.press('tab')
-            await pilot.pause()
+            await pilot.wait_for_scheduled_animations()
             password = screen.query_one('#editor-password', Input)
             self.assertIs(screen.focused, password)
             self.assertGreaterEqual(password.region.y, screen.query_one('.form').content_region.y)

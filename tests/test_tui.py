@@ -16,7 +16,7 @@ from ai_sandbox_factory.sandbox_jobs_ui import JobDetails
 from ai_sandbox_factory.sandbox_tui import Cockpit, Confirm, NewSandbox, SettingsForm, CreationRequest, DEFAULT_SETTINGS, Service, SettingsMenu, MoreActions, SandboxTable
 from textual.widgets import Input, Button, Collapsible, DataTable, Checkbox, TextArea, OptionList, Static, Label
 from textual_fspicker.parts import DirectoryNavigation
-from tui_geometry import check_table_layout
+from tui_geometry import check_table_layout, settle_scroll
 
 class FakeService:
     def __init__(self,records): self.records=records;self.calls=[]
@@ -161,9 +161,9 @@ class TUITests(unittest.TestCase):
             voice.collapsed = True
             await pilot.pause()
             voice.collapsed = False
-            await pilot.pause()
+            await settle_scroll(pilot, voice, form.query_one('.form'))
             field = form.query_one('#voice-model', Input)
-            field.scroll_visible(animate=False)
+            field.scroll_visible(animate=False, immediate=True)
             await pilot.pause()
             self.assertEqual(field.value, 'speech-demo')
             self.assertGreater(field.region.width, 15)

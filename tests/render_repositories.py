@@ -14,7 +14,7 @@ from ai_sandbox_factory.repository_ui import CreateSSHDialog
 from ai_sandbox_factory.sandbox_tui import Cockpit, SSHScreen
 from test_repositories_ui import SIZES, record
 from test_tui import FakeService
-from tui_geometry import check_checkbox_alignment, check_dropdown_layout, check_input_layout
+from tui_geometry import settle_capture, check_checkbox_alignment, check_dropdown_layout, check_input_layout
 
 
 async def capture(output, size):
@@ -26,6 +26,7 @@ async def capture(output, size):
         async with app.run_test(size=size) as pilot:
             await app.workers.wait_for_complete()
             async def shot(name):
+                await settle_capture(pilot, app.screen)
                 await pilot.pause()
                 check_input_layout(app.screen)
                 check_dropdown_layout(app.screen)

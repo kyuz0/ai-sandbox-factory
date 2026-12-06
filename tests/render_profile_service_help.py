@@ -11,6 +11,7 @@ from textual.widgets import Button, Static
 from ai_sandbox_factory import sandbox
 from ai_sandbox_factory.sandbox_tui import AppliedProfile, Cockpit, DEFAULT_SETTINGS, SettingsForm, preset
 from test_tui import FakeService
+from tui_geometry import settle_capture
 
 
 async def capture(output,size):
@@ -26,15 +27,14 @@ async def capture(output,size):
         async with app.run_test(size=size) as pilot:
             await app.workers.wait_for_complete()
             async def shot(name):
-                await pilot.pause()
-                await pilot.wait_for_scheduled_animations()
+                await settle_capture(pilot, app.screen)
                 for button in app.screen.query(Button):
                     if button.display and button.region.height:
                         assert button.region.height==1,(name,button.id,button.region)
                 close=app.screen.query('#close-profile-services-help')
                 if close:
                     assert app.screen.query_one('#confirm-box').content_region.contains_region(close.first().region)
-                    app.screen.query_one('#profile-details-body').scroll_home(animate=False)
+                    app.screen.query_one('#profile-details-body').scroll_home(animate=False, immediate=True)
                 (output/f'{name}-{size[0]}x{size[1]}.svg').write_text(app.export_screenshot())
             for agent in ('pi','codex'):
                 draft=preset('developer-postgres',copy.deepcopy(DEFAULT_SETTINGS))
