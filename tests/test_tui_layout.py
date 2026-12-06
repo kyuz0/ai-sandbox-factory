@@ -314,6 +314,29 @@ class TUILayoutTests(unittest.TestCase):
             await pilot.press('escape')
             await pilot.press('q')
 
+    async def test_voice_section_is_separate_from_provider_library_help(self):
+        for size in ((80, 24), (120, 40), (220, 50)):
+            with self.subTest(size=size):
+                app = self.app()
+                async with app.run_test(size=size) as pilot:
+                    await self.ready(app, pilot)
+                    await app.push_screen(SettingsForm(self.draft(), section='hosted-section'))
+                    await pilot.pause()
+                    hint = app.screen.query_one('#provider-library-help', Static)
+                    voice = app.screen.query_one('#voice-input-section', Collapsible)
+                    title = voice.query_one('CollapsibleTitle')
+                    form = app.screen.query_one('.form')
+                    for collapsed in (True, False):
+                        with self.subTest(collapsed=collapsed):
+                            voice.collapsed = collapsed
+                            await pilot.pause()
+                            hint.scroll_visible(animate=False, immediate=True)
+                            title.scroll_visible(animate=False, immediate=True)
+                            await pilot.pause()
+                            self.assertTrue(form.content_region.contains_region(hint.region))
+                            self.assertTrue(form.content_region.contains_region(title.region))
+                            self.assertEqual(title.region.y - hint.region.bottom, 1)
+
     async def test_create_and_edit_share_category_names_and_order(self):
         from ai_sandbox_factory.settings_catalog import CATEGORIES
         expected_order = ['Model Providers', 'Editor', 'Folders', 'Network and Web Search', 'Approvals & sandbox',

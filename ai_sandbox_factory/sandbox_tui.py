@@ -3350,7 +3350,8 @@ class SettingsForm(Screen):
                                     yield Static(('Stored in the separate inference container. ' if info.get('inference') else '')
                                                  + f'Optional. Configure later in {MODEL_PROVIDERS_PATH}.', classes='setting-help')
                                     yield Feedback('', id='source-'+name+'-'+key+'-error', markup=False)
-            yield Static('Open Library… from the home screen to install provider plugins.', classes='setting-help')
+            yield Static('Open Library… from the home screen to install provider plugins.',
+                         id='provider-library-help', classes='setting-help')
             from .settings_catalog import VOICE_INPUT
             yield from self.compose_voice_input(VOICE_INPUT, value, selected)
 
@@ -4568,6 +4569,7 @@ class Cockpit(App):
     #hosted-section Button:focus, ModelsScreen Button:focus,
     .key-dialog Button:focus, LocalKeysDialog Button:focus { text-style: bold underline; }
     Collapsible { margin-bottom: 1; padding: 0; border: none; }
+    #provider-library-help { margin-bottom: 1; }
     CollapsibleTitle { text-style: bold; }
     CollapsibleTitle:focus { text-style: bold underline; }
     Collapsible > Contents { padding: 1 3; }
