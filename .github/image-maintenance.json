@@ -1,6 +1,6 @@
 {
-  "checked_at": "2026-12-06T10:34:04.198549+00:00",
-  "candidate_run": "47638801573",
+  "checked_at": "2026-12-06T11:53:46.386854+00:00",
+  "candidate_run": "47645908442",
   "components": {
     "pi": {
       "current": "1.8.0",
@@ -48,11 +48,9 @@
     },
     "python": {
       "current": "resolved document and AWS SDK packages",
-      "available": [
-        "ai_sandbox_factory/containers/dev/document-requirements"
-      ],
-      "changed": true,
-      "status": "updated"
+      "available": "unchanged",
+      "changed": false,
+      "status": "current"
     },
     "bases": {
       "current": "declared base tags",
@@ -92,10 +90,8 @@
     },
     "extensions": {
       "current": "reviewed extension sources",
-      "available": [
-        "pi-local-model-manager: 04c2098c44eafa9c4335606c44691e33437a704a \u2192 3f6c245c7af0ff3b675cd6b2ea9ab92937eda3a2"
-      ],
-      "changed": true,
+      "available": "unchanged",
+      "changed": false,
       "checked_paths": {
         "pi-session-naming": {
           "main": "4f2ca1bad44d0d30365bab68785ed3d8d3b8e932",
@@ -108,7 +104,7 @@
           "content_changed": false
         }
       },
-      "status": "updated"
+      "status": "current"
     },
     "host": {
       "current": "Factory host dependencies",
@@ -138,6 +134,6 @@
       "status": "current"
     }
   },
-  "base_commit": "16d1c39b9f3f0d64093b72404dc59942a007fe95",
-  "review_head": "9cec88db4145c8cabdc3190e791fe7d81b189e08"
+  "base_commit": "675ef675c705851c9bb37af351a38f1871731ab9",
+  "review_head": "624881159fb3324ca3673d31924d0cbd91035c79"
 }
