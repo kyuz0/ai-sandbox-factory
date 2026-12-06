@@ -1,6 +1,6 @@
 {
-  "checked_at": "2026-12-05T15:40:29.351171+00:00",
-  "candidate_run": "47537442315",
+  "checked_at": "2026-12-06T10:34:04.198549+00:00",
+  "candidate_run": "47638801573",
   "components": {
     "pi": {
       "current": "1.8.0",
@@ -40,15 +40,19 @@
     },
     "npm": {
       "current": "locked packages",
-      "available": "unchanged",
-      "changed": false,
-      "status": "current"
+      "available": [
+        "ai_sandbox_factory/containers/dev/browser/package.json: compatible dependency lock refreshed"
+      ],
+      "changed": true,
+      "status": "updated"
     },
     "python": {
       "current": "resolved document and AWS SDK packages",
-      "available": "unchanged",
-      "changed": false,
-      "status": "current"
+      "available": [
+        "ai_sandbox_factory/containers/dev/document-requirements"
+      ],
+      "changed": true,
+      "status": "updated"
     },
     "bases": {
       "current": "declared base tags",
@@ -88,8 +92,10 @@
     },
     "extensions": {
       "current": "reviewed extension sources",
-      "available": "unchanged",
-      "changed": false,
+      "available": [
+        "pi-local-model-manager: 04c2098c44eafa9c4335606c44691e33437a704a \u2192 3f6c245c7af0ff3b675cd6b2ea9ab92937eda3a2"
+      ],
+      "changed": true,
       "checked_paths": {
         "pi-session-naming": {
           "main": "4f2ca1bad44d0d30365bab68785ed3d8d3b8e932",
@@ -102,7 +108,7 @@
           "content_changed": false
         }
       },
-      "status": "current"
+      "status": "updated"
     },
     "host": {
       "current": "Factory host dependencies",
@@ -120,8 +126,8 @@
       "status": "current"
     },
     "ci-tools": {
-      "current": "CI scanner and setup action",
-      "available": "Trivy 0.77.0, setup-trivy v0.3.1",
+      "current": "CI scanner, setup action and workflow linter",
+      "available": "Trivy 0.77.0, setup-trivy v0.3.1, actionlint 1.7.12",
       "changed": false,
       "status": "current"
     },
@@ -132,6 +138,6 @@
       "status": "current"
     }
   },
-  "base_commit": "c9c2ce2f454e34b5950d44caeedd2d00c055260a",
-  "review_head": "6c275db69d8d049ed4d9f17b487c12822c70ce2e"
+  "base_commit": "16d1c39b9f3f0d64093b72404dc59942a007fe95",
+  "review_head": "9cec88db4145c8cabdc3190e791fe7d81b189e08"
 }
