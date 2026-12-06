@@ -42,6 +42,9 @@ jobs:
   release-preflight:
     name: Release dependency preflight
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       package_changed: ${{ steps.package.outputs.changed }}
     steps:
@@ -107,6 +110,12 @@ jobs:
           if json.loads(path.read_text())['images']:
               validate_index(path)
           PYTHON
+      - name: Require changed promotion records to identify the verified index
+        if: inputs.candidate_index == ''
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PROMOTION_BASE: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+        run: python scripts/factory_image_evidence.py --base "$PROMOTION_BASE"
       - uses: ./.github/actions/setup-release-inspection
         if: steps.package.outputs.changed == 'true' && steps.retained.outputs.exists != 'true'
         with:

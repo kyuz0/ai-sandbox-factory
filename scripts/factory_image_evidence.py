@@ -158,6 +158,42 @@ def verify_candidate_index(run_id, expected, *, run=subprocess.run):
                              'Select the indexed commit from that run.')
 
 
+def verify_promotion_change(root, base=None, *, run=subprocess.run):
+    """Verify a changed promotion pair before starting expensive integration jobs."""
+    root = Path(root)
+
+    def git(*arguments):
+        result = subprocess.run(['git', *arguments], cwd=root, capture_output=True, text=True,
+                                stdin=subprocess.DEVNULL)
+        if result.returncode:
+            raise ValueError(f'Cannot compare promoted image inputs at {base!r} (exit {result.returncode}): '
+                             f'{result.stderr.strip()}. Select an available base revision.')
+        return result.stdout.strip()
+
+    if base and set(base) == {'0'}:
+        base = git('hash-object', '-w', '-t', 'tree', '--stdin')
+    base = base or git('merge-base', 'HEAD', 'origin/main')
+    if not git('diff', '--name-only', base, 'HEAD', '--', INDEX, REPORT):
+        # Unchanged releases can use their retained evidence after Actions expires.
+        print('Promoted image index and report are unchanged; retaining their existing evidence.')
+        return False
+    snapshot = read_object(root / INDEX)
+    if snapshot.get('version') != 1 or not isinstance(snapshot.get('images'), dict):
+        raise ValueError(f'{root / INDEX}: expected version 1 and an images object. Restore a valid promoted index.')
+    if not snapshot.get('images'):
+        if git('ls-tree', '--name-only', base, '--', INDEX):
+            previous = json.loads(git('show', f'{base}:{INDEX}'))
+            if previous.get('images'):
+                raise ValueError(f'{root / INDEX}: an empty index would remove previously promoted images. '
+                                 'Restore the verified index; this is not an initial bootstrap.')
+        print('The bootstrap index contains no prebuilt images to promote.')
+        return False
+    run_id = str(read_object(root / REPORT).get('candidate_run') or '')
+    verify_candidate_index(run_id, snapshot, run=run)
+    print(f'Promoted image index matches verified candidate run {run_id}.')
+    return True
+
+
 def download_release(tag, directory, run):
     directory.mkdir()
     run(['gh', 'release', 'download', tag, '--repo', REPOSITORY, '--pattern', ARCHIVE,
@@ -251,3 +287,11 @@ def load_reusable_evidence(expected, destination, *, baseline_commit, run=subpro
         if run_id and download_run(run_id, candidate, remaining, run):
             proven.update(collect_roles(candidate, remaining, destination, include_reviews=False))
     return proven
+
+
+if __name__ == '__main__':
+    import argparse
+    parser = argparse.ArgumentParser(description='Verify changed image promotion metadata before integration tests.')
+    parser.add_argument('--base', help='PR base or previous main revision; defaults to the main merge base.')
+    arguments = parser.parse_args()
+    verify_promotion_change(Path(__file__).resolve().parents[1], arguments.base)

@@ -34,6 +34,14 @@ checks that Git dependencies are on their main branches and promoted images matc
 their build inputs. These checks supplement the full suites and final release
 freshness check.
 
+Commit `.github/image-maintenance.json` together with its promoted
+`ai_sandbox_factory/images.lock.json`. Preflight verifies a changed pair against
+the selected run's complete candidate-index artifact before the integration jobs.
+Run `python scripts/factory_image_evidence.py --base BASE_REVISION` locally for
+the same check. Unchanged pairs retain their release evidence without requiring
+expired Actions artifacts; in-progress reusable candidate runs validate their
+index after its upload.
+
 The geometry runner resolves imports and default discovery from its own checkout.
 It supports no arguments for the full suite, explicit unittest names, and
 `--shard INDEX COUNT`; an empty run or shard fails. Explicit unittest discovery

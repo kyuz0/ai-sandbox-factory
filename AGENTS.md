@@ -429,6 +429,9 @@ native tool activation and formatting when wrapping execution.
   and verify matching candidates through the existing image workflow. Validate
   the committed image index against the current recipes first; source-only test
   results do not make the previous release's image index current.
+  Keep the promoted report and index together. Verify the report's candidate run
+  against the complete emitted index when either changes, before long checks;
+  matching recipes alone do not establish matching publication receipts.
 
 - HARD GATE — actionable errors throughout AI Sandbox Factory: never hide a
   failure behind “invalid”, “failed” or “unavailable” alone. Identify the operation

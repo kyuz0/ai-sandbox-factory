@@ -110,6 +110,14 @@ class ReleaseRetry(unittest.TestCase):
             check_input = next(step for step in preflight if command in step.get('run', ''))
             self.assertNotIn('if', check_input)
         self.assertTrue(any(step.get('uses', '').startswith('docker://rhysd/actionlint:') for step in preflight))
+        promotion = next(step for step in preflight if 'scripts/factory_image_evidence.py' in step.get('run', ''))
+        self.assertEqual(promotion['if'], "inputs.candidate_index == ''")
+        self.assertIn('github.event.pull_request.base.sha', promotion['env']['PROMOTION_BASE'])
+        self.assertIn('github.event.before', promotion['env']['PROMOTION_BASE'])
+        self.assertEqual(promotion['env']['GITHUB_TOKEN'], '${{ github.token }}')
+        self.assertEqual(jobs['release-preflight']['permissions'], {'contents': 'read', 'actions': 'read'})
+        self.assertLess(preflight.index(promotion), preflight.index(next(
+            step for step in preflight if '--check-only' in step.get('run', ''))))
         self.assertFalse(any('check_dependency_main.py' in step.get('run', '') for step in jobs['package']['steps']))
         classify = next(step for step in preflight if step.get('id') == 'package')
         for condition in ("github.event_name == 'push'", "github.ref == 'refs/heads/main'", "inputs.candidate_index == ''"):
