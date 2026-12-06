@@ -55,6 +55,13 @@ each queue independently. Screenshot fixtures use `settle_capture` before final
 positioning. Wait for an exact model selection, rendered summary or debounce
 callback when that result matters; a fixed sleep is not completion evidence.
 
+`tests/browser_geometry.py --output OUTPUT` forces a missing rectangle followed
+by a relocated control in a real cross-origin iframe, with synchronous and
+asynchronous Playwright. It also rejects permanent hiding and host occlusion.
+Required coordinate checks use its current locator rectangle; optional host
+controls use one visibility-and-geometry snapshot. The CI navigation step runs
+this regression before container fixtures.
+
 Workflow changes also require `actionlint .github/workflows/*.yml`. CI uses the
 official actionlint image at an explicit release version; the existing daily
 `ci-tools` dependency refresh updates it alongside the scanner. Corrected PR

@@ -21,6 +21,7 @@ from ai_sandbox_factory import browser_editor, browser_shell, editor_settings, s
 from browser_editor_lifecycle import request
 from browser_frostpi_chat import chat_composer
 from browser_settings_jobs import expect_completion
+from browser_geometry import exposed_editor_box
 
 
 def exercise(state, output, *, headed=False, connectors_only=False, features_only=False, categories_only=False, overlay_only=False):
@@ -96,8 +97,7 @@ def exercise(state, output, *, headed=False, connectors_only=False, features_onl
             editor_frame = page.locator('#editor')
             assert editor_frame.bounding_box() == {'x':0, 'y':0, **page.viewport_size}
             # The exposed part of the editor's title bar still receives clicks.
-            point = centre.bounding_box()
-            assert page.evaluate('p => document.elementFromPoint(p.x + 12, p.y + 14).id', point) == 'editor'
+            exposed_editor_box(page, centre)
             centre.click(position={'x':12,'y':14})
             frame.locator('.quick-input-widget input').wait_for()
             page.keyboard.press('Escape')

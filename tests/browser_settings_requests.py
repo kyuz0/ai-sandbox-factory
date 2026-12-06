@@ -20,6 +20,7 @@ from playwright.async_api import async_playwright, expect
 from ai_sandbox_factory import browser_shell, operations, request_access, settings_controls, settings_jobs, settings_requests
 from ai_sandbox_factory.connectors.companion.request_broker import Receiver
 from ai_sandbox_factory.connectors.companion.request_store import Store
+from browser_geometry import optional_boxes, visible_box_async
 from ai_sandbox_factory.containers.dev.shared import request_contract as contract
 from ai_sandbox_factory.sandbox_options import options, write_json
 
@@ -104,10 +105,9 @@ async def check(output):
                     async def shot(name):
                         await page.screenshot(path=str(output / (name+'.png')))
                         await geometry()
-                        for identifier in ('cancel','request-approve','request-reject'):
-                            button = page.locator('#'+identifier)
-                            if await button.is_visible():
-                                bounds = await button.bounding_box()
+                        for selector, bounds in (await optional_boxes(page, ['#cancel','#request-approve','#request-reject'])).items():
+                            if bounds is not None:
+                                identifier = selector.removeprefix('#')
                                 assert bounds['width'] > 0 and bounds['x'] >= 0 and bounds['x']+bounds['width'] <= page.viewport_size['width'], (identifier,bounds)
                                 assert bounds['y']+bounds['height'] <= page.viewport_size['height'], (identifier,bounds)
                     try:
@@ -125,10 +125,10 @@ async def check(output):
                         for width,height in ((1440,900),(390,844),(320,640)):
                             await page.set_viewport_size({'width':width,'height':height})
                             bell = page.locator('#request-alert')
-                            box = await bell.bounding_box()
+                            box = await visible_box_async(bell)
                             assert box['width'] >= 28 and box['height'] >= 28, box
                             assert box['y'] == 0, box
-                            icon = await bell.locator('svg').bounding_box()
+                            icon = await visible_box_async(bell.locator('svg'))
                             assert icon['width'] == 18 and icon['height'] == 18, icon
                             assert await page.locator('#request-dot').count() == 0
                             await expect(page.locator('#request-alert-label')).to_have_text('Request')
@@ -137,7 +137,7 @@ async def check(output):
                             await expect(bell).not_to_have_css('background-color',before_hover)
                             await expect(page.locator('#toolbar')).to_be_hidden()
                             await expect(page.locator('#drawer')).to_be_hidden()
-                            dock = await page.locator('#handle-dock').bounding_box()
+                            dock = await visible_box_async(page.locator('#handle-dock'))
                             for x in (dock['x']-1,dock['x']+dock['width']+1):
                                 assert await page.evaluate('x => document.elementFromPoint(x,1).id',x) == 'editor'
                             await shot(f'request-bell-{width}')
@@ -180,7 +180,7 @@ async def check(output):
                         store.decide(instance,cancelled['id'],'cancelled')
                         await expect(page.locator('#request-alert')).to_be_hidden()
                         await expect(page.locator('#handle')).to_be_focused()
-                        idle = await page.locator('#handle').bounding_box()
+                        idle = await visible_box_async(page.locator('#handle'))
                         assert idle['width'] == 80 and idle['height'] == 16, idle
                         await page.locator('#handle').click(); await page.locator('#settings').click()
                         await page.locator('[data-section=resources]').click(); await page.locator('#memory').fill('4g')

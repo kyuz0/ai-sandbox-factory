@@ -220,6 +220,7 @@ jobs:
           python -c "$pasta_check"
       - name: Check toolbar editor navigation in Chromium and Firefox
         run: |
+          python tests/browser_geometry.py --output /tmp/factory-browser-geometry
           python tests/browser_editor_navigation.py
           python tests/browser_command_palette.py
           python tests/browser_chat_startup.py

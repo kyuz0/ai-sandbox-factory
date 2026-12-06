@@ -268,6 +268,12 @@ native tool activation and formatting when wrapping execution.
   in a regression. Keep real animations and the original behavioral assertions;
   a longer sleep or weaker assertion does not fix ordering. Screenshot fixtures
   use the same completion helpers as geometry tests before positioning a target.
+- Required browser controls need a current positive locator rectangle before
+  coordinate assertions. A prior visibility check can race a replacement.
+  Snapshot optional controls' visibility and geometry together; do not wait for
+  a legitimately removed control to return. Keep host-frame occlusion checks.
+- When monitoring CI, report failed steps while cleanup and recovery steps
+  finish. Read step conclusions rather than waiting for the job's final result.
 - An HTTP fixture must read an available early rejection after a broken request
   body pipe without resending it. Preserve response status and diagnostics, and
   keep genuine transport failure visible alongside permitted-request coverage.
