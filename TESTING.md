@@ -68,6 +68,8 @@ PYTHONPATH=.:tests .venv/bin/python -m unittest discover -s tests -p 'test_*life
 Refresh checks await the new worker and inspect its new result, rather than
 accepting state left by the previous review. Layout checks require the expected
 input IDs in the geometry helper’s result so hidden controls cannot pass unseen.
+Before positioning controls for a visibility check, finish queued section reveals
+and use `pilot.wait_for_scheduled_animations()` to finish their scrolling.
 
 The job cases exercise hidden jobs through completion and retry. They preserve
 newer screens and selections and retain completed results.
