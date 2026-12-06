@@ -128,8 +128,14 @@ class ServiceDataUI(unittest.IsolatedAsyncioTestCase):
                 await app.workers.wait_for_complete()
                 page=AppliedProfile(row,Path(temp))
                 await app.push_screen(page)
-                page.query_one('#profile-information-data',Button).focus()
+                button=page.query_one('#profile-information-data',Button)
+                form=page.query_one('.form')
+                button.focus()
+                await wait_for(pilot, lambda: app.focused is button and
+                               form.content_region.contains_region(button.region) and
+                               not app.animator.is_being_animated(form, 'scroll_y'))
                 await pilot.press('enter')
+                await wait_for(pilot, lambda: isinstance(app.screen, SavedServiceData))
                 with patch.object(service,'config',side_effect=ValueError('config.json: unreadable saved profile')):
                     await pilot.press('escape')
                     await app.workers.wait_for_complete()
