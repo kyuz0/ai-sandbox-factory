@@ -1,12 +1,15 @@
 """Saved service data is discoverable and recovery choices name their effects."""
+import asyncio
 import copy
 import json
 from pathlib import Path
 import tempfile
+from threading import Event
 import unittest
 from unittest.mock import patch
 
 from textual.widgets import Button, Input, Select, Static
+from textual import messages
 
 from ai_sandbox_factory.sandbox_tui import AppliedProfile, Cockpit, MoreActions
 from ai_sandbox_factory.service_data_ui import ExportServiceData, RestoreServiceData, SavedServiceData
@@ -27,6 +30,83 @@ def recovery_record():
 
 
 class ServiceDataUI(unittest.IsolatedAsyncioTestCase):
+    async def test_profile_return_focus_uses_completed_error_layout(self):
+        for delay_layout in (False, True):
+            with self.subTest(delay_layout=delay_layout), tempfile.TemporaryDirectory() as temp, \
+                    patch('ai_sandbox_factory.updates.available_update', return_value=None), \
+                    patch('ai_sandbox_factory.profile_services.status', return_value=[]):
+                row, _ = recovery_record()
+                service = FakeService([])
+                service.config = lambda name: copy.deepcopy(row['config'])
+                app = Cockpit(Path(temp), service)
+                async with app.run_test(size=(80, 24)) as pilot:
+                    await app.workers.wait_for_complete()
+                    page = AppliedProfile(row, Path(temp))
+                    await app.push_screen(page)
+                    control = page.query_one('#profile-information-data', Button)
+                    form = page.query_one('.form')
+                    control.focus()
+                    await wait_for(pilot, lambda: app.focused is control and
+                                   form.content_region.contains_region(control.region) and
+                                   not app.animator.is_being_animated(form, 'scroll_y'))
+                    await pilot.press('enter')
+                    await wait_for(pilot, lambda: isinstance(app.screen, SavedServiceData))
+                    error = page.query_one('#profile-information-error')
+                    previous_height = form.content_region.height
+                    held = []
+                    restored = asyncio.Event()
+                    reading, release = Event(), Event()
+                    post = page.post_message
+                    restore = page.restore_return_focus
+                    update = error.update
+
+                    def route(message):
+                        if delay_layout and isinstance(message, messages.Layout) and message.widget is not page:
+                            held.append(message)
+                            return True
+                        return post(message)
+
+                    def show_error(content=''):
+                        update(content)
+                        if not delay_layout:
+                            # Deliver the child's layout request before the screen callback.
+                            error._check_refresh()
+
+                    def return_focus(target, request):
+                        restore(target, request)
+                        restored.set()
+
+                    def read_config(name):
+                        reading.set()
+                        release.wait()
+                        raise ValueError('config.json: unreadable saved profile')
+
+                    with patch.object(page, 'post_message', side_effect=route), \
+                            patch.object(error, 'update', side_effect=show_error), \
+                            patch.object(page, 'restore_return_focus', side_effect=return_focus), \
+                            patch.object(service, 'config', side_effect=read_config):
+                        try:
+                            await pilot.press('escape')
+                            await wait_for(pilot, reading.is_set)
+                            await pilot.pause()
+                            release.set()
+                            await wait_for(pilot, restored.is_set)
+                            if delay_layout:
+                                self.assertTrue(held, 'The child layout delivery was not gated')
+                            for message in held:
+                                post(message)
+                            await app.workers.wait_for_complete()
+                            await wait_for(pilot, lambda: error.region.height > 0 and
+                                           form.content_region.height < previous_height)
+                            await pilot.pause()
+                        finally:
+                            release.set()
+                    self.assertIs(app.focused, control)
+                    self.assertIn('unreadable saved profile', str(error.render()))
+                    self.assertTrue(form.content_region.contains_region(control.region),
+                                    f'form={form.content_region}, control={control.region}, '
+                                    f'scroll={form.scroll_y}, target={form.scroll_target_y}, max={form.max_scroll_y}')
+
     async def test_password_notice_only_when_restoring_into_another_service(self):
         row,saved = recovery_record()
         row['config']['profile']['services']['other'] = copy.deepcopy(row['config']['profile']['services']['database'])
