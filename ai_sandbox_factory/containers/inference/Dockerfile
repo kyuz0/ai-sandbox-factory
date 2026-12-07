@@ -1,6 +1,6 @@
 FROM docker.io/library/node:24-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143
 # Refresh OS packages when applying a tested maintenance update, including local builds.
-ARG FACTORY_APT_REFRESH=47348271919-1
+ARG FACTORY_APT_REFRESH=47828946699-1
 ARG NPM_VERSION=12.2.3
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
