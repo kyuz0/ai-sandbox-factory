@@ -72,11 +72,24 @@ retain their jobs and release recovery.
 
 The two long container jobs can carry their original PR result onto an ordinary
 `main` merge. Their setup and Docker Hub sign-in still run. Reuse requires the
-complete Git tree, declared image index and measured host environment to match:
-runner image, Python and installed packages, build backend, kernel/user-namespace
-settings, pasta and installed browser revisions. The backend is installed from
+complete Git tree, declared image index and supported runner contract to match:
+runner image, Python packages and build backend, requested host/browser package
+versions, Podman/OCI/network/storage runtime facts, ID mappings, cgroup and
+security settings, pasta and installed browser revisions. The backend is installed from
 `build-system.requires` before measurement; these jobs build with that measured
 backend. The package job continues to check ordinary isolated wheel builds.
+Each PR and consuming runner also executes a rootless, non-root `keep-id`
+container using the gateway digest from the committed index. It checks private
+network initialization, writable and read-only mounts and the returned file's
+ownership, without making an outbound request. It removes only an image reference
+the probe introduced; failure to restore that cache state stops the job so fresh
+acquisition coverage cannot be misreported. Cloud kernel names,
+unrelated cloud packages and RAM-derived namespace ceilings remain diagnostic
+observations; they are not an identical-host guarantee. Namespace capacity must
+be positive, and the enforcement sysctls still match exactly.
+The installed Playwright CLI declares browser dependency packages through its
+simulated installation command; only that dry-run child receives a temporary
+argument recorder. The real dependency installation is unchanged.
 
 The verifier checks GitHub's repository, workflow, merged PR/head, latest complete
 successful attempt, original jobs and every required functional step. An older
@@ -86,7 +99,11 @@ The verifier binds the receipt's raw Git commit to the source SHA evaluated by
 GitHub. Receipts are data,
 not executable artifacts; their downloaded digest must match GitHub's record.
 Missing, expired, ambiguous or mismatched proof runs the checks normally and
-records the reason. Reused jobs identify the original run, attempt and job in their
+records the differing fields and values. Early `verification-inputs-*` artifacts
+retain each runner's measurements even when it must execute the full suite.
+Unavailable diagnostic or receipt uploads do not suppress the functional tests;
+missing original receipts require fresh execution.
+Reused jobs identify the original run, attempt and job in their
 summary, and cannot become new sources of original verification.
 Only a complete latest attempt can supply proof; a partial rerun that carries
 earlier job attempts forward runs fresh checks on `main`.

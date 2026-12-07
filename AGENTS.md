@@ -278,11 +278,16 @@ native tool activation and formatting when wrapping execution.
   body pipe without resending it. Preserve response status and diagnostics, and
   keep genuine transport failure visible alongside permitted-request coverage.
 - CI verification reuse carries an original successful execution, not a cache
-  success flag. Bind its complete source tree, declared images and measured host
+  success flag. Bind its complete source tree, declared images and supported runner contract
   to the same-repository PR, workflow, attempt and successful functional steps.
   Missing proof runs fresh tests. Keep current security and release freshness
   checks live, and preserve required job names and the final aggregate gate.
   Treat receipt archives as data and retain the original run's provenance.
+  Hosted runner image labels span cloud kernels and RAM-derived capacity limits.
+  Match the declared image, actual runtime versions and enforcement settings;
+  exercise rootless identity and mounts on each runner. Keep incidental host
+  observations for diagnostics and name the fields that prevent reuse. Do not
+  replace actual runtime measurements with a runner label or a package denylist.
 
 - Verify changed test harnesses on the declared minimum and latest stable Python before publishing.
   Mock shared operation boundaries with their real signatures, including keyword-only

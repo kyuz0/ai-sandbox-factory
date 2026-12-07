@@ -24,8 +24,12 @@ OPTIONAL_STEP = 'Sign in to Docker Hub for image pulls'
 SOURCE_STEP = re.compile(r'Verification source ([0-9a-f]{40})\Z')
 
 
-def command(argv, *, root=ROOT, input=None):
-    result = subprocess.run(argv, cwd=root, input=input, capture_output=True, text=True, check=False)
+class HostProbeCleanupError(RuntimeError):
+    """The original image-cache state could not be restored for fresh fixtures."""
+
+
+def command(argv, *, root=ROOT, input=None, env=None):
+    result = subprocess.run(argv, cwd=root, input=input, env=env, capture_output=True, text=True, check=False)
     if result.returncode:
         raise ValueError(f'{argv[0]} {argv[1]} exited {result.returncode}: '
                          + (result.stderr or result.stdout).strip())
@@ -53,7 +57,104 @@ def integer(value, label):
     return value
 
 
-def environment(environ):
+def browser_packages():
+    """Observe the public dry-run command's requested packages, including installed ones."""
+    with tempfile.TemporaryDirectory(prefix='factory-browser-dependencies-') as directory:
+        directory = Path(directory)
+        arguments = directory / 'arguments'
+        wrapper = directory / 'apt-get'
+        wrapper.write_text('#!/bin/sh\n'
+                           'if ! (set -C; printf "%s\\n" "$@" > "$FACTORY_BROWSER_ARGUMENTS"); then\n'
+                           '  : > "$FACTORY_BROWSER_ARGUMENTS.ambiguous"; exit 1\nfi\n')
+        wrapper.chmod(0o700)
+        command([sys.executable, '-m', 'playwright', 'install-deps', '--dry-run', 'chromium', 'firefox'],
+                env={**os.environ, 'PATH': str(directory) + os.pathsep + os.environ['PATH'],
+                     'FACTORY_BROWSER_ARGUMENTS': str(arguments)})
+        if arguments.with_suffix('.ambiguous').exists():
+            raise ValueError('Playwright dependency dry run made an ambiguous repeated package request')
+        values = arguments.read_text().splitlines()
+    if values[:3] != ['install', '-s', '--no-install-recommends'] or not values[3:]:
+        raise ValueError('Playwright dependency dry run did not declare its expected package request')
+    if any(not re.fullmatch(r'[a-z0-9][a-z0-9+.-]*', value) for value in values[3:]):
+        raise ValueError('Playwright dependency dry run returned an unexpected package name')
+    return sorted(set(values[3:]))
+
+
+def runtime_identity(info):
+    """Exclude host paths/counters, retaining actual runtime and enforcement choices."""
+    host, store = info['host'], info['store']
+    security = host['security']
+    if security['rootless'] is not True:
+        raise ValueError('Verification requires a rootless Podman runtime')
+    profile = Path(security['seccompProfilePath'])
+    def tool(value):
+        return {key: value[key] for key in ('package', 'version')}
+    network = host['networkBackendInfo']
+    return {'podman': info['version'], 'oci': {**tool(host['ociRuntime']), 'name': host['ociRuntime']['name']},
+            'conmon': tool(host['conmon']),
+            'slirp4netns': tool(host['slirp4netns']) if host.get('slirp4netns') else None,
+            'network': {'backend': host['networkBackend'],
+                **tool(network), 'dns': tool(network['dns']) if network.get('dns') else None},
+            'storage': {'driver': store['graphDriverName'], 'options': store['graphOptions']},
+            'cgroups': {'version': host['cgroupVersion'], 'manager': host['cgroupManager'],
+                        'controllers': sorted(host['cgroupControllers'])},
+            'id_mappings': {key: sorted(value, key=lambda item: tuple(sorted(item.items())))
+                            for key, value in host['idMappings'].items()},
+            'security': {key: security[key] for key in ('rootless', 'apparmorEnabled', 'seccompEnabled', 'selinuxEnabled', 'capabilities')},
+            'seccomp_profile': sha256(profile.read_bytes()).hexdigest()}
+
+
+def host_probe(root):
+    """Exercise the consuming runner's actual kernel, identity mapping and mounts."""
+    from build_factory_images import validate_index
+    reference = validate_index(root / INDEX, roles=['gateway'])['gateway']
+    presence = subprocess.run(['podman', 'image', 'exists', reference], capture_output=True, text=True, check=False)
+    if presence.returncode not in (0, 1):
+        raise ValueError(f'Cannot inspect host probe image {reference} (exit {presence.returncode}): {presence.stderr.strip()}')
+    owned = presence.returncode == 1
+    try:
+        if owned:
+            command(['podman', 'pull', reference])
+        _run_host_probe(reference)
+    finally:
+        if owned:
+            primary = sys.exception()
+            try:
+                remaining = subprocess.run(['podman', 'image', 'exists', reference],
+                                           capture_output=True, text=True, check=False)
+                if remaining.returncode == 0:
+                    command(['podman', 'rmi', '--no-prune', reference])
+                elif remaining.returncode != 1:
+                    raise ValueError(f'Image inspection exited {remaining.returncode}: {remaining.stderr.strip()}')
+            except Exception as error:
+                raise HostProbeCleanupError(f'Cannot remove probe-owned image {reference}; '
+                    f'fresh acquisition checks must not continue with its cache: {error}'
+                    + (f'; original probe error: {primary}' if primary else '')) from error
+
+
+def _run_host_probe(reference):
+    with tempfile.TemporaryDirectory(prefix='factory-verification-host-') as directory:
+        directory = Path(directory)
+        readonly, writable = directory / 'readonly', directory / 'writable'
+        readonly.mkdir()
+        writable.mkdir()
+        (readonly / 'value').write_text('preserved\n')
+        command(['podman', 'run', '--rm', '--pull=never', '--network=private', '--userns=keep-id',
+                 '--user', f'{os.getuid()}:{os.getgid()}', '--cap-drop=all',
+                 '--security-opt=no-new-privileges', '--security-opt=label=disable',
+                 '--volume', f'{readonly}:/probe-ro:ro', '--volume', f'{writable}:/probe-rw:rw',
+                 '--entrypoint', '/bin/sh', reference, '-euc',
+                 'test "$(id -u)" = "$1"; test "$1" != 0; '
+                 'test "$(cat /probe-ro/value)" = preserved; '
+                 'if (printf changed > /probe-ro/value) 2>/dev/null; then exit 1; fi; '
+                 'printf captured > /probe-rw/result', 'probe', str(os.getuid())])
+        if (readonly / 'value').read_text() != 'preserved\n' or (writable / 'result').read_text() != 'captured':
+            raise ValueError('Rootless host probe did not preserve the read-only mount and publish its writable result')
+        if (writable / 'result').stat().st_uid != os.getuid():
+            raise ValueError('Rootless host probe returned a file with the wrong mapped owner')
+
+
+def environment(environ, *, policy_root=Path('/proc/sys')):
     """Measure installed host inputs without recording paths, tokens or sign-ins."""
     image = {key: environ.get(key) for key in ('ImageOS', 'ImageVersion', 'RUNNER_ARCH')}
     if not all(isinstance(value, str) and value for value in image.values()):
@@ -62,18 +163,31 @@ def environment(environ):
     policies = {}
     for name in ('kernel/unprivileged_userns_clone', 'kernel/apparmor_restrict_unprivileged_userns',
                  'user/max_user_namespaces'):
-        path = Path('/proc/sys') / name
+        path = policy_root / name
         policies[name] = path.read_text().strip() if path.exists() else None
     # Direct-reference URLs can contain credentials. Store their fingerprint,
     # rather than putting pip's literal output in a public artifact.
     packages = command([sys.executable, '-m', 'pip', 'freeze', '--all', '--exclude-editable'])
+    browsers = sorted(path.name for path in browser_path.iterdir()
+                      if path.is_dir() and not path.name.startswith('.')) if browser_path.is_dir() else []
+    browser_job = environ.get('GITHUB_JOB') == 'fresh-sandbox'
+    if browser_job and not all(any(name.startswith(prefix) for name in browsers) for prefix in ('chromium-', 'firefox-')):
+        raise ValueError('Fresh-sandbox verification requires installed Chromium and Firefox revisions')
+    requested = ['podman', 'socat', 'passt'] + (browser_packages() if browser_job else [])
+    selected = command(['dpkg-query', '-W', '-f=${binary:Package}=${Version} ${db:Status-Status}\n', *sorted(set(requested))])
+    if any(not line.endswith(' installed') for line in selected.splitlines()) or not selected.strip():
+        raise ValueError('A requested host runtime package is not installed: ' + selected.strip())
+    info = json.loads(command(['podman', 'info', '--format=json']))
+    if int(policies['user/max_user_namespaces'] or '0') <= 0:
+        raise ValueError('Rootless verification requires a positive user namespace capacity')
     return {'runner': image, 'python': command([sys.executable, '-VV']).strip(),
             'python_packages': sha256('\n'.join(sorted(packages.splitlines())).encode()).hexdigest(),
-            'system_packages': sorted(command(['dpkg-query', '-W', '-f=${binary:Package}=${Version}\n']).splitlines()),
+            'runtime_packages': sorted(selected.splitlines()), 'container_runtime': runtime_identity(info),
             'pasta': command(['pasta', '--version']).strip() if shutil.which('pasta') else None,
-            'browsers': sorted(path.name for path in browser_path.iterdir()
-                               if path.is_dir() and not path.name.startswith('.')) if browser_path.is_dir() else [],
-            'kernel': command(['uname', '-r']).strip(), 'user_namespaces': policies}
+            'browsers': browsers if browser_job else [],
+            'user_namespaces': {key: value for key, value in policies.items() if key != 'user/max_user_namespaces'},
+            'observations': {'kernel': command(['uname', '-r']).strip(), 'user_namespaces': policies,
+                'system_packages': sorted(command(['dpkg-query', '-W', '-f=${binary:Package}=${Version}\n']).splitlines())}}
 
 
 def original_job(jobs, name, run_id, attempt, head):
@@ -102,7 +216,7 @@ def snapshot(root, job, environ):
         raise ValueError('The committed image index is empty or malformed; run the container checks')
     if environ.get('GITHUB_JOB') != job:
         raise ValueError(f'Job {environ.get("GITHUB_JOB")!r} cannot issue proof for {job!r}')
-    return {'format': 1, 'repository': environ.get('GITHUB_REPOSITORY'), 'job': job,
+    return {'format': 2, 'repository': environ.get('GITHUB_REPOSITORY'), 'job': job,
             'run_id': integer(int(environ['GITHUB_RUN_ID']), 'Run ID'),
             'run_attempt': integer(int(environ['GITHUB_RUN_ATTEMPT']), 'Run attempt'),
             'workflow_ref': environ.get('GITHUB_WORKFLOW_REF'),
@@ -153,12 +267,19 @@ def verify_receipt(receipt, current, source, pull, jobs, *, root):
     if not isinstance(receipt, dict):
         raise ValueError('Verification receipt must be a JSON object')
     run_id, attempt = integer(source['id'], 'Run ID'), integer(source['run_attempt'], 'Run attempt')
-    for key, expected in (('format', 1), ('repository', REPOSITORY), ('job', current['job']),
+    for key, expected in (('format', 2), ('repository', REPOSITORY), ('job', current['job']),
                           ('run_id', run_id), ('run_attempt', attempt), ('reused', False), ('sealed', True),
                           ('mode', 'ordinary'), ('tree', current['tree']),
-                          ('image_index', current['image_index']), ('environment', current['environment'])):
+                          ('image_index', current['image_index']), ('host_probe', True)):
         if type(receipt.get(key)) is not type(expected) or receipt.get(key) != expected:
             raise ValueError(f'Original verification {key} differs from the current checked inputs')
+    previous, present = receipt.get('environment'), current['environment']
+    if not isinstance(previous, dict):
+        raise ValueError('Original verification environment is missing')
+    differences = [f'{key}: original={previous.get(key)!r}, current={present.get(key)!r}'
+                   for key in sorted(set(previous) | set(present)) if key != 'observations' and previous.get(key) != present.get(key)]
+    if differences:
+        raise ValueError('Original verification environment differs: ' + '; '.join(differences))
     expected_ref = f'{REPOSITORY}/{WORKFLOW}@refs/pull/{pull["number"]}/merge'
     if receipt.get('workflow_ref') != expected_ref:
         raise ValueError('Original verification did not check the ordinary PR merge reference')
@@ -207,6 +328,8 @@ def decide(current, environ, *, root=ROOT):
             or current['repository'] != REPOSITORY or current['workflow_ref'] != expected_ref
             or current['mode'] != 'ordinary'):
         return None, 'Only an ordinary main push may carry forward an original PR verification'
+    if current.get('host_probe') is not True:
+        return None, 'The current runner has not passed its rootless container and mount probe'
     prefix = f'repos/{REPOSITORY}'
     pulls = [pull for pull in pages(f'{prefix}/commits/{current["commit"]}/pulls?per_page=100')
              if pull.get('merged_at') and pull.get('merge_commit_sha') == current['commit']
@@ -283,14 +406,26 @@ def write_receipt(path, value):
         temporary.unlink(missing_ok=True)
 
 
-def emit(message, environ):
+def redacted(message, environ):
     for key in ('GITHUB_TOKEN', 'GH_TOKEN'):
         if environ.get(key):
             message = message.replace(environ[key], '[redacted]')
+    return message
+
+
+def emit(message, environ):
+    message = redacted(message, environ)
     print(message, flush=True)
     if environ.get('GITHUB_STEP_SUMMARY'):
         with open(environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
             summary.write(message + '\n')
+
+
+def retain_failure(path, current, reason, environ):
+    try:
+        write_receipt(path, {**(current or {}), 'error': redacted(reason, environ)})
+    except Exception as error:
+        emit(f'Cannot retain optional verification diagnostics: {error}', environ)
 
 
 def seal(path, current, environ):
@@ -312,24 +447,45 @@ def main(argv=None):
     environ = dict(os.environ)
     if args.seal:
         try:
-            seal(args.receipt, snapshot(ROOT, args.job, environ), environ)
+            host_probe(ROOT)
+            current = snapshot(ROOT, args.job, environ)
+            current['host_probe'] = True
+            seal(args.receipt, current, environ)
             message = f'{JOBS[args.job]}: original verification receipt sealed after successful functional checks'
+        except HostProbeCleanupError as error:
+            args.receipt.unlink(missing_ok=True)
+            emit(str(error), environ)
+            return 1
         except Exception as error:
             args.receipt.unlink(missing_ok=True)
             message = f'{JOBS[args.job]}: no reusable receipt was sealed: {error}'
         emit(message, environ)
         return 0
-    reused, reason = None, ''
+    reused, reason, current = None, '', None
+    inputs_path = args.receipt.with_name('inputs.json')
     try:
         args.receipt.unlink(missing_ok=True)
+        inputs_path.unlink(missing_ok=True)
         current = snapshot(ROOT, args.job, environ)
+        write_receipt(args.receipt.with_name('inputs.json'), current)
+        if current['mode'] == 'ordinary' and environ.get('GITHUB_EVENT_NAME') in ('pull_request', 'push'):
+            host_probe(ROOT)
+            current = snapshot(ROOT, args.job, environ)
+            current['host_probe'] = True
+            write_receipt(args.receipt.with_name('inputs.json'), current)
         reused, reason = decide(current, environ, root=ROOT)
+        write_receipt(inputs_path, {**current, 'reused': bool(reused), 'reason': redacted(reason, environ)})
         if environ.get('GITHUB_EVENT_NAME') == 'pull_request' and current['mode'] == 'ordinary':
             write_receipt(args.receipt, current)
+    except HostProbeCleanupError as error:
+        retain_failure(inputs_path, current, str(error), environ)
+        emit(str(error), environ)
+        return 1
     except Exception as error:
         # This is optional verification reuse, never the functional test runner.
         # Any lookup/parser/environment problem must leave the real tests on.
         reason = f'Cannot establish reusable verification: {error}'
+        retain_failure(inputs_path, current, reason, environ)
     decision = 'true' if reused else 'false'
     if environ.get('GITHUB_OUTPUT'):
         with open(environ['GITHUB_OUTPUT'], 'a') as output:
