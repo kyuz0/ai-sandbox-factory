@@ -11,3 +11,6 @@ prune ai_sandbox_factory/containers/inference/node_modules
 recursive-include ai_sandbox_factory/browser_assets *.html *.css *.js
 
 include ai_sandbox_factory/repository-access.md
+recursive-include ai_sandbox_factory/manager_assets *.html *.css *.js *.json
+recursive-include ai_sandbox_factory/web_ui *.html *.css *.ts *.tsx *.json
+prune ai_sandbox_factory/web_ui/node_modules

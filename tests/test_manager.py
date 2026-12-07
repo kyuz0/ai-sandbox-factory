@@ -1,0 +1,291 @@
+"""Web manager authority, observed inventory and recoverable host draft contracts."""
+import asyncio
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+import httpx
+
+from ai_sandbox_factory import manager, manager_application, manager_http, manager_store, operations, settings_batch
+from ai_sandbox_factory.sandbox_options import write_json
+
+
+class ManagerFixture:
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix='factory-manager-test-')
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.state = self.root / 'example'
+        self.state.mkdir()
+        self.config = {'name': 'example', 'engine': 'podman', 'network': 'allowlist', 'options': {},
+                       'model_providers': [], 'workspace': str(self.root / 'workspace'),
+                       'subagents': False, 'memory': '4g', 'profile': {'name': 'base'}}
+        write_json(self.state / 'config.json', self.config)
+        (self.state / 'allowlist.txt').write_text('example.test:443\n')
+        self.locks = self.root / 'locks'
+        self.locks.mkdir()
+        lock = patch('ai_sandbox_factory.operation_locks.private_runtime_dir', return_value=self.locks)
+        lock.start()
+        self.addCleanup(lock.stop)
+        self.app = manager_application.Application(self.root)
+        self.addCleanup(self.app.close)
+
+    def generation(self):
+        return self.app.settings('example')['instance']
+
+    def body(self, sections=None):
+        return {'id': secrets.token_hex(16), 'instance': self.generation(), 'revision': 0,
+                'sections': sections or [{'section': 'resources', 'values': {'memory': '8g'}}]}
+
+
+
+class ManagerTests(ManagerFixture, unittest.TestCase):
+    def test_save_restore_conflict_and_explicit_discard_leave_configuration_untouched(self):
+        before = (self.state / 'config.json').read_bytes()
+        body = self.body()
+        saved = self.app.save_draft('example', body)
+        self.assertEqual(saved['revision'], 1)
+        reopened = manager_application.Application(self.root)
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.draft(body['id']), saved)
+        with self.assertRaisesRegex(ValueError, 'another view'):
+            reopened.save_draft('example', body)
+        with self.assertRaisesRegex(ValueError, 'newer saved edits'):
+            reopened.store.discard_draft(body['id'], 0)
+        self.assertEqual(reopened.draft(body['id']), saved)
+        reopened.store.discard_draft(body['id'], 1)
+        self.assertEqual(before, (self.state / 'config.json').read_bytes())
+        with self.assertRaisesRegex(ValueError, 'no longer exists'):
+            reopened.draft(body['id'])
+
+    def test_failed_atomic_save_preserves_acknowledged_work(self):
+        body = self.body()
+        saved = self.app.save_draft('example', body)
+        with patch.object(manager_store.os, 'replace', side_effect=OSError('synthetic disk failure')):
+            with self.assertRaisesRegex(OSError, 'synthetic disk failure'):
+                self.app.save_draft('example', {**body, 'revision': 1, 'sections': []})
+        self.assertEqual(self.app.draft(body['id']), saved)
+
+    def test_credential_unknown_duplicate_profile_and_null_instance_rejected(self):
+        body = self.body()
+        bad = [
+            [{"section": "resources", "values": {"api_key": "synthetic-secret"}}],
+            [{"section": "resources", "values": {"memory": 8}}],
+            [{"section": "profile", "values": {"destination": "/must-not-recover"}}],
+            [body['sections'][0], body['sections'][0]],
+        ]
+        for sections in bad:
+            with self.subTest(sections=sections), self.assertRaises(ValueError):
+                self.app.save_draft('example', {**body, 'sections': sections})
+        for instance in (None, '', '../example'):
+            with self.subTest(instance=instance), self.assertRaises(ValueError):
+                self.app.save_draft('example', {**body, 'instance': instance})
+        self.assertEqual(self.app.store.list('drafts'), [])
+
+    def test_recreated_instance_cannot_receive_previous_draft_and_failed_config_is_not_marked(self):
+        body = self.body()
+        saved = self.app.save_draft('example', body)
+        (self.state / '.manager-instance').unlink()
+        self.assertNotEqual(self.generation(), body['instance'])
+        with self.assertRaisesRegex(ValueError, 'recreated'):
+            self.app.save_draft('example', {**body, 'revision': 1})
+        self.assertEqual(self.app.draft(body['id']), saved)
+        broken = self.root / 'broken'
+        broken.mkdir()
+        with self.assertRaises((OSError, ValueError)):
+            self.app.settings('broken')
+        self.assertFalse((broken / '.manager-instance').exists())
+
+    def test_preview_uses_actual_compiler_without_persisting_credentials_or_plan(self):
+        generation = self.generation()
+        forms = [{'section': 'resources', 'values': {'memory': '8g'}},
+                 {'section': 'features', 'values': {'goals': not self.config['options'].get('goals', True)}}]
+        # Only the engine-dependent effect inspection is substituted. The real
+        # application adapter and combined settings compiler remain in the call.
+        with patch.object(self.app.service, 'preview_settings', return_value={'revision': 'synthetic-revision', 'notes': ['Restart once'], 'runtime_effect': 'replace'}):
+            reviewed = self.app.preview('example', {'instance': generation, 'sections': forms}, 'synthetic-private-bearer')
+        self.assertEqual(len(reviewed['groups']), 2)
+        self.assertNotIn('synthetic-private-bearer', json.dumps(reviewed))
+        self.assertEqual(self.app.store.list('reviews'), [])
+
+    def test_revision_metadata_survives_draft_but_stale_owner_review_rejects_it(self):
+        settings = self.app.settings('example')
+        search = next(row for row in settings['controls'] if row['id'] == 'web-search')
+        body = self.body([{'section': 'web-search', 'values': {'enabled': True, 'settings_revision': search['settings_revision']}}])
+        saved = self.app.save_draft('example', body)
+        self.assertEqual(saved['sections'][0]['values']['settings_revision'], search['settings_revision'])
+        with self.assertRaisesRegex(ValueError, 'changed|Review|review|settings'):
+            self.app.preview('example', {'instance': body['instance'], 'sections': [
+                {'section': 'web-search', 'values': {'enabled': True, 'settings_revision': 'stale'}}]}, 'session')
+
+    def test_inventory_projection_does_not_publish_configuration_or_run_recovery(self):
+        row = {'name': 'example', 'config': {**self.config, 'private_key': 'synthetic-secret'},
+               'workspace': str(self.root), 'dev': 'running', 'settings_request': {'state': 'pending'}}
+        with patch.object(self.app.service, 'inventory', return_value=[row]) as inventory:
+            result = self.app.inventory()
+        inventory.assert_called_once_with(recover_requests=False)
+        self.assertNotIn('synthetic-secret', json.dumps(result))
+        self.assertNotIn('config', result['sandboxes'][0])
+
+    def test_observation_only_request_snapshot_does_not_settle_live_request(self):
+        from ai_sandbox_factory import request_feed, settings_requests
+        with patch.object(request_feed.Feed, 'snapshot', return_value={'state': 'applying', 'id': 'synthetic-request'}), patch.object(settings_requests.Requests, 'show') as recover:
+            status = self.app.service.request_status(self.config, self.state, recover=False)
+        self.assertEqual(status['state'], 'applying')
+        recover.assert_not_called()
+
+    def test_manager_storage_is_private_and_symlinks_or_public_records_are_rejected(self):
+        self.assertEqual(self.app.store.path.stat().st_mode & 0o777, 0o700)
+        body = self.body()
+        self.app.save_draft('example', body)
+        path = self.app.store.path / 'drafts' / (body['id'] + '.json')
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        path.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, 'private regular file'):
+            self.app.draft(body['id'])
+        path.unlink()
+        path.symlink_to(self.state / 'config.json')
+        with self.assertRaises(OSError):
+            self.app.draft(body['id'])
+
+    def test_real_inventory_forwards_observation_flag_and_retains_shared_watch(self):
+        row = {'name': 'example', 'config': self.config}
+        reply = subprocess.CompletedProcess([], 0, stdout=json.dumps([row]))
+        with patch.object(operations.subprocess, 'run', return_value=reply), patch.object(self.app.service, 'request_status', return_value={'state': 'none'}) as status:
+            self.app.service.inventory(recover_requests=False)
+        status.assert_called_once_with(self.config, self.state, recover=False)
+
+    def test_private_markers_and_private_flagged_fields_are_checked(self):
+        self.generation()
+        marker = self.state / '.manager-instance'
+        marker.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, 'private regular file'):
+            self.app.settings('example')
+        marker.chmod(0o600)
+        private = {'id': 'resources', 'fields': [{'key': 'private_text', 'type': 'text', 'label': 'Private', 'private': True}]}
+        with patch.object(manager_application.settings_controls, 'describe', return_value=[private]):
+            with self.assertRaisesRegex(ValueError, 'private field'):
+                self.app.safe_sections(self.config, self.state, [{'section': 'resources', 'values': {'private_text': 'synthetic'}}])
+
+    def test_control_reads_a_complete_stream_frame(self):
+        connection = unittest.mock.MagicMock()
+        connection.__enter__.return_value = connection
+        connection.recv.side_effect = [b'{"port":', b'12345}', b'']
+        with patch.object(manager.socket, 'socket', return_value=connection):
+            self.assertEqual(manager.control(self.root, 'status'), {'port': 12345})
+
+    def test_real_controller_reuses_singleton_and_refuses_foreground_takeover(self):
+        first = manager.start(self.root)
+        self.addCleanup(lambda: manager.stop(self.root))
+        second = manager.start(self.root)
+        self.assertEqual(first.split('/#')[0], second.split('/#')[0])
+        self.assertNotEqual(first, second)
+        before = manager.control(self.root, 'status')
+        takeover = subprocess.run([sys.executable, '-m', 'ai_sandbox_factory.manager', 'serve', '--root', str(self.root)], capture_output=True, text=True)
+        self.assertNotEqual(takeover.returncode, 0)
+        self.assertIn('already owns this state root', takeover.stderr)
+        self.assertEqual(manager.control(self.root, 'status'), before)
+        fd = os.open(self.root / 'unrelated.lock', os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            forged = subprocess.run([sys.executable, '-m', 'ai_sandbox_factory.manager', 'serve', '--root', str(self.root), '--lock-fd', str(fd)], pass_fds=(fd,), capture_output=True, text=True)
+        finally:
+            os.close(fd)
+        self.assertNotEqual(forged.returncode, 0)
+        self.assertIn('does not match its private server lock', forged.stderr)
+        self.assertEqual(manager.control(self.root, 'status'), before)
+
+
+class ManagerHTTP(ManagerFixture, unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.http = manager_http.HTTP(self.root, 'http://127.0.0.1:12345', application=self.app)
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.http.app()), base_url=self.http.origin)
+        self.addAsyncCleanup(self.client.aclose)
+        self.headers = {'Origin': self.http.origin}
+
+    async def pair_browser(self):
+        code = self.http.pair().split('#pair=')[1]
+        response = await self.client.post('/api/pair', json={'code': code}, headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        return code, {**self.headers, 'Authorization': 'Bearer ' + response.json()['token']}
+
+    async def test_private_reads_pair_replay_wrong_origin_missing_origin_and_permitted_draft(self):
+        for path in ('/api/inventory', '/api/jobs', '/api/drafts/' + 'a' * 32):
+            self.assertEqual((await self.client.get(path)).status_code, 403)
+        code, headers = await self.pair_browser()
+        self.assertEqual((await self.client.post('/api/pair', json={'code': code}, headers=self.headers)).status_code, 403)
+        self.assertEqual((await self.client.get('/api/jobs', headers={**headers, 'Origin': 'https://unrelated.example'})).status_code, 403)
+        self.assertEqual((await self.client.get('/api/jobs', headers={**headers, 'Host': 'unrelated.example'})).status_code, 403)
+        body = self.body()
+        response = await self.client.post('/api/sandboxes/example/draft', json=body, headers=headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        without_origin = {key: value for key, value in headers.items() if key != 'Origin'}
+        self.assertEqual((await self.client.post('/api/logout', json={}, headers=without_origin)).status_code, 403)
+        response = await self.client.get('/api/drafts/' + body['id'], headers=headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['sections'], body['sections'])
+        self.assertIn("frame-ancestors 'none'", response.headers['content-security-policy'])
+        self.assertEqual(response.headers['cache-control'], 'no-store')
+        self.assertEqual((await self.client.post('/api/logout', json={}, headers=headers)).status_code, 200)
+        self.assertEqual((await self.client.get('/api/jobs', headers=headers)).status_code, 403)
+
+    async def test_expired_pair_stale_build_and_profile_preview_have_no_side_effects(self):
+        code = self.http.pair().split('#pair=')[1]
+        self.http.pairs[code] = 0
+        self.assertEqual((await self.client.post('/api/pair', json={'code': code}, headers=self.headers)).status_code, 403)
+        _, headers = await self.pair_browser()
+        self.assertEqual((await self.client.get('/api/jobs', headers={**headers, 'X-Factory-Build': 'older-build'})).status_code, 409)
+        with patch.object(settings_batch, 'prepare_forms') as compiler:
+            response = await self.client.post('/api/sandboxes/example/preview', json={'instance': self.generation(), 'sections': [{'section': 'profile', 'values': {}}]}, headers=headers)
+        self.assertEqual(response.status_code, 409)
+        compiler.assert_not_called()
+
+    async def test_http_settings_actual_combined_review_and_revisioned_discard(self):
+        _, headers = await self.pair_browser()
+        response = await self.client.get('/api/sandboxes/example/settings', headers=headers)
+        self.assertEqual(response.status_code, 200)
+        generation = response.json()['instance']
+        body = self.body()
+        saved = await self.client.post('/api/sandboxes/example/draft', json=body, headers=headers)
+        self.assertEqual(saved.status_code, 200)
+        with patch.object(self.app.service, 'preview_settings', return_value={'revision': 'synthetic', 'notes': ['Restart once'], 'runtime_effect': 'replace'}):
+            response = await self.client.post('/api/sandboxes/example/preview', json={'instance': generation, 'sections': body['sections']}, headers=headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        change = response.json()['groups'][0]['changes'][0]
+        self.assertEqual((change['label'], change['before'], change['after']), ('Memory limit', '4g', '8g'))
+        response = await self.client.post('/api/drafts/' + body['id'] + '/discard', json={'revision': 1}, headers=headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual((await self.client.get('/api/drafts/' + body['id'], headers=headers)).status_code, 409)
+
+    async def test_concurrent_inventory_reads_share_owned_producer(self):
+        started, release = threading.Event(), threading.Event()
+        count = 0
+        def produce():
+            nonlocal count
+            count += 1
+            started.set()
+            release.wait()
+            return {'sandboxes': []}
+        # Gate the actual sync producer, keeping the real to_thread consumer.
+        with patch.object(self.app, 'inventory', side_effect=produce):
+            first = asyncio.create_task(self.http.inventory())
+            try:
+                self.assertTrue(await asyncio.to_thread(started.wait, 5), 'Inventory producer never started')
+                second = asyncio.create_task(self.http.inventory())
+                await asyncio.sleep(0)
+                release.set()
+                self.assertEqual(await first, await second)
+            finally:
+                release.set()
+                await first
+        self.assertEqual(count, 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

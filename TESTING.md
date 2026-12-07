@@ -2687,3 +2687,36 @@ transcript reaches FrostPi's draft without being sent and that provider keys
 are absent from client settings, environment and returned diagnostics. A public
 catalogue response alone does not establish transcription support. Exercise
 both browser recording codecs and WAV where the provider supports them.
+
+## Native web manager prototype
+
+Run the HTTP, private-record and controller regressions with the owning runner:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager test_settings_controls test_browser_shell test_cli_parity
+npm run lint --prefix ai_sandbox_factory/web_ui
+npm test --prefix ai_sandbox_factory/web_ui
+npm run build --prefix ai_sandbox_factory/web_ui
+```
+
+Run the Python selection on the declared minimum and latest supported Python.
+The tests include real controller startup and same-root attachment, rejected
+singleton takeover, pairing/origin checks, combined preview, revision conflicts
+and failed-write recovery. They do not start sandbox containers.
+
+`tests/browser_manager.py` exercises the built app through Chromium against a
+**disposable saved configuration** named `project-dev`. It changes a private draft,
+reviews three areas, reloads and recovers that exact draft, checks keyboard
+cancellation of discard, and asserts the saved sandbox configuration is unchanged.
+It requires Playwright and its matching Chromium installation. Pass a fresh pairing
+link from the disposable root, never a link to someone’s active editing session:
+
+```sh
+.venv/bin/python tests/browser_manager.py --url "$FACTORY_TEST_PAIR_URL" \
+  --state-root /tmp/factory-web-demo/state --output /tmp/factory-web-browser
+```
+
+The fixture saves screenshots at desktop and narrow widths and reports console
+errors. It explicitly discards only its own draft after testing failure recovery. Use `--browser firefox --smoke` for the focused pairing, inventory, settings and
+narrow-layout smoke. Lifecycle and Apply are not
+part of this prototype’s supported workflows. See [web manager usage](docs/web-manager.md).

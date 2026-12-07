@@ -39,6 +39,10 @@ launcher asks before installing AI Sandbox Factory and moving your saved setup
 to the new folders. Project files and saved chats are kept. The old command
 continues to forward to the new application. [Migration details](docs/usage.md#upgrade-from-pi-sandbox-factory)
 
+A local native browser manager is also available as an [experimental prototype](docs/web-manager.md).
+It supports inventory and recoverable settings drafts with combined review; use
+the terminal manager to apply changes or manage sandbox lifecycle.
+
 ## Create a sandbox
 
 1. Choose **New sandbox** and select a **Coding agent**. Choose a compatible **Container profile**. Pick your **Workspace**, check the **Sandbox name**, then choose **Continue**.

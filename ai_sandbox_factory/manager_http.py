@@ -1,0 +1,164 @@
+"""Authenticated loopback HTTP adapter for the native Factory manager."""
+from contextlib import asynccontextmanager
+import asyncio
+import hashlib
+import hmac
+import json
+from pathlib import Path
+import secrets
+import subprocess
+import time
+from urllib.parse import urlsplit
+
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import FileResponse, JSONResponse
+from starlette.routing import Route
+
+from .manager_application import Application
+
+ASSETS = Path(__file__).with_name('manager_assets')
+
+
+def build_identity():
+    digest = hashlib.sha256()
+    paths = [*sorted(ASSETS.rglob('*')), *sorted(Path(__file__).parent.glob('manager*.py'))]
+    for path in paths:
+        if path.is_file():
+            digest.update(path.name.encode() + b'\0' + path.read_bytes())
+    return digest.hexdigest()
+
+
+class HTTP:
+    def __init__(self, root, origin, *, application=None):
+        self.application = application or Application(root)
+        self.origin = origin
+        self.host = urlsplit(origin).netloc
+        self.build = build_identity()
+        self.sessions = set()
+        self.pairs = {}
+        self.inventory_guard = asyncio.Lock()
+        self.inventory_task = None
+
+    def pair(self):
+        now = time.monotonic()
+        self.pairs = {key: expiry for key, expiry in self.pairs.items() if expiry > now}
+        code = secrets.token_urlsafe(32)
+        self.pairs[code] = now + 120
+        return self.origin + '/#pair=' + code
+
+    def authenticate(self, request):
+        authority = request.headers.get('authorization', '')
+        return next((token for token in self.sessions if hmac.compare_digest(authority.encode(), ('Bearer ' + token).encode())), None)
+
+    def guard(self, request):
+        if request.headers.get('host') != self.host:
+            raise PermissionError('This Host is not the Factory manager address. Open its current local link.')
+        origin = request.headers.get('origin')
+        if origin is not None and origin != self.origin:
+            raise PermissionError('This browser origin cannot access the Factory manager. Open its own local page.')
+        if request.method != 'GET' and origin != self.origin:
+            raise PermissionError('A manager action requires its exact browser Origin. Reopen the local page.')
+
+    async def body(self, request):
+        if request.headers.get('content-type', '').split(';')[0] != 'application/json':
+            raise ValueError('Manager actions require a JSON request. Reload the application.')
+        # This bound is only for small control messages, never inference/uploads.
+        data = bytearray()
+        async for chunk in request.stream():
+            data.extend(chunk)
+            if len(data) > 2 * 1024 * 1024:
+                raise ValueError('This settings message exceeds 2 MiB. Shorten the submitted form before retrying.')
+        try:
+            value = json.loads(data)
+        except (ValueError, UnicodeDecodeError) as error:
+            raise ValueError('The manager request is not valid JSON. Reload the application before retrying.') from error
+        if not isinstance(value, dict):
+            raise ValueError('The manager request must be a JSON object.')
+        return value
+
+    async def inventory(self):
+        async with self.inventory_guard:
+            if self.inventory_task is None or self.inventory_task.done():
+                self.inventory_task = asyncio.create_task(asyncio.to_thread(self.application.inventory))
+            task = self.inventory_task
+        return await asyncio.shield(task)
+
+    async def route(self, request: Request):
+        response = None
+        try:
+            self.guard(request)
+            path = request.url.path
+            if request.method == 'GET' and (path == '/' or path.startswith('/assets/')):
+                relative = 'index.html' if path == '/' else path.removeprefix('/')
+                asset = (ASSETS / relative).resolve()
+                if not asset.is_relative_to(ASSETS.resolve()) or not asset.is_file():
+                    return JSONResponse({'error': 'The requested application asset does not exist. Reopen the current manager.'}, status_code=404)
+                response = FileResponse(asset)
+            else:
+                body = await self.body(request) if request.method == 'POST' else {}
+                if path == '/api/pair' and request.method == 'POST':
+                    code = body.get('code')
+                    if set(body) != {'code'} or not isinstance(code, str) or self.pairs.pop(code, 0) <= time.monotonic():
+                        raise PermissionError('This pairing link expired or was already used. Run Factory web again for a fresh link.')
+                    session = secrets.token_urlsafe(32)
+                    self.sessions.add(session)
+                    value = {'token': session, 'root': self.application.store.identity, 'build': self.build}
+                else:
+                    session = self.authenticate(request)
+                    if session is None:
+                        raise PermissionError('This browser is not paired with Factory. Open a fresh link from the terminal manager.')
+                    client_build = request.headers.get('x-factory-build')
+                    if client_build and client_build != self.build:
+                        raise ValueError('This page belongs to another Factory build. Reload and pair again; your saved drafts remain available.')
+                    parts = path.strip('/').split('/')
+                    if request.method == 'GET' and path == '/api/inventory':
+                        value = await self.inventory()
+                    elif request.method == 'GET' and path == '/api/jobs':
+                        value = {'jobs': await asyncio.to_thread(self.application.jobs)}
+                    elif request.method == 'GET' and len(parts) == 3 and parts[:2] == ['api', 'drafts']:
+                        value = await asyncio.to_thread(self.application.draft, parts[2])
+                    elif request.method == 'POST' and len(parts) == 4 and parts[:2] == ['api', 'drafts'] and parts[3] == 'discard':
+                        if set(body) != {'revision'}:
+                            raise ValueError('Discard requires the exact saved draft revision.')
+                        await asyncio.to_thread(self.application.store.discard_draft, parts[2], body['revision'])
+                        value = {'discarded': True}
+                    elif len(parts) == 4 and parts[:2] == ['api', 'sandboxes']:
+                        name, action = parts[2:]
+                        if request.method == 'GET' and action == 'settings':
+                            value = await asyncio.to_thread(self.application.settings, name)
+                        elif request.method == 'POST' and action == 'draft':
+                            value = await asyncio.to_thread(self.application.save_draft, name, body)
+                        elif request.method == 'POST' and action == 'preview':
+                            value = await asyncio.to_thread(self.application.preview, name, body, session)
+                        else:
+                            raise ValueError(f'Action {action!r} is not enabled in this local prototype. No operation was started.')
+                    elif request.method == 'POST' and path == '/api/logout':
+                        self.sessions.discard(session)
+                        value = {'signed_out': True}
+                    else:
+                        return JSONResponse({'error': 'This manager route is not available in this prototype.'}, status_code=404)
+                response = JSONResponse(value)
+        except PermissionError as error:
+            response = JSONResponse({'error': str(error)}, status_code=403)
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            if isinstance(error, subprocess.CalledProcessError):
+                detail = f'Factory operation exited with status {error.returncode}: {error.stderr or error.stdout or error}'
+            else:
+                detail = str(error)
+            response = JSONResponse({'error': detail}, status_code=409 if isinstance(error, ValueError) else 503)
+        response.headers.update({'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+                                 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY',
+                                 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"})
+        return response
+
+    def app(self):
+        @asynccontextmanager
+        async def lifespan(app):
+            try:
+                yield
+            finally:
+                if self.inventory_task:
+                    await asyncio.gather(self.inventory_task, return_exceptions=True)
+                await asyncio.to_thread(self.application.close)
+        return Starlette(routes=[Route('/{path:path}', self.route, methods=['GET', 'POST'])], lifespan=lifespan)

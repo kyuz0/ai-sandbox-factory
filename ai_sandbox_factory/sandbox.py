@@ -2099,6 +2099,10 @@ def main(*, startup_notice=''):
     sub = parser.add_subparsers(dest='command')
     parser.set_defaults(command='tui')
     sub.add_parser('tui', help='Open the terminal manager')
+    web = sub.add_parser('web', help='Open the local web manager prototype')
+    web.add_argument('web_action', choices=('open', 'status', 'stop'), nargs='?', default='open')
+    web.add_argument('--port', type=int, default=0, help='Loopback port; automatic when omitted')
+    web.add_argument('--no-browser', action='store_true', help='Print the pairing link without opening a browser')
     sub.add_parser('profiles', help='List available profiles')
     connector_login = sub.add_parser('connector-login', help='Save a service token for an installed or exported HTTPS connector')
     connector_login.add_argument('connector_id')
@@ -2309,6 +2313,19 @@ def main(*, startup_notice=''):
         print(startup_notice, file=sys.stderr)
     if hasattr(args, 'cli_handler'):
         return args.cli_handler(args)
+    if args.command == 'web':
+        from . import manager
+        root = host_platform.resolve_path(args.state_dir)
+        if not 0 <= args.port <= 65535:
+            parser.error('Web port must be between 0 and 65535; use 0 for automatic selection.')
+        if args.web_action == 'open':
+            url = manager.start(root, args.port)
+            print(url, flush=True)
+            if not args.no_browser:
+                host_platform.open_url(url)
+        else:
+            print(json.dumps(manager.stop(root) if args.web_action == 'stop' else manager.control(root, args.web_action)))
+        return
     if args.command == 'create':
         if not SANDBOX_NAME.fullmatch(args.name):
             parser.error(SANDBOX_NAME_ERROR)

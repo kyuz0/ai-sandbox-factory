@@ -1,0 +1,74 @@
+# Local web manager prototype
+
+The native browser manager uses Factory’s saved sandboxes and shared settings
+forms. It runs on an automatically selected IPv4 loopback port. This prototype
+supports inventory, filtering, settings drafts and a combined review; it cannot
+apply changes, approve model requests, create or start sandboxes yet. Those actions
+remain available in the terminal manager. Starting the web manager does not start
+or stop any sandbox.
+
+## Open and stop
+
+From an installed checkout or package:
+
+```sh
+ai-sandbox-factory web
+```
+
+Use `--no-browser` to print a pairing link without opening it, or `--port 8765`
+to choose a port. The one-use pairing link expires after two minutes. Running
+`web` again creates a fresh link for the same controller. Keep pairing links
+private. The browser removes the code from its address after pairing.
+
+```sh
+ai-sandbox-factory web status
+ai-sandbox-factory web stop
+```
+
+Stopping the web manager keeps saved drafts and does not stop sandbox containers.
+A different Factory build cannot attach to an older controller: stop and reopen
+it after updating the checkout. The normal terminal startup is unchanged.
+
+A separate state root is useful for local UI experiments:
+
+```sh
+ai-sandbox-factory --state-dir /tmp/factory-web-demo/state web --no-browser
+```
+
+That root needs saved sandbox configurations to populate its inventory. The web
+manager does not create example sandboxes or seed fictitious running containers.
+
+## Settings drafts
+
+Open a sandbox’s **Settings**, edit any supported areas, then choose **Review all
+changes**. Switching areas keeps the draft. The review groups current and proposed
+values across every changed area, using the same compiler as terminal settings.
+**Back to editing** keeps the edits. **Apply all changes** is deliberately disabled
+in this prototype.
+
+Drafts are saved in private host storage under the selected state root’s
+`.manager/drafts`. Reopen Settings and expand **Saved drafts** to resume one.
+Saved drafts are bound to the original sandbox instance; recreating a sandbox
+with the same name does not give it the old instance’s draft. Explicit discard
+asks for confirmation and checks the saved revision. Conflicting or failed saves
+keep the in-memory edits, pause autosaving and offer retry or a separate new draft.
+
+Credential fields are excluded from drafts. Dedicated setup forms that are not
+implemented in the browser direct you to the terminal manager. Profile review is
+also unavailable because that workflow can recover an interrupted replacement.
+
+## Development
+
+The packaged app includes its compiled assets, so users do not need Node.
+Frontend source and its lockfile live in `ai_sandbox_factory/web_ui`:
+
+```sh
+npm ci --prefix ai_sandbox_factory/web_ui
+npm run lint --prefix ai_sandbox_factory/web_ui
+npm test --prefix ai_sandbox_factory/web_ui
+npm run build --prefix ai_sandbox_factory/web_ui
+```
+
+Commit the resulting `ai_sandbox_factory/manager_assets` with source changes.
+Rebuild assets after dependency updates. See [the implementation plan](web-application-plan.md)
+for the remaining worker, recovery, parity and startup gates before general release.

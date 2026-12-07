@@ -1,0 +1,287 @@
+import { ChevronDown } from "lucide-react";
+import { useId, useState } from "react";
+import { editable, selectedMembers } from "./forms";
+import type { Control, Field, Value, Values } from "./types";
+
+function MultiField({
+	field,
+	value,
+	onChange,
+}: {
+	field: Field;
+	value: string[];
+	onChange: (value: Value) => void;
+}) {
+	const [filter, setFilter] = useState("");
+	const choices = field.choices || [];
+	const groups = field.groups?.length
+		? field.groups
+		: [
+				{
+					id: "all",
+					label: field.label,
+					values: choices.map(([, key]) => key),
+				},
+			];
+	const visible = choices.filter(([label]) =>
+		label.toLocaleLowerCase().includes(filter.toLocaleLowerCase()),
+	);
+	return (
+		<fieldset className="multi-field">
+			<legend>{field.label}</legend>
+			{choices.length > 8 ? (
+				<input
+					aria-label={`Search ${field.label}`}
+					placeholder={`Search ${field.label.toLowerCase()}…`}
+					value={filter}
+					onChange={(event) => setFilter(event.target.value)}
+				/>
+			) : null}
+			<p className="field-help">{value.length} selected</p>
+			{groups.map((group) => {
+				const members = visible.filter(([, key]) => group.values.includes(key));
+				if (!members.length) return null;
+				const selected = group.values.filter((key) =>
+					value.includes(key),
+				).length;
+				return (
+					<div className="choice-group" key={group.id}>
+						<details>
+							<summary>
+								<ChevronDown size={18} />
+								<span>
+									{group.label}
+									<small>
+										{selected} of {group.values.length} selected
+									</small>
+								</span>
+							</summary>
+							<div className="group-options">
+								{members.map(([label, key]) => (
+									<label className="check-choice" key={key}>
+										<input
+											type="checkbox"
+											checked={value.includes(key)}
+											onChange={(event) =>
+												onChange(
+													selectedMembers(value, [key], event.target.checked),
+												)
+											}
+										/>
+										<span>{label}</span>
+									</label>
+								))}
+							</div>
+						</details>
+						<div className="group-actions">
+							<button
+								type="button"
+								className="text-button"
+								onClick={() =>
+									onChange(selectedMembers(value, group.values, true))
+								}
+							>
+								Select all
+							</button>
+							<button
+								type="button"
+								className="text-button"
+								onClick={() =>
+									onChange(selectedMembers(value, group.values, false))
+								}
+							>
+								Clear
+							</button>
+						</div>
+					</div>
+				);
+			})}
+			{!visible.length ? (
+				<p>No matching choices. Your selections are kept.</p>
+			) : null}
+		</fieldset>
+	);
+}
+
+function FieldInput({
+	field,
+	value,
+	values,
+	onChange,
+}: {
+	field: Field;
+	value: Value;
+	values: Values;
+	onChange: (value: Value) => void;
+}) {
+	const id = useId();
+	if (
+		field.visible_when &&
+		Object.entries(field.visible_when).some(
+			([key, expected]) => values[key] !== expected,
+		)
+	)
+		return null;
+	if (!editable(field))
+		return (
+			<p className="field-help">
+				{field.label}: configure credentials in the terminal manager.
+			</p>
+		);
+	const disabled = Boolean(field.depends && !values[field.depends]);
+	if (field.type === "multi")
+		return (
+			<MultiField
+				field={field}
+				value={Array.isArray(value) ? value : []}
+				onChange={onChange}
+			/>
+		);
+	return (
+		<div className={`field ${disabled ? "field-disabled" : ""}`}>
+			{field.type === "checkbox" ? (
+				<label className="toggle-label" htmlFor={id}>
+					<input
+						id={id}
+						type="checkbox"
+						role="switch"
+						aria-checked={Boolean(value)}
+						checked={Boolean(value)}
+						disabled={disabled}
+						onChange={(event) => onChange(event.target.checked)}
+					/>
+					<span>{field.label}</span>
+				</label>
+			) : (
+				<>
+					<label htmlFor={id}>{field.label}</label>
+					{field.type === "select" ? (
+						<select
+							id={id}
+							value={String(value)}
+							disabled={disabled}
+							onChange={(event) => onChange(event.target.value)}
+						>
+							{(field.choices || []).map(([label, key]) => (
+								<option key={key} value={key}>
+									{label}
+								</option>
+							))}
+						</select>
+					) : field.type === "textarea" ? (
+						<textarea
+							id={id}
+							value={String(value)}
+							disabled={disabled}
+							rows={3}
+							onChange={(event) => onChange(event.target.value)}
+						/>
+					) : (
+						<input
+							id={id}
+							type="text"
+							value={String(value)}
+							disabled={disabled}
+							onChange={(event) => onChange(event.target.value)}
+						/>
+					)}
+				</>
+			)}
+			{field.help ? (
+				<p className="field-help" id={`${id}-help`}>
+					{field.help}
+				</p>
+			) : null}
+		</div>
+	);
+}
+
+export function ControlFields({
+	control,
+	edits,
+	onChange,
+}: {
+	control: Control;
+	edits: Record<string, Values>;
+	onChange: (section: string, key: string, value: Value) => void;
+}) {
+	const values: Values = Object.fromEntries(
+		control.fields.map((field) => [
+			field.key,
+			edits[control.id]?.[field.key] ?? field.value,
+		]),
+	);
+	const grouped = new Set(
+		control.fields.filter((field) => field.group).map((field) => field.group),
+	);
+	const fields = (items: Field[]) =>
+		items.map((field) => (
+			<FieldInput
+				key={field.key}
+				field={field}
+				value={values[field.key]}
+				values={values}
+				onChange={(value) => onChange(control.id, field.key, value)}
+			/>
+		));
+	if (control.id === "search-add")
+		return (
+			<details className="form-section expand-group">
+				<summary>
+					<ChevronDown size={18} />
+					{control.label}
+				</summary>
+				<p className="field-help">
+					Additional search providers can be configured in the terminal manager
+					in this prototype.
+				</p>
+			</details>
+		);
+	return (
+		<section className="form-section">
+			<h3>{control.label}</h3>
+			{control.description ? (
+				<p className="field-help">{control.description}</p>
+			) : null}
+			{control.action ? (
+				<p className="notice">
+					{control.action.startsWith("profile-")
+						? "Profile editing"
+						: `Setup for ${control.label}`}{" "}
+					is available in the terminal manager in this prototype.
+				</p>
+			) : (
+				<>
+					{fields(control.fields.filter((field) => !field.group))}
+					{(control.groups || [])
+						.filter((group) => grouped.has(group.id))
+						.map((group) => (
+							<details className="expand-group" key={group.id}>
+								<summary>
+									<ChevronDown size={18} />
+									{group.label}
+								</summary>
+								{fields(
+									control.fields.filter((field) => field.group === group.id),
+								)}
+							</details>
+						))}
+				</>
+			)}
+			{(control.children || []).map((child) => (
+				<ControlFields
+					key={child.id}
+					control={child}
+					edits={edits}
+					onChange={onChange}
+				/>
+			))}
+			{control.help ? (
+				<details className="explanation">
+					<summary>Explain</summary>
+					<p>{control.help}</p>
+				</details>
+			) : null}
+		</section>
+	);
+}

@@ -209,7 +209,7 @@ class Service:
         self._request_feed_guard = Lock()
         self._closed = False
 
-    def request_status(self, config, state):
+    def request_status(self, config, state, *, recover=True):
         from .request_feed import Feed
         with self._request_feed_guard:
             if self._closed:
@@ -219,7 +219,7 @@ class Service:
             feed = self._request_feed
         try:
             value = feed.snapshot(config, state)
-            if value.get('state') == 'applying' and not operation_locks.in_use(config['name']):
+            if recover and value.get('state') == 'applying' and not operation_locks.in_use(config['name']):
                 # A live update owns the lifecycle lock. Once it releases that
                 # lock, recover a missed/crashed delivery through the same
                 # authoritative status path as CLI review. Ordinary UI refreshes
@@ -260,13 +260,14 @@ class Service:
                 raise ValueError(f'Sandbox {name} changed while reading its settings. Open CLI commands again.')
             return cli_recipes.saved(config, self.state, existing_names=existing_names, credential_status=status)
 
-    def inventory(self):
+    def inventory(self, *, recover_requests=True):
         result = subprocess.run(self.command('list', '--json'), capture_output=True, text=True, check=True)
         records = json.loads(result.stdout)
         for row in records:
             config = row.get('config', {})
             if config.get('engine') in ('podman', 'docker'):
-                row['settings_request'] = self.request_status(config, self.state / row['name'])
+                row['settings_request'] = (self.request_status(config, self.state / row['name']) if recover_requests else
+                                          self.request_status(config, self.state / row['name'], recover=False))
         with self._request_feed_guard:
             feed = self._request_feed
         if feed:

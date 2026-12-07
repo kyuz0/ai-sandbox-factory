@@ -305,6 +305,20 @@ must explicitly disable the web server unless it is under test, or own and stop
 their controller in cleanup. Retain a positive real executable TUI launch and
 a failing-bind case; do not weaken the product default to keep tests quiet.
 
+## Local prototype checkpoint
+
+The first prototype implements a paired loopback controller, inventory projection,
+shared settings categories, private host drafts with revision checks and recovery,
+and the shared combined-settings preview. It includes packaged browser assets;
+Node is needed only when rebuilding the frontend. See [prototype usage](web-manager.md).
+
+Apply, model-request decisions, lifecycle jobs, creation/copy, dedicated setup
+forms, library operations and default TUI startup remain unfinished. The visible
+controls identify these limits. No runtime parity or general-release claim follows
+from this checkpoint. Durable job receipts and interruption tests must precede
+activation of mutating operations. Frontend maintenance/build-drift integration
+and the full installation/platform/release matrix also remain release gates.
+
 ## Completion and release gate
 
 The feature is ready for general release when the capability record is complete;
