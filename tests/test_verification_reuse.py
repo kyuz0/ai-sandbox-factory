@@ -48,9 +48,12 @@ class VerificationReuse(unittest.TestCase):
         self.tested = self.git('rev-parse', 'HEAD').strip()
         self.host = {'runner': {'ImageOS': 'ubuntu24', 'ImageVersion': '20261207.1', 'RUNNER_ARCH': 'X64'},
                      'python': 'Python 3.15.2', 'python_packages': 'setuptools-and-runtime-digest',
-                     'system_packages': ['podman=5', 'socat=1'], 'pasta': 'pasta fixture',
-                     'browsers': ['chromium-1254', 'firefox-1550'], 'kernel': 'fixture-kernel',
-                     'user_namespaces': {'kernel/unprivileged_userns_clone': '1'}}
+                     'runtime_packages': ['podman=5 installed', 'socat=1 installed'], 'pasta': 'pasta fixture',
+                     'browsers': ['chromium-1254', 'firefox-1550'],
+                     'container_runtime': {'podman': 'fixture', 'rootless': True},
+                     'user_namespaces': {'kernel/unprivileged_userns_clone': '1'},
+                     'observations': {'kernel': 'fixture-kernel', 'system_packages': ['cloud-agent=1'],
+                                      'user_namespaces': {'user/max_user_namespaces': '55554'}}}
         self.env = {'GITHUB_REPOSITORY': reuse.REPOSITORY, 'GITHUB_JOB': 'fresh-sandbox',
                     'GITHUB_RUN_ID': '101', 'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_SHA': self.tested,
                     'GITHUB_EVENT_NAME': 'pull_request', 'GITHUB_REF': 'refs/pull/7/merge',
@@ -59,6 +62,7 @@ class VerificationReuse(unittest.TestCase):
         with patch.object(reuse, 'environment', return_value=copy.deepcopy(self.host)):
             self.receipt = reuse.snapshot(self.root, 'fresh-sandbox', self.env)
         self.receipt['sealed'] = True
+        self.receipt['host_probe'] = True
         self.git('checkout', '-q', 'main')
         self.git('merge', '--no-ff', '-qm', 'Reviewed merge', self.head)
         self.merged = self.git('rev-parse', 'HEAD').strip()
@@ -66,6 +70,7 @@ class VerificationReuse(unittest.TestCase):
                         GITHUB_WORKFLOW_REF=f'{reuse.REPOSITORY}/{reuse.WORKFLOW}@refs/heads/main', GITHUB_RUN_ID='202')
         with patch.object(reuse, 'environment', return_value=copy.deepcopy(self.host)):
             self.current = reuse.snapshot(self.root, 'fresh-sandbox', self.env)
+        self.current['host_probe'] = True
         self.pull = {'number': 7, 'merged_at': '2026-12-07T00:00:00Z', 'merge_commit_sha': self.merged,
                      'head': {'sha': self.head, 'repo': {'full_name': reuse.REPOSITORY}},
                      # GitHub can retain an old base snapshot after the branch advances.
@@ -147,7 +152,7 @@ class VerificationReuse(unittest.TestCase):
         for key, value in (('tree', 'd' * 40), ('commit', self.merged), ('raw_commit', self.receipt['raw_commit'] + '\n'),
                            ('image_index', 'changed'), ('mode', 'candidate'), ('run_id', 999), ('run_attempt', 2),
                            ('job', 'prebuilt-images'), ('repository', 'foreign/repo'), ('reused', True), ('format', True),
-                           ('sealed', False),
+                           ('sealed', False), ('format', 1), ('host_probe', False),
                            ('workflow_ref', f'{reuse.REPOSITORY}/{reuse.WORKFLOW}@refs/heads/change')):
             with self.subTest(key=key), patch.dict(self.receipt, {key: value}):
                 self.rejected()
@@ -164,14 +169,145 @@ class VerificationReuse(unittest.TestCase):
         self.env['GITHUB_SHA'] = self.merged
         with patch.object(reuse, 'environment', return_value=copy.deepcopy(self.host)):
             self.current = reuse.snapshot(self.root, 'fresh-sandbox', self.env)
+        self.current['host_probe'] = True
         self.consumer['head_sha'] = self.merged
         self.pull['merge_commit_sha'] = self.merged
         self.rejected()
 
     def test_each_host_input_change_requires_fresh_checks(self):
         for key in self.host:
+            if key == 'observations':
+                continue
             with self.subTest(key=key), patch.dict(self.receipt['environment'], {key: 'different'}):
                 self.rejected()
+
+    def test_cloud_observations_may_differ_but_probe_and_runtime_contract_must_match(self):
+        self.receipt['environment']['observations'] = {
+            'kernel': '7.0-azure', 'system_packages': ['walinuxagent=1'],
+            'user_namespaces': {'user/max_user_namespaces': '58121'}}
+        self.assertIsNotNone(self.decide()[0])
+        with patch.dict(self.current, {'host_probe': False}):
+            proof, reason = self.decide()
+        self.assertIsNone(proof)
+        self.assertIn('current runner', reason)
+        with patch.dict(self.receipt['environment'], {'runtime_packages': ['podman=changed installed']}):
+            proof, reason = self.decide()
+        self.assertIsNone(proof)
+        self.assertIn('runtime_packages: original=', reason)
+        self.assertIn('current=', reason)
+
+    def test_browser_dependency_capture_is_scoped_and_rejects_changed_or_repeated_requests(self):
+        original_path = os.environ['PATH']
+        requests = [['install', '-s', '--no-install-recommends', 'libbrowser1', 'fonts-example'],
+                    ['install', '-y', 'libbrowser1'],
+                    ['install', '-s', '--no-install-recommends', '--unexpected']]
+        for request in requests:
+            def run(argv, *, root=reuse.ROOT, input=None, env=None):
+                self.assertEqual(argv[1:], ['-m', 'playwright', 'install-deps', '--dry-run', 'chromium', 'firefox'])
+                subprocess.run([str(Path(env['PATH'].split(os.pathsep)[0]) / 'apt-get'), *request],
+                               env=env, check=True, capture_output=True)
+                return 'All system dependencies are installed.\n'
+            with self.subTest(request=request), patch.object(reuse, 'command', side_effect=run, autospec=True):
+                if request == requests[0]:
+                    self.assertEqual(reuse.browser_packages(), ['fonts-example', 'libbrowser1'])
+                else:
+                    with self.assertRaisesRegex(ValueError, 'dry run'):
+                        reuse.browser_packages()
+            self.assertEqual(os.environ['PATH'], original_path)
+        def repeat(argv, *, root=reuse.ROOT, input=None, env=None):
+            wrapper = str(Path(env['PATH'].split(os.pathsep)[0]) / 'apt-get')
+            subprocess.run([wrapper, *requests[0]], env=env, check=True, capture_output=True)
+            second = subprocess.run([wrapper, *requests[0]], env=env, capture_output=True)
+            self.assertNotEqual(second.returncode, 0)
+            return 'The simulated client ignored a repeated request failure.\n'
+        with patch.object(reuse, 'command', side_effect=repeat, autospec=True):
+            with self.assertRaisesRegex(ValueError, 'ambiguous'):
+                reuse.browser_packages()
+
+    def test_runtime_identity_keeps_enforcement_and_versions_without_host_counters(self):
+        profile = self.root / 'seccomp.json'
+        profile.write_text('{"defaultAction":"SCMP_ACT_ERRNO"}')
+        tool = {'version': 'fixture1', 'package': 'fixture=1', 'path': '/usr/bin/fixture'}
+        info = {'version': {'Version': '5'}, 'store': {'graphDriverName': 'overlay', 'graphOptions': {}},
+                'host': {'security': {'rootless': True, 'seccompProfilePath': str(profile),
+                         'apparmorEnabled': True, 'seccompEnabled': True, 'selinuxEnabled': False, 'capabilities': 'fixture'},
+                         'ociRuntime': {**tool, 'name': 'crun'}, 'conmon': tool,
+                         'networkBackendInfo': {**tool, 'dns': tool}, 'networkBackend': 'netavark',
+                         'cgroupVersion': 'v2', 'cgroupManager': 'systemd', 'cgroupControllers': ['pids', 'memory', 'cpu'],
+                         'idMappings': {'uidmap': [{'host_id': 1001, 'size': 1}]}}}
+        value = reuse.runtime_identity(info)
+        self.assertEqual(value['cgroups']['controllers'], ['cpu', 'memory', 'pids'])
+        self.assertEqual(value['id_mappings'], info['host']['idMappings'])
+        profile.write_text('{"defaultAction":"SCMP_ACT_ALLOW"}')
+        self.assertNotEqual(value['seccomp_profile'], reuse.runtime_identity(info)['seccomp_profile'])
+        with patch.dict(info['host']['security'], {'rootless': False}):
+            with self.assertRaisesRegex(ValueError, 'rootless'):
+                reuse.runtime_identity(info)
+        with patch.dict(info['host'], {'networkBackendInfo': {}}):
+            with self.assertRaises(KeyError):
+                reuse.runtime_identity(info)
+
+    def test_rootless_probe_preserves_readonly_input_and_requires_the_writable_result(self):
+        reference = 'docker.io/example/gateway@sha256:' + 'a' * 64
+        with patch.object(sys, 'path', [str(SCRIPTS), *sys.path]):
+            import build_factory_images
+        calls = []
+        def execute(argv, *, root=reuse.ROOT, input=None, env=None):
+            calls.append(argv)
+            if argv[1] != 'run':
+                return ''
+            self.assertIn('--userns=keep-id', argv)
+            self.assertIn('--network=private', argv)
+            self.assertIn(reference, argv)
+            mounts = [argv[i + 1].split(':') for i, value in enumerate(argv) if value == '--volume']
+            self.assertEqual([parts[-1] for parts in mounts], ['ro', 'rw'])
+            Path(mounts[1][0], 'result').write_text('captured')
+            return ''
+        with patch.object(build_factory_images, 'validate_index', return_value={'gateway': reference}, autospec=True), \
+                patch.object(reuse, 'command', side_effect=execute, autospec=True), \
+                patch.object(reuse.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '', ''), autospec=True):
+            reuse.host_probe(self.root)
+            self.assertEqual(len(calls), 1)
+        with patch.object(build_factory_images, 'validate_index', return_value={'gateway': reference}, autospec=True), \
+                patch.object(reuse, 'command', return_value='', autospec=True), \
+                patch.object(reuse.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '', ''), autospec=True):
+            with self.assertRaises(FileNotFoundError):
+                reuse.host_probe(self.root)
+
+    def test_probe_restores_only_its_own_image_even_after_failed_or_uncertain_pull(self):
+        with patch.object(sys, 'path', [str(SCRIPTS), *sys.path]):
+            import build_factory_images
+        reference = 'docker.io/example/gateway@sha256:' + 'a' * 64
+        for present, pull_error, remaining in ((True, False, 0), (False, False, 0), (False, True, 0), (False, True, 1)):
+            calls = []
+            def execute(argv, *, root=reuse.ROOT, input=None, env=None):
+                calls.append(argv)
+                if argv[1] == 'rmi':
+                    self.assertEqual(argv, ['podman', 'rmi', '--no-prune', reference])
+                if argv[1] == 'pull' and pull_error:
+                    raise ValueError('pull reply lost')
+                return ''
+            statuses = [subprocess.CompletedProcess([], 0 if present else 1, '', '')]
+            if not present:
+                statuses.append(subprocess.CompletedProcess([], remaining, '', ''))
+            with self.subTest(present=present, pull_error=pull_error, remaining=remaining), \
+                    patch.object(build_factory_images, 'validate_index', return_value={'gateway': reference}, autospec=True), \
+                    patch.object(reuse, 'command', side_effect=execute, autospec=True), \
+                    patch.object(reuse, '_run_host_probe', autospec=True), \
+                    patch.object(reuse.subprocess, 'run', side_effect=statuses, autospec=True):
+                if pull_error:
+                    with self.assertRaisesRegex(ValueError, 'pull reply lost'):
+                        reuse.host_probe(self.root)
+                else:
+                    reuse.host_probe(self.root)
+            self.assertEqual([call[1] for call in calls],
+                             [] if present else ['pull', *(['rmi'] if remaining == 0 else [])])
+        with patch.object(build_factory_images, 'validate_index', return_value={'gateway': reference}, autospec=True), \
+                patch.object(reuse, '_run_host_probe', side_effect=ValueError('probe failed'), autospec=True), \
+                patch.object(reuse, 'command', side_effect=[None, ValueError('image removal denied')], autospec=True), \
+                patch.object(reuse.subprocess, 'run', side_effect=[subprocess.CompletedProcess([], n, '', '') for n in (1, 0)], autospec=True):
+            with self.assertRaisesRegex(reuse.HostProbeCleanupError, 'image removal denied.*original probe error: probe failed'):
+                reuse.host_probe(self.root)
 
     def test_absent_default_inputs_are_ordinary_but_each_explicit_candidate_input_is_not(self):
         env = {key: value for key, value in self.env.items()
@@ -331,21 +467,40 @@ class VerificationReuse(unittest.TestCase):
         browser = self.root / 'browsers'
         browser.mkdir()
         (browser / 'chromium-1').mkdir()
-        env = {**self.host['runner'], 'PLAYWRIGHT_BROWSERS_PATH': str(browser)}
+        (browser / 'firefox-1').mkdir()
+        env = {**self.host['runner'], 'GITHUB_JOB': 'fresh-sandbox', 'PLAYWRIGHT_BROWSERS_PATH': str(browser)}
+        policy = self.root / 'policy' / 'user' / 'max_user_namespaces'
+        policy.parent.mkdir(parents=True)
+        policy.write_text('55554')
         def measured(version):
-            def command(argv, *, root=reuse.ROOT, input=None):
+            def command(argv, *, root=reuse.ROOT, input=None, env=None):
                 if 'freeze' in argv:
                     return f'setuptools=={version}\ndirect @ https://user:synthetic-secret@example.test/a\n'
                 if argv[0] == 'dpkg-query':
-                    return 'z=2\na=1\n'
+                    return 'z=2 installed\na=1 installed\n' if len(argv) > 4 else 'z=2\na=1\n'
+                if argv[0] == 'podman':
+                    return '{}'
                 return 'fixture\n'
-            with patch.object(reuse, 'command', side_effect=command, autospec=True):
-                return reuse.environment(env)
+            with patch.object(reuse, 'command', side_effect=command, autospec=True), \
+                    patch.object(reuse, 'browser_packages', return_value=['libbrowser']) as browser_query, \
+                    patch.object(reuse, 'runtime_identity', return_value={'rootless': True}):
+                result = reuse.environment(env, policy_root=self.root / 'policy')
+                if env.get('GITHUB_JOB') == 'fresh-sandbox':
+                    browser_query.assert_called_once_with()
+                else:
+                    browser_query.assert_not_called()
+                return result
         first, second = measured('80.0'), measured('81.0')
         self.assertNotEqual(first['python_packages'], second['python_packages'])
-        self.assertEqual(first['browsers'], ['chromium-1'])
-        self.assertEqual(first['system_packages'], ['a=1', 'z=2'])
+        self.assertEqual(first['browsers'], ['chromium-1', 'firefox-1'])
+        self.assertEqual(first['observations']['system_packages'], ['a=1', 'z=2'])
         self.assertNotIn('synthetic-secret', json.dumps(first))
+        env['GITHUB_JOB'] = 'prebuilt-images'
+        self.assertEqual(measured('80.0')['browsers'], [])
+        env['GITHUB_JOB'] = 'fresh-sandbox'
+        (browser / 'firefox-1').rmdir()
+        with self.assertRaisesRegex(ValueError, 'Chromium and Firefox'):
+            measured('80.0')
         with self.assertRaisesRegex(ValueError, 'runner image identity'):
             reuse.environment({})
 
@@ -416,6 +571,10 @@ sys.path.insert(0,sys.argv[1])
 import verification_reuse as reuse
 reuse.ROOT=Path(os.environ['FAKE_GITHUB_ROOT'])
 reuse.environment=lambda environ:json.loads((reuse.ROOT/'host.json').read_text())
+def probe(root):
+    if (root/'cleanup-error').exists():raise reuse.HostProbeCleanupError('probe-owned cache restoration denied')
+    if (root/'probe-error').exists():raise ValueError('rootless fixture probe denied')
+reuse.host_probe=probe
 raise SystemExit(reuse.main(['--job','fresh-sandbox','--receipt',str(reuse.ROOT/'current-receipt.json'),*sys.argv[2:]]))
 ''')
         env = {**os.environ, **self.env, 'FAKE_GITHUB_ROOT': str(self.root),
@@ -437,6 +596,8 @@ raise SystemExit(reuse.main(['--job','fresh-sandbox','--receipt',str(reuse.ROOT/
         self.assertIn('HTTP 403', result.stdout)
         self.assertNotIn(env['GITHUB_TOKEN'], result.stdout)
         self.assertNotIn(env['GITHUB_TOKEN'], (self.root / 'summary').read_text())
+        self.assertNotIn(env['GITHUB_TOKEN'], (self.root / 'inputs.json').read_text())
+        self.assertIn('HTTP 403', (self.root / 'inputs.json').read_text())
         # The producer path uses absent ordinary inputs, writes unsealed proof,
         # and only seals it after the independently checked functional steps.
         self.git('checkout', '-q', '--detach', self.tested)
@@ -456,6 +617,19 @@ raise SystemExit(reuse.main(['--job','fresh-sandbox','--receipt',str(reuse.ROOT/
         result = subprocess.run(command, env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(receipt.exists(), 'Candidate mode left an original ordinary PR receipt')
+        env.pop('CANDIDATE_INDEX_FILE')
+        (self.root / 'probe-error').touch()
+        result = subprocess.run(command, env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('rootless fixture probe denied', result.stdout)
+        self.assertFalse(receipt.exists())
+        self.assertNotIn('host_probe', json.loads((self.root / 'inputs.json').read_text()))
+        self.assertIn('rootless fixture probe denied', json.loads((self.root / 'inputs.json').read_text())['error'])
+        (self.root / 'cleanup-error').touch()
+        result = subprocess.run(command, env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('cache restoration denied', result.stdout)
+        self.assertFalse(receipt.exists())
 
     def test_workflow_keeps_live_gates_and_only_gates_original_entry_steps(self):
         workflow = yaml.safe_load((ROOT / reuse.WORKFLOW).read_text())
@@ -470,11 +644,15 @@ raise SystemExit(reuse.main(['--job','fresh-sandbox','--receipt',str(reuse.ROOT/
             self.assertIn('build-system', setup['run'])
             self.assertIn('--no-build-isolation', setup['run'])
             self.assertLess(steps.index(setup), steps.index(verify))
-            upload = next(step for step in steps if str(step.get('with', {}).get('name', '')).startswith('verification-'))
+            upload = next(step for step in steps if str(step.get('with', {}).get('name', '')).startswith('verification-') and not str(step.get('with', {}).get('name', '')).startswith('verification-inputs-'))
             self.assertIn('success()', upload['if'])
             self.assertIn("github.event_name == 'pull_request'", upload['if'])
             self.assertIn('github.run_attempt', upload['with']['name'])
             self.assertEqual(upload['with']['if-no-files-found'], 'warn')
+            self.assertIs(upload['continue-on-error'], True)
+            diagnostics = next(step for step in steps if step.get('name') == 'Retain verification input diagnostics')
+            self.assertIs(diagnostics['continue-on-error'], True)
+            self.assertEqual(diagnostics['if'], 'always()')
             self.assertEqual(verify['env']['VERIFICATION_SOURCE_REF'], '${{ inputs.ref }}')
             self.assertTrue(all(step.get('name') for step in steps if 'run' in step))
             seal = next(step for step in steps if step.get('name') == 'Seal original PR verification')
