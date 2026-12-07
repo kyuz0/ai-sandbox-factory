@@ -272,6 +272,7 @@ jobs:
     permissions:
       contents: write
       actions: read
+      pull-requests: read
     uses: ./.github/workflows/checks.yml
     with:
       ref: ${{ needs.index.outputs.ref }}

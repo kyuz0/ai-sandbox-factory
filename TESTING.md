@@ -68,6 +68,46 @@ official actionlint image at an explicit release version; the existing daily
 commits cancel superseded PR checks. Main, manual and reusable candidate runs
 retain their jobs and release recovery.
 
+### Reusing merged PR verification
+
+The two long container jobs can carry their original PR result onto an ordinary
+`main` merge. Their setup and Docker Hub sign-in still run. Reuse requires the
+complete Git tree, declared image index and measured host environment to match:
+runner image, Python and installed packages, build backend, kernel/user-namespace
+settings, pasta and installed browser revisions. The backend is installed from
+`build-system.requires` before measurement; these jobs build with that measured
+backend. The package job continues to check ordinary isolated wheel builds.
+
+The verifier checks GitHub's repository, workflow, merged PR/head, latest complete
+successful attempt, original jobs and every required functional step. An older
+green run cannot hide a newer failed or pending run. Receipts are sealed only
+after the functional steps, with unchanged tracked source and measured inputs.
+The verifier binds the receipt's raw Git commit to the source SHA evaluated by
+GitHub. Receipts are data,
+not executable artifacts; their downloaded digest must match GitHub's record.
+Missing, expired, ambiguous or mismatched proof runs the checks normally and
+records the reason. Reused jobs identify the original run, attempt and job in their
+summary, and cannot become new sources of original verification.
+Only a complete latest attempt can supply proof; a partial rerun that carries
+earlier job attempts forward runs fresh checks on `main`.
+
+This carries forward a functional execution for the reviewed source and measured
+host. It does not claim that live apt, apk or npm repositories consulted inside
+fixture builds would resolve identically later. Declared build/cache generations
+and published image digests are compared; current advisory scans, released-image
+upgrades and release dependency freshness checks still run. Existing local-build
+and package-installation cases execute on the PR and on every fresh run.
+
+Python tests, packaging and published-image checks remain live on `main`.
+Candidate, maintenance, manual and fork runs do not reuse these receipts. Select
+**Checks and release → Run workflow** on `main` to force a complete fresh run.
+
+`test_verification_reuse` exercises real Git merge/squash trees, the CLI through a
+synthetic GitHub transport, wrong provenance, host drift, missing/expired proof,
+partial attempts and a rerun starting during validation. Run it with
+`python tests/check_button_heights.py test_verification_reuse` on the minimum and
+latest Python when changing this contract.
+
 Before long container runs, check free space on the filesystem holding the VM
 disk as well as inside the guest. In WSL2, check the Windows volume containing
 `ext4.vhdx`: Linux reports the virtual disk's maximum capacity even when that
