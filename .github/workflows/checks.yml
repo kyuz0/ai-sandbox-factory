@@ -53,6 +53,11 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
           fetch-depth: 0
+      - name: Verification source ${{ github.sha }}
+        if: inputs.ref == ''
+        env:
+          EXPECTED_SOURCE: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
       - name: Check for package changes
         id: package
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.candidate_index == ''
@@ -180,6 +185,10 @@ jobs:
     # Ubuntu 26.04's pasta profile can block rootless Podman network cleanup.
     # https://github.com/actions/runner-images/issues/15182
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     env:
       CANDIDATE_INDEX_FILE: ${{ inputs.candidate_index != '' && '/tmp/factory-published-candidate/images.lock.json' || inputs.published_candidates && 'ai_sandbox_factory/images.lock.json' || '' }}
     steps:
@@ -199,7 +208,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y podman socat
           podman version
-          python -m pip install -e . playwright
+          python -c 'import subprocess,sys,tomllib; subprocess.run([sys.executable,"-m","pip","install","--upgrade",*tomllib.load(open("pyproject.toml","rb"))["build-system"]["requires"]],check=True)'
+          python -m pip install --no-build-isolation -e . playwright
           python -m playwright install --with-deps chromium firefox
       - name: Require supported host-loopback networking
         shell: bash
@@ -218,7 +228,14 @@ jobs:
           fi
           /usr/bin/pasta --version
           python -c "$pasta_check"
+      - name: Check original PR verification
+        id: verification
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          VERIFICATION_SOURCE_REF: ${{ inputs.ref }}
+        run: python scripts/verification_reuse.py --job fresh-sandbox --receipt /tmp/factory-verification-fresh-sandbox/receipt.json
       - name: Check toolbar editor navigation in Chromium and Firefox
+        if: steps.verification.outputs.reused != 'true'
         run: |
           python tests/browser_geometry.py --output /tmp/factory-browser-geometry
           python tests/browser_editor_navigation.py
@@ -241,6 +258,7 @@ jobs:
           echo "REGISTRY_AUTH_FILE=$authfile" >> "$GITHUB_ENV"
       - name: Check fresh project startup and mounted-folder permissions
         id: fresh
+        if: steps.verification.outputs.reused != 'true'
         run: |
           args=()
           if [[ -n "$CANDIDATE_INDEX_FILE" ]]; then
@@ -298,7 +316,7 @@ jobs:
         if: ${{ !cancelled() && steps.fresh.outcome == 'success' }}
         shell: bash
         run: |
-          python -m pip wheel --no-deps . -w /tmp/factory-cli-wheel
+          python -m pip wheel --no-deps --no-build-isolation . -w /tmp/factory-cli-wheel
           python -m venv --system-site-packages /tmp/factory-cli-installed
           /tmp/factory-cli-installed/bin/pip install --no-deps /tmp/factory-cli-wheel/*.whl
           cd /tmp
@@ -350,15 +368,28 @@ jobs:
           fi
           python tests/container_updates_native.py "${args[@]}" 2>&1 | tee /tmp/factory-fresh-sandbox/native-container-updates.log
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && steps.verification.outputs.reused != 'true'
         with:
           name: fresh-sandbox
           path: /tmp/factory-fresh-sandbox
+      - name: Seal original PR verification
+        if: success() && github.event_name == 'pull_request' && inputs.ref == '' && inputs.candidate_index == '' && !inputs.published_candidates
+        run: python scripts/verification_reuse.py --job fresh-sandbox --receipt /tmp/factory-verification-fresh-sandbox/receipt.json --seal
+      - uses: actions/upload-artifact@v7
+        if: success() && github.event_name == 'pull_request' && inputs.ref == '' && inputs.candidate_index == '' && !inputs.published_candidates
+        with:
+          name: verification-fresh-sandbox-${{ github.run_attempt }}
+          path: /tmp/factory-verification-fresh-sandbox/receipt.json
+          if-no-files-found: warn
   prebuilt-images:
     needs: release-preflight
     name: Prebuilt images and profile lifecycle
     # Keep stock images and registry exports off the fresh-client runner's disk.
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     env:
       CANDIDATE_INDEX_FILE: ${{ inputs.candidate_index != '' && '/tmp/factory-published-candidate/images.lock.json' || inputs.published_candidates && 'ai_sandbox_factory/images.lock.json' || '' }}
     steps:
@@ -366,6 +397,7 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/download-artifact@v8
         if: inputs.candidate_index != ''
         with:
@@ -377,7 +409,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y podman socat
           podman version
-          python -m pip install -e .
+          python -c 'import subprocess,sys,tomllib; subprocess.run([sys.executable,"-m","pip","install","--upgrade",*tomllib.load(open("pyproject.toml","rb"))["build-system"]["requires"]],check=True)'
+          python -m pip install --no-build-isolation -e .
+      - name: Check original PR verification
+        id: verification
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          VERIFICATION_SOURCE_REF: ${{ inputs.ref }}
+        run: python scripts/verification_reuse.py --job prebuilt-images --receipt /tmp/factory-verification-prebuilt-images/receipt.json
       - *dockerhub-pulls
       - name: Record initial runner storage
         run: |
@@ -385,6 +424,7 @@ jobs:
           df -h "$factory_graphroot" /tmp
           df -i "$factory_graphroot" /tmp
       - name: Require prebuilt acquisition, pull cancellation, and profile recovery
+        if: steps.verification.outputs.reused != 'true'
         shell: bash
         run: |
           args=(--recovery)
@@ -398,7 +438,7 @@ jobs:
           df -i "$factory_graphroot" /tmp
           podman system df
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && steps.verification.outputs.reused != 'true'
         with:
           name: prebuilt-images
           path: |
@@ -406,6 +446,15 @@ jobs:
             /tmp/factory-prebuilt-check/results.json
             /tmp/factory-prebuilt-check/registry-requests.json
             /tmp/factory-prebuilt-check/pull-recovery-result.json
+      - name: Seal original PR verification
+        if: success() && github.event_name == 'pull_request' && inputs.ref == '' && inputs.candidate_index == '' && !inputs.published_candidates
+        run: python scripts/verification_reuse.py --job prebuilt-images --receipt /tmp/factory-verification-prebuilt-images/receipt.json --seal
+      - uses: actions/upload-artifact@v7
+        if: success() && github.event_name == 'pull_request' && inputs.ref == '' && inputs.candidate_index == '' && !inputs.published_candidates
+        with:
+          name: verification-prebuilt-images-${{ github.run_attempt }}
+          path: /tmp/factory-verification-prebuilt-images/receipt.json
+          if-no-files-found: warn
   released-upgrade:
     needs: release-preflight
     name: Released image upgrade and request recovery

@@ -277,6 +277,12 @@ native tool activation and formatting when wrapping execution.
 - An HTTP fixture must read an available early rejection after a broken request
   body pipe without resending it. Preserve response status and diagnostics, and
   keep genuine transport failure visible alongside permitted-request coverage.
+- CI verification reuse carries an original successful execution, not a cache
+  success flag. Bind its complete source tree, declared images and measured host
+  to the same-repository PR, workflow, attempt and successful functional steps.
+  Missing proof runs fresh tests. Keep current security and release freshness
+  checks live, and preserve required job names and the final aggregate gate.
+  Treat receipt archives as data and retain the original run's provenance.
 
 - Verify changed test harnesses on the declared minimum and latest stable Python before publishing.
   Mock shared operation boundaries with their real signatures, including keyword-only
