@@ -168,8 +168,74 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
 
     async def ready(self, app, pilot):
         await wait_for(pilot,lambda:isinstance(app.screen,SettingsWorkspace) and app.screen.current=='resources'
-                       and not app.screen._render_owner)
+                       and app.screen.is_mounted and not app.screen._render_owner)
         return app.screen
+
+    async def test_background_refresh_cannot_replace_new_navigation_or_its_draft(self):
+        for fail in (False, True):
+            with self.subTest(fail=fail):
+                app = WorkspaceApp(self.root)
+                async with app.run_test(size=(80,24)) as pilot:
+                    screen = await self.ready(app, pilot)
+                    entered, released = Event(), Event()
+                    def delayed(*args):
+                        entered.set()
+                        if not released.wait(15):
+                            raise AssertionError('The delayed settings refresh was not released')
+                        if fail:
+                            raise ValueError('Obsolete settings refresh failure')
+                        return copy.deepcopy(descriptors())
+                    self.described.side_effect = delayed
+                    worker = screen.refresh_saved()
+                    try:
+                        await wait_for(pilot, entered.is_set)
+                        await screen.show_section('directory')
+                        await wait_for(pilot, lambda:screen.fields[0].is_mounted)
+                        screen.fields[0].query_one(Input).value = 'keep-this-draft'
+                        chosen_field = screen.fields[0]
+                        await pilot.pause()
+                    finally:
+                        released.set()
+                        await worker.wait()
+                        self.described.side_effect = lambda *args:copy.deepcopy(descriptors())
+                    self.assertEqual(screen.current, 'directory')
+                    self.assertIs(screen.fields[0], chosen_field)
+                    self.assertEqual(screen.fields[0].value(), 'keep-this-draft')
+                    self.assertNotIn('Obsolete settings refresh failure', str(screen.query_one('#settings-message').render()))
+                    fresh = screen.refresh_saved()
+                    await fresh.wait()
+                    self.assertEqual(screen.current, 'directory')
+                    self.assertEqual(screen.fields[0].value(), 'keep-this-draft')
+
+    async def test_refresh_does_not_claim_a_section_while_navigation_mounts(self):
+        app = WorkspaceApp(self.root)
+        async with app.run_test(size=(80,24)) as pilot:
+            screen = await self.ready(app, pilot)
+            target = screen.query_one('#settings-fields')
+            remove = target.remove_children
+            entered, released = asyncio.Event(), asyncio.Event()
+            async def delayed_remove():
+                entered.set()
+                await released.wait()
+                return await remove()
+            with patch.object(target, 'remove_children', side_effect=delayed_remove):
+                navigation = asyncio.create_task(screen.show_section('directory'))
+                worker = None
+                try:
+                    await entered.wait()
+                    self.described.reset_mock()
+                    worker = screen.refresh_saved()
+                    await wait_for(pilot, lambda:worker.is_finished)
+                    await worker.wait()
+                    self.described.assert_not_called()
+                finally:
+                    released.set()
+                    await navigation
+                    if worker is not None:
+                        await worker.wait()
+            self.assertEqual(screen.current, 'directory')
+            await wait_for(pilot, lambda:bool(screen.fields) and screen.fields[0].is_mounted)
+            self.assertEqual(screen.fields[0].descriptor['key'], 'working_directory')
 
     async def test_navigation_retains_multiple_edits_and_review_on_unchanged_section(self):
         app = WorkspaceApp(self.root)
@@ -290,10 +356,11 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(app.service.close)
             with patch('ai_sandbox_factory.operation_locks.private_runtime_dir', return_value=locks):
                 async with app.run_test(size=(80,24)) as pilot:
-                    await wait_for(pilot, lambda:isinstance(app.screen,SettingsWorkspace) and bool(app.screen.current) and not app.screen._render_owner)
+                    await wait_for(pilot, lambda:isinstance(app.screen,SettingsWorkspace) and app.screen.is_mounted and bool(app.screen.current) and not app.screen._render_owner)
                     screen = app.screen
                     await screen.show_section('directory')
                     field = next(item for item in screen.fields if item.descriptor['key'] == 'extra_folders')
+                    await wait_for(pilot, lambda:field.is_mounted and bool(field.query('#field-add')))
                     field.query_one('#field-add', Button).press()
                     await wait_for(pilot, lambda:len(field._rows) == 1)
                     row = field._rows[0]
@@ -330,7 +397,7 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         app=WorkspaceApp(self.root)
         app.service.config=lambda name:copy.deepcopy(config)
         async with app.run_test(size=(80,24)) as pilot:
-            await wait_for(pilot,lambda:isinstance(app.screen,SettingsWorkspace) and bool(app.screen.current)
+            await wait_for(pilot,lambda:isinstance(app.screen,SettingsWorkspace) and app.screen.is_mounted and bool(app.screen.current)
                            and not app.screen._render_owner)
             screen=app.screen
             checked=[]

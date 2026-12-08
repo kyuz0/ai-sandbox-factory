@@ -2,6 +2,7 @@
 import argparse
 from contextlib import ExitStack
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -9,10 +10,12 @@ import sys
 import tempfile
 import time
 import uuid
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from ai_sandbox_factory import inference, manager, manager_application, operation_locks, operations, sandbox
+from ai_sandbox_factory import inference, manager, manager_application, operation_locks, operations, registry, sandbox
+from ai_sandbox_factory.sandbox_options import write_json
 from local_model_keys import model_server
 
 
@@ -26,6 +29,14 @@ def check(output):
             stream.write(message + '\n')
     with tempfile.TemporaryDirectory(prefix='factory-web-key-runtime-') as temporary, ExitStack() as cleanup:
         root = Path(temporary).resolve()
+        cleanup.enter_context(patch.dict(os.environ, {'SANDBOX_REGISTRY_DIR': str(root / 'library')}))
+        plugin = root / 'provider'
+        plugin.mkdir()
+        (plugin / 'adapter.mjs').write_text("import {writeFile} from 'node:fs/promises';\nexport async function run({settings}) { await writeFile('/home/node/plugin-settings-observed.json', JSON.stringify(settings)); return {state:'ready', message:'Synthetic plugin configured'}; }\n")
+        write_json(plugin / 'provider.json', {'name': 'fixture-plugin', 'entry': 'adapter.mjs', 'description': 'Fixture plugin',
+            'settings': {'region': {'type': 'text', 'label': 'Plugin region', 'default': 'default-region'}},
+            'network': ['fixture-plugin.test:443']})
+        registry.add('provider', 'fixture-plugin', str(plugin))
         state, workspace = root / 'state', root / 'workspace'
         workspace.mkdir()
         (workspace / 'demo-start').mkdir()
@@ -194,6 +205,39 @@ def check(output):
                 saved = ''.join(path.read_text(errors='replace') for path in (state / '.manager').rglob('*') if path.is_file() and path.suffix in ('.json', '.log'))
                 assert key not in saved, 'The entered key reached a manager record or log'
                 open_model_settings()
+                page.get_by_role('switch', name='Enable Fixture plugin', exact=True).check()
+                page.get_by_label('Plugin region', exact=True).fill('selected-region')
+                page.get_by_role('navigation', name='Settings areas').get_by_role('button', name='Resources & environment', exact=False).click()
+                page.get_by_label('Memory limit', exact=True).fill('6g')
+                page.get_by_role('navigation', name='Settings areas').get_by_role('button', name='Model Providers', exact=False).click()
+                expect(page.get_by_label('Plugin region', exact=True)).to_have_value('selected-region')
+                region = page.get_by_label('Plugin region', exact=True)
+                region.scroll_into_view_if_needed()
+                page.screenshot(path=str(output / 'provider-settings.png'))
+                page.set_viewport_size({'width': 390, 'height': 844})
+                region.scroll_into_view_if_needed()
+                rectangle = region.bounding_box()
+                assert rectangle and rectangle['width'] > 0 and rectangle['height'] > 0 and rectangle['x'] >= 0 and rectangle['x'] + rectangle['width'] <= 390
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                page.screenshot(path=str(output / 'provider-settings-narrow.png'))
+                page.set_viewport_size({'width': 1536, 'height': 1024})
+                page.get_by_role('button', name='Review all changes', exact=True).click()
+                expect(page.get_by_text('selected-region', exact=True)).to_be_visible()
+                expect(page.get_by_text('fixture-plugin.test:443', exact=False)).to_be_visible()
+                plugin_job = submit('Apply all changes', f'/api/sandboxes/{name}/apply')
+                assert sum(step['id'] == 'configuration' and step['status'] == 'completed' for step in plugin_job['steps']) == 1
+                enabled = service.config(name)
+                assert enabled['memory'] == '6g'
+                selected_plugin = next(row for row in enabled['model_providers'] if row['name'] == 'fixture-plugin')
+                assert selected_plugin['settings'] == {'region': 'selected-region'}
+                assert 'expected_model_providers' not in enabled
+                service.provider(name, 'fixture-plugin', 'refresh', None, log)
+                observed = container_command('cat', '/home/node/plugin-settings-observed.json')
+                assert observed.returncode == 0 and json.loads(observed.stdout) == {'region': 'selected-region'}, observed.stderr
+                updated_rules.add(('fixture-plugin.test', 443))
+                assert set(sandbox.parse_rules((state / name / 'allowlist.txt').read_text())) == updated_rules
+                open_model_settings()
+                page.get_by_role('switch', name='Enable Fixture plugin', exact=True).uncheck()
                 page.get_by_label('Host-local model ports', exact=True).fill('')
                 page.get_by_role('navigation', name='Settings areas').get_by_role('button', name='Folders', exact=False).click()
                 page.get_by_role('button', name='Remove /mnt/reference, folder 1', exact=True).click()
@@ -204,6 +248,11 @@ def check(output):
                 disabled = service.config(name)
                 assert disabled['local_model_ports'] is None
                 assert not any(row['name'] == 'local' for row in disabled['model_providers'])
+                assert not any(row['name'] == 'fixture-plugin' for row in disabled['model_providers'])
+                absent = container_command('test', '-e', '/opt/sandbox/providers/fixture-plugin/adapter.mjs')
+                assert absent.returncode == 1, absent.stderr
+                retained_plugin_data = container_command('cat', '/home/node/plugin-settings-observed.json')
+                assert retained_plugin_data.returncode == 0 and json.loads(retained_plugin_data.stdout) == {'region': 'selected-region'}, retained_plugin_data.stderr
                 assert disabled['extra_folders'] == []
                 removed = container_command('test', '-e', '/mnt/reference/keep.txt')
                 assert removed.returncode == 1, removed.stderr
@@ -222,6 +271,8 @@ def check(output):
                     'host workspace picker used by actual creation owner', 'relative folder selection applied with other settings',
                     'New includes read-only extra folder and rejects actual writes', 'combined Apply grants actual write access',
                     'removing mount preserves host files and sandbox home',
+                    'provider plugin settings and memory share one actual replacement', 'installed provider receives selected settings',
+                    'disabling plugin removes executable package and preserves saved home data',
                     'local and voice grouping and open state preserved', 'disabling discovery keeps unrelated network rules'],
                     'external_inference_calls': 0, 'synthetic_http_requests': len(server.requests), 'console_errors': errors}
             except Exception:

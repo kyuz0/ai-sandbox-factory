@@ -93,6 +93,23 @@ Local/plugin and workstation-key controls use the same private worker handoff:
 .venv/bin/python tests/browser_manager_provider_keys_runtime.py --output /tmp/factory-web-provider-keys-runtime
 ```
 
+Shared provider-plugin configuration has additional owner and rendered checks:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_provider_controls test_settings_batch test_settings_workspace_ui
+```
+
+These checks combine several plugin edits, removals, local ports and network
+changes in either order, preserve policy comments, and reject changed package
+bytes or executable modes. A damaged cached snapshot is preserved while a fresh
+review can publish a verified alternative. Credential-bearing endpoints are
+excluded from public descriptors, drafts and reviews, including saved legacy
+values on unrestricted sandboxes. Terminal checks force refresh completion
+during navigation and after a newer edit, and keep a permitted fresh refresh.
+The runtime browser check installs a synthetic plugin, applies its settings with
+other areas, explicitly refreshes the installed adapter, and disables it while
+preserving its saved home data. It also checks the plugin form at 390 pixels.
+
 Owner tests exercise native assignment, save-only, replacement, disconnect and
 Forget with synthetic companion and credential-store boundaries. They enforce
 hosted/managed review separation, exact endpoint scopes, preserved newer

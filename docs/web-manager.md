@@ -129,6 +129,21 @@ while keeping other network rules. Leave the ports empty to turn off local chat
 discovery. Voice input has its own service setting. Host-local connections require
 rootless Podman with Restricted networking.
 
+**Provider plugins** lists installed packages and the versions already applied to
+this sandbox. Enable or disable a plugin and edit its public settings alongside
+other areas, then review them together. Required destinations are included in the
+review. Apply builds one replacement and keeps the workspace, private home and
+saved conversations. Installing or updating a Library package does not change an
+existing sandbox's applied version.
+
+Keys use the separate credential controls. A saved endpoint containing URL
+credentials or a query string is hidden; replace that endpoint or disable its
+plugin to change it. Ordinary incomplete edits remain recoverable drafts.
+After installation, refresh a managed plugin's catalogue in Models. Custom
+adapters can be configured with `ai-sandbox-factory configure SANDBOX --provider PROVIDER`.
+Package installation and source updates still use the terminal Library in this
+prototype.
+
 For Pi, open **More actions → Models**, or **Choose models** under Model Providers
 in Settings. Choose an existing host-local, hosted or installed provider
 connection. Search its saved catalogue and choose a default chat model. Azure

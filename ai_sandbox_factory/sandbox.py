@@ -1878,7 +1878,7 @@ def apply_settings(config, state, changes, *, apply_gate=None, revision=None):
             return
     if isinstance(changes, dict) and 'repositories' in changes:
         changes = {**changes, 'repositories': repositories.settings(changes['repositories'])}
-    allowed = EDITABLE_SETTINGS | {'expected_library_skills', 'expected_extra_folders'}
+    allowed = EDITABLE_SETTINGS | {'expected_library_skills', 'expected_extra_folders', 'expected_model_providers'}
     if not isinstance(changes, dict) or set(changes) - allowed:
         raise ValueError('Unknown editable sandbox setting')
     if 'aws_access' in changes:
@@ -1917,7 +1917,7 @@ def prepare_settings(config, state, changes):
     native = primary_workspace.agent(config) != 'pi'
     updated = dict(config)
     updated.update({k: v for k, v in changes.items() if k not in
-                    ('allowlist', 'skill_source', 'skill_path', 'remove_skills', 'library_skills', 'expected_library_skills', 'expected_extra_folders', 'curlie_list')})
+                    ('allowlist', 'skill_source', 'skill_path', 'remove_skills', 'library_skills', 'expected_library_skills', 'expected_extra_folders', 'expected_model_providers', 'curlie_list')})
     updated['working_directory'] = folders.working_directory(updated['workspace'], updated.get('working_directory', '.'))
     updated['extra_folders'] = folders.validate_changes(config, changes, state.parent)
     if native:
@@ -1955,7 +1955,10 @@ def prepare_settings(config, state, changes):
         added = sandbox_skills.snapshot(changes['skill_source'], changes.get('skill_path', '.'), state, SimpleNamespace(run=run, tree_digest=tree_digest))
         updated['extra_skills'] = [s for s in updated['extra_skills'] if s['name'] != added['name']] + [added]
     if 'model_providers' in changes and not native:
-        updated['model_providers'] = model_providers.prepare(changes['model_providers'], state, saved=config.get('model_providers', []))
+        model_providers.check_expected(config, changes)
+        updated['model_providers'] = model_providers.prepare(changes['model_providers'], state, saved=config.get('model_providers', []),
+            **({'expected': changes['expected_model_providers']} if 'expected_model_providers' in changes else {}))
+        model_providers.check_expected(config, changes, prepared=updated['model_providers'])
     if 'model_providers' in changes or 'local_model_ports' in changes:
         from .sandbox_options import check_reviewer_provider
         for removed in inference.routes(config).keys() - inference.routes(updated).keys():

@@ -17,7 +17,7 @@ _ABSENT = object()
 _CONNECTOR_LISTS = {'connector_ids'}
 _GUARDS = {'expected_connector_ids', 'expected_connector_operations',
            'expected_connector_routes', 'expected_connector_instructions',
-           'expected_aws_access', 'expected_aws_installation', 'expected_library_skills', 'expected_extra_folders'}
+           'expected_aws_access', 'expected_aws_installation', 'expected_library_skills', 'expected_extra_folders', 'expected_model_providers'}
 
 
 def _patch(before, after, path=()):
@@ -52,6 +52,8 @@ def compose(config, state, sections):
     baseline = {**config, 'options': options(config.get('options')),
                 'connector_ids': config.get('connector_ids', []),
                 'connector_operations': config.get('connector_operations', {})}
+    from . import model_providers
+    baseline['model_providers'] = model_providers.selected_settings(config)
     combined, edits, guards = {}, {}, {}
     groups, keys, clear, packages, imports, profile = [], {}, set(), [], None, None
     seen, section_steps = set(), {}
@@ -88,7 +90,7 @@ def compose(config, state, sections):
                     additive[key] = list(dict.fromkeys([*additive[key], *value]))
                     continue
                 if key in _GUARDS:
-                    if key in ('expected_connector_routes', 'expected_connector_instructions', 'expected_library_skills'):
+                    if key in ('expected_connector_routes', 'expected_connector_instructions', 'expected_library_skills', 'expected_model_providers'):
                         old = guards.setdefault(key, {})
                         for name, grant in value.items():
                             if name in old and old[name] != grant:
@@ -174,7 +176,20 @@ def compose(config, state, sections):
         combined['options'] = {**options(combined.get('options', config.get('options'))), **selected}
     else:
         combined.update(selected)
-    combined = settings_plan.normalize(config, state, settings_plan.local_port_changes(config, state, combined))
+    combined = settings_plan.normalize_mode(config, state, settings_plan.local_port_changes(config, state, combined))
+    previous_rules = combined.get('allowlist', (Path(state) / 'allowlist.txt').read_text())
+    combined = model_providers.network_changes(config, state, combined)
+    provider_rules = combined.get('allowlist', previous_rules)
+    combined = settings_plan.normalize(config, state, combined)
+    if 'model_providers' in combined:
+        providers = combined['model_providers']
+        ordered = [name for name in baseline['model_providers'] if name in providers]
+        ordered.extend(sorted(providers.keys() - baseline['model_providers'].keys()))
+        combined['model_providers'] = {name: providers[name] for name in ordered}
+    if provider_rules != previous_rules:
+        groups.append({'id': 'provider-destinations', 'label': 'Provider destinations', 'changes': [
+            {'label': 'Additional allowed destinations', 'type': 'textarea', 'before': previous_rules, 'after': provider_rules}]})
+        section_steps['provider-destinations'] = ['configuration']
     if 'local_model_ports' in combined:
         from . import sandbox
         # Voice normalization also owns gateway destinations. Validate only
@@ -256,6 +271,7 @@ def grouped_review(groups):
     for group in groups:
         identifier = group['id']
         category = ('web-search' if identifier == 'web-search' or identifier.startswith('search-provider:') else
+                    'models' if identifier in ('models', 'provider-destinations') or identifier.startswith('model-provider:') else
                     'connectors' if identifier.startswith('connector:') else
                     'skills' if identifier == 'skills' or identifier.startswith('skills-candidates:') else None)
         if category is None:
@@ -272,6 +288,8 @@ def grouped_review(groups):
             child['label'] = 'Search settings'
         elif identifier == 'skills':
             child['label'] = 'Selected skills'
+        elif identifier == 'models':
+            child['label'] = 'Local models and voice input'
         categories[category]['children'].append(child)
     return result
 

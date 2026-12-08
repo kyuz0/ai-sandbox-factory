@@ -49,11 +49,7 @@ def normalize_mode(config, state, changes):
     if mode == 'allowlist':
         from .sandbox import parse_rules
         text = changes.get('allowlist', (Path(state) / 'allowlist.txt').read_text())
-        rules = parse_rules(text)
-        for rule in parse_rules('\n'.join(model_providers.required_rules(model_providers.selections(config)))):
-            if rule not in rules:
-                rules.append(rule)
-        text = '\n'.join(f'{host}:{port}' for host, port in rules)
+        parse_rules(text)
     # Unrestricted mode has no active allowlist, including when a destination
     # form was edited earlier in the same draft.
     result = {**changes, 'network': mode, 'allowlist': text if mode == 'allowlist' else ''}
@@ -87,6 +83,8 @@ def curlie_needed(config, changes):
 
 def normalize(config, state, changes):
     result = normalize_mode(config,state,changes)
+    if isinstance(result, dict):
+        result = model_providers.network_changes(config, state, result)
     if isinstance(result, dict) and result:
         from . import voice_input
         candidate = {**config, **result}
@@ -128,9 +126,11 @@ def local_port_changes(config, state, changes):
     # Use the draft's final destinations, not a baseline snapshot from one form.
     text = result['allowlist'] if 'allowlist' in result else (Path(state) / 'allowlist.txt').read_text()
     rules = sandbox.parse_rules(text)
+    added = []
     for port in ports:
         if ('local-model.internal', port) not in rules:
             rules.append(('local-model.internal', port))
-    if rules != sandbox.parse_rules(text):
-        result['allowlist'] = '\n'.join(f'{host}:{port}' for host, port in rules)
+            added.append(f'local-model.internal:{port}')
+    if added:
+        result['allowlist'] = text + ('\n' if text and not text.endswith('\n') else '') + '\n'.join(added)
     return result

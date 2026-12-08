@@ -125,6 +125,7 @@ def describe(config, state):
     controls = [{'id': key, 'label': label, 'fields': [field.describe(config,state) for field in fields]}
             for key,(label,fields) in groups(config).items()]
     if primary_workspace.agent(config) == 'pi':
+        from . import provider_controls
         models = next(row for row in controls if row['id'] == 'models')
         models['status'] = ''
         models['groups'] = [{'id': 'local-models', 'label': settings_catalog.LOCAL_MODELS_LABEL, 'collapsed': False},
@@ -132,6 +133,7 @@ def describe(config, state):
                              'state_field': 'voice_input', 'collapsed': True}]
         for field in models['fields']:
             field['group'] = 'local-models' if field['key'] == 'local_model_ports' else 'voice-input'
+        controls.insert(controls.index(models) + 1, provider_controls.describe(config))
         index = next(index for index,row in enumerate(controls) if row['id'] == 'approvals')
         controls.insert(index,browser_features.web_search(config))
     index = next(index for index,row in enumerate(controls) if row['id'] == 'resources')
@@ -158,6 +160,9 @@ def describe(config, state):
 def prepare(config, state, section, values):
     """Translate one form into existing CLI inputs, rejecting hidden/unknown keys."""
     from . import browser_features
+    if section.startswith('model-provider:'):
+        from . import provider_controls
+        return provider_controls.prepare(config, section, values)
     if section == 'skills':
         return browser_features.prepare_skills(config, values)
     if section == 'web-search' and primary_workspace.agent(config) == 'pi' or section.startswith('search-provider:'):

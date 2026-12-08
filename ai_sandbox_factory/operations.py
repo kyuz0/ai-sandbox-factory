@@ -397,7 +397,7 @@ class Service:
                 raise ValueError('AWS access changed since this sandbox was selected. Reopen the profile to review it.')
             expected_aws_effect = changes.get('expected_aws_installation', 'ready')
             changes = {'aws_access': changes['aws_access']}
-        allowed = sandbox.EDITABLE_SETTINGS | special | {'expected_library_skills', 'expected_extra_folders'}
+        allowed = sandbox.EDITABLE_SETTINGS | special | {'expected_library_skills', 'expected_extra_folders', 'expected_model_providers'}
         if 'expected_library_skills' in changes:
             expected = changes['expected_library_skills']
             if not isinstance(expected,dict) or any(not isinstance(key,str) or not isinstance(value,str) for key,value in expected.items()):
@@ -411,6 +411,7 @@ class Service:
         unknown = set(changes) - allowed
         if unknown:
             raise ValueError('Unknown editable sandbox settings: ' + ', '.join(sorted(unknown)))
+        model_providers.check_expected(config, changes)
         if 'image_source' in changes:
             image_sources.choice(changes['image_source'])
         shortcuts = special - {'connector_ids', 'connector_operations'}

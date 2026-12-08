@@ -13,7 +13,7 @@ from .sandbox_options import SANDBOX_NAME
 SECTION_CATEGORY = {
     'network': 'network-settings', 'destinations': 'network-settings', 'web-search': 'network-settings',
     'approvals': 'approval-settings', 'features': 'agent-tools', 'browser': 'agent-tools',
-    'models': 'models', 'resources': 'resources', 'directory': 'folders', 'skills': 'skills',
+    'models': 'models', 'provider-plugins': 'models', 'resources': 'resources', 'directory': 'folders', 'skills': 'skills',
     'packages': 'resources', 'profile': 'resources', 'connectors': 'connectors',
 }
 PUBLIC_REVIEW = ('id', 'title', 'operation', 'notes', 'runtime_effect', 'summary', 'packages',
@@ -122,6 +122,9 @@ class Application:
                         or (kind == 'multi' and (not isinstance(value, list) or any(not isinstance(item, str) for item in value)))):
                     raise ValueError(f'Draft field {fields[field]["label"]!r} has the wrong value type.')
                 choices = fields[field].get('choices')
+                if fields[field].get('network_endpoint'):
+                    from . import model_providers
+                    model_providers.public_endpoint(value, fields[field]['label'])
                 if kind in ('select', 'multi') and choices:
                     allowed = {choice[1] for choice in choices}
                     if any(item not in allowed for item in (value if kind == 'multi' else [value])):

@@ -51,7 +51,8 @@ class CombinedSettings(unittest.TestCase):
         self.assertEqual(self.config, original)
 
     def test_local_ports_merge_final_destinations_and_keep_other_provider_settings(self):
-        self.config['model_providers'] = [{'name': 'fixture-plugin', 'settings': {'region': 'fixture-region'}}]
+        self.config['model_providers'] = [{'name': 'fixture-plugin', 'settings': {'region': 'fixture-region'},
+            'manifest': {'settings': {'region': {'type': 'text'}}, 'network': []}}]
         sections = [self.prepare('models', {'local_model_ports': '18080-18081'}),
                     self.prepare('destinations', {'allowlist': 'new.example:443'}),
                     self.prepare('resources', {'memory': '12g'})]
@@ -68,7 +69,8 @@ class CombinedSettings(unittest.TestCase):
 
     def test_turning_off_ports_keeps_voice_and_existing_network_rules(self):
         self.config.update(local_model_ports='18080', model_providers=[{'name': 'local', 'settings': {}},
-            {'name': 'fixture-plugin', 'settings': {'region': 'fixture-region'}}],
+            {'name': 'fixture-plugin', 'settings': {'region': 'fixture-region'},
+             'manifest': {'settings': {'region': {'type': 'text'}}, 'network': []}}],
             options={'voice_input': True, 'voice_input_source': 'local', 'voice_input_port': '18080', 'voice_input_model': 'fixture-asr'})
         (self.state / 'allowlist.txt').write_text('old.example:443\nlocal-model.internal:18080\n')
         plan = settings_batch.compose(self.config, self.state, [self.prepare('models', {'local_model_ports': ''})])

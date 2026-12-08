@@ -258,6 +258,7 @@ class SettingsWorkspace(Screen):
         self.current = None
         self.fields = []
         self._render_owner = None
+        self._section_revision = 0
         self._review_owner = None
         self._discover_owner = None
         self._refreshing = False
@@ -398,6 +399,7 @@ class SettingsWorkspace(Screen):
         await self.show_section(self.rows()[event.option_index][0]['id'])
 
     async def show_section(self, identifier):
+        self._section_revision += 1
         if identifier != self.current:
             self._discover_owner = None
         owner = self._render_owner = object()
@@ -469,16 +471,20 @@ class SettingsWorkspace(Screen):
 
     @work(exclusive=True, exit_on_error=False, group='settings-workspace-refresh')
     async def refresh_saved(self):
+        if not live_ui_owner(self) or self._render_owner is not None:
+            return
+        section_revision = self._section_revision
         try:
             config = await asyncio.to_thread(self.app.service.config, self.sandbox_name)
             descriptors = await asyncio.to_thread(settings_controls.describe, config, self.app.state_root / self.sandbox_name)
-            if not live_ui_owner(self):
+            if (not live_ui_owner(self) or self._section_revision != section_revision
+                    or self._render_owner is not None):
                 return
             self.capture()
             self.model.refresh(descriptors)
             await self.show_section(self.current_section())
         except (OSError, ValueError) as error:
-            if live_ui_owner(self):
+            if live_ui_owner(self) and self._section_revision == section_revision:
                 self.query_one('#settings-message', Feedback).update(str(error))
 
     def current_section(self):
