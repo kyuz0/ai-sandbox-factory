@@ -1,5 +1,5 @@
 ARG BASE_IMAGE
-FROM docker.io/amazon/aws-cli:2.43.3@sha256:60216609894490414bd7b7e59738bd5fccbc885d131dd2d862c704766307c25d AS awscli
+FROM docker.io/amazon/aws-cli:2.43.4@sha256:5fd62223d23c67e52e126f203861ff79c77c53522db4fabf02c6afeee92b96c0 AS awscli
 FROM ${BASE_IMAGE}
 COPY --from=awscli /usr/local/aws-cli /usr/local/aws-cli
 USER root

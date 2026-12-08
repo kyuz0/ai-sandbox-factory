@@ -1,7 +1,6 @@
 {
-  "checked_at": "2026-12-06T19:42:53.575331+00:00",
-  "source_commit": "338ddcc73d8510a36b93502d48fbaeedd2a1dd6e",
-  "image_index_sha256": "6b1968c0f87870ef519caa09f2dd84c50831a32e17c563038cc698f2e6ae8bcc",
+  "checked_at": "2026-12-08T14:25:31.179876+00:00",
+  "candidate_run": "48080378212",
   "components": {
     "pi": {
       "current": "1.8.0",
@@ -17,15 +16,15 @@
     },
     "claude": {
       "current": "2.1.337",
-      "available": "2.1.337",
-      "changed": false,
-      "status": "current"
+      "available": "2.1.339",
+      "changed": true,
+      "status": "updated"
     },
     "agy": {
       "current": "1.5.25",
-      "available": "1.5.25",
-      "changed": false,
-      "status": "current"
+      "available": "1.5.26",
+      "changed": true,
+      "status": "updated"
     },
     "editor": {
       "current": "4.149.0",
@@ -35,27 +34,37 @@
     },
     "tools": {
       "current": "explicit tool versions",
-      "available": "unchanged",
-      "changed": false,
-      "status": "current"
+      "available": [
+        "AWS CLI: 2.43.3 \u2192 2.43.4"
+      ],
+      "changed": true,
+      "status": "updated"
     },
     "npm": {
       "current": "locked packages",
-      "available": "unchanged",
-      "changed": false,
-      "status": "current"
+      "available": [
+        "ai_sandbox_factory/containers/dev/web-access/package.json: compatible dependency lock refreshed",
+        "@aws-crypto/sha256-js: 5.2.0 \u2192 6.0.0"
+      ],
+      "changed": true,
+      "status": "updated"
     },
     "python": {
       "current": "resolved document and AWS SDK packages",
-      "available": "unchanged",
-      "changed": false,
-      "status": "current"
+      "available": [
+        "ai_sandbox_factory/containers/dev/document-requirements",
+        "ai_sandbox_factory/containers/aws-access/client/requirements"
+      ],
+      "changed": true,
+      "status": "updated"
     },
     "bases": {
       "current": "declared base tags",
-      "available": "unchanged",
-      "changed": false,
-      "status": "current"
+      "available": [
+        "docker.io/library/postgres:17-alpine: sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0"
+      ],
+      "changed": true,
+      "status": "updated"
     },
     "security": {
       "current": "6ed936342b36a12566dc8ecdf2c1875f2f287dbf",
@@ -93,7 +102,7 @@
       "changed": false,
       "checked_paths": {
         "pi-session-naming": {
-          "main": "4f2ca1bad44d0d30365bab68785ed3d8d3b8e932",
+          "main": "4ffa16740831f6f724f4eade7d8f97c4204af6a2",
           "paths": [
             "LICENSE",
             "pi-packages/session-naming/config.ts",
@@ -120,6 +129,12 @@
       },
       "status": "current"
     },
+    "ci-tools": {
+      "current": "CI scanner, setup action and workflow linter",
+      "available": "Trivy 0.77.0, setup-trivy v0.3.1, actionlint 1.7.12",
+      "changed": false,
+      "status": "current"
+    },
     "installers": {
       "current": "recipe installer versions and verified npm archives",
       "available": "unchanged",
@@ -127,13 +142,6 @@
       "status": "current"
     }
   },
-  "candidate_run": "47679390731",
-  "base_commit": "9a5ca94534836e046e108dde30d82ce13c01d781",
-  "review_head": "3b1dd8de343742115317ed494ad4ce8eb15cfe39",
-  "provenance_correction": {
-    "release_tag": "v2026.12.6.194253",
-    "tagged_report_commit": "9a5ca94534836e046e108dde30d82ce13c01d781",
-    "original_candidate_run": "47667751266",
-    "reason": "Correct the candidate run for the unchanged tagged image index."
-  }
+  "base_commit": "ce17883342dfbfc806ab403e45125f6c587db3b2",
+  "review_head": "e718e7255bd3d7dfdad17d9f53cf4791b8e36a78"
 }
