@@ -2,7 +2,14 @@ import { ChevronDown } from "lucide-react";
 import { Fragment, type ReactNode, useId, useState } from "react";
 import { DirectoryPicker } from "./DirectoryPicker";
 import { FolderGrants } from "./FolderGrants";
-import { editable, equal, folderRows, selectedMembers } from "./forms";
+import {
+	editable,
+	equal,
+	folderRows,
+	selectedMembers,
+	settingsRows,
+} from "./forms";
+import { SettingRows } from "./SettingRows";
 import { SpeechModels } from "./SpeechModels";
 import type { Control, Field, Value, Values } from "./types";
 
@@ -135,14 +142,26 @@ function FieldInput({
 	const disabled = Boolean(field.depends && !values[field.depends]);
 	if (field.type === "rows" && field.row_kind === "folders")
 		return (
-			<div className="field">
-				<h4>{field.label}</h4>
+			<fieldset className="field">
+				<legend>{field.label}</legend>
 				<FolderGrants
 					rows={folderRows(value) ? value : []}
 					onChange={onChange}
 				/>
 				{field.help ? <p className="field-help">{field.help}</p> : null}
-			</div>
+			</fieldset>
+		);
+	if (field.type === "rows" && field.columns?.length)
+		return (
+			<fieldset className="field">
+				<legend>{field.label}</legend>
+				<SettingRows
+					field={field}
+					rows={settingsRows(value) ? value : []}
+					onChange={onChange}
+				/>
+				{field.help ? <p className="field-help">{field.help}</p> : null}
+			</fieldset>
 		);
 	if (field.type === "multi")
 		return (

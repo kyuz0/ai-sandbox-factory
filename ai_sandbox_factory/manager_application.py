@@ -113,6 +113,7 @@ class Application:
             for row in rows:
                 yield row
                 yield from descendants(row.get('children', []))
+        from . import manager_rows
         described = {row['id']: row for row in descendants(settings_controls.describe_host(config, state))}
         result, seen = [], set()
         for row in sections:
@@ -124,7 +125,8 @@ class Application:
                 raise ValueError('Profile review is not enabled in this prototype because it can recover an interrupted replacement. Use the terminal manager.')
             fields = {field['key']: field for field in described[key].get('fields', [])
                       if (field.get('type') in ('checkbox', 'text', 'textarea', 'select', 'multi')
-                          or key == 'directory' and field['key'] == 'extra_folders' and field.get('row_kind') == 'folders')
+                          or key == 'directory' and field['key'] == 'extra_folders' and field.get('row_kind') == 'folders'
+                          or manager_rows.supported(key,field))
                       and not field.get('secret') and not field.get('private')}
             if described[key].get('settings_revision') is not None:
                 fields['settings_revision'] = {'label': 'Displayed settings revision', 'type': 'text'}
@@ -134,7 +136,7 @@ class Application:
                 kind = fields[field]['type']
                 if kind == 'rows':
                     from . import folders
-                    values = {**values, field: folders.draft_rows(value)}
+                    values = {**values, field: (manager_rows.draft(key,fields[field],value) if manager_rows.supported(key,fields[field]) else folders.draft_rows(value))}
                 if ((kind == 'checkbox' and type(value) is not bool)
                         or (kind in ('text', 'textarea', 'select') and not isinstance(value, str))
                         or (kind == 'multi' and (not isinstance(value, list) or any(not isinstance(item, str) for item in value)))):

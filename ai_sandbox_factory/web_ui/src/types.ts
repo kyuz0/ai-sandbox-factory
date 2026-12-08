@@ -3,7 +3,15 @@ export interface FolderGrant {
 	name: string;
 	read_only: boolean;
 }
-export type Value = string | boolean | string[] | FolderGrant[];
+export type RowScalar = string | boolean | number;
+export type SettingsRow = Record<string, RowScalar>;
+export type Value =
+	| string
+	| boolean
+	| number
+	| string[]
+	| FolderGrant[]
+	| SettingsRow[];
 export type Values = Record<string, Value>;
 export interface Form {
 	section: string;
@@ -13,6 +21,17 @@ export interface ChoiceGroup {
 	id: string;
 	label: string;
 	values: string[];
+}
+export interface RowColumn {
+	key: string;
+	label: string;
+	type: string;
+	default?: RowScalar;
+	choices?: [string, string][];
+	advanced?: boolean;
+	placeholder?: string;
+	visible_when?: Record<string, string>;
+	inferred_hosts?: Record<string, string>;
 }
 export interface Field {
 	key: string;
@@ -26,6 +45,9 @@ export interface Field {
 	group?: string;
 	browse?: { within?: string; mode?: "file" };
 	row_kind?: string;
+	columns?: RowColumn[];
+	add_label?: string;
+	row_label?: string;
 	secret?: boolean;
 	private?: boolean;
 	visible_when?: Record<string, string>;

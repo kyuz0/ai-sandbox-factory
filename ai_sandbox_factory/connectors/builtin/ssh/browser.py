@@ -41,7 +41,7 @@ def describe(config, state):
                  if field.key != 'refresh_host_keys' or config.get('ssh', {}).get('hosts')]
     for field in described:
         if field['key'] == 'repositories':
-            field.update(value=repositories.settings(config.get('repositories')), add_label='Add repository', row_label='repository',
+            field.update(value=repositories.settings(config.get('repositories')), add_label='Add repository', row_label='Repository',
                 columns=[{'key':'url', 'label':'Repository URL', 'type':'text', 'wide':True, 'placeholder':'https://github.com/owner/project'},
                     {'key':'mode', 'label':'Access', 'type':'select', 'choices':repositories.ACCESS, 'default':'contribute'},
                     {'key':'forge', 'label':'Hosting service', 'type':'select', 'choices':(
@@ -54,7 +54,7 @@ def describe(config, state):
                          columns=[{'key': key, 'label': label, 'type': kind, **({'default': 22} if key == 'port' else {})}
                                   for key, label, kind in (('alias', 'Alias', 'text'), ('user', 'Username', 'text'),
                                                           ('hostname', 'Hostname or IP', 'text'), ('port', 'Port', 'number'))],
-                         add_label='Add destination')
+                         add_label='Add destination', row_label='Destination')
         if field['key'] in ('source', 'hosts', 'known_hosts', 'refresh_host_keys', 'aliases'):
             field['group'] = 'ssh-destinations'
         if field['key'] in ('git_enabled', 'git_name', 'git_email'):

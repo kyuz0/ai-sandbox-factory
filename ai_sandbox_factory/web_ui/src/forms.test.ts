@@ -39,6 +39,19 @@ const controls: Control[] = [
 ];
 
 describe("combined draft contract", () => {
+	it("compares recovered connector rows by fields while preserving row order", () => {
+		const first = { alias: "build", port: 22 };
+		const recovered = { port: 22, alias: "build" };
+		expect(equal([first], [recovered])).toBe(true);
+		expect(equal([first], [{ ...recovered, port: 23 }])).toBe(false);
+		expect(
+			equal(
+				[first, { alias: "other", port: 22 }],
+				[{ alias: "other", port: 22 }, recovered],
+			),
+		).toBe(false);
+	});
+
 	it("keeps private inputs out of acknowledged drafts while retaining their public action", () => {
 		const editor: Control = {
 			id: "editor",

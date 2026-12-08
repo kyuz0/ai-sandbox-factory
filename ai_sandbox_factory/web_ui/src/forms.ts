@@ -1,4 +1,12 @@
-import type { Control, Field, FolderGrant, Form, Value, Values } from "./types";
+import type {
+	Control,
+	Field,
+	FolderGrant,
+	Form,
+	SettingsRow,
+	Value,
+	Values,
+} from "./types";
 
 export const folderRows = (value: Value): value is FolderGrant[] =>
 	Array.isArray(value) &&
@@ -10,6 +18,16 @@ export const folderRows = (value: Value): value is FolderGrant[] =>
 			typeof item.name === "string" &&
 			typeof item.read_only === "boolean",
 	);
+export const settingsRows = (value: Value): value is SettingsRow[] =>
+	Array.isArray(value) &&
+	value.every(
+		(row) =>
+			typeof row === "object" &&
+			row !== null &&
+			Object.values(row).every((item) =>
+				["string", "boolean", "number"].includes(typeof item),
+			),
+	);
 const stringArray = (value: Value): value is string[] =>
 	Array.isArray(value) && value.every((item) => typeof item === "string");
 
@@ -18,8 +36,7 @@ export const editable = (field: Field): boolean =>
 	!field.private &&
 	(["checkbox", "text", "textarea", "select", "multi"].includes(field.type) ||
 		(field.type === "rows" &&
-			field.key === "extra_folders" &&
-			field.row_kind === "folders"));
+			(field.row_kind === "folders" || Boolean(field.columns?.length))));
 export function flatten(controls: Control[]): Control[] {
 	return controls.flatMap((control) => [
 		control,
@@ -32,7 +49,11 @@ export function equal(a: Value, b: Value): boolean {
 			? [...value].sort()
 			: folderRows(value)
 				? value.map((row) => [row.source, row.name, row.read_only])
-				: value;
+				: settingsRows(value)
+					? value.map((row) =>
+							Object.entries(row).sort(([a], [b]) => a.localeCompare(b)),
+						)
+					: value;
 	return JSON.stringify(normalized(a)) === JSON.stringify(normalized(b));
 }
 export function changedForms(

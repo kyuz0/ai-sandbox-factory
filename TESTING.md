@@ -48,6 +48,22 @@ stale prompt reviews, partial completion, publication and restoration failures,
 and uncertain receipts without replay. The process regressions separately force
 cancellation, supervisor death, cleanup failure and late terminal publication.
 
+Native connector-row checks cover recoverable public drafts and existing grants:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_rows test_manager test_builtin_connector_controls test_connector_controls test_settings_batch
+.venv/bin/python tests/browser_manager_connector_rows.py --output /tmp/factory-web-connector-rows
+```
+
+The browser check creates and deletes its own Pi sandbox. It exercises inferred
+and explicit hosting-service choices, advanced options, numeric SSH ports across
+incremental typing and autosave, private-URL rejection/recovery, AWS grant review,
+narrow layout, and a real SSH/Git/repository worker Apply. Installed Git reads the
+applied author through its normal configuration lookup. Synthetic trusted host
+keys are generated locally; no account credentials, SSH server connection or
+external inference are used. Existing repository and SSH companion suites remain
+the authenticated transport checks.
+
 Editor, environment and file-selection checks use the same settings compiler:
 
 ```sh

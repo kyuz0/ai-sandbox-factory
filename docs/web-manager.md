@@ -125,6 +125,27 @@ Credential fields are excluded from drafts. Dedicated setup forms that are not
 implemented in the browser direct you to the terminal manager. Profile review is
 also unavailable because that workflow can recover an interrupted replacement.
 
+## Connector grants
+
+Under **Settings → Connectors**, **SSH & Git** accepts repository URLs, access
+levels, SSH destinations and a sandbox Git author. Repository rows infer GitHub
+or GitLab for their public hosts; choose the hosting service for another host.
+**Advanced options** keeps branch naming guidance and issue-write access separate
+from the main connection choices. Switching access levels keeps your draft choices;
+read-only grants exclude issue writes when reviewed and applied.
+
+SSH destinations need an alias, username, exact hostname and port. Factory reads
+trusted host keys from the selected `known_hosts` file for new destinations.
+Unchanged destinations keep their pinned keys. Apply destinations before importing
+or generating a key through the terminal manager. Tokens and private keys stay out
+of these draft forms; paste an HTTPS project URL without credentials or query strings.
+
+**AWS** selects an existing access profile or a host AWS profile, IAM role, region
+and explicit action/resource rows for this sandbox. These grants join repository,
+SSH and other settings in one combined review and Apply. Host sign-in, repository
+token setup and SSH key setup still use their existing terminal commands. The
+browser grant form does not perform authentication or test live service access.
+
 ## Editor and environment
 
 Under **Settings → Editor**, choose the browser editor or the agent’s terminal
