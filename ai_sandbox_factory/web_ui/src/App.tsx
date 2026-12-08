@@ -15,6 +15,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, pair, signOut } from "./api";
 import { JobsView } from "./JobsView";
+import { type LifecycleAction, LifecycleView } from "./LifecycleView";
 import { RequestView } from "./RequestView";
 import { SettingsView } from "./SettingsView";
 import type { Inventory, Sandbox, SettingsData } from "./types";
@@ -36,6 +37,10 @@ export function App() {
 		id: string;
 	} | null>(null);
 	const [selected, setSelected] = useState<SettingsData | null>(null);
+	const [lifecycle, setLifecycle] = useState<{
+		name: string;
+		action: LifecycleAction;
+	} | null>(null);
 	const [query, setQuery] = useState("");
 	const [filter, setFilter] = useState("all");
 	const [error, setError] = useState("");
@@ -95,6 +100,7 @@ export function App() {
 			guard.current = null;
 			setSelected(null);
 			setActiveRequest(null);
+			setLifecycle(null);
 			setPage(next);
 			setNote("");
 		} catch (reason) {
@@ -238,7 +244,19 @@ export function App() {
 						</button>
 					</div>
 				) : null}
-				{selected ? (
+				{lifecycle ? (
+					<LifecycleView
+						key={`${lifecycle.name}-${lifecycle.action}`}
+						name={lifecycle.name}
+						action={lifecycle.action}
+						onBack={() => setLifecycle(null)}
+						onJob={() => {
+							setLifecycle(null);
+							setPage("jobs");
+							void refresh();
+						}}
+					/>
+				) : selected ? (
 					<SettingsView
 						onJob={() => {
 							guard.current = null;
@@ -358,10 +376,14 @@ export function App() {
 														<div className="row-actions">
 															<button
 																type="button"
-																disabled
-																title="Lifecycle actions are not enabled in this prototype"
+																onClick={() =>
+																	setLifecycle({
+																		name: row.name,
+																		action: running(row) ? "stop" : "start",
+																	})
+																}
 															>
-																{running(row) ? "Open" : "Start"}
+																{running(row) ? "Stop" : "Start"}
 															</button>
 															<button
 																type="button"
@@ -369,18 +391,24 @@ export function App() {
 															>
 																Settings
 															</button>
-															<button
-																type="button"
-																className="icon-button"
-																aria-label={`More actions for ${row.name}`}
-																onClick={() =>
-																	setNote(
-																		`Lifecycle actions for ${row.name} remain available in the terminal manager.`,
-																	)
-																}
-															>
-																<Ellipsis size={23} />
-															</button>
+															<details className="row-menu">
+																<summary
+																	aria-label={`More actions for ${row.name}`}
+																>
+																	<Ellipsis size={23} />
+																</summary>
+																<button
+																	type="button"
+																	onClick={() =>
+																		setLifecycle({
+																			name: row.name,
+																			action: "delete",
+																		})
+																	}
+																>
+																	Delete sandbox
+																</button>
+															</details>
 														</div>
 													</td>
 												</tr>

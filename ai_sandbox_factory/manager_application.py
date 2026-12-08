@@ -62,8 +62,8 @@ class Application:
                            'request': {key: request[key] for key in
                                        ('id', 'state', 'attention', 'label', 'summary', 'status_label') if key in request}})
         return {'sandboxes': result, 'root': self.store.identity, 'jobs': self.jobs(),
-                'capabilities': {'settings': True, 'apply': True, 'lifecycle': False},
-                'preview': 'Local development build: reviewed settings run as durable jobs. Lifecycle actions are not enabled yet.'}
+                'capabilities': {'settings': True, 'apply': True, 'lifecycle': True},
+                'preview': 'Local development build: settings and Start, Stop and Delete run as reviewed durable jobs. Creation and Open are still being implemented.'}
 
     def settings(self, name):
         with self.sandbox(name) as (state, generation, config):
@@ -194,6 +194,14 @@ class Application:
     def request_decide(self, name, body, session):
         from .manager_requests import Requests
         return Requests(self).decide(name, body, session)
+
+    def lifecycle_review(self, name, body, session):
+        from . import manager_lifecycle
+        return manager_lifecycle.preview(self, name, body, session)
+
+    def lifecycle_apply(self, name, body, session):
+        from . import manager_lifecycle
+        return manager_lifecycle.apply(self, name, body, session)
 
     def job(self, key):
         identifier(key)

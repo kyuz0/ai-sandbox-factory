@@ -3,8 +3,9 @@
 The native browser manager uses Factory’s saved sandboxes and shared settings
 forms. It runs on an automatically selected IPv4 loopback port. This prototype
 supports inventory, filtering, settings drafts, combined review and background
-settings Apply with saved job results, and model-request review and decisions.
-It cannot create or start sandboxes yet. Those actions remain available in the terminal manager. Starting the web manager does not start
+settings Apply with saved job results, model-request review and decisions,
+and reviewed Start, Stop and Delete actions. Creation and opening editors remain
+in the terminal manager. Starting the web manager does not start
 or stop any sandbox.
 
 ## Open and stop
@@ -72,6 +73,19 @@ Jobs distinguish completed changes from delivery of the result to the agent.
 If a worker’s startup reply is lost, the job retains its recorded result or
 reports uncertainty instead of repeating the operation. A delivery error includes
 its cause. Reopen the request to check the receiver’s current status.
+
+## Sandbox lifecycle
+
+Choose **Start** or **Stop** beside a sandbox to review the operation and its
+current containers. **More actions → Delete sandbox** lists the private data
+that will be removed and requires typing the sandbox’s name. Host workspace
+files, web drafts and job results are kept.
+
+The review is tied to the sandbox instance, configuration and container identities.
+If any changes before execution, review the current state again. Jobs retain the
+result after deletion. If a worker stops without confirming completion, its steps
+remain visible as uncertain; Factory does not repeat the action automatically.
+Failed jobs include their cause and available worker diagnostics.
 
 ## Development
 

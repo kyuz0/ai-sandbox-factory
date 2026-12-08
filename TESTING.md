@@ -2768,3 +2768,21 @@ the real worker installs `hello` through APT. The fixture verifies execution,
 receiver delivery, unchanged container identity and a preserved workspace file,
 then removes its containers and request volumes. It uses ordinary Debian package
 repositories and no model or account credentials. It does not test replacement.
+
+For the native browser lifecycle and its owned worker boundaries:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_lifecycle test_manager_jobs test_manager
+.venv/bin/python tests/browser_manager_lifecycle.py --image "$FACTORY_TEST_IMAGE" \
+  --output /tmp/factory-manager-lifecycle-check
+```
+
+The focused suite forces supervisor death while a finite child retains the
+lifecycle lock, lost startup acknowledgement, terminal-result write failure,
+stale review rejection and diagnostic redaction. The browser fixture creates a
+fresh saved configuration and selects the supplied prepared image through its
+saved image-reference field. Actual Start reaches readiness; Stop/resume retain
+container identity and a private-home file. Named deletion removes the owned
+containers and volumes while keeping the project, web draft and root job result.
+The fixture also checks the narrow deletion review and cleans its own resources.
+It uses no accounts or model requests. Creation and Open are not covered by it.

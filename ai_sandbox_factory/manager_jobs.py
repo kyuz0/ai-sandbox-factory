@@ -168,6 +168,9 @@ def observe(store, key):
     if job.get('kind') == 'request':
         from . import manager_requests
         return manager_requests.observe(store, job)
+    if job.get('kind') == 'lifecycle':
+        from . import manager_lifecycle
+        return manager_lifecycle.observe(store, job)
     if job['status'] in TERMINAL:
         return public(job)
     state = store.root / job['name']

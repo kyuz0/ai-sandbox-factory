@@ -65,6 +65,7 @@ export interface Job {
 	status: string;
 	error?: string;
 	created: number;
+	output?: string;
 	completion?: string;
 	recording_error?: string;
 	dispatch_warning?: string;

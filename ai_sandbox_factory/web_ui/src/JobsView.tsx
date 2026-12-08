@@ -84,7 +84,7 @@ export function JobsView({
 								? job.decision === "reject"
 									? "Waiting for the request receiver to acknowledge rejection…"
 									: "Starting the admitted worker…"
-								: "The settings worker is applying this review…"}
+								: "The worker is carrying out this reviewed operation…"}
 						</p>
 					) : null}
 					{job.kind === "request" ? (
@@ -120,6 +120,12 @@ export function JobsView({
 					) : null}
 					{job.recording_error ? (
 						<p className="notice">{job.recording_error}</p>
+					) : null}
+					{job.output ? (
+						<details className="explanation">
+							<summary>Worker diagnostic</summary>
+							<pre className="worker-diagnostic">{job.output}</pre>
+						</details>
 					) : null}
 					{job.steps?.length ? (
 						<ol className="job-steps">

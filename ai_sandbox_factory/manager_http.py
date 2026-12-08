@@ -135,6 +135,10 @@ class HTTP:
                             value = await asyncio.to_thread(self.application.save_draft, name, body)
                         elif request.method == 'POST' and action == 'request-review':
                             value = await asyncio.to_thread(self.application.request_review, name, body, session)
+                        elif request.method == 'POST' and action == 'lifecycle-review':
+                            value = await asyncio.to_thread(self.application.lifecycle_review, name, body, session)
+                        elif request.method == 'POST' and action == 'lifecycle-apply':
+                            value = await asyncio.to_thread(self.application.lifecycle_apply, name, body, session)
                         elif request.method == 'POST' and action == 'request-decision':
                             value = await asyncio.to_thread(self.application.request_decide, name, body, session)
                         elif request.method == 'POST' and action == 'apply':

@@ -1002,3 +1002,67 @@
 	min-width: 0;
 	white-space: normal;
 }
+
+:where(.lifecycle-detail .form-section) {
+	margin-block: 24px;
+}
+:where(.lifecycle-detail .form-section p, .lifecycle-detail .form-section li) {
+	line-height: 1.6;
+}
+:where(.lifecycle-containers) {
+	list-style: none;
+	padding: 0;
+	display: grid;
+	gap: 16px;
+}
+:where(.lifecycle-containers li) {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px 24px;
+}
+:where(.lifecycle-containers strong, .lifecycle-containers code) {
+	overflow-wrap: anywhere;
+}
+:where(.lifecycle-detail input) {
+	margin-top: 12px;
+	width: min(100%, 36rem);
+}
+:where(.lifecycle-actions > span) {
+	flex: 1;
+	line-height: 1.5;
+}
+:where(.danger) {
+	background: #a13132;
+	color: white;
+	border-color: #d35858;
+}
+:where(.worker-diagnostic) {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	font-size: 0.875rem;
+	line-height: 1.6;
+}
+:where(.row-menu) {
+	position: relative;
+}
+:where(.row-menu summary) {
+	cursor: pointer;
+	padding: 8px;
+	display: flex;
+}
+:where(.row-menu button) {
+	margin-top: 12px;
+}
+@media (max-width: 780px) {
+	:where(.lifecycle-actions) {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	:where(.lifecycle-actions > span) {
+		grid-column: 1 / -1;
+	}
+	:where(.lifecycle-actions > button) {
+		min-width: 0;
+		white-space: normal;
+	}
+}
