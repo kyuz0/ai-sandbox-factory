@@ -175,6 +175,22 @@ class HTTP:
                             value = await asyncio.to_thread(self.application.connection_apply, name, body, session)
                         else:
                             raise ValueError('Choose the listed connection form, saved-key choices, review or Apply operation.')
+                    elif len(parts) in (4, 5) and parts[:2] == ['api', 'sandboxes'] and parts[3] == 'provider-keys':
+                        name = parts[2]
+                        if request.method == 'GET' and len(parts) == 4:
+                            value = await asyncio.to_thread(self.application.provider_key_metadata, name)
+                        elif request.method == 'POST' and len(parts) == 5 and parts[4] == 'keys':
+                            value = await asyncio.to_thread(self.application.provider_key_choices, name, body)
+                        elif request.method == 'POST' and len(parts) == 5 and parts[4] == 'draft':
+                            value = await asyncio.to_thread(self.application.provider_key_draft, name, body)
+                        elif request.method == 'POST' and len(parts) == 5 and parts[4] == 'review':
+                            value = await asyncio.to_thread(self.application.provider_key_review, name, body, session)
+                        elif request.method == 'POST' and len(parts) == 5 and parts[4] == 'forget-review':
+                            value = await asyncio.to_thread(self.application.provider_key_forget_review, name, body, session)
+                        elif request.method == 'POST' and len(parts) == 5 and parts[4] == 'apply':
+                            value = await asyncio.to_thread(self.application.provider_key_apply, name, body, session)
+                        else:
+                            raise ValueError('Choose the listed provider-key form, saved keys, review, Forget review or Apply operation.')
                     elif len(parts) in (4, 5) and parts[:2] == ['api', 'sandboxes'] and parts[3] == 'models':
                         name = parts[2]
                         if request.method == 'GET' and len(parts) == 4:
@@ -225,7 +241,9 @@ class HTTP:
             else:
                 detail = str(error)
             from .manager_jobs import ReviewRefused
-            response = JSONResponse({'error': detail, **({'admission': 'not-admitted'} if isinstance(error, ReviewRefused) else {})},
+            from .operation_locks import LockBusy
+            response = JSONResponse({'error': detail, **({'admission': 'not-admitted'} if isinstance(error, ReviewRefused) else {}),
+                                     **({'busy': True} if isinstance(error, LockBusy) else {})},
                                     status_code=409 if isinstance(error, ValueError) else 503)
         response.headers.update({'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
                                  'Cross-Origin-Opener-Policy': 'same-origin',

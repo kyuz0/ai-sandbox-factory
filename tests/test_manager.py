@@ -329,6 +329,59 @@ class ManagerHTTP(ManagerFixture, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.app.draft(body['id'])['sections'][0]['values'], body['values'])
         self.assertEqual(self.app.settings('example')['drafts'], [])
 
+    async def test_provider_key_routes_require_pairing_and_keep_review_families_separate(self):
+        from ai_sandbox_factory import inference, provider_credentials
+        base = '/api/sandboxes/example/provider-keys'
+        self.assertEqual((await self.client.get(base)).status_code, 403)
+        for action in ('keys', 'draft', 'review', 'forget-review', 'apply'):
+            self.assertEqual((await self.client.post(base + '/' + action, headers=self.headers, json={})).status_code, 403)
+        self.config['local_model_ports'] = '18080'
+        from ai_sandbox_factory.sandbox_options import write_json
+        write_json(self.state / 'config.json', self.config)
+        _, headers = await self.pair_browser()
+        with patch.object(provider_credentials, 'index_path', return_value=self.root / 'synthetic-key-index.json'), \
+                patch.object(inference, 'credentials', autospec=True, return_value={'configured': [], 'assignments': {}}):
+            metadata = await self.client.get(base, headers=headers)
+            self.assertEqual(metadata.status_code, 200, metadata.text)
+            generation = metadata.json()['instance']
+            draft = await self.client.post(base + '/draft', headers=headers, json={'id': secrets.token_hex(16),
+                'instance': generation, 'revision': 0, 'values': {'provider': 'local-18080', 'refresh': 'no'}})
+            self.assertEqual(draft.status_code, 200, draft.text)
+            review = await self.client.post(base + '/review', headers=headers, json={'instance': generation,
+                'draft': draft.json()['id'], 'revision': 1, 'action': 'assign', 'credentials': {'key': 'synthetic-private-key'}})
+            self.assertEqual(review.status_code, 200, review.text)
+            body = {'review': review.json()['id'], 'instance': generation, 'invocation': secrets.token_hex(16),
+                    'credentials': {'key': 'synthetic-private-key'}}
+            refused = await self.client.post('/api/sandboxes/example/connections/apply', headers=headers, json=body)
+            self.assertEqual(refused.status_code, 409, refused.text)
+            self.assertEqual(refused.json()['admission'], 'not-admitted')
+            self.assertIn('different model-connection controls', refused.json()['error'])
+            self.assertNotIn('synthetic-private-key', json.dumps([self.app.store.list(kind) for kind in ('drafts', 'reviews', 'jobs')]))
+            self.assertEqual(self.app.store.list('jobs'), [])
+
+    async def test_provider_key_metadata_exposes_only_explicit_ownership_contention_as_busy(self):
+        from ai_sandbox_factory import provider_credentials
+        _, headers = await self.pair_browser()
+        entered, release = threading.Event(), threading.Event()
+        def hold():
+            with operation_locks.sandbox('example', 'hold a completed credential worker for'):
+                entered.set()
+                if not release.wait(10):
+                    raise AssertionError('Credential-worker release gate was not opened')
+        with patch.object(provider_credentials, 'index_path', return_value=self.root / 'synthetic-key-index.json'), ThreadPoolExecutor(max_workers=1) as executor:
+            worker = executor.submit(hold)
+            try:
+                self.assertTrue(await asyncio.to_thread(entered.wait, 5), 'Credential worker never took ownership')
+                response = await self.client.get('/api/sandboxes/example/provider-keys', headers=headers)
+                self.assertEqual(response.status_code, 409, response.text)
+                self.assertIs(response.json()['busy'], True)
+                self.assertNotIn('admission', response.json())
+            finally:
+                release.set()
+                worker.result(5)
+            response = await self.client.get('/api/sandboxes/example/provider-keys', headers=headers)
+            self.assertEqual(response.status_code, 200, response.text)
+
     async def test_speech_discovery_requires_pairing_and_only_reads_explicit_metadata(self):
         from ai_sandbox_factory import voice_input
         url = '/api/voice/catalogue'

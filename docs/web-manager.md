@@ -127,10 +127,39 @@ Discovery errors and changes to the service keep the entered model ID; old resul
 cannot replace a newer service’s list. The model choice joins the ordinary saved
 settings draft and combined review before Apply.
 
-Hosted connection and credential controls are described below. Plugin/local
-server key management and forgetting workstation keys still use the terminal
-manager. Catalogue, discovery and selection controls do not send saved provider
-credentials to the browser or make inference calls.
+Connection and credential controls are described below. Catalogue, discovery and
+selection controls do not send saved provider credentials to the browser or make
+inference calls.
+
+## Local, plugin and saved keys
+
+Open **More actions → Provider keys**, or **Local, plugin and saved keys** from
+Model connections. Choose an already configured local server or provider plugin.
+Its endpoint is read-only here. Choose a key saved for that exact provider and
+endpoint, or enter a new API key. **Review assignment → Assign key** verifies the
+key through the private companion. The first assignment can also refresh the
+provider’s catalogue. Your running sandbox is kept.
+
+To save a key without assigning it, enter the key and a name, then choose
+**Review save on this computer → Save workstation key**. This stores it in the
+system credential store without contacting its provider. An explicit replacement
+removes the selected saved entry; other sandboxes keep their assigned copies.
+
+**Review disconnection → Disconnect key** removes the selected sandbox’s key
+after you type its provider ID. Its saved workstation entry is kept. A provider
+used by the configured approval model must be changed there first. Hosted
+providers use Model connections, including its voice and document-search checks.
+
+**Saved keys on this computer** includes entries whose providers are no longer
+configured. **Forget …** reviews the key’s name, provider and endpoint; type its
+name to confirm. Forgetting removes only the workstation copy. Assigned sandbox
+copies remain usable. The provider form, saved draft and any typed password stay
+open, and both the saved-key list and endpoint-matched choices refresh when the
+job finishes.
+
+If the saved-key index cannot be read, the error explains which index needs
+repair. You can still assign a newly entered key without remembering it. A locked
+system credential store must be unlocked before using or saving its keys.
 
 ## Hosted model connections
 

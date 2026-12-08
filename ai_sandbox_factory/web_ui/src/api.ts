@@ -9,6 +9,7 @@ export class APIError extends Error {
 		message: string,
 		public readonly status: number,
 		public readonly admission?: string,
+		public readonly busy = false,
 	) {
 		super(message);
 	}
@@ -47,7 +48,7 @@ export async function api<T>(path: string, body?: object): Promise<T> {
 	}
 	const error =
 		typeof result === "object" && result !== null
-			? (result as { error?: unknown; admission?: unknown })
+			? (result as { error?: unknown; admission?: unknown; busy?: unknown })
 			: null;
 	if (!response.ok)
 		throw new APIError(
@@ -55,6 +56,7 @@ export async function api<T>(path: string, body?: object): Promise<T> {
 				`Factory returned HTTP ${response.status}. Reload the manager.`,
 			response.status,
 			typeof error?.admission === "string" ? error.admission : undefined,
+			error?.busy === true,
 		);
 	return result as T;
 }

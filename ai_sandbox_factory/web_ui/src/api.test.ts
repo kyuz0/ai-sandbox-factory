@@ -38,6 +38,26 @@ test("an HTTP error alone cannot prove that an invocation was never admitted", a
 	await expect(result).rejects.toMatchObject({
 		message: "Receipt could not be read",
 		admission: undefined,
+		busy: false,
+	});
+});
+
+test("only explicit ownership contention permits a metadata retry", async () => {
+	vi.stubGlobal(
+		"fetch",
+		vi
+			.fn()
+			.mockResolvedValue(
+				new Response(
+					JSON.stringify({ error: "Sandbox lifecycle is owned", busy: true }),
+					{ status: 409 },
+				),
+			),
+	);
+	await expect(api("/api/fixture/provider-keys")).rejects.toMatchObject({
+		status: 409,
+		busy: true,
+		admission: undefined,
 	});
 });
 

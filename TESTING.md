@@ -85,6 +85,25 @@ Hosted connection forms and credential handoff have separate synthetic checks:
 .venv/bin/python tests/check_button_heights.py test_manager_connections test_manager test_manager_lifecycle test_manager_models test_hosted_models test_cli_contracts
 ```
 
+Local/plugin and workstation-key controls use the same private worker handoff:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_provider_keys test_manager_connections test_manager test_saved_provider_keys test_cli_models test_cli_local_models test_provider_credentials
+.venv/bin/python tests/browser_manager_provider_keys.py --output /tmp/factory-web-provider-keys
+.venv/bin/python tests/browser_manager_provider_keys_runtime.py --output /tmp/factory-web-provider-keys-runtime
+```
+
+Owner tests exercise native assignment, save-only, replacement, disconnect and
+Forget with synthetic companion and credential-store boundaries. They enforce
+hosted/managed review separation, exact endpoint scopes, preserved newer
+assignments, private metadata projection and uncertain results without replay.
+The browser check retains a typed password and draft through Forget, refreshes
+both saved-key lists and forces a lost assignment reply. The runtime check creates
+one disposable sandbox through New, assigns its key through the actual companion,
+discovers an authenticated local HTTP fixture and uses installed Pi through the
+gateway. It disconnects the key, checks unchanged container identities and workspace
+contents, then removes its resources. These checks use no external inference.
+
 These checks reject secret-bearing endpoint drafts, bind password input to its
 review without persisting it, preserve newer companion assignments and distinguish
 known refusal from an uncertain admission. They force a competing caller before

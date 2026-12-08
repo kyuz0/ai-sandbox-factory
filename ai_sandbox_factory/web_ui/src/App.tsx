@@ -43,6 +43,9 @@ export function App() {
 	const [creation, setCreation] = useState<{ source: string } | null>(null);
 	const [modelsName, setModelsName] = useState<string | null>(null);
 	const [connectionsName, setConnectionsName] = useState<string | null>(null);
+	const [connectionsMode, setConnectionsMode] = useState<"hosted" | "keys">(
+		"hosted",
+	);
 	const [lifecycle, setLifecycle] = useState<{
 		name: string;
 		action: LifecycleAction;
@@ -162,7 +165,10 @@ export function App() {
 		}
 	}
 
-	async function openConnections(name: string) {
+	async function openConnections(
+		name: string,
+		mode: "hosted" | "keys" = "hosted",
+	) {
 		const owner = ++selectionRequest.current;
 		try {
 			if (guard.current) await guard.current();
@@ -174,6 +180,7 @@ export function App() {
 			setLifecycle(null);
 			setActiveRequest(null);
 			setConnectionsName(name);
+			setConnectionsMode(mode);
 			setPage("sandboxes");
 			setNote("");
 		} catch (reason) {
@@ -323,8 +330,15 @@ export function App() {
 				) : null}
 				{connectionsName ? (
 					<ConnectionsView
-						key={connectionsName}
+						key={`${connectionsMode}:${connectionsName}`}
 						name={connectionsName}
+						mode={connectionsMode}
+						onOther={() =>
+							void openConnections(
+								connectionsName,
+								connectionsMode === "keys" ? "hosted" : "keys",
+							)
+						}
 						guard={guard}
 						onBack={() => void navigate("sandboxes")}
 						onJob={() => {
@@ -552,6 +566,16 @@ export function App() {
 																		}
 																	>
 																		Model connections
+																	</button>
+																) : null}
+																{row.agent === "pi" ? (
+																	<button
+																		type="button"
+																		onClick={() =>
+																			void openConnections(row.name, "keys")
+																		}
+																	>
+																		Provider keys
 																	</button>
 																) : null}
 																<button

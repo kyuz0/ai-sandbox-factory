@@ -15,14 +15,23 @@ interface Connection {
 interface Metadata {
 	name: string;
 	instance: string;
-	providers: { id: string; label: string }[];
+	providers: { id: string; label: string; endpoint?: string }[];
 	connections: Connection[];
+	workstation_keys?: {
+		ref: string;
+		label: string;
+		provider: string;
+		endpoint: string;
+		auth?: string;
+	}[];
+	workstation_error?: string;
 	drafts: Pick<Draft, "id" | "revision" | "instance" | "updated">[];
 }
 interface Review {
 	id: string;
 	instance: string;
 	title: string;
+	action?: string;
 	provider: string;
 	label: string;
 	routing: Record<string, string>;
@@ -32,6 +41,10 @@ interface Review {
 	choice: Record<string, string>;
 	confirmation: string;
 	notes: string[];
+	assignment?: {
+		configured: boolean;
+		assignment?: { label?: string } | null;
+	} | null;
 }
 const initial: Values = {
 	provider: "openrouter",
@@ -49,22 +62,36 @@ const emptyPasswords = {
 	session_token: "",
 };
 type Passwords = typeof emptyPasswords;
+const initialKeys: Values = {
+	provider: "",
+	ref: "",
+	label: "",
+	replace: "",
+	refresh: "yes",
+};
 
 export function ConnectionsView({
 	name,
 	guard,
 	onBack,
 	onJob,
+	mode = "hosted",
+	onOther,
 }: {
 	name: string;
 	guard: RefObject<(() => Promise<void>) | null>;
 	onBack: () => void;
 	onJob: (job: Job) => void;
+	mode?: "hosted" | "keys";
+	onOther?: () => void;
 }) {
-	const base = `/api/sandboxes/${encodeURIComponent(name)}/connections`;
+	const managed = mode === "keys";
+	const defaults = managed ? initialKeys : initial;
+	const namespace = `${managed ? "@provider-keys:" : "@connections:"}${name}`;
+	const base = `/api/sandboxes/${encodeURIComponent(name)}/${managed ? "provider-keys" : "connections"}`;
 	const [data, setData] = useState<Metadata | null>(null);
-	const [values, setValues] = useState<Values>(initial),
-		snapshot = useRef<Values>(initial);
+	const [values, setValues] = useState<Values>(defaults),
+		snapshot = useRef<Values>(defaults);
 	const [passwords, setPasswords] = useState<Passwords>(emptyPasswords),
 		privateValues = useRef<Passwords>(emptyPasswords);
 	const [identity, setIdentity] = useState({ id: newID(), revision: 0 });
@@ -76,6 +103,8 @@ export function ConnectionsView({
 	const [keys, setKeys] = useState<{ ref: string; label: string }[]>([]),
 		[keyError, setKeyError] = useState("");
 	const [reusableKey, setReusableKey] = useState<boolean | null>(null);
+	const [keyRevision, setKeyRevision] = useState(0);
+	const keyRefresh = useRef(keyRevision);
 	const [review, setReview] = useState<Review | null>(null),
 		[confirmation, setConfirmation] = useState("");
 	const [discard, setDiscard] = useState<Pick<
@@ -83,6 +112,8 @@ export function ConnectionsView({
 		"id" | "revision" | "instance" | "updated"
 	> | null>(null);
 	const [leaving, setLeaving] = useState(false);
+	const [forgetJob, setForgetJob] = useState<Job | null>(null);
+	const [forgetReadError, setForgetReadError] = useState("");
 	const leave = useRef<{
 		promise: Promise<void>;
 		resolve: () => void;
@@ -159,6 +190,17 @@ export function ConnectionsView({
 				if (!active) return;
 				generation.current = value.instance;
 				setData(value);
+				if (
+					managed &&
+					!snapshot.current.provider &&
+					!writer.identity.revision
+				) {
+					snapshot.current = {
+						...snapshot.current,
+						provider: value.providers[0]?.id || "",
+					};
+					setValues(snapshot.current);
+				}
 			})
 			.catch((reason) => {
 				if (active) setError(String(reason));
@@ -180,7 +222,45 @@ export function ConnectionsView({
 			live.current = false;
 			window.removeEventListener("beforeunload", protect);
 		};
-	}, [base, writer]);
+	}, [base, writer, managed]);
+	const forgetID = forgetJob?.id;
+	useEffect(() => {
+		if (!forgetID) return;
+		let active = true;
+		let timer: ReturnType<typeof setTimeout>;
+		async function poll() {
+			try {
+				const job = await api<Job>(`/api/jobs/${forgetID}`);
+				if (!active) return;
+				setForgetJob(job);
+				if (
+					["succeeded", "failed", "uncertain", "cancelled"].includes(job.status)
+				) {
+					const current = await api<Metadata>(base);
+					if (active && current.instance === generation.current) {
+						setData(current);
+						setKeyRevision((value) => value + 1);
+						setForgetReadError("");
+					}
+				} else timer = setTimeout(() => void poll(), 1000);
+			} catch (reason) {
+				if (active) {
+					setForgetReadError(
+						reason instanceof APIError && reason.busy
+							? `Saved-key refresh is waiting: ${reason}. Your job is kept; Factory will read its status again.`
+							: `Cannot refresh saved-key state: ${reason}. Check the recorded result in Jobs.`,
+					);
+					if (reason instanceof APIError && reason.busy)
+						timer = setTimeout(() => void poll(), 1000);
+				}
+			}
+		}
+		void poll();
+		return () => {
+			active = false;
+			clearTimeout(timer);
+		};
+	}, [base, forgetID]);
 	const provider = String(values.provider),
 		endpoint = String(values.endpoint),
 		region = String(values.region),
@@ -188,6 +268,8 @@ export function ConnectionsView({
 	const currentInstance = data?.instance || "";
 	useEffect(() => {
 		if (!currentInstance) return;
+		keyRefresh.current = keyRevision;
+		const revision = keyRevision;
 		let active = true;
 		setKeys([]);
 		setKeyError("");
@@ -202,9 +284,11 @@ export function ConnectionsView({
 					reusable: boolean;
 				}>(`${base}/keys`, {
 					instance: currentInstance,
-					values: { provider, endpoint, region, method },
+					values: managed
+						? { provider }
+						: { provider, endpoint, region, method },
 				});
-				if (active) {
+				if (active && keyRefresh.current === revision) {
 					setKeys(result.keys);
 					setReusableKey(result.reusable);
 				}
@@ -215,7 +299,16 @@ export function ConnectionsView({
 		return () => {
 			active = false;
 		};
-	}, [base, currentInstance, provider, endpoint, region, method]);
+	}, [
+		base,
+		currentInstance,
+		provider,
+		endpoint,
+		region,
+		method,
+		managed,
+		keyRevision,
+	]);
 	function change(next: Values) {
 		snapshot.current = next;
 		setValues(next);
@@ -244,7 +337,7 @@ export function ConnectionsView({
 			const saved = await api<Draft>(`/api/drafts/${id}`);
 			if (!live.current) return;
 			if (
-				saved.name !== `@connections:${name}` ||
+				saved.name !== namespace ||
 				(saved.instance !== generation.current && !asNew) ||
 				saved.sections.length !== 1 ||
 				saved.sections[0].section !== "connection"
@@ -257,7 +350,7 @@ export function ConnectionsView({
 					? { id: newID(), revision: 0 }
 					: { id: saved.id, revision: saved.revision },
 			);
-			snapshot.current = { ...initial, ...saved.sections[0].values };
+			snapshot.current = { ...defaults, ...saved.sections[0].values };
 			setValues(snapshot.current);
 			if (asNew)
 				writer.queue([{ section: "connection", values: snapshot.current }]);
@@ -281,7 +374,29 @@ export function ConnectionsView({
 			if (live.current) setBusy(false);
 		}
 	}
-	async function preview(action: "save" | "remove") {
+	async function forget(ref: string) {
+		setBusy(true);
+		setError("");
+		try {
+			await writer.flush();
+			const result = await api<Review>(`${base}/forget-review`, {
+				instance: generation.current,
+				ref,
+			});
+			if (live.current) {
+				setReview(result);
+				setConfirmation("");
+				invocation.current = newID();
+			}
+		} catch (reason) {
+			if (live.current) setError(String(reason));
+		} finally {
+			if (live.current) setBusy(false);
+		}
+	}
+	async function preview(
+		action: "save" | "remove" | "assign" | "disconnect" | "remember",
+	) {
 		setBusy(true);
 		setError("");
 		try {
@@ -294,7 +409,9 @@ export function ConnectionsView({
 				draft: writer.identity.id,
 				revision: writer.identity.revision,
 				action,
-				credentials: activePasswords(action === "remove"),
+				credentials: activePasswords(
+					action === "remove" || action === "disconnect",
+				),
 			});
 			if (!live.current) return;
 			setReview(result);
@@ -320,9 +437,14 @@ export function ConnectionsView({
 				confirmation,
 				credentials: activePasswords(Boolean(review.confirmation)),
 			});
-			submitted.current = true;
+			submitted.current = review.action !== "forget";
 			admissionPending.current = false;
-			if (live.current) onJob(result);
+			if (live.current) {
+				if (review.action === "forget") {
+					setForgetJob(result);
+					setReview(null);
+				} else onJob(result);
+			}
 		} catch (reason) {
 			const refused =
 				reason instanceof APIError && reason.admission === "not-admitted";
@@ -352,8 +474,8 @@ export function ConnectionsView({
 			if (!live.current) return;
 			if (discard.id === writer.identity.id) {
 				writer.adopt({ id: newID(), revision: 0 });
-				snapshot.current = initial;
-				setValues(initial);
+				snapshot.current = defaults;
+				setValues(defaults);
 			}
 			setData((value) =>
 				value
@@ -370,7 +492,7 @@ export function ConnectionsView({
 			if (live.current) setBusy(false);
 		}
 	}
-	const iam = provider === "amazon-bedrock" && method === "iam";
+	const iam = !managed && provider === "amazon-bedrock" && method === "iam";
 	function activePasswords(removing = false): Passwords {
 		if (removing || (!iam && snapshot.current.ref)) return emptyPasswords;
 		return iam
@@ -389,14 +511,47 @@ export function ConnectionsView({
 			</button>
 			<h1>
 				{review
-					? review.confirmation
-						? "Review removal"
-						: "Review connection"
-					: "Model connections"}
+					? managed
+						? review.action === "forget" || review.action === "remember"
+							? "Review saved key"
+							: review.action === "disconnect"
+								? "Review disconnection"
+								: "Review key assignment"
+						: review.confirmation
+							? "Review removal"
+							: "Review connection"
+					: managed
+						? "Provider keys"
+						: "Model connections"}
 			</h1>
 			<p className="subtitle">
-				{name} · Credentials use the existing private inference companion.
+				{name} · Credentials stay outside the sandbox workspace.
 			</p>
+			{onOther && !review ? (
+				<section className="form-section">
+					<button type="button" disabled={busy} onClick={onOther}>
+						{managed ? "Hosted connections" : "Local, plugin and saved keys"}
+					</button>
+				</section>
+			) : null}
+			{forgetJob ? (
+				<section className="form-section" role="status">
+					<h2>Saved-key operation</h2>
+					<p>
+						{forgetJob.title}: {forgetJob.status}
+					</p>
+					{forgetJob.error ? <p className="error">{forgetJob.error}</p> : null}
+					{forgetReadError ? (
+						<p role="alert" className="error">
+							{forgetReadError}
+						</p>
+					) : null}
+					<p>
+						Your provider form and password entry are kept. The result is also
+						available in Jobs.
+					</p>
+				</section>
+			) : null}
 			{error ? (
 				<p role="alert" className="error">
 					{error}
@@ -416,29 +571,69 @@ export function ConnectionsView({
 			{review ? (
 				<>
 					<section className="form-section">
-						<h2>Connection</h2>
+						<h2>
+							{review.action === "forget"
+								? "Saved workstation key"
+								: managed
+									? "Provider key"
+									: "Connection"}
+						</h2>
 						<dl className="creation-summary">
 							<div>
-								<dt>Provider</dt>
+								<dt>{review.action === "forget" ? "Key name" : "Provider"}</dt>
 								<dd>{review.label}</dd>
 							</div>
-							<div>
-								<dt>Current settings</dt>
-								<dd>
-									<Routing values={review.previous} />
-								</dd>
-							</div>
-							<div>
-								<dt>Reviewed settings</dt>
-								<dd>
-									<Routing values={review.routing} />
-								</dd>
-							</div>
+							{managed ? (
+								<>
+									{review.action === "forget" ? (
+										<div>
+											<dt>Provider</dt>
+											<dd>{review.provider}</dd>
+										</div>
+									) : null}
+									<div>
+										<dt>Endpoint</dt>
+										<dd>{review.routing.endpoint}</dd>
+									</div>
+									{review.routing.auth ? (
+										<div>
+											<dt>Authentication</dt>
+											<dd>{review.routing.auth}</dd>
+										</div>
+									) : null}
+									{review.assignment ? (
+										<div>
+											<dt>Current key</dt>
+											<dd>
+												{review.assignment.configured
+													? review.assignment.assignment?.label ||
+														"Entered API key"
+													: "No key assigned"}
+											</dd>
+										</div>
+									) : null}
+								</>
+							) : (
+								<>
+									<div>
+										<dt>Current settings</dt>
+										<dd>
+											<Routing values={review.previous} />
+										</dd>
+									</div>
+									<div>
+										<dt>Reviewed settings</dt>
+										<dd>
+											<Routing values={review.routing} />
+										</dd>
+									</div>
+								</>
+							)}
 							<div>
 								<dt>Credentials</dt>
 								<dd>{review.credential_action}</dd>
 							</div>
-							{review.saved_key_action ? (
+							{review.saved_key_action && review.action !== "forget" ? (
 								<div>
 									<dt>Saved key</dt>
 									<dd>{review.saved_key_action}</dd>
@@ -455,8 +650,12 @@ export function ConnectionsView({
 					{review.confirmation ? (
 						<section className="form-section">
 							<label htmlFor="connection-confirmation">
-								Type {review.confirmation} to remove its connection and current
-								credential
+								Type {review.confirmation}{" "}
+								{review.action === "forget"
+									? "to forget this saved workstation key"
+									: managed
+										? "to disconnect this sandbox’s assigned key"
+										: "to remove its connection and current credential"}
 							</label>
 							<input
 								id="connection-confirmation"
@@ -469,6 +668,43 @@ export function ConnectionsView({
 				</>
 			) : (
 				<>
+					{managed ? (
+						<section className="form-section">
+							<h2>Saved keys on this computer</h2>
+							{data?.workstation_error ? (
+								<p role="alert" className="error">
+									{data.workstation_error} You can still assign a newly entered
+									key without saving it on this computer.
+								</p>
+							) : null}
+							<p className="field-help">
+								Forgetting a saved key keeps the copies already assigned to
+								sandboxes.
+							</p>
+							{data?.workstation_keys?.length ? (
+								data.workstation_keys.map((row) => (
+									<div className="saved-key-row" key={row.ref}>
+										<div>
+											<strong>{row.label}</strong>
+											<p>
+												{row.provider} · {row.endpoint}
+												{row.auth ? ` · ${row.auth}` : ""}
+											</p>
+										</div>
+										<button
+											type="button"
+											disabled={busy}
+											onClick={() => void forget(row.ref)}
+										>
+											Forget {row.label}…
+										</button>
+									</div>
+								))
+							) : (
+								<p>No workstation keys are saved.</p>
+							)}
+						</section>
+					) : null}
 					{data?.drafts.length ? (
 						<details className="saved-drafts">
 							<summary>Saved connection drafts</summary>
@@ -533,6 +769,11 @@ export function ConnectionsView({
 										})
 									}
 								>
+									{managed && !data?.providers.length ? (
+										<option value="">
+											No local/plugin provider configured
+										</option>
+									) : null}
 									{data?.providers.map((row) => (
 										<option value={row.id} key={row.id}>
 											{row.label}
@@ -540,7 +781,14 @@ export function ConnectionsView({
 									))}
 								</select>
 							</div>
-							{provider === "azure" || endpoint ? (
+							{managed ? (
+								<p className="field-help">
+									{data?.providers.find((row) => row.id === provider)
+										?.endpoint ||
+										"Configure a local server or provider plugin in Model Providers first."}
+								</p>
+							) : null}
+							{!managed && (provider === "azure" || endpoint) ? (
 								<div className="field">
 									<label htmlFor="connection-endpoint">
 										Azure / Foundry endpoint
@@ -562,7 +810,7 @@ export function ConnectionsView({
 									</p>
 								</div>
 							) : null}
-							{provider === "amazon-bedrock" ? (
+							{!managed && provider === "amazon-bedrock" ? (
 								<>
 									<div className="field">
 										<label htmlFor="connection-region">AWS region</label>
@@ -601,10 +849,31 @@ export function ConnectionsView({
 						<section className="form-section">
 							<h2>Credentials</h2>
 							<p className="field-help">
-								Password fields stay in this form and are never saved in drafts.
-								Leave them empty to keep an assigned credential when the
-								connection is unchanged.
+								Password fields stay in this form and are never saved in drafts.{" "}
+								{managed
+									? "Choose an endpoint-matched saved key or enter a new API key."
+									: "Leave them empty to keep an assigned credential when the connection is unchanged."}
 							</p>
+							{managed ? (
+								<div className="field">
+									<label className="check-choice">
+										<input
+											type="checkbox"
+											checked={values.refresh !== "no"}
+											onChange={(event) =>
+												change({
+													...snapshot.current,
+													refresh: event.target.checked ? "yes" : "no",
+												})
+											}
+										/>
+										<span>
+											Refresh the catalogue when connecting this provider’s
+											first key
+										</span>
+									</label>
+								</div>
+							) : null}
 							{Object.values(passwords).some(Boolean) ? (
 								<div className="notice">
 									<p>
@@ -619,7 +888,9 @@ export function ConnectionsView({
 											setPasswords(emptyPasswords);
 										}}
 									>
-										Clear entered API key and AWS credentials
+										{managed
+											? "Clear entered API key"
+											: "Clear entered API key and AWS credentials"}
 									</button>
 								</div>
 							) : null}
@@ -665,7 +936,9 @@ export function ConnectionsView({
 											}
 										>
 											<option value="">
-												Enter a key or keep the assigned key
+												{managed
+													? "Enter a new API key"
+													: "Enter a key or keep the assigned key"}
 											</option>
 											{keys.map((row) => (
 												<option value={row.ref} key={row.ref}>
@@ -780,8 +1053,16 @@ export function ConnectionsView({
 								: admissionPending.current
 									? "Retry submission"
 									: review.confirmation
-										? "Remove connection"
-										: "Save connection"}
+										? review.action === "forget"
+											? "Forget saved key"
+											: managed
+												? "Disconnect key"
+												: "Remove connection"
+										: managed
+											? review.action === "remember"
+												? "Save workstation key"
+												: "Assign key"
+											: "Save connection"}
 						</button>
 					</>
 				) : (
@@ -789,22 +1070,36 @@ export function ConnectionsView({
 						<button type="button" disabled={busy} onClick={onBack}>
 							Back
 						</button>
-						{data?.connections.some((row) => row.provider === provider) ? (
+						{managed ? (
 							<button
 								type="button"
-								disabled={busy}
-								onClick={() => void preview("remove")}
+								disabled={busy || !provider || !values.label || !!values.ref}
+								onClick={() => void preview("remember")}
 							>
-								Review removal
+								Review save on this computer
+							</button>
+						) : null}
+						{managed ||
+						data?.connections.some((row) => row.provider === provider) ? (
+							<button
+								type="button"
+								disabled={busy || !provider}
+								onClick={() => void preview(managed ? "disconnect" : "remove")}
+							>
+								{managed ? "Review disconnection" : "Review removal"}
 							</button>
 						) : null}
 						<button
 							type="button"
 							className="primary"
-							disabled={busy || !data}
-							onClick={() => void preview("save")}
+							disabled={busy || !data || (managed && !provider)}
+							onClick={() => void preview(managed ? "assign" : "save")}
 						>
-							{busy ? "Preparing review…" : "Review connection"}
+							{busy
+								? "Preparing review…"
+								: managed
+									? "Review assignment"
+									: "Review connection"}
 						</button>
 					</>
 				)}

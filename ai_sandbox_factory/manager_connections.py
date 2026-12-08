@@ -18,7 +18,10 @@ INPUT_LIMIT = 2 * 1024 * 1024  # The existing HTTP control-message ceiling.
 ACTIONS = {'save': 'Save hosted model connection', 'remove': 'Remove hosted model connection'}
 
 
-def public_values(values):
+def public_values(values, *, managed=False):
+    if managed:
+        from .manager_provider_keys import values as key_values
+        return key_values(values)
     if not isinstance(values, dict) or set(values) - FIELDS or any(not isinstance(item, str) for item in values.values()):
         raise ValueError('Connection drafts contain only provider, endpoint, region, authentication method and saved-key metadata. Enter credentials in the separate password fields.')
     result = dict(values)
@@ -43,43 +46,51 @@ def connection(provider, values):
     return hosted_models.connection({'provider': provider, **{key: values[key] for key in ROUTING if key in values}})
 
 
-def metadata(application, name):
+def metadata(application, name, *, managed=False):
     from .manager_models import sources
     with application.sandbox(name) as (_, instance, config):
         sources(config)  # Preserve the native Pi-only boundary without starting Pi.
         rows = [{'provider': provider, **connection(provider, value)}
                 for provider, value in config.get('hosted_connections', {}).items()
                 if provider in hosted_models.PROVIDERS]
-        return {'name': name, 'instance': instance,
+        result = {'name': name, 'instance': instance,
                 'providers': [{'id': key, 'label': label} for key, label in hosted_models.PROVIDERS.items()],
                 'connections': rows,
                 'drafts': [{key: row[key] for key in ('id', 'revision', 'updated', 'instance')}
-                           for row in application.store.list('drafts') if row['name'] == '@connections:' + name]}
+                           for row in application.store.list('drafts') if row['name'] == ('@provider-keys:' if managed else '@connections:') + name]}
+        if managed:
+            from . import manager_provider_keys
+            result.update(manager_provider_keys.metadata(config))
+        return result
 
 
-def key_choices(application, name, body):
+def key_choices(application, name, body, *, managed=False):
     if set(body) != {'instance', 'values'}:
         raise ValueError('List saved keys for the current sandbox instance and displayed connection settings.')
     identifier(body['instance'])
-    values = public_values(body['values'])
+    values = public_values(body['values'], managed=managed)
     from .manager_models import sources
     with application.sandbox(name, body['instance']) as (_, _, config):
         sources(config)
-        routing = connection(values.get('provider'), values)
-        binding = hosted_models.credential_scope({'provider': values.get('provider'), **routing})
+        if managed:
+            from . import manager_provider_keys
+            binding = manager_provider_keys.choice(config, values['provider'])['binding'] if values.get('provider') else None
+        else:
+            routing = connection(values.get('provider'), values)
+            binding = hosted_models.credential_scope({'provider': values.get('provider'), **routing})
         return {'keys': [{'ref': ref, 'label': row['label']} for ref, row in provider_credentials.entries(binding).items()]
                 if binding else [], 'reusable': binding is not None}
 
 
-def save_draft(application, name, body):
+def save_draft(application, name, body, *, managed=False):
     if set(body) != {'id', 'instance', 'revision', 'values'}:
         raise ValueError('Save a connection form using its draft ID, sandbox instance, revision and nonsecret values.')
-    values = public_values(body['values'])
+    values = public_values(body['values'], managed=managed)
     application.draft_target(name, body['instance'])
     from . import primary_workspace
     if primary_workspace.agent(application.service.config(name)) != 'pi':
         raise ValueError('Hosted model connection forms apply to Pi sandboxes. Use this sandbox’s coding-agent model controls.')
-    return application.store.save_draft(body['id'], name='@connections:' + name, instance=body['instance'],
+    return application.store.save_draft(body['id'], name=('@provider-keys:' if managed else '@connections:') + name, instance=body['instance'],
                                        revision=body['revision'], sections=[{'section': 'connection', 'values': values}])
 
 
@@ -167,7 +178,7 @@ def key_records(values, routing):
 
 def operation(application, name, config, values, action, private):
     provider = values.get('provider')
-    if action not in ACTIONS or provider not in hosted_models.PROVIDERS:
+    if action not in ('save', 'remove') or provider not in hosted_models.PROVIDERS:
         raise ValueError('Choose Save or Remove for a listed hosted model provider.')
     current = config.get('hosted_connections', {}).get(provider)
     previous = connection(provider, current) if current is not None else None
@@ -207,7 +218,33 @@ def operation(application, name, config, values, action, private):
             'assignment': observed, 'choice': choice, 'key_records': key_records({'provider': provider, **choice}, routing)}
 
 
-def preview(application, name, body, session):
+def record_review(application, state, name, instance, plan, private, session):
+    operation_digest = manager_jobs.digest(plan)
+    key = secrets.token_hex(16)
+    record = {'id': key, 'kind': 'connection', 'root': application.store.identity, 'name': name,
+              'instance': instance, 'session': manager_jobs.session_identity(session),
+              'revision': settings_plan.revision(state), 'plan': plan, 'operation_digest': operation_digest,
+              'credential_commitment': commitment(verifier(application, key), operation_digest, private), 'created': time.time()}
+    application.store.put('reviews', key, record)
+    return {'id': key, 'instance': instance, 'title': plan['title'], 'provider': plan['provider'],
+            'action': plan['action'], 'routing': plan['routing'], 'previous': plan['previous'],
+            'assignment': plan['assignment'], 'choice': plan['choice']}
+
+
+def forget_review(application, name, body, session):
+    if set(body) != {'instance', 'ref'}:
+        raise ValueError('Review forgetting the exact displayed saved-key reference and sandbox instance.')
+    from . import manager_provider_keys
+    from .manager_models import sources
+    with application.sandbox(name, identifier(body['instance'])) as (state, instance, config):
+        sources(config)
+        manager_lifecycle.check_recovery(state)
+        plan = manager_provider_keys.forget_plan(body['ref'])
+        return {**record_review(application, state, name, instance, plan, credentials({}), session),
+                **manager_provider_keys.public(plan)}
+
+
+def preview(application, name, body, session, *, managed=False):
     if (set(body) != {'instance', 'draft', 'revision', 'action', 'credentials'}
             or type(body['revision']) is not int or body['revision'] < 1 or not isinstance(body['action'], str)):
         raise ValueError('Review the saved connection draft, revision and displayed action with separate password input.')
@@ -217,24 +254,20 @@ def preview(application, name, body, session):
         sources(config)
         manager_lifecycle.check_recovery(state)
         draft = application.store.get('drafts', identifier(body['draft']))
-        if not draft or draft['name'] != '@connections:' + name or draft['instance'] != instance or draft['revision'] != body['revision']:
+        if not draft or draft['name'] != ('@provider-keys:' if managed else '@connections:') + name or draft['instance'] != instance or draft['revision'] != body['revision']:
             raise ValueError('This connection draft changed or belongs to another sandbox instance. Resume its current revision; the saved edits are kept.')
         sections = draft.get('sections')
         if not isinstance(sections, list) or len(sections) != 1 or not isinstance(sections[0], dict) or sections[0].get('section') != 'connection':
             raise ValueError('This saved draft does not contain one connection form. Its contents are kept; choose a current connection draft.')
-        values = public_values(sections[0].get('values'))
+        values = public_values(sections[0].get('values'), managed=managed)
+        if managed:
+            from . import manager_provider_keys
+            plan = manager_provider_keys.operation(application, name, config, values, body['action'], private)
+            return {**record_review(application, state, name, instance, plan, private, session), **manager_provider_keys.public(plan)}
         plan = operation(application, name, config, values, body['action'], private)
         plan.update(title=ACTIONS[plan['action']], completion='Hosted model connection saved.' if plan['action'] == 'save' else 'Hosted model connection removed.')
-        operation_digest = manager_jobs.digest(plan)
-        key = secrets.token_hex(16)
-        record = {'id': key, 'kind': 'connection', 'root': application.store.identity, 'name': name,
-                  'instance': instance, 'session': manager_jobs.session_identity(session),
-                  'revision': settings_plan.revision(state), 'plan': plan, 'operation_digest': operation_digest,
-                  'credential_commitment': commitment(verifier(application, key), operation_digest, private), 'created': time.time()}
-        application.store.put('reviews', key, record)
-        return {'id': key, 'instance': instance, 'title': plan['title'], 'provider': plan['provider'],
-                'label': hosted_models.PROVIDERS[plan['provider']], 'routing': plan['routing'], 'previous': plan['previous'],
-                'assignment': plan['assignment'], 'choice': plan['choice'],
+        return {**record_review(application, state, name, instance, plan, private, session),
+                'label': hosted_models.PROVIDERS[plan['provider']],
                 'saved_key_action': ('Replace saved key “' + plan['key_records'][plan['choice']['replace']]['label'] + '” on this computer with “' + plan['choice']['label'] + '”. Other sandboxes keep their currently assigned keys.'
                     if plan['choice'].get('replace') else 'Use saved key “' + plan['key_records'][plan['choice']['ref']]['label'] + '”.'
                     if plan['choice'].get('ref') else 'Save the entered key on this computer as “' + plan['choice']['label'] + '”.' if plan['choice'].get('label') else ''),
@@ -258,6 +291,9 @@ def check_review(application, saved, job=None):
     settings_plan.check(state, saved['revision'])
     manager_lifecycle.check_recovery(state)
     plan = saved['plan']
+    if plan.get('managed') is True:
+        from . import manager_provider_keys
+        return manager_provider_keys.check(application, saved)
     if plan.get('action') not in ACTIONS or plan.get('provider') not in hosted_models.PROVIDERS:
         raise ValueError('This connection review has no supported provider operation. Review the current connection again.')
     config = application.service.config(saved['name'])
@@ -271,14 +307,15 @@ def check_review(application, saved, job=None):
     return plan
 
 
-def apply(application, name, body, session):
+def apply(application, name, body, session, *, managed=False):
     required = {'review', 'instance', 'invocation'}
     if (not required <= set(body) or set(body) - required - {'credentials', 'confirmation'}
             or not isinstance(body.get('confirmation', ''), str)):
         raise ValueError('Apply the exact connection review, sandbox instance and invocation, with separate password input and the displayed removal confirmation.')
     for field in required:
         identifier(body[field])
-    public = {'name': name, **{key: body[key] for key in required}, 'confirmation': body.get('confirmation', '')}
+    public = {'name': name, **{key: body[key] for key in required}, 'confirmation': body.get('confirmation', ''),
+              **({'family': 'provider-keys'} if managed else {})}
     fingerprint = manager_jobs.digest(public)
     previous = manager_jobs.existing(application.store, body['review'], body['invocation'], fingerprint)
     if previous:
@@ -293,9 +330,17 @@ def apply(application, name, body, session):
             saved = application.store.get('reviews', body['review'])
             if not saved or saved.get('name') != name or saved.get('session') != manager_jobs.session_identity(session):
                 raise ValueError('This connection review belongs to another session or sandbox. Reopen its saved form and review it again.')
+            if (saved['plan'].get('managed') is True) != managed:
+                raise ValueError('This review belongs to different model-connection controls. Return to its original form; no credential operation was started.')
             plan = check_review(application, saved)
-            if public['confirmation'] != (plan['provider'] if plan['action'] == 'remove' else ''):
-                raise ValueError('Type the displayed provider ID to confirm removal of that connection and its current credential.')
+            if managed:
+                from .manager_provider_keys import confirmation
+                expected_confirmation = confirmation(plan)
+            else:
+                expected_confirmation = plan['provider'] if plan['action'] == 'remove' else ''
+            if public['confirmation'] != expected_confirmation:
+                raise ValueError('Type the displayed provider ID to confirm removal of that connection and its current credential.' if not managed else
+                                 'Type the displayed provider ID or saved-key name exactly to confirm this removal. Your form and credentials are kept.')
             private = credentials(body.get('credentials', {}))
             key = verifier(application, saved['id'])
             if not hmac.compare_digest(commitment(key, saved['operation_digest'], private), saved['credential_commitment']):
@@ -356,7 +401,11 @@ def _execute(root, key, fd, envelope):
                 manager_jobs.publish(store, key, {'status': 'running', 'steps': steps})
                 phase = 'Apply reviewed connection operation'
                 started = True
-                if plan['action'] == 'remove':
+                if plan.get('managed') is True:
+                    from . import manager_provider_keys
+                    result = manager_provider_keys.run(application, job['name'], plan, private,
+                        lambda line: print(manager_lifecycle.diagnostic(line), flush=True))
+                elif plan['action'] == 'remove':
                     application.service.hosted_remove(job['name'], plan['provider'])
                 else:
                     value = {'provider': plan['provider'], **plan['routing'], **private}
@@ -365,18 +414,21 @@ def _execute(root, key, fd, envelope):
                                                {'key': private['key'], **plan['choice']})
                     application.service.hosted_save(job['name'], value)
                 phase = 'Verify saved model connection'
-                config = application.service.config(job['name'])
-                actual = config.get('hosted_connections', {}).get(plan['provider'])
-                status = assignment(application, job['name'], plan['provider'])
-                if plan['action'] == 'remove':
-                    if actual is not None or status['configured']:
-                        raise ValueError('The owner returned but the provider is still connected. Inspect its current connection before retrying.')
-                elif actual is None or connection(plan['provider'], actual) != plan['routing'] or not status['configured']:
-                    raise ValueError('The owner returned but the connection or assigned credential was not confirmed. Inspect its current connection before retrying.')
-                elif plan['choice'].get('ref') and (status['assignment'] or {}).get('ref') != plan['choice']['ref']:
-                    raise ValueError('The owner returned but the selected saved-key assignment was not confirmed. Inspect its current key before retrying.')
-                elif plan['choice'].get('label') and (status['assignment'] or {}).get('label') != plan['choice']['label']:
-                    raise ValueError('The owner returned but the saved-key name was not confirmed. Inspect its current key before retrying.')
+                if plan.get('managed') is True:
+                    manager_provider_keys.verify(application, job['name'], plan, result)
+                else:
+                    config = application.service.config(job['name'])
+                    actual = config.get('hosted_connections', {}).get(plan['provider'])
+                    status = assignment(application, job['name'], plan['provider'])
+                    if plan['action'] == 'remove':
+                        if actual is not None or status['configured']:
+                            raise ValueError('The owner returned but the provider is still connected. Inspect its current connection before retrying.')
+                    elif actual is None or connection(plan['provider'], actual) != plan['routing'] or not status['configured']:
+                        raise ValueError('The owner returned but the connection or assigned credential was not confirmed. Inspect its current connection before retrying.')
+                    elif plan['choice'].get('ref') and (status['assignment'] or {}).get('ref') != plan['choice']['ref']:
+                        raise ValueError('The owner returned but the selected saved-key assignment was not confirmed. Inspect its current key before retrying.')
+                    elif plan['choice'].get('label') and (status['assignment'] or {}).get('label') != plan['choice']['label']:
+                        raise ValueError('The owner returned but the saved-key name was not confirmed. Inspect its current key before retrying.')
                 confirmed = True
                 steps[0]['status'] = 'completed'
                 phase = 'Record completed connection operation'

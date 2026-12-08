@@ -282,6 +282,30 @@ class Application:
         from . import manager_connections
         return manager_connections.apply(self, name, body, session)
 
+    def provider_key_metadata(self, name):
+        from . import manager_connections
+        return manager_connections.metadata(self, name, managed=True)
+
+    def provider_key_choices(self, name, body):
+        from . import manager_connections
+        return manager_connections.key_choices(self, name, body, managed=True)
+
+    def provider_key_draft(self, name, body):
+        from . import manager_connections
+        return manager_connections.save_draft(self, name, body, managed=True)
+
+    def provider_key_review(self, name, body, session):
+        from . import manager_connections
+        return manager_connections.preview(self, name, body, session, managed=True)
+
+    def provider_key_forget_review(self, name, body, session):
+        from . import manager_connections
+        return manager_connections.forget_review(self, name, body, session)
+
+    def provider_key_apply(self, name, body, session):
+        from . import manager_connections
+        return manager_connections.apply(self, name, body, session, managed=True)
+
     def creation_template(self, body):
         from . import manager_creation
         if set(body) != {'source'}:
