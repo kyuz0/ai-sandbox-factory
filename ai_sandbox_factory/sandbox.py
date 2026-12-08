@@ -175,7 +175,9 @@ def snapshot_destination(source, parent, digest):
     return target.with_name(f'{digest}-{variant}')
 
 
-def snapshot_profile(profile, state):
+def snapshot_profile(profile, state, *, expected_digest=None):
+    if expected_digest is not None and (profile['digest'] != expected_digest or tree_digest(Path(profile['path'])) != expected_digest):
+        raise ValueError(f'Profile {profile["name"]!r} changed after review. Review its current files before creating the sandbox.')
     if profile.get('git_source'):
         state.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='.profile-', dir=state) as temp:
@@ -183,6 +185,8 @@ def snapshot_profile(profile, state):
             checkout = Path(temp) / 'checkout'
             shutil.copytree(profile['path'], staging,
                             ignore=shutil.ignore_patterns('.git', '__pycache__'))
+            if expected_digest is not None and tree_digest(staging) != expected_digest:
+                raise ValueError(f'Profile {profile["name"]!r} changed while staging its reviewed files. Review the current profile before retrying.')
             # Authenticate on the host; never put Git credentials or metadata in images.
             run(['git', 'clone', '--recurse-submodules', '--', profile['git_source'], str(checkout)])
             tree_digest(checkout)  # Reject symlinked build inputs before copying.
@@ -206,6 +210,8 @@ def snapshot_profile(profile, state):
                     digest=digest, source_commit=revision).items() if key != 'git_source'}
     destination = publish_package(profile['path'], state / 'profiles', profile['digest'],
                                   portable=profile.get('portable_files', False))
+    if expected_digest is not None and tree_digest(destination) != expected_digest:
+        raise ValueError(f'Profile {profile["name"]!r} snapshot does not match its reviewed files. Review the current profile before retrying.')
     return dict(profile, path=str(destination))
 
 
@@ -1242,6 +1248,12 @@ def _create(args, state):
     reuse = {}
     if getattr(args, 'reuse_from', None):
         source = state.parent / args.reuse_from
+        if (getattr(args, 'reuse_instance', None) is not None or getattr(args, 'reuse_state_revision', None) is not None) and ((source / 'profile-preparation').exists() or (source / 'profile-preparation').is_symlink()):
+            raise ValueError(f'Source sandbox {args.reuse_from} has an interrupted profile replacement. Finish its recovery and review Copy again; this copy did not modify the source.')
+        if getattr(args, 'reuse_instance', None) is not None:
+            from .manager_store import sandbox_instance
+            if sandbox_instance(source) != args.reuse_instance:
+                raise ValueError(f'Source sandbox {args.reuse_from} was recreated after review. Review the current source before copying; its new instance was not used.')
         try:
             reuse = json.loads((source / 'config.json').read_text())
         except (OSError, ValueError) as error:
@@ -1253,6 +1265,10 @@ def _create(args, state):
         if expected is not None and config_revision(reuse) != expected:
             raise ValueError(f'The settings of source sandbox {args.reuse_from} changed while preparing the copy. '
                              'Start the copy again to use its current settings.')
+        if getattr(args, 'reuse_state_revision', None) is not None:
+            from .operations import copy_revision
+            if copy_revision({'name': args.reuse_from, 'config': reuse}, state.parent) != args.reuse_state_revision:
+                raise ValueError(f'The source settings of {args.reuse_from} changed after review, including its destinations, editor or instructions. Review the current source before copying.')
         if (getattr(args, 'profile', None) == before_recovery
                 and reuse.get('profile', {}).get('path') != before_recovery):
             raise ValueError(f'The applied profile for {args.reuse_from} changed during recovery. '
@@ -1283,6 +1299,8 @@ def _create(args, state):
                              'Restore the saved snapshot or choose another source sandbox.')
     else:
         profile = load_profile(args.profile)
+    if getattr(args, 'profile_digest', None) is not None and profile['digest'] != args.profile_digest:
+        raise ValueError(f'Profile {profile["name"]!r} changed after review: expected {args.profile_digest}, found {profile["digest"]}. Review its current version before creating the sandbox.')
     if not profile_spec.compatible(profile, selected):
         raise ValueError(f'Profile {profile["name"]!r} does not declare support for {primary_workspace.AGENTS[selected]}. Choose a compatible profile.')
     mode = getattr(args, 'network', 'allowlist')
@@ -1306,12 +1324,12 @@ def _create(args, state):
     shared = directory(args.pi_config) if args.pi_config else None
     if host_platform.comparison_path(workspace) in (Path('/'), host_platform.comparison_path(Path.home())):
         raise ValueError('Select a project directory, not / or your home directory')
-    pairs = [(workspace, state)]
+    pairs = [(workspace, state.parent)]
     if shared:
-        pairs += [(workspace, shared), (shared, state)]
+        pairs += [(workspace, shared), (shared, state.parent)]
     for first, second in pairs:
         if folders.overlaps(first, second):
-            raise ValueError('Workspace, shared Pi config, and sandbox state must be separate, non-nested directories')
+            raise ValueError('Workspace, shared Pi config, and the entire Factory state root must be separate, non-nested directories. Choose a project folder outside Factory’s private state.')
     policy_text = (host_platform.local_path(args.allowlist).read_text() if args.allowlist
                    else '\n'.join(args.allow_domain) + '\n')
     rules = parse_rules(policy_text)
@@ -1371,6 +1389,10 @@ def _create(args, state):
     from .creation import resource_conflicts
     resource_conflicts({**config, 'profile': profile, 'connector_ids': ids}).require_available()
     profile_services.validate({**config, 'profile': profile})
+    common = common_profile()
+    expected_common = getattr(args, 'common_digest', None)
+    if expected_common is not None and common['digest'] != expected_common:
+        raise ValueError(f'Factory common profile changed after review: expected {expected_common}, found {common["digest"]}. Review the current creation inputs before retrying.')
     selected_groups = selected_options['website_groups'] if mode == 'allowlist' else []
     if frozen:
         retained = [name for name in selected_groups if name in frozen['website_groups']]
@@ -1415,8 +1437,8 @@ def _create(args, state):
                 providers = [dict(row, imported_setup=True) for row in frozen['model_providers'] if row['name'] != 'local']
             config['model_providers'] = model_providers.prepare(values, state, saved=providers)
             model_providers.validate_network(config, rules)
-        config['profile'] = snapshot_profile(profile, state)
-        config['common'] = snapshot_profile(common_profile(), state)
+        config['profile'] = snapshot_profile(profile, state, **({'expected_digest': args.profile_digest} if getattr(args, 'profile_digest', None) is not None else {}))
+        config['common'] = snapshot_profile(common, state, **({'expected_digest': expected_common} if expected_common is not None else {}))
         if saved_prompt:
             prompt_library.assign(state, saved_prompt)
         config['extra_skills'] = []
@@ -2145,6 +2167,10 @@ def main(*, startup_notice=''):
     new.add_argument('--folders-file', help='JSON list of additional host folders: source, name, read_only')
     new.add_argument('--frozen-inputs', help=argparse.SUPPRESS)
     new.add_argument('--reuse-from', help='Reuse saved provider and skill packages and advisor settings from NAME; other settings use the supplied flags')
+    new.add_argument('--reuse-instance', help=argparse.SUPPRESS)
+    new.add_argument('--reuse-state-revision', help=argparse.SUPPRESS)
+    new.add_argument('--profile-digest', help=argparse.SUPPRESS)
+    new.add_argument('--common-digest', help=argparse.SUPPRESS)
     new.add_argument('--reuse-config-revision', help='Require the source sandbox configuration revision when reusing its saved packages')
     new.add_argument('--reuse-editable-profile', action='store_true', help='With --reuse-from, share its editable profile folder. Starts with its applied profile; Apply updates each sandbox separately.')
     new.add_argument('--omit-skill', action='append', default=[], help='Omit an added skill when using --reuse-from or --from-settings')

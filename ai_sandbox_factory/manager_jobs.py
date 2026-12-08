@@ -28,7 +28,7 @@ def session_identity(session):
 
 def public(job):
     return {key: copy.deepcopy(job[key]) for key in
-            ('id', 'invocation', 'name', 'title', 'status', 'created', 'updated', 'error', 'steps', 'exit_code', 'completion', 'recording_error', 'dispatch_warning', 'kind', 'request_id', 'decision', 'delivery', 'request_state', 'delivery_error', 'editor_ready') if key in job}
+            ('id', 'invocation', 'name', 'title', 'status', 'created', 'updated', 'error', 'steps', 'exit_code', 'completion', 'recording_error', 'dispatch_warning', 'kind', 'request_id', 'decision', 'delivery', 'request_state', 'delivery_error', 'editor_ready', 'cancel_requested', 'cancel_status', 'progress') if key in job}
 
 
 def _existing(store, review, invocation, fingerprint):
@@ -102,7 +102,7 @@ def publish(store, key, value, *, expected=None, refine=False):
             job.pop('dispatch_warning', None)
             if 'error' not in value:
                 job.pop('error', None)
-        for field in ('error', 'exit_code', 'recording_error', 'delivery', 'request_state', 'completion', 'editor_ready', 'editor_container'):
+        for field in ('error', 'exit_code', 'recording_error', 'delivery', 'request_state', 'completion', 'editor_ready', 'editor_container', 'cancel_status', 'progress'):
             if field in value:
                 job[field] = value[field]
         atomic_json(store.path / 'jobs' / f'{key}.json', job)
@@ -168,7 +168,7 @@ def observe(store, key):
     if job.get('kind') == 'request':
         from . import manager_requests
         return manager_requests.observe(store, job)
-    if job.get('kind') == 'lifecycle':
+    if job.get('kind') in ('lifecycle', 'creation'):
         from . import manager_lifecycle
         return manager_lifecycle.observe(store, job)
     if job['status'] in TERMINAL:

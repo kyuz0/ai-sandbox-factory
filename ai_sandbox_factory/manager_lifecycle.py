@@ -139,7 +139,8 @@ def launch(store, job, lock_fd):
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
                 raise ValueError(f'The lifecycle diagnostic {path} must be a private regular file owned by your user. Correct its permissions before starting another review.')
             log.truncate(0)
-            process = subprocess.Popen(host_platform.python_command('ai_sandbox_factory.manager_lifecycle',
+            module = 'ai_sandbox_factory.manager_creation' if job.get('kind') == 'creation' else 'ai_sandbox_factory.manager_lifecycle'
+            process = subprocess.Popen(host_platform.python_command(module,
                 str(store.root), job['id'], str(lock_fd)), stdin=subprocess.PIPE,
                 stdout=log, stderr=log, text=True, start_new_session=True, **child)
             try:
@@ -205,7 +206,8 @@ def observe(store, job):
             if current['status'] not in manager_jobs.TERMINAL:
                 steps = [{**step, 'status': 'uncertain' if step['status'] == 'running' else step['status']} for step in current.get('steps', [])]
                 manager_jobs.publish(store, job['id'], {'status': 'uncertain', 'steps': steps, 'error':
-                    f'The {job["title"]} worker stopped without a confirmed final result. Its recorded steps are retained. Inspect the current sandbox before reviewing another action; nothing will be repeated automatically.'})
+                    f'The {job["title"]} worker stopped without a confirmed final result. Its recorded steps are retained. Inspect the current sandbox before reviewing another action; nothing will be repeated automatically.'
+                    + (' Delete that exact partial creation or choose a different sandbox name before retrying. Workspace files and the saved creation draft are kept.' if job.get('kind') == 'creation' else '')})
             return public(store, store.get('jobs', job['id']))
     except operation_locks.LockBusy:
         return public(store, store.get('jobs', job['id']))

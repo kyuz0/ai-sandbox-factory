@@ -25,6 +25,23 @@ mkdir -p "$TMPDIR"
 .venv/bin/python -m unittest discover -s tests -p 'test_*.py'
 ```
 
+The local web manager's creation checks run through its existing creation owner:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_creation test_copy_settings test_creation
+npm run lint --prefix ai_sandbox_factory/web_ui
+npm run test --prefix ai_sandbox_factory/web_ui
+npm run build --prefix ai_sandbox_factory/web_ui
+.venv/bin/python tests/browser_manager_creation.py --output /tmp/factory-web-creation-check
+```
+
+The browser check creates two uniquely named disposable Pi sandboxes using current
+Factory images, exercises New and Copy through the built application and removes
+its own resources. It checks saved drafts across navigation, grouped review,
+copied profile selection, narrow layout, worker completion and separate private
+homes without model calls or credentials. The process regressions separately force
+cancellation, supervisor death, cleanup failure and late terminal publication.
+
 Run `tests/check_button_heights.py --preflight` before pushing. It checks Python
 syntax without executing files or writing bytecode, then runs the shared settings
 navigation, CLI parity and settings coverage checks. It also includes new,

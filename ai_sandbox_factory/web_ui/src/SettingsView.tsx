@@ -37,18 +37,20 @@ function ReviewRows({ groups }: { groups: ReviewGroup[] }) {
 	);
 }
 
-function DiscardDialog({
+export function DiscardDialog({
 	name,
 	busy,
 	onCancel,
 	onDiscard,
 	error,
+	kind = "settings",
 }: {
 	name: string;
 	busy: boolean;
 	onCancel: () => void;
 	onDiscard: () => void;
 	error: string;
+	kind?: "settings" | "creation";
 }) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	useEffect(() => {
@@ -71,10 +73,10 @@ function DiscardDialog({
 				if (!busy) onCancel();
 			}}
 		>
-			<h2 id="discard-title">Discard this settings draft?</h2>
+			<h2 id="discard-title">Discard this {kind} draft?</h2>
 			<p>
-				This removes the settings draft for {name}. Other drafts and saved
-				sandbox settings are kept.
+				This removes the {kind} draft for {name}. Other drafts and saved sandbox
+				settings are kept.
 			</p>
 			{error ? (
 				<p role="alert" className="error">

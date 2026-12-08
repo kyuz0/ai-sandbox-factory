@@ -457,6 +457,27 @@
 	padding-top: 26px;
 	border-top: 1px solid #50565c;
 }
+:where(.creation-detail fieldset) {
+	border: 0;
+	padding: 0;
+	margin: 32px 0;
+	min-width: 0;
+}
+:where(.creation-summary > div) {
+	display: grid;
+	grid-template-columns: minmax(120px, 1fr) minmax(0, 2fr);
+	gap: 20px;
+	padding: 14px 0;
+	border-bottom: 1px solid #50565c;
+}
+:where(.creation-summary dt) {
+	font-weight: 600;
+}
+:where(.creation-summary dd) {
+	margin: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
 :where(.form-section > .form-section) {
 	margin-top: 46px;
 }

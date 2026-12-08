@@ -24,8 +24,7 @@ class FrozenInputTests(unittest.TestCase):
         self.source.mkdir()
         self.profile = sandbox.snapshot_profile(sandbox.load_profile('base'), self.source)
         self.config = dict(profile=self.profile, name='sender', model_providers=[], advisors={})
-        self.workspace = self.root / 'project'
-        self.workspace.mkdir()
+        self.workspace = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='factory-import-project-')))
 
     def test_capture_lineage_and_mode_change_without_registry(self):
         self.config.update(env_file='/private/credential', pi_config='/local/home')

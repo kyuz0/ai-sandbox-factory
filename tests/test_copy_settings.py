@@ -25,8 +25,8 @@ class CopySettingsTests(unittest.TestCase):
         self.enterContext(patch.object(operation_locks,'private_runtime_dir',return_value=self.root/'locks'))
         self.source = self.root / 'source'
         self.source.mkdir()
-        self.workspace = self.root / 'project'
-        self.workspace.mkdir()
+        project = self.enterContext(tempfile.TemporaryDirectory(prefix='factory-copy-project-'))
+        self.workspace = Path(project)
         skill = self.source / 'skills' / 'example'
         skill.mkdir(parents=True)
         (skill / 'SKILL.md').write_text('---\nname: example\n---\nExample skill\n')
@@ -195,6 +195,68 @@ with patch.object(operation_locks,'private_runtime_dir',return_value=Path(sys.ar
         self.assertFalse((self.root / 'target').exists())
         _, copied = self.create(reuse_config_revision=sandbox.config_revision(self.config))
         self.assertEqual(copied['memory'], '12g')  # Explicit target choices still win.
+
+    def test_copy_checks_sidecar_revision_under_the_source_lock(self):
+        from ai_sandbox_factory.operations import copy_revision
+        revision = copy_revision({'name': 'source', 'config': self.config}, self.root)
+        (self.source / 'allowlist.txt').write_text('changed.example:443\n')
+        with self.assertRaisesRegex(ValueError, 'source settings.*changed after review'):
+            self.create(reuse_state_revision=revision)
+        self.assertFalse((self.root / 'target').exists())
+        current = copy_revision({'name': 'source', 'config': self.config}, self.root)
+        state, _ = self.create(reuse_state_revision=current)
+        self.assertTrue((state / 'config.json').is_file())
+
+    def test_copy_checks_exact_source_instance_before_using_its_snapshot(self):
+        from ai_sandbox_factory.manager_store import atomic_json, sandbox_instance
+        previous = sandbox_instance(self.source, create=True)
+        replacement = '1' * 32 if previous != '1' * 32 else '2' * 32
+        atomic_json(self.source / '.manager-instance', replacement)
+        with self.assertRaisesRegex(ValueError, 'recreated after review'):
+            self.create(reuse_instance=previous)
+        self.assertFalse((self.root / 'target').exists())
+        state, _ = self.create(reuse_instance=replacement)
+        self.assertTrue((state / 'config.json').is_file())
+
+    def test_copy_checks_reviewed_profile_digest_before_creating_state(self):
+        with self.assertRaisesRegex(ValueError, 'Profile.*changed after review'):
+            self.create(profile_digest='0' * 16)
+        self.assertFalse((self.root / 'target').exists())
+        state, _ = self.create(profile_digest=self.config['profile']['digest'])
+        self.assertTrue((state / 'config.json').is_file())
+
+    def test_guarded_copy_refuses_new_profile_recovery_before_modifying_source(self):
+        from ai_sandbox_factory.operations import copy_revision
+        revision = copy_revision({'name': 'source', 'config': self.config}, self.root)
+        (self.source / 'profile-preparation').mkdir()
+        with patch.object(sandbox, 'recover_profile') as recovery, self.assertRaisesRegex(ValueError, 'interrupted profile replacement'):
+            self.create(reuse_state_revision=revision)
+        recovery.assert_not_called()
+        self.assertFalse((self.root / 'target').exists())
+
+    def test_reviewed_common_inputs_are_checked_in_actual_create(self):
+        with self.assertRaisesRegex(ValueError, 'common profile changed after review'):
+            self.create(common_digest='0' * 16)
+        self.assertFalse((self.root / 'target').exists())
+        state, config = self.create(common_digest=sandbox.common_profile()['digest'])
+        self.assertEqual(sandbox.tree_digest(Path(config['common']['path'])), config['common']['digest'])
+
+    def test_custom_state_root_workspace_is_rejected_by_actual_create(self):
+        for path in (self.root, self.source):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, 'entire Factory state root'):
+                self.create(workspace=str(path))
+        self.assertFalse((self.root / 'target').exists())
+
+    def test_reviewed_snapshot_checks_copied_bytes_after_source_changes(self):
+        profile_root = self.root / 'mutable-profile'
+        shutil.copytree(self.config['profile']['path'], profile_root)
+        profile = {**self.config['profile'], 'path': str(profile_root)}
+        publish = sandbox.publish_package
+        def changed(source, parent, digest, **kwargs):
+            (profile_root / 'profile.md').write_text('Changed during snapshot publication.')
+            return publish(source, parent, digest, **kwargs)
+        with patch.object(sandbox, 'publish_package', side_effect=changed), self.assertRaisesRegex(ValueError, 'snapshot does not match'):
+            sandbox.snapshot_profile(profile, self.root / 'snapshot', expected_digest=profile['digest'])
 
     def test_sharing_choice_only_applies_to_the_selected_saved_profile(self):
         self.editable()

@@ -299,11 +299,11 @@ def validate_draft(draft, state_root=None):
     if host_platform.comparison_path(workspace) in (Path('/'), host_platform.comparison_path(Path.home())):
         raise ValueError('Choose a project directory, not / or your home directory.')
     shared = sandbox.directory(draft['pi_config']) if draft.get('pi_config') else None
-    pairs = [(workspace, Path(state_root) / draft['name'])]
+    pairs = [(workspace, Path(state_root))]
     if shared:
-        pairs += [(workspace, shared), (shared, Path(state_root) / draft['name'])]
+        pairs += [(workspace, shared), (shared, Path(state_root))]
     if any(folders.overlaps(first, second) for first, second in pairs):
-        raise ValueError('Workspace, shared Pi config, and sandbox state must be separate, non-nested directories.')
+        raise ValueError('Workspace, shared Pi config, and the entire Factory state root must be separate, non-nested directories. Choose a project folder outside Factory’s private state.')
     folders.working_directory(workspace, draft.get('working_directory', '.'))
     folders.validate_config(draft, state_root)
     if primary_workspace.agent(draft) != 'pi':

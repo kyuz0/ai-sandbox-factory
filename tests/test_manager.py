@@ -259,6 +259,25 @@ class ManagerHTTP(ManagerFixture, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 409)
         compiler.assert_not_called()
 
+    async def test_creation_routes_require_pairing_and_preserve_partial_drafts(self):
+        self.assertEqual((await self.client.get('/api/creation')).status_code, 403)
+        for path in ('/api/creation/draft', '/api/creation/template', '/api/creation/review',
+                     '/api/creation/apply', '/api/jobs/' + 'a' * 32 + '/cancel'):
+            with self.subTest(path=path):
+                self.assertEqual((await self.client.post(path, json={}, headers=self.headers)).status_code, 403)
+        self.assertFalse((self.state / '.manager-instance').exists())
+        _, headers = await self.pair_browser()
+        body = {'id': secrets.token_hex(16), 'revision': 0, 'values': {'name': 'Still typing my name'}}
+        response = await self.client.post('/api/creation/draft', json=body, headers=headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        invalid = {**body, 'revision': 1, 'values': {**body['values'], 'api_key': 'synthetic-secret'}}
+        response = await self.client.post('/api/creation/draft', json=invalid, headers=headers)
+        self.assertEqual(response.status_code, 409)
+        self.assertIn('non-credential', response.json()['error'])
+        recovered = await self.client.get('/api/drafts/' + body['id'], headers=headers)
+        self.assertEqual(recovered.json()['sections'][0]['values'], body['values'])
+        self.assertEqual(self.app.store.list('jobs'), [])
+
     async def test_http_settings_actual_combined_review_and_revisioned_discard(self):
         _, headers = await self.pair_browser()
         response = await self.client.get('/api/sandboxes/example/settings', headers=headers)

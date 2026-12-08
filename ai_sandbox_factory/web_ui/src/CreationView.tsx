@@ -1,0 +1,519 @@
+import { ArrowLeft, LoaderCircle } from "lucide-react";
+import { type RefObject, useEffect, useRef, useState } from "react";
+import { api, newID } from "./api";
+import { DraftQueue } from "./draftQueue";
+import { ControlFields } from "./Fields";
+import { DiscardDialog } from "./SettingsView";
+import type { Draft, Field, Job, Values } from "./types";
+import { useFooterSpace } from "./useFooterSpace";
+
+interface Profile {
+	id: string;
+	label: string;
+	agents: string[];
+}
+interface Metadata {
+	values: Values;
+	profiles: Profile[];
+	agents: [string, string][];
+	drafts: { id: string; revision: number; label: string; source: string }[];
+}
+interface Review {
+	id: string;
+	name: string;
+	groups: { label: string; rows: { label: string; value: string }[] }[];
+	notes: string[];
+}
+
+export function CreationView({
+	source,
+	guard,
+	onBack,
+	onJob,
+}: {
+	source: string;
+	guard: RefObject<(() => Promise<void>) | null>;
+	onBack: () => void;
+	onJob: (job: Job) => void;
+}) {
+	const [metadata, setMetadata] = useState<Metadata | null>(null);
+	const [values, setValues] = useState<Values>({});
+	const snapshot = useRef<Values>({});
+	const initialValues = useRef<Values>({});
+	const [identity, setIdentity] = useState({ id: newID(), revision: 0 });
+	const [saving, setSaving] = useState(false);
+	const [saveError, setSaveError] = useState("");
+	const [error, setError] = useState("");
+	const [busy, setBusy] = useState(false);
+	const [review, setReview] = useState<Review | null>(null);
+	const [submitted, setSubmitted] = useState(false);
+	const admissionPending = useRef(false);
+	const [discard, setDiscard] = useState(false);
+	const invocation = useRef(newID());
+	const live = useRef(true);
+	const footer = useFooterSpace();
+	const queue = useRef<DraftQueue | null>(null);
+	if (!queue.current)
+		queue.current = new DraftQueue(
+			identity,
+			(id, sections) =>
+				api<Draft>("/api/creation/draft", {
+					...id,
+					values: sections[0].values,
+				}),
+			(status) => {
+				if (live.current) {
+					setIdentity(status.identity);
+					setSaving(status.saving);
+					setSaveError(status.error);
+				}
+			},
+		);
+	const writer = queue.current;
+	guard.current = () => writer.flush();
+	useEffect(() => {
+		live.current = true;
+		let active = true;
+		void Promise.all([
+			api<Metadata>("/api/creation"),
+			source
+				? api<{ values: Values; profile: Profile }>("/api/creation/template", {
+						source,
+					})
+				: null,
+		])
+			.then(([data, copied]) => {
+				if (!active) return;
+				setMetadata(
+					copied
+						? {
+								...data,
+								profiles: [
+									...data.profiles.filter((p) => p.id !== copied.profile.id),
+									copied.profile,
+								],
+							}
+						: data,
+				);
+				const initial = copied?.values || data.values;
+				snapshot.current = initial;
+				initialValues.current = initial;
+				setValues(initial);
+			})
+			.catch((reason) => {
+				if (active) setError(String(reason));
+			});
+		function protect(event: BeforeUnloadEvent) {
+			if (writer.pending || writer.failure || admissionPending.current) {
+				event.preventDefault();
+				event.returnValue = "";
+			}
+		}
+		window.addEventListener("beforeunload", protect);
+		return () => {
+			active = false;
+			live.current = false;
+			window.removeEventListener("beforeunload", protect);
+		};
+	}, [source, writer]);
+	function change(key: string, value: Values[string]) {
+		const next = { ...snapshot.current, [key]: value };
+		snapshot.current = next;
+		setValues(next);
+		writer.queue([{ section: "creation", values: next }]);
+	}
+	async function recover(id: string) {
+		setBusy(true);
+		setError("");
+		try {
+			await writer.flush();
+			const saved = await api<Draft>(`/api/drafts/${id}`);
+			if (!live.current) return;
+			if (
+				saved.name !== "@creation" ||
+				saved.sections.length !== 1 ||
+				saved.sections[0].section !== "creation"
+			)
+				throw new Error(
+					"This saved item does not contain a creation form. Its contents are kept; choose an available creation draft.",
+				);
+			writer.adopt({ id: saved.id, revision: saved.revision });
+			snapshot.current = saved.sections[0].values;
+			setValues(snapshot.current);
+		} catch (reason) {
+			if (live.current) setError(String(reason));
+		} finally {
+			if (live.current) setBusy(false);
+		}
+	}
+	async function preview() {
+		setBusy(true);
+		setError("");
+		try {
+			if (writer.identity.revision === 0)
+				writer.queue([{ section: "creation", values: snapshot.current }]);
+			await writer.flush();
+			const next = await api<Review>("/api/creation/review", {
+				draft: writer.identity.id,
+				revision: writer.identity.revision,
+			});
+			if (live.current) {
+				setReview(next);
+				invocation.current = newID();
+			}
+		} catch (reason) {
+			if (live.current) setError(String(reason));
+		} finally {
+			if (live.current) setBusy(false);
+		}
+	}
+	async function discardDraft() {
+		setBusy(true);
+		setError("");
+		try {
+			await writer.flush();
+			const previous = writer.identity.id;
+			if (writer.identity.revision)
+				await api(`/api/drafts/${previous}/discard`, {
+					revision: writer.identity.revision,
+				});
+			if (!live.current) return;
+			writer.adopt({ id: newID(), revision: 0 });
+			snapshot.current = initialValues.current;
+			setValues(initialValues.current);
+			setMetadata((data) =>
+				data
+					? {
+							...data,
+							drafts: data.drafts.filter((draft) => draft.id !== previous),
+						}
+					: data,
+			);
+			setDiscard(false);
+		} catch (reason) {
+			if (live.current) setError(String(reason));
+		} finally {
+			if (live.current) setBusy(false);
+		}
+	}
+	async function apply() {
+		if (!review) return;
+		setBusy(true);
+		setSubmitted(true);
+		admissionPending.current = true;
+		setError("");
+		try {
+			const job = await api<Job>("/api/creation/apply", {
+				review: review.id,
+				invocation: invocation.current,
+			});
+			admissionPending.current = false;
+			if (live.current) onJob(job);
+		} catch (reason) {
+			if (live.current)
+				setError(
+					`${reason} Check Jobs or retry this exact submission. Creation is never repeated automatically.`,
+				);
+		} finally {
+			if (live.current) setBusy(false);
+		}
+	}
+	const text = (key: string, label: string, help?: string): Field => ({
+		key,
+		label,
+		type: "text",
+		value: values[key] ?? "",
+		help,
+	});
+	const select = (
+		key: string,
+		label: string,
+		choices: [string, string][],
+	): Field => ({
+		key,
+		label,
+		type: "select",
+		value: values[key] ?? "",
+		choices: choices.some((choice) => choice[1] === (values[key] ?? ""))
+			? choices
+			: [
+					[
+						values[key] ? `Saved selection: ${values[key]}` : "Choose…",
+						String(values[key] ?? ""),
+					],
+					...choices,
+				],
+	});
+	const groups = metadata
+		? [
+				{
+					label: "Sandbox",
+					fields: [
+						text("name", "Sandbox name"),
+						select(
+							"primary_agent",
+							"Coding agent",
+							metadata.agents.map(([id, label]) => [label, id]),
+						),
+						...(values.primary_agent !== "pi"
+							? [
+									select("primary_auth", "Sign-in", [
+										["Sign in separately", "login"],
+										["Copy sign-in from this computer", "copy"],
+									]),
+								]
+							: []),
+					],
+				},
+				{
+					label: "Folders",
+					fields: [
+						text(
+							"workspace",
+							"Workspace folder",
+							"Enter an existing project folder on this computer. Its files are kept when you delete the sandbox.",
+						),
+					],
+				},
+				{
+					label: "Resources & environment",
+					fields: [
+						select(
+							"profile",
+							"Container profile",
+							[
+								...metadata.profiles,
+								...(!metadata.profiles.some((p) => p.id === values.profile) &&
+								values.profile
+									? [
+											{
+												id: String(values.profile),
+												label: `Saved selection: ${values.profile}`,
+												agents: [],
+											},
+										]
+									: []),
+							]
+								.filter(
+									(p) =>
+										p.id === values.profile ||
+										p.agents.includes(String(values.primary_agent)),
+								)
+								.map((p) => [p.label, p.id]),
+						),
+						text(
+							"memory",
+							"Memory limit",
+							"For example, 8g. Leave empty for no explicit limit.",
+						),
+						select("engine", "Container engine", [
+							["Podman", "podman"],
+							["Docker", "docker"],
+							["Automatic", "auto"],
+						]),
+						select("image_source", "Image setup", [
+							["Tested prebuilt images", "prebuilt"],
+							["Build locally", "local"],
+						]),
+					],
+				},
+				{
+					label: "Network",
+					fields: [
+						select("network", "Network mode", [
+							["Restricted", "allowlist"],
+							["Unrestricted", "unrestricted"],
+						]),
+					],
+				},
+				{
+					label: "Editor & browser",
+					fields: [
+						select("editor", "Editor", [
+							["Browser editor", "browser"],
+							["Terminal", "pi"],
+						]),
+						{
+							key: "browser",
+							label: "Browser tools",
+							type: "checkbox",
+							value: values.browser ?? false,
+						} as Field,
+					],
+				},
+				...(values.primary_agent === "pi" || values.local_model_ports
+					? [
+							{
+								label: "Models",
+								fields: [
+									text(
+										"local_model_ports",
+										"Host-local model ports",
+										"For example, 8000 or 8081,13305. You can configure hosted providers in Settings after creation.",
+									),
+								],
+							},
+						]
+					: []),
+			]
+		: [];
+	return (
+		<div className="settings-page creation-detail">
+			<button
+				type="button"
+				className="breadcrumb"
+				disabled={busy}
+				onClick={onBack}
+			>
+				<ArrowLeft size={20} /> Sandboxes
+			</button>
+			<h1>
+				{review
+					? "Review new sandbox"
+					: values.source
+						? "Copy sandbox settings"
+						: "New sandbox"}
+			</h1>
+			<p className="subtitle">
+				{review
+					? "Check every section below, then create this sandbox. Your draft is kept."
+					: values.source
+						? `Copying settings from ${values.source}. Choose a new name and workspace. Private home files, saved chats and credentials are not copied.`
+						: "Choose your workspace, coding agent and container setup."}
+			</p>
+			{error ? (
+				<p role="alert" className="error">
+					{error}
+				</p>
+			) : null}
+			{saveError ? (
+				<div role="alert" className="error">
+					<p>{saveError}</p>
+					<button type="button" onClick={() => writer.retry()}>
+						Retry saving
+					</button>
+					<button type="button" onClick={() => writer.fork(newID())}>
+						Save as new draft
+					</button>
+				</div>
+			) : null}
+			{!metadata && !error ? (
+				<p role="status">Loading creation choices…</p>
+			) : null}
+			{review ? (
+				<>
+					{review.groups.map((group) => (
+						<section className="form-section" key={group.label}>
+							<h2>{group.label}</h2>
+							<dl className="creation-summary">
+								{group.rows.map((row) => (
+									<div key={row.label}>
+										<dt>{row.label}</dt>
+										<dd>{row.value}</dd>
+									</div>
+								))}
+							</dl>
+						</section>
+					))}
+					<section className="form-section">
+						<h2>Before you create</h2>
+						{review.notes.map((note) => (
+							<p key={note}>{note}</p>
+						))}
+					</section>
+				</>
+			) : (
+				<>
+					{metadata?.drafts.length ? (
+						<details className="form-section">
+							<summary>Saved creation drafts</summary>
+							{metadata.drafts.map((draft) => (
+								<p key={draft.id}>
+									<button
+										type="button"
+										disabled={busy}
+										onClick={() => void recover(draft.id)}
+									>
+										Resume {draft.label}
+									</button>
+								</p>
+							))}
+						</details>
+					) : null}
+					<fieldset disabled={busy || !metadata}>
+						{groups.map((group) => (
+							<section className="form-section" key={group.label}>
+								<h2>{group.label}</h2>
+								<ControlFields
+									control={{
+										id: group.label,
+										category: "creation",
+										label: group.label,
+										fields: group.fields,
+									}}
+									edits={{ [group.label]: values }}
+									onChange={(_section, key, value) => change(key, value)}
+								/>
+							</section>
+						))}
+					</fieldset>
+				</>
+			)}
+			<footer ref={footer} className="draft-footer lifecycle-actions">
+				<span>
+					{saving
+						? "Saving draft…"
+						: identity.revision
+							? "Draft saved on this computer"
+							: "Edits save as you type"}
+				</span>
+				{!review && identity.revision ? (
+					<button
+						type="button"
+						disabled={busy}
+						onClick={() => setDiscard(true)}
+					>
+						Discard draft…
+					</button>
+				) : null}
+				<button
+					type="button"
+					disabled={busy}
+					onClick={
+						review && !submitted
+							? () => {
+									setReview(null);
+									setError("");
+								}
+							: onBack
+					}
+				>
+					{review && !submitted ? "Back to editing" : "Back"}
+				</button>
+				<button
+					type="button"
+					className="primary"
+					disabled={busy || !metadata || !!saveError}
+					onClick={() => void (review ? apply() : preview())}
+				>
+					{busy ? <LoaderCircle className="spin" size={18} /> : null}
+					{review
+						? submitted
+							? "Retry same submission"
+							: "Create and start sandbox"
+						: "Review sandbox"}
+				</button>
+			</footer>
+			{discard ? (
+				<DiscardDialog
+					kind="creation"
+					name={String(values.name || "Untitled sandbox")}
+					busy={busy}
+					error={error}
+					onCancel={() => setDiscard(false)}
+					onDiscard={() => void discardDraft()}
+				/>
+			) : null}
+		</div>
+	);
+}

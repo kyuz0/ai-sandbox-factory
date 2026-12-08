@@ -132,7 +132,7 @@ class ConnectorSettingsTests(unittest.TestCase):
                             'agent_instructions': instructions})
         workspace = self.root / 'workspace'
         workspace.mkdir()
-        state = self.root / 'new-sandbox'
+        state = self.root / 'state' / 'new-sandbox'
         args = sandbox.argparse.Namespace(name=state.name, profile='base', workspace=str(workspace),
                                           pi_config=None, allowlist=None, allow_domain=[], env_file=None,
                                           engine='docker', memory='4g', connector=['status'], connector_review_file=str(review))
@@ -195,7 +195,7 @@ class ConnectorSettingsTests(unittest.TestCase):
                                           engine='docker', memory=None)
         for argument in ('status:unknown', 'status:', 'status:latest,latest', 'status:latest,'):
             args.connector = [argument]
-            state = self.root / args.name
+            state = self.root / 'state' / args.name
             with self.subTest(argument=argument), self.assertRaises(ValueError):
                 sandbox.create(args, state)
             self.assertFalse(state.exists())
@@ -204,7 +204,7 @@ class ConnectorSettingsTests(unittest.TestCase):
                                                    ('status', ['latest', 'test-results']))):
             args.name = f'example-{index}'
             args.connector = [argument]
-            state = self.root / args.name
+            state = self.root / 'state' / args.name
             sandbox.create(args, state)
             config = json.loads((state / 'config.json').read_text())
             operations = connector_settings.operations(config, state)

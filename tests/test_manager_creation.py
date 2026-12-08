@@ -1,0 +1,359 @@
+"""Creation reviews preserve drafts and use the existing reservation owner."""
+import json
+import os
+from pathlib import Path
+import secrets
+import signal
+import subprocess
+import sys
+import time
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+from ai_sandbox_factory import creation, host_platform, manager_creation, manager_lifecycle, manager_store, operation_locks, operations, sandbox
+from ai_sandbox_factory.manager_store import sandbox_instance
+from ai_sandbox_factory.sandbox_options import write_json
+import test_manager as fixture
+
+
+class Creation(unittest.TestCase):
+    def setUp(self):
+        fixture.ManagerFixture.setUp(self)
+        self.controller_type = creation.Creation
+        temporary = tempfile.TemporaryDirectory(prefix='factory-manager-project-')
+        self.addCleanup(temporary.cleanup)
+        self.workspace = Path(temporary.name)
+        (self.workspace / 'user.txt').write_text('Keep this work.')
+        self.values = {'name': 'new-example', 'workspace': str(self.workspace), 'profile': 'base',
+                       'primary_agent': 'pi', 'primary_auth': 'login', 'network': 'allowlist',
+                       'memory': '4g', 'engine': 'podman', 'image_source': 'prebuilt',
+                       'editor': 'browser', 'local_model_ports': '', 'browser': False,
+                       'source': '', 'source_instance': '', 'source_revision': ''}
+        probe = patch.object(operations.Service, 'check_creation',
+                             return_value=creation.ResourceConflicts('podman', None, (), ()))
+        probe.start()
+        self.addCleanup(probe.stop)
+
+    def reviewed(self, values=None):
+        saved = self.app.creation_draft({'id': secrets.token_hex(16), 'revision': 0,
+                                         'values': self.values if values is None else values})
+        review = self.app.creation_review({'draft': saved['id'], 'revision': saved['revision']}, 'session')
+        return saved, review, {'review': review['id'], 'invocation': secrets.token_hex(16)}
+
+    def test_partial_edits_are_saved_but_invalid_review_cannot_create(self):
+        value = {**self.values, 'workspace': '', 'name': 'not a valid name'}
+        saved = self.app.creation_draft({'id': secrets.token_hex(16), 'revision': 0, 'values': value})
+        with self.assertRaises(ValueError), patch.object(manager_lifecycle, 'launch') as launched:
+            self.app.creation_review({'draft': saved['id'], 'revision': 1}, 'session')
+        launched.assert_not_called()
+        self.assertEqual(self.app.draft(saved['id'])['sections'][0]['values'], value)
+        self.assertEqual(self.app.store.list('jobs'), [])
+
+    def test_credentials_and_non_text_fields_never_enter_creation_drafts(self):
+        for extra in ({'api_key': 'synthetic-secret'}, {'browser': 'yes'}, {'memory': 8}):
+            with self.subTest(fields=list(extra)), self.assertRaises(ValueError):
+                self.app.creation_draft({'id': secrets.token_hex(16), 'revision': 0,
+                                         'values': {**self.values, **extra}})
+        self.assertEqual(self.app.store.list('drafts'), [])
+
+    def test_review_contains_actual_compiled_choices_and_session_binding(self):
+        saved, review, body = self.reviewed()
+        self.assertIn('Workspace', [row['label'] for group in review['groups'] for row in group['rows']])
+        private = self.app.store.get('reviews', review['id'])
+        self.assertEqual(private['plan']['draft']['workspace'], str(self.workspace))
+        self.assertEqual(private['plan']['draft']['_profile_digest'], sandbox.load_profile('base')['digest'])
+        self.assertNotIn('session', json.dumps(review))
+        with patch.object(manager_lifecycle, 'launch') as launched, self.assertRaisesRegex(ValueError, 'another session'):
+            self.app.creation_apply(body, 'other')
+        launched.assert_not_called()
+        self.assertEqual(self.app.draft(saved['id'])['revision'], 1)
+
+    def test_changed_draft_and_image_sources_require_a_new_review(self):
+        saved, review, body = self.reviewed()
+        self.app.creation_draft({'id': saved['id'], 'revision': 1, 'values': {**self.values, 'memory': '8g'}})
+        with patch.object(manager_lifecycle, 'launch') as launched, self.assertRaisesRegex(ValueError, 'draft changed'):
+            self.app.creation_apply(body, 'session')
+        launched.assert_not_called()
+        saved, review, body = self.reviewed()
+        common = sandbox.common_profile()
+        with patch.object(sandbox, 'common_profile', return_value={**common, 'digest': 'changed'}), \
+                self.assertRaisesRegex(ValueError, 'image sources changed'):
+            self.app.creation_apply(body, 'session')
+
+    def test_conflicts_are_reported_without_deleting_any_resources(self):
+        saved, review, body = self.reviewed()
+        conflict = creation.ResourceConflicts('podman', None, (('exact-existing-container', 'id'),), ())
+        with patch.object(operations.Service, 'check_creation', return_value=conflict), \
+                patch.object(operations.Service, 'run') as run, self.assertRaisesRegex(ValueError, 'exact-existing-container'):
+            self.app.creation_apply(body, 'session')
+        run.assert_not_called()
+        self.assertEqual((self.workspace / 'user.txt').read_text(), 'Keep this work.')
+
+    def run_worker(self, body, leaf, *, cancel=False):
+        def launch(store, job, fd):
+            if cancel:
+                self.app.cancel_creation(job['id'])
+            with patch.object(self.controller_type, '_worker', side_effect=leaf):
+                try:
+                    manager_creation.execute(store.root, job['id'], os.dup(fd))
+                except (ValueError, OSError, creation.Cancelled, creation.StopFailed):
+                    pass
+        with patch.object(manager_lifecycle, 'launch', side_effect=launch):
+            return self.app.creation_apply(body, 'session')
+
+    def leaf(self, service, draft, key, token, log):
+        state = service.state / draft['name']
+        # A manager marker here would invalidate the actual CLI reservation.
+        creation.reserved(state, token)
+        write_json(state / 'config.json', {'name': draft['name'], 'workspace': draft['workspace']})
+        (state / creation.READY).write_text(token)
+
+    def test_actual_reservation_and_terminal_receipt_survive_retry_and_draft_retained(self):
+        saved, review, body = self.reviewed()
+        result = self.run_worker(body, self.leaf)
+        self.assertEqual(result['status'], 'succeeded', result.get('error'))
+        private = self.app.store.get('jobs', result['id'])
+        self.assertEqual(sandbox_instance(self.root / self.values['name']), private['instance'])
+        self.assertFalse((self.root / self.values['name'] / creation.MARKER).exists())
+        self.assertEqual(self.app.draft(saved['id'])['revision'], 1)
+        with patch.object(manager_lifecycle, 'launch', side_effect=AssertionError('replayed')):
+            self.assertEqual(self.app.creation_apply(body, 'new session')['status'], 'succeeded')
+
+    def test_cancel_before_reservation_keeps_draft_workspace_and_canonical_receipt(self):
+        saved, review, body = self.reviewed()
+        result = self.run_worker(body, lambda *args: self.fail('cancelled creation reached child'), cancel=True)
+        self.assertEqual(result['status'], 'cancelled')
+        self.assertEqual(result['cancel_status'], 'accepted')
+        self.assertFalse((self.root / self.values['name']).exists())
+        self.assertEqual(self.app.draft(saved['id'])['revision'], 1)
+        self.assertEqual((self.workspace / 'user.txt').read_text(), 'Keep this work.')
+
+    def test_cancel_during_work_uses_existing_cleanup_and_does_not_delete_workspace(self):
+        saved, review, body = self.reviewed()
+        def leaf(service, draft, key, token, log):
+            creation.reserved(service.state / draft['name'], token)
+            self.app.cancel_creation(review['id'])
+            controller = active[0]
+            self.assertTrue(controller.requested.wait(5), 'creation owner did not receive cancellation')
+        actual = creation.Creation
+        active = []
+        def controller():
+            item = actual()
+            active.append(item)
+            return item
+        with patch.object(creation, 'Creation', side_effect=controller), patch.object(actual, '_worker', side_effect=leaf):
+            def launch(store, job, fd):
+                with self.assertRaises(creation.Cancelled):
+                    manager_creation.execute(store.root, job['id'], os.dup(fd))
+            with patch.object(manager_lifecycle, 'launch', side_effect=launch):
+                result = self.app.creation_apply(body, 'session')
+        self.assertEqual(result['status'], 'cancelled')
+        self.assertEqual(result['cancel_status'], 'accepted')
+        self.assertFalse((self.root / self.values['name']).exists())
+        self.assertTrue((self.workspace / 'user.txt').exists())
+
+    def test_copy_uses_applied_profile_and_refuses_changed_or_recreated_source(self):
+        profile = sandbox.load_profile('base')
+        config = {**self.config, 'profile': profile, 'workspace': str(self.workspace)}
+        write_json(self.state / 'config.json', config)
+        value = self.app.creation_template({'source': 'example'})['values']
+        self.assertEqual((value['name'], value['workspace']), ('', ''))
+        value.update(name='copied', workspace=str(self.workspace))
+        saved, review, body = self.reviewed(value)
+        plan = self.app.store.get('reviews', review['id'])['plan']['draft']
+        self.assertIsInstance(plan['model_providers'], dict)
+        self.assertEqual(plan['reuse_from'], 'example')
+        self.assertEqual(plan['_reuse_instance'], value['source_instance'])
+        write_json(self.state / 'config.json', {**config, 'memory': '16g'})
+        with self.assertRaisesRegex(ValueError, 'source sandbox settings changed'):
+            self.app.creation_apply(body, 'session')
+        write_json(self.state / 'config.json', config)
+        (self.state / '.manager-instance').unlink()
+        with self.assertRaisesRegex(ValueError, 'recreated'):
+            self.app.creation_apply(body, 'session')
+
+    def test_copy_sidecar_edits_are_stale_and_retained_choices_are_reviewed(self):
+        config = {**self.config, 'profile': sandbox.load_profile('base'), 'workspace': str(self.workspace),
+                  'extra_skills': [{'name': 'synthetic-skill', 'path': '/synthetic/skill'}],
+                  'options': {'voice_input_language': 'it', 'codex_web_search': True}}
+        write_json(self.state / 'config.json', config)
+        from ai_sandbox_factory import editor_settings
+        editor_settings.save(self.state, {'mode': 'browser', 'allow_uploads': True})
+        value = self.app.creation_template({'source': 'example'})['values']
+        value.update(name='copied', workspace=str(self.workspace))
+        saved, review, body = self.reviewed(value)
+        text = json.dumps(review)
+        self.assertIn('synthetic-skill', text)
+        self.assertIn('Speech language', text)
+        self.assertIn('Codex Web Search', text)
+        self.assertEqual(self.app.store.get('reviews', review['id'])['plan']['draft']['editor']['allow_uploads'], True)
+        (self.state / 'allowlist.txt').write_text('changed.test:443\n')
+        with self.assertRaisesRegex(ValueError, 'source sandbox settings changed'):
+            self.app.creation_apply(body, 'session')
+
+    def test_stop_and_cleanup_failure_retain_uncertainty_and_diagnostics(self):
+        for failure in (creation.StopFailed('synthetic process cannot stop'), ValueError('synthetic cleanup failure')):
+            saved, review, body = self.reviewed()
+            def leaf(service, draft, key, token, log):
+                self.leaf(service, draft, key, token, log)
+                if isinstance(failure, creation.StopFailed):
+                    raise failure
+                raise ValueError('synthetic engine failure')
+            with patch.object(operations.Service, 'run', side_effect=failure):
+                result = self.run_worker(body, leaf)
+            self.assertEqual(result['status'], 'uncertain', result.get('error'))
+            self.assertIn(str(failure), result['error'])
+            self.assertTrue((self.root / self.values['name'] / creation.MARKER).exists())
+            self.assertEqual(self.app.draft(saved['id'])['revision'], 1)
+            # Explicit fixture cleanup, never product recovery of an uncertain job.
+            import shutil
+            shutil.rmtree(self.root / self.values['name'])
+
+    def test_custom_state_root_cannot_become_a_pi_workspace(self):
+        for path in (self.app.store.path, self.state, self.root):
+            with self.subTest(path=path.name), self.assertRaisesRegex(ValueError, 'entire Factory state root'):
+                self.reviewed({**self.values, 'workspace': str(path)})
+        saved, review, body = self.reviewed()
+        self.assertTrue(review['groups'])
+        self.assertEqual(self.app.draft(saved['id'])['revision'], 1)
+
+    def test_late_cancel_between_marker_and_terminal_receipt_is_acknowledged(self):
+        saved, review, body = self.reviewed()
+        actual = manager_creation.atomic_json
+        def write(path, value):
+            actual(path, value)
+            if path.name == '.manager-instance':
+                self.app.cancel_creation(review['id'])
+        with patch.object(manager_creation, 'atomic_json', side_effect=write):
+            result = self.run_worker(body, self.leaf)
+        self.assertEqual(result['status'], 'succeeded', result.get('error'))
+        self.assertTrue(result['cancel_requested'])
+        self.assertEqual(result['cancel_status'], 'too_late')
+
+    def test_monitor_and_cleanup_errors_are_both_preserved(self):
+        saved, review, body = self.reviewed()
+        started = threading.Event()
+        actual_get = manager_store.Store.get
+        actual_controller = creation.Creation
+        active = []
+        def controller():
+            result = actual_controller()
+            active.append(result)
+            return result
+        def read(store, kind, key):
+            if threading.current_thread().name == 'factory-web-create-cancel' and started.is_set():
+                raise OSError('synthetic cancellation storage unreadable')
+            return actual_get(store, kind, key)
+        def leaf(service, draft, key, token, log):
+            self.leaf(service, draft, key, token, log)
+            started.set()
+            self.assertTrue(active[0].requested.wait(5), 'monitor did not request controlled cancellation')
+            raise ValueError('synthetic build stopped')
+        with patch.object(creation, 'Creation', side_effect=controller), \
+                patch.object(manager_store.Store, 'get', autospec=True, side_effect=read), \
+                patch.object(operations.Service, 'run', side_effect=ValueError('synthetic cleanup unavailable')):
+            result = self.run_worker(body, leaf)
+        self.assertEqual(result['status'], 'uncertain')
+        for reason in ('cancellation storage unreadable', 'cleanup unavailable', 'build stopped'):
+            self.assertIn(reason, result['error'])
+        self.assertTrue((self.root / self.values['name'] / creation.MARKER).exists())
+
+    def test_completed_creation_keeps_success_after_late_monitor_error(self):
+        saved, review, body = self.reviewed()
+        entered, finished = threading.Event(), threading.Event()
+        actual_get, actual_create = manager_store.Store.get, operations.Service.create
+        def read(store, kind, key):
+            if threading.current_thread().name == 'factory-web-create-cancel':
+                entered.set()
+                if not finished.wait(5):
+                    raise OSError('fixture creation never finished')
+                raise OSError('synthetic late monitoring error')
+            return actual_get(store, kind, key)
+        def create(service, draft, key, log, cancellation=None, *, creation_token=None):
+            result = actual_create(service, draft, key, log, cancellation=cancellation, creation_token=creation_token)
+            finished.set()
+            return result
+        def leaf(*args):
+            self.leaf(*args)
+            self.assertTrue(entered.wait(5), 'monitor never entered its delayed read')
+        with patch.object(manager_store.Store, 'get', autospec=True, side_effect=read), \
+                patch.object(operations.Service, 'create', autospec=True, side_effect=create):
+            result = self.run_worker(body, leaf)
+        self.assertEqual(result['status'], 'succeeded', result.get('error'))
+        self.assertIn('late monitoring error', result['recording_error'])
+        self.assertEqual(sandbox_instance(self.root / self.values['name']), self.app.store.get('jobs', review['id'])['instance'])
+
+    def detached(self, mode):
+        saved, review, body = self.reviewed()
+        os.mkfifo(self.root / 'release.fifo')
+        helper = Path(__file__).with_name('manager_creation_process.py').resolve()
+        original, popen = host_platform.python_command, subprocess.Popen
+        processes = []
+        def command(module, *args):
+            return [sys.executable, str(helper), 'manager', *args] if module == 'ai_sandbox_factory.manager_creation' else original(module, *args)
+        def launch(*args, **kwargs):
+            process = popen(*args, **kwargs)
+            processes.append(process)
+            return process
+        def wait_for(predicate, message):
+            deadline = time.monotonic() + 20
+            while not predicate():
+                if time.monotonic() >= deadline:
+                    log = self.app.store.path / 'jobs' / f'{review["id"]}.log'
+                    self.fail(message + ': ' + log.read_text(errors='replace'))
+                time.sleep(.02)
+        released = False
+        try:
+            with patch.object(host_platform, 'python_command', side_effect=command), \
+                    patch.object(manager_lifecycle.subprocess, 'Popen', side_effect=launch):
+                job = self.app.creation_apply(body, 'session')
+            wait_for(lambda: (self.root / 'entered').exists(), 'Creation leaf did not reach its gate')
+            self.assertTrue(operation_locks.in_use(self.values['name']))
+            self.assertEqual(self.app.job(job['id'])['status'], 'running')
+            self.assertFalse((self.root / self.values['name'] / '.manager-instance').exists())
+            if mode == 'cancel':
+                self.app.cancel_creation(job['id'])
+                wait_for(lambda: self.app.job(job['id'])['status'] == 'cancelled', 'Creation cancellation did not finish cleanup')
+                self.assertEqual(self.app.job(job['id'])['cancel_status'], 'accepted')
+                self.assertFalse((self.root / self.values['name']).exists())
+            else:
+                if mode == 'kill':
+                    processes[0].kill()
+                    processes[0].wait(20)
+                    self.assertTrue(operation_locks.in_use(self.values['name']))
+                    self.assertEqual(self.app.job(job['id'])['status'], 'running')
+                with (self.root / 'release.fifo').open('wb', buffering=0) as gate:
+                    gate.write(b'1')
+                released = True
+                expected = 'uncertain' if mode == 'kill' else 'succeeded'
+                wait_for(lambda: self.app.job(job['id'])['status'] == expected, 'Creation did not publish the expected terminal result')
+                self.assertTrue((self.root / 'leaf-completed').exists())
+                if mode == 'kill':
+                    self.assertIn('exact partial creation', self.app.job(job['id'])['error'])
+                else:
+                    self.assertEqual(sandbox_instance(self.root / self.values['name']), self.app.store.get('jobs', job['id'])['instance'])
+            self.assertEqual(self.app.draft(saved['id'])['revision'], 1)
+            self.assertTrue((self.workspace / 'user.txt').exists())
+            with patch.object(manager_lifecycle, 'launch', side_effect=AssertionError('replayed creation')):
+                self.assertEqual(self.app.creation_apply(body, 'new session')['id'], job['id'])
+        finally:
+            for process in processes:
+                if process.poll() is None:
+                    os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+            if not released and mode != 'cancel' and (self.root / 'leaf-pid').exists():
+                try:
+                    os.kill(int((self.root / 'leaf-pid').read_text()), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+    def test_real_detached_creation_worker_and_owned_child_publish_success(self):
+        self.detached('success')
+
+    def test_real_detached_creation_cancellation_stops_child_and_cleans_owned_resources(self):
+        self.detached('cancel')
+
+    def test_creation_supervisor_death_preserves_child_ownership_and_uncertain_result(self):
+        self.detached('kill')

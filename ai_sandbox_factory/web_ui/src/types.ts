@@ -71,6 +71,9 @@ export interface Job {
 	recording_error?: string;
 	dispatch_warning?: string;
 	kind?: string;
+	cancel_requested?: boolean;
+	cancel_status?: string;
+	progress?: { current: number; total: number; label: string };
 	decision?: string;
 	request_id?: string;
 	delivery?: string;

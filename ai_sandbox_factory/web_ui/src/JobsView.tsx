@@ -1,8 +1,68 @@
 import { Check, Info, LoaderCircle, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { EditorLink } from "./EditorLink";
 import type { Job } from "./types";
+
+function CancelCreation({ job }: { job: Job }) {
+	const [pending, setPending] = useState(false);
+	const [acknowledgement, setAcknowledgement] = useState<Job | null>(null);
+	const [error, setError] = useState("");
+	const live = useRef(true);
+	useEffect(() => {
+		live.current = true;
+		return () => {
+			live.current = false;
+		};
+	}, []);
+	async function cancel() {
+		setPending(true);
+		setError("");
+		try {
+			const result = await api<Job>(`/api/jobs/${job.id}/cancel`, {});
+			if (live.current) setAcknowledgement(result);
+		} catch (reason) {
+			if (live.current) setError(String(reason));
+		} finally {
+			if (live.current) setPending(false);
+		}
+	}
+	return (
+		<div className="creation-cancel">
+			{acknowledgement &&
+			!["admitted", "running"].includes(acknowledgement.status) ? (
+				<p role="status">
+					Creation has finished ({acknowledgement.status}). Its saved result
+					will appear here.
+				</p>
+			) : (job.cancel_status || acknowledgement?.cancel_status) ===
+				"too_late" ? (
+				<p role="status">
+					Creation is finishing. Its completed result will appear here.
+				</p>
+			) : (job.cancel_status || acknowledgement?.cancel_status) ===
+				"accepted" ? (
+				<p role="status">
+					Cancellation accepted. Waiting for the creation worker and its cleanup
+					to finish.
+				</p>
+			) : acknowledgement?.cancel_requested || job.cancel_requested ? (
+				<p role="status">
+					Cancellation requested. Waiting for the worker to acknowledge it.
+				</p>
+			) : (
+				<button type="button" disabled={pending} onClick={() => void cancel()}>
+					{pending ? "Requesting cancellation…" : "Cancel creation"}
+				</button>
+			)}
+			{error ? (
+				<p role="alert" className="error">
+					{error}
+				</p>
+			) : null}
+		</div>
+	);
+}
 
 export function JobsView({
 	onRequest,
@@ -45,7 +105,11 @@ export function JobsView({
 				Jobs continue when you close the browser. Completed results stay on this
 				computer.
 			</p>
-			<button type="button" onClick={() => setRevision((value) => value + 1)}>
+			<button
+				type="button"
+				disabled={loading}
+				onClick={() => setRevision((value) => value + 1)}
+			>
 				<RefreshCw size={20} /> Refresh jobs
 			</button>
 			{error ? (
@@ -101,6 +165,13 @@ export function JobsView({
 									: "awaiting delivery after completion"}
 							.
 						</p>
+					) : null}
+					{job.progress && job.status === "running" ? (
+						<p role="status">{job.progress.label}</p>
+					) : null}
+					{job.kind === "creation" &&
+					(job.status === "admitted" || job.status === "running") ? (
+						<CancelCreation job={job} />
 					) : null}
 					{job.delivery_error ? (
 						<p className="error">{job.delivery_error}</p>

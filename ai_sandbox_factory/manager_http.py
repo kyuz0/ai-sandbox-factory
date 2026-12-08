@@ -114,6 +114,16 @@ class HTTP:
                     parts = path.strip('/').split('/')
                     if request.method == 'GET' and path == '/api/inventory':
                         value = await self.inventory()
+                    elif request.method == 'GET' and path == '/api/creation':
+                        value = await asyncio.to_thread(self.application.creation_metadata)
+                    elif request.method == 'POST' and path == '/api/creation/template':
+                        value = await asyncio.to_thread(self.application.creation_template, body)
+                    elif request.method == 'POST' and path == '/api/creation/draft':
+                        value = await asyncio.to_thread(self.application.creation_draft, body)
+                    elif request.method == 'POST' and path == '/api/creation/review':
+                        value = await asyncio.to_thread(self.application.creation_review, body, session)
+                    elif request.method == 'POST' and path == '/api/creation/apply':
+                        value = await asyncio.to_thread(self.application.creation_apply, body, session)
                     elif request.method == 'GET' and path == '/api/jobs':
                         value = {'jobs': await asyncio.to_thread(self.application.jobs)}
                     elif request.method == 'GET' and len(parts) == 3 and parts[:2] == ['api', 'jobs']:
@@ -122,6 +132,10 @@ class HTTP:
                         if body:
                             raise ValueError('Open editor uses only its completed job ID; extra connection choices are not accepted.')
                         value = await asyncio.to_thread(self.application.editor_link, parts[2])
+                    elif request.method == 'POST' and len(parts) == 4 and parts[:2] == ['api', 'jobs'] and parts[3] == 'cancel':
+                        if body:
+                            raise ValueError('Cancel the exact creation job by its ID; extra operation choices are not accepted.')
+                        value = await asyncio.to_thread(self.application.cancel_creation, parts[2])
                     elif request.method == 'GET' and len(parts) == 3 and parts[:2] == ['api', 'drafts']:
                         value = await asyncio.to_thread(self.application.draft, parts[2])
                     elif request.method == 'POST' and len(parts) == 4 and parts[:2] == ['api', 'drafts'] and parts[3] == 'discard':

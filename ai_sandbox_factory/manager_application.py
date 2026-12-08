@@ -62,8 +62,8 @@ class Application:
                            'request': {key: request[key] for key in
                                        ('id', 'state', 'attention', 'label', 'summary', 'status_label') if key in request}})
         return {'sandboxes': result, 'root': self.store.identity, 'jobs': self.jobs(),
-                'capabilities': {'settings': True, 'apply': True, 'lifecycle': True},
-                'preview': 'Local development build: settings and Start, Stop, browser Open and Delete run as reviewed durable jobs. Creation and dedicated setup forms are still being implemented.'}
+                'capabilities': {'settings': True, 'apply': True, 'lifecycle': True, 'creation': True},
+                'preview': 'Local development build: settings, New, Copy, Start, Stop, browser Open and Delete run as reviewed durable jobs. Dedicated setup forms and application updates are still being implemented.'}
 
     def settings(self, name):
         with self.sandbox(name) as (state, generation, config):
@@ -206,6 +206,32 @@ class Application:
     def editor_link(self, key):
         from . import manager_lifecycle
         return manager_lifecycle.editor_link(self, key)
+
+    def creation_metadata(self):
+        from . import manager_creation
+        return manager_creation.metadata(self)
+
+    def creation_template(self, body):
+        from . import manager_creation
+        if set(body) != {'source'}:
+            raise ValueError('Choose one saved source sandbox for the copy template.')
+        return manager_creation.template(self, body['source'])
+
+    def creation_draft(self, body):
+        from . import manager_creation
+        return manager_creation.save_draft(self, body)
+
+    def creation_review(self, body, session):
+        from . import manager_creation
+        return manager_creation.preview(self, body, session)
+
+    def creation_apply(self, body, session):
+        from . import manager_creation
+        return manager_creation.apply(self, body, session)
+
+    def cancel_creation(self, key):
+        from . import manager_creation
+        return manager_creation.cancel(self, key)
 
     def job(self, key):
         identifier(key)

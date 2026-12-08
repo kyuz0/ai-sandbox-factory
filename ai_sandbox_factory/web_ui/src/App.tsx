@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, pair, signOut } from "./api";
+import { CreationView } from "./CreationView";
 import { JobsView } from "./JobsView";
 import { type LifecycleAction, LifecycleView } from "./LifecycleView";
 import { RequestView } from "./RequestView";
@@ -37,6 +38,7 @@ export function App() {
 		id: string;
 	} | null>(null);
 	const [selected, setSelected] = useState<SettingsData | null>(null);
+	const [creation, setCreation] = useState<{ source: string } | null>(null);
 	const [lifecycle, setLifecycle] = useState<{
 		name: string;
 		action: LifecycleAction;
@@ -95,10 +97,11 @@ export function App() {
 	async function navigate(next: Page) {
 		const owner = ++selectionRequest.current;
 		try {
-			if (selected && guard.current) await guard.current();
+			if (guard.current) await guard.current();
 			if (owner !== selectionRequest.current) return;
 			guard.current = null;
 			setSelected(null);
+			setCreation(null);
 			setActiveRequest(null);
 			setLifecycle(null);
 			setPage(next);
@@ -107,6 +110,26 @@ export function App() {
 			if (owner === selectionRequest.current)
 				setNote(
 					`Navigation paused to keep your edits. Use Retry saving or Save as new draft in Settings. ${reason instanceof Error ? reason.message : String(reason)}`,
+				);
+		}
+	}
+
+	async function openCreation(source = "") {
+		const owner = ++selectionRequest.current;
+		try {
+			if (guard.current) await guard.current();
+			if (owner !== selectionRequest.current) return;
+			guard.current = null;
+			setSelected(null);
+			setLifecycle(null);
+			setActiveRequest(null);
+			setCreation({ source });
+			setPage("sandboxes");
+			setNote("");
+		} catch (reason) {
+			if (owner === selectionRequest.current)
+				setNote(
+					`Keep your current edits by retrying their save before opening another form. ${reason}`,
 				);
 		}
 	}
@@ -211,12 +234,12 @@ export function App() {
 							<span className="request-count">{requests.length}</span>
 						) : null}
 					</button>
-					{page === "sandboxes" && !selected ? (
+					{page === "sandboxes" && !selected && !creation ? (
 						<button
 							type="button"
 							className="primary"
-							disabled
-							title="Creation is not enabled in this prototype"
+							disabled={!inventory}
+							onClick={() => void openCreation()}
 						>
 							<Plus size={23} />
 							New sandbox
@@ -244,7 +267,21 @@ export function App() {
 						</button>
 					</div>
 				) : null}
-				{lifecycle ? (
+				{creation ? (
+					<CreationView
+						key={creation.source}
+						source={creation.source}
+						guard={guard}
+						onBack={() => void navigate("sandboxes")}
+						onJob={() => {
+							guard.current = null;
+							selectionRequest.current += 1;
+							setCreation(null);
+							setPage("jobs");
+							void refresh();
+						}}
+					/>
+				) : lifecycle ? (
 					<LifecycleView
 						key={`${lifecycle.name}-${lifecycle.action}`}
 						name={lifecycle.name}
@@ -410,6 +447,12 @@ export function App() {
 																</summary>
 																<button
 																	type="button"
+																	onClick={() => void openCreation(row.name)}
+																>
+																	Copy settings
+																</button>
+																<button
+																	type="button"
 																	onClick={() =>
 																		setLifecycle({
 																			name: row.name,
@@ -437,7 +480,7 @@ export function App() {
 										) : query ? (
 											"No sandboxes match your search."
 										) : (
-											"No saved sandboxes in this Factory state root. You can create one in the terminal manager."
+											"No saved sandboxes in this Factory state root. Choose New sandbox to create one."
 										)}
 									</div>
 								) : null}

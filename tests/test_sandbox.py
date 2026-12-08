@@ -277,7 +277,7 @@ class CreationInterruptTests(LifecycleTestCase):
                 workspace = root / 'workspace'
                 workspace.mkdir()
                 (workspace / 'keep.txt').write_text('keep')
-                state = root / 'interrupted-demo'
+                state = root / 'state' / 'interrupted-demo'
                 args = sandbox.argparse.Namespace(profile='base', workspace=str(workspace), pi_config=None,
                     allowlist=None, allow_domain=[], env_file=None, engine='docker',
                     name=state.name, memory='4g')

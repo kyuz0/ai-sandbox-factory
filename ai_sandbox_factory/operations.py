@@ -139,6 +139,13 @@ def copy_draft(record, state_root):
     return value
 
 
+def copy_revision(record, state_root):
+    """Bind a copy to all projected source settings, including sidecar files."""
+    import hashlib
+    value = copy_draft(record, state_root)
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
 def shares_editable_profile(draft):
     return bool(draft.get('share_editable_profile') and draft.get('source_editable_profile')
                 and draft.get('reused_profile', {}).get('path') == draft.get('profile'))
@@ -645,6 +652,10 @@ class Service:
                     '--engine', draft['engine'], '--image-source',
                     image_sources.choice(draft.get('image_source', DEFAULT_SETTINGS['image_source'])),
                     '--options-file', str(selected)]
+            if draft.get('_profile_digest'):
+                args += ['--profile-digest', draft['_profile_digest']]
+            if draft.get('_common_digest'):
+                args += ['--common-digest', draft['_common_digest']]
             if draft.get('_frozen_inputs'):
                 frozen_file = Path(temp) / 'inputs.json'
                 write_json(frozen_file, {**draft['_frozen_inputs'], 'advisors': draft.get('advisors', {})})
@@ -690,6 +701,10 @@ class Service:
                 args += ['--reuse-from', draft['reuse_from']]
                 if draft.get('_reuse_config_revision'):
                     args += ['--reuse-config-revision', draft['_reuse_config_revision']]
+                if draft.get('_reuse_instance'):
+                    args += ['--reuse-instance', draft['_reuse_instance']]
+                if draft.get('_reuse_state_revision'):
+                    args += ['--reuse-state-revision', draft['_reuse_state_revision']]
                 if shares_editable_profile(draft):
                     args += ['--reuse-editable-profile']
             for skill in draft.get('remove_skills', []):

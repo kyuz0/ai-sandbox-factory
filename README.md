@@ -41,8 +41,8 @@ continues to forward to the new application. [Migration details](docs/usage.md#u
 
 A local native browser manager is also available as an [experimental prototype](docs/web-manager.md).
 It supports inventory, recoverable settings drafts, combined review and background
-settings Apply, model-request decisions and reviewed Start, Stop, Open and Delete.
-Use the terminal manager for creation, terminal clients and specialized setup.
+settings Apply, model-request decisions, New and Copy, and reviewed Start, Stop,
+Open and Delete. Use the terminal manager for terminal clients and specialized setup.
 
 ## Create a sandbox
 

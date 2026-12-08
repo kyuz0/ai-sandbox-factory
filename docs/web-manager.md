@@ -4,8 +4,8 @@ The native browser manager uses Factory’s saved sandboxes and shared settings
 forms. It runs on an automatically selected IPv4 loopback port. This prototype
 supports inventory, filtering, settings drafts, combined review and background
 settings Apply with saved job results, model-request review and decisions,
-and reviewed Start, Stop, Open and Delete actions. Creation remains in the
-terminal manager. Starting the web manager does not start
+New and Copy, and reviewed Start, Stop, Open and Delete actions.
+Starting the web manager does not start
 or stop any sandbox.
 
 ## Open and stop
@@ -38,6 +38,34 @@ ai-sandbox-factory --state-dir /tmp/factory-web-demo/state web --no-browser
 
 That root needs saved sandbox configurations to populate its inventory. The web
 manager does not create example sandboxes or seed fictitious running containers.
+
+## Create and copy
+
+Choose **New sandbox**, enter an existing workspace folder, and choose the coding
+agent, profile, resources, networking and editor. Pi can connect to the listed
+host-local model ports. Hosted provider setup and other dedicated connection
+forms still use the terminal manager.
+
+**Review sandbox** shows the configuration under its settings categories before
+**Create and start sandbox** starts a background job. Edits save as you type;
+**Saved creation drafts** resumes an acknowledged draft. **Back to editing**
+keeps it. **Discard draft…** asks before removing that exact draft. Creation
+and settings drafts remain separate.
+
+**More actions → Copy settings** starts from the source’s applied package
+snapshots. Choose a new name and workspace. The review includes retained choices;
+the source’s private home, saved chats and credentials are not copied. Changed
+source settings require a new review. An existing sandbox or conflicting container
+resource blocks creation without deleting it. Project folders must be outside
+Factory’s private state root.
+
+Jobs show the creation stage and **Cancel creation**. Cancellation requests are
+acknowledged separately from finished cleanup. Accepted cancellation uses the
+existing creation worker’s cleanup and keeps the workspace and saved draft.
+A request arriving after creation finishes does not undo the completed sandbox.
+If a worker stops without confirming its result or cleanup, Jobs retains the
+uncertainty and its diagnostic. Inspect that exact partial sandbox before deleting
+it or choosing another name; Factory never automatically repeats the creation.
 
 ## Settings drafts
 

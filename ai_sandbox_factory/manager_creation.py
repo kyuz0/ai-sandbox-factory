@@ -1,0 +1,382 @@
+"""Native creation drafts and jobs using Factory's reservation/cleanup supervisor."""
+from contextlib import ExitStack
+import copy
+import secrets
+import sys
+import threading
+import time
+from types import SimpleNamespace
+
+from . import (cli_lifecycle, creation, editor_settings, manager_jobs, manager_lifecycle,
+               operations, operation_locks, primary_workspace, registry, sandbox, settings_catalog)
+from .manager_store import atomic_json, identifier, sandbox_instance
+from .sandbox_options import SANDBOX_NAME, SANDBOX_NAME_ERROR, options
+
+NAMESPACE = '@creation'
+TEXT_FIELDS = frozenset(('name', 'workspace', 'profile', 'primary_agent', 'primary_auth', 'network',
+                        'memory', 'engine', 'image_source', 'editor', 'local_model_ports',
+                        'source', 'source_instance', 'source_revision'))
+BOOL_FIELDS = frozenset(('browser',))
+REVIEW_OPTIONS = {
+    'approval-settings': {'approval_model': 'Reviewer model'},
+    'network-settings': {'codex_web_search': 'Codex Web Search', 'claude_web_search': 'Claude Web Search', 'agy_web_search': 'Antigravity Web Search'},
+    'models': {'voice_input_source': 'Speech service', 'voice_input_url': 'Speech endpoint',
+               'voice_input_port': 'Speech service port', 'voice_input_language': 'Speech language'},
+    'communications': {'communications': 'Channel connections'},
+    'document-search': {'knowledge_embedding': 'Embedding service', 'knowledge_embedding_provider': 'Embedding provider',
+                        'knowledge_embedding_url': 'Embedding endpoint', 'knowledge_embedding_model': 'Embedding model'},
+    'connectors': {'git_identity': 'Git commit author'},
+}
+
+
+def safe_values(value):
+    if not isinstance(value, dict) or set(value) - (TEXT_FIELDS | BOOL_FIELDS):
+        raise ValueError('Creation drafts accept only the displayed non-credential sandbox fields. Enter credentials through their dedicated setup controls.')
+    for key, item in value.items():
+        if (key in TEXT_FIELDS and not isinstance(item, str)) or (key in BOOL_FIELDS and type(item) is not bool):
+            raise ValueError(f'Creation field {key!r} must be {"text" if key in TEXT_FIELDS else "true or false"}. Keep the draft and correct that field.')
+    return copy.deepcopy(value)
+
+
+def project(draft):
+    return {key: str(draft.get(key) or '') for key in TEXT_FIELDS - {'source', 'source_instance', 'source_revision'}} | {
+        'editor': draft.get('editor', {}).get('mode', 'browser'),
+        'browser': options(draft.get('options'))['browser'],
+        'source': '', 'source_instance': '', 'source_revision': ''}
+
+
+def metadata(application):
+    defaults = operations.load_defaults()
+    values = project({**defaults, 'name': '', 'workspace': '', 'primary_agent': 'pi', 'primary_auth': 'login'})
+    profiles = []
+    for name, description in registry.choices('profile').items():
+        data = registry.manifest('profile', registry.resolve('profile', name))
+        profiles.append({'id': name, 'label': name, 'description': description,
+                         'agents': data.get('agents', list(primary_workspace.AGENTS) if name == 'base' else ['pi'])})
+    drafts = []
+    for row in application.store.list('drafts'):
+        if row['name'] == NAMESPACE:
+            fields = row['sections'][0]['values']
+            drafts.append({key: row[key] for key in ('id', 'revision', 'updated')} | {
+                'label': fields.get('name') or 'Untitled sandbox', 'source': fields.get('source', '')})
+    return {'values': values, 'profiles': profiles, 'agents': list(primary_workspace.AGENTS.items()), 'drafts': drafts}
+
+
+def template(application, name):
+    with application.sandbox(name) as (state, instance, config):
+        manager_lifecycle.validate_config(config, name)
+        manager_lifecycle.check_recovery(state)
+        draft = operations.copy_draft({'name': name, 'config': config}, application.store.root)
+        values = project(draft)
+        values.update(name='', workspace='', source=name, source_instance=instance,
+                      source_revision=operations.copy_revision({'name': name, 'config': config}, application.store.root))
+        return {'values': values, 'profile': {'id': values['profile'],
+            'label': 'Applied profile · ' + config['profile']['name'],
+            'agents': config['profile'].get('agents', list(primary_workspace.AGENTS) if config['profile']['name'] == 'base' else ['pi'])}}
+
+
+def save_draft(application, body):
+    if set(body) != {'id', 'revision', 'values'}:
+        raise ValueError('Save a creation draft with its ID, saved revision and displayed field values.')
+    values = safe_values(body['values'])
+    return application.store.save_draft(body['id'], name=NAMESPACE, instance=application.store.identity,
+        revision=body['revision'], sections=[{'section': 'creation', 'values': values}])
+
+
+def draft_record(application, key, revision):
+    draft = application.store.get('drafts', identifier(key))
+    if (not draft or draft['name'] != NAMESPACE or draft['instance'] != application.store.identity
+            or draft['revision'] != revision):
+        raise ValueError('This creation draft changed or belongs to another Factory root. Resume its current saved revision before reviewing it; your edits are kept.')
+    return draft
+
+
+def compile_draft(application, values):
+    values = safe_values(values)
+    name = values.get('name', '')
+    if not SANDBOX_NAME.fullmatch(name):
+        raise ValueError(SANDBOX_NAME_ERROR)
+    source = values.get('source', '')
+    if source:
+        with application.sandbox(source, values.get('source_instance')) as (state, instance, config):
+            manager_lifecycle.check_recovery(state)
+            if operations.copy_revision({'name': source, 'config': config}, application.store.root) != values.get('source_revision'):
+                raise ValueError('The source sandbox settings changed after this copy draft was opened. Start a fresh copy review; this draft is kept.')
+            draft = operations.copy_draft({'name': source, 'config': config}, application.store.root)
+            target_agent = values.get('primary_agent') or primary_workspace.agent(draft)
+            if target_agent != primary_workspace.agent(draft):
+                draft = operations.copy_for_agent(draft, target_agent)
+            draft['_reuse_instance'] = instance
+            draft['_reuse_state_revision'] = values['source_revision']
+    else:
+        draft = cli_lifecycle.complete_draft({key: item for key, item in values.items()
+            if key in cli_lifecycle.REQUEST_FIELDS and key not in ('memory', 'editor', 'local_model_ports')},
+            SimpleNamespace(name=name, start=True, open=False, use_defaults=False, secrets_stdin=False))
+    for key in ('workspace', 'profile', 'primary_agent', 'primary_auth', 'network', 'engine', 'image_source'):
+        if key in values:
+            draft[key] = values[key]
+    draft.update(name=name, memory=values.get('memory') or None, local_model_ports=values.get('local_model_ports') or None,
+                 open_editor=False, editor=editor_settings.copy_choice({**draft.get('editor', {}), 'mode': values.get('editor', 'browser')}))
+    draft['options'] = options(draft.get('options'))
+    draft['options']['browser'] = values.get('browser', draft['options']['browser'])
+    if draft['network'] == 'unrestricted':
+        draft['allowlist'] = ''
+    providers = draft.get('model_providers') or {}
+    if isinstance(providers, list):
+        providers = {row['name']: row.get('settings', {}) for row in providers}
+    draft['model_providers'] = providers
+    if draft.get('local_model_ports') and primary_workspace.agent(draft) == 'pi':
+        draft['model_providers'] = {**providers, 'local': {}}
+    profile = sandbox.load_profile(draft['profile'])
+    draft['profile'] = profile['path']
+    draft['_profile_digest'] = profile['digest']
+    draft['_common_digest'] = sandbox.common_profile()['digest']
+    cli_lifecycle.validate_draft(draft, application.store.root)
+    return draft, profile
+
+
+def review_groups(draft, profile):
+    selected = options(draft['options'])
+    groups = []
+    def display(value):
+        if value is True:
+            return 'On'
+        if value is False:
+            return 'Off'
+        if value is None or value == '' or value == {} or value == []:
+            return 'None'
+        if isinstance(value, dict):
+            return '\n'.join(key.replace('_', ' ').capitalize() + ': ' + display(item) for key, item in value.items())
+        if isinstance(value, list):
+            return '\n'.join(display(item) for item in value)
+        return str(value)
+    def add(label, rows):
+        groups.append({'label': label, 'rows': [{'label': key, 'value': str(value)} for key, value in rows]})
+    add('Sandbox', [('Name', draft['name']), ('Coding agent', primary_workspace.AGENTS[primary_workspace.agent(draft)]),
+        *([('Host sign-in', 'Copy the host sign-in into this sandbox’s private service' if draft.get('primary_auth') == 'copy' else 'Sign in separately')] if primary_workspace.agent(draft) != 'pi' else []),
+        ('Editor', editor_settings.MODES[draft['editor']['mode']]),
+        ('Browser file uploads', 'On' if draft['editor']['allow_uploads'] else 'Off')])
+    add(settings_catalog.CATEGORIES['folders'].label, [('Workspace', draft['workspace']),
+        ('Starting folder', draft.get('working_directory', '.')),
+        ('Additional folders', '\n'.join(f'{row["name"]}: {row["source"]} ({"read-only" if row.get("read_only", True) else "read and write"})' for row in draft.get('extra_folders', [])) or 'None')])
+    add(settings_catalog.CATEGORIES['resources'].label, [('Container profile', profile['name']), ('Profile revision', profile['digest']),
+        ('Profile services', ', '.join(profile.get('services', {})) or 'None'), ('Memory limit', draft.get('memory') or 'No explicit limit'),
+        ('Container engine', draft['engine']), ('Image setup', draft['image_source']), ('Environment file', draft.get('env_file') or 'None')])
+    from . import network_groups, web_access
+    search = selected['web_access']
+    add(settings_catalog.CATEGORIES['network-settings'].label, [('Network', settings_catalog.network_mode_label(draft['network'])),
+        ('Additional destinations', draft.get('allowlist', '') or 'None'),
+        ('Website categories', ', '.join(network_groups.catalog()[key]['title'] for key in selected['website_groups']) or 'None'),
+        ('Web Search', 'On' if search['enabled'] else 'Off'), ('Search mode', search['mode']),
+        ('Search providers', ', '.join(web_access.SERVICES[key][0] for key in web_access.active(search)) or 'None')])
+    add(settings_catalog.CATEGORIES['approval-settings'].label, [(settings_catalog.CONTROL_LABELS[key],
+        'On' if selected[key] is True else 'Off' if selected[key] is False else selected[key])
+        for key in ('approval', 'inner_sandbox', 'protect_credentials', 'protect_browser_credentials', 'native_approval')])
+    add(settings_catalog.CATEGORIES['agent-tools'].label, [(settings_catalog.CONTROL_LABELS[key], 'On' if selected[key] else 'Off')
+        for key in ('browser', 'goals', 'scheduling', 'question_forms')] + [('Subagents', 'On' if draft.get('subagents') else 'Off'),
+        ('Conversation recall', selected['compaction_recall'])])
+    providers = draft.get('model_providers') or {}
+    add(settings_catalog.CATEGORIES['models'].label, [('Host-local model ports', draft.get('local_model_ports') or 'None'),
+        ('Provider plugins', ', '.join(providers if isinstance(providers, dict) else (row['name'] for row in providers)) or 'None'),
+        ('Voice input', 'On' if selected['voice_input'] else 'Off'), ('Speech model', selected['voice_input_model'] or 'Not selected')])
+    add(settings_catalog.CATEGORIES['skills'].label, [('Additional skills', ', '.join(draft.get('library_skills', []) + [row['name'] for row in draft.get('extra_skills', [])]) or 'None'),
+        ('Disabled skills', ', '.join(selected['disabled_skills']) or 'None')])
+    add(settings_catalog.CATEGORIES['connectors'].label, [('HTTPS connectors', '\n'.join(name + ': ' + ', '.join(draft.get('connector_operations', {}).get(name, ['All assigned operations'])) for name in draft.get('connector_ids', [])) or 'None'),
+        ('Git repositories', '\n'.join(f'{row["url"]}: {row["mode"]}' for row in draft.get('repositories', [])) or 'None'),
+        ('SSH destinations', '\n'.join(f'{row["alias"]}: {row["user"]}@{row["hostname"]}:{row["port"]}' for row in draft.get('ssh', {}).get('hosts', [])) or 'None'),
+        ('AWS permissions', display(draft.get('aws_access'))),
+        ('Advisors', ', '.join(draft.get('advisors', {}).get('providers', [])) or 'None')])
+    if draft.get('system_prompt'):
+        add(settings_catalog.CATEGORIES['system-prompt'].label, [('Name', draft['system_prompt']['name']), ('Instructions', draft['system_prompt']['text'])])
+    for category, fields in REVIEW_OPTIONS.items():
+        label = settings_catalog.CATEGORIES[category].label
+        group = next((row for row in groups if row['label'] == label), None)
+        if group is None:
+            add(label, [])
+            group = groups[-1]
+        group['rows'].extend({'label': title, 'value': display(selected[key])} for key, title in fields.items())
+    model_group = next(row for row in groups if row['label'] == settings_catalog.CATEGORIES['models'].label)
+    model_group['rows'].append({'label': 'Provider settings', 'value': display(
+        providers if isinstance(providers, dict) else {row['name']: row.get('settings', {}) for row in providers})})
+    network_group = next(row for row in groups if row['label'] == settings_catalog.CATEGORIES['network-settings'].label)
+    network_group['rows'].append({'label': 'Search provider settings', 'value': '\n'.join(
+        f'{web_access.SERVICES[name][0]}: {row["endpoint"] or "Default endpoint"}; {row["model"] or "Automatic model"}; '
+        + ('saved API key selected' if row['has_key'] else 'no saved API key') for name, row in search['providers'].items()) or 'None'})
+    return groups
+
+
+def preview(application, body, session):
+    if set(body) != {'draft', 'revision'}:
+        raise ValueError('Review the exact saved creation draft and revision.')
+    row = draft_record(application, body['draft'], body['revision'])
+    draft, profile = compile_draft(application, row['sections'][0]['values'])
+    conflicts = application.service.check_creation(draft)
+    conflicts.require_available()
+    draft['engine'] = conflicts.engine
+    key = secrets.token_hex(16)
+    plan = {'title': 'Create sandbox', 'completion': f'Sandbox {draft["name"]} is ready. Open it or configure its model connection in Settings.',
+            'draft': draft, 'profile_digest': profile['digest'], 'common_digest': draft['_common_digest']}
+    saved = {'id': key, 'kind': 'creation', 'root': application.store.identity, 'name': draft['name'],
+        'instance': secrets.token_hex(16), 'session': manager_jobs.session_identity(session),
+        'revision': manager_jobs.digest(draft), 'operation_digest': manager_jobs.digest(plan),
+        'draft_id': row['id'], 'draft_revision': row['revision'], 'plan': plan, 'created': time.time()}
+    application.store.put('reviews', key, saved)
+    return {'id': key, 'name': draft['name'], 'groups': review_groups(draft, profile),
+        'notes': ['The selected workspace is kept. This sandbox gets its own private home and saved conversations.',
+                  'Images and profile software may be downloaded or built. Closing the browser does not cancel an accepted job.',
+                  'Existing resources with this name block creation; this action never deletes conflicting data.']}
+
+
+def check_inputs(application, saved):
+    plan, draft = saved['plan'], saved['plan']['draft']
+    if (manager_jobs.digest(plan) != saved['operation_digest'] or manager_jobs.digest(draft) != saved['revision']
+            or sandbox.load_profile(draft['profile'])['digest'] != plan['profile_digest']
+            or sandbox.common_profile()['digest'] != plan['common_digest']):
+        raise ValueError('The reviewed creation inputs or Factory image sources changed. Review the current choices again; the previous draft is kept.')
+    if source := draft.get('reuse_from'):
+        with application.sandbox(source, draft['_reuse_instance']) as (state, _, config):
+            manager_lifecycle.check_recovery(state)
+            if operations.copy_revision({'name': source, 'config': config}, application.store.root) != draft['_reuse_state_revision']:
+                raise ValueError('The source sandbox settings changed after copy review. Start a new review; no copy was started.')
+    cli_lifecycle.validate_draft(draft, application.store.root)
+    application.service.check_creation(draft).require_available()
+
+
+def apply(application, body, session):
+    if set(body) != {'review', 'invocation'}:
+        raise ValueError('Create the exact reviewed configuration using its review and invocation IDs.')
+    for value in body.values():
+        identifier(value)
+    fingerprint = manager_jobs.digest(body)
+    prior = manager_jobs.existing(application.store, body['review'], body['invocation'], fingerprint)
+    if prior:
+        return manager_lifecycle.public(application.store, application.store.get('jobs', prior['id']))
+    saved = application.store.get('reviews', body['review'])
+    if (not saved or saved.get('kind') != 'creation' or saved['root'] != application.store.identity
+            or saved['session'] != manager_jobs.session_identity(session)):
+        raise ValueError('This creation review belongs to another session or Factory root. Review the saved draft again.')
+    with operation_locks.sandbox(saved['name'], 'create'), manager_lifecycle.claim(application.store, saved['id']) as fd:
+        check_inputs(application, saved)
+        with application.store.locked():
+            draft_record(application, saved['draft_id'], saved['draft_revision'])
+            job, created = manager_jobs.admit(application.store, saved['id'], body['invocation'], fingerprint, saved)
+        if created:
+            manager_lifecycle.launch(application.store, job, fd)
+        return manager_lifecycle.public(application.store, application.store.get('jobs', job['id']))
+
+
+def cancel(application, key):
+    with application.store.locked():
+        job = application.store.get('jobs', identifier(key))
+        if not job or job.get('kind') != 'creation' or job['root'] != application.store.identity:
+            raise ValueError('This Factory root has no creation job with that ID. Refresh Jobs before requesting cancellation.')
+        if job['status'] not in manager_jobs.TERMINAL:
+            job.update(cancel_requested=True, updated=time.time())
+            atomic_json(application.store.path / 'jobs' / f'{key}.json', job)
+        return manager_lifecycle.public(application.store, job)
+
+
+def execute(root, key, fd):
+    from .manager_application import Application
+    application = Application(root)
+    store = application.store
+    job = store.get('jobs', identifier(key))
+    if not job or job.get('kind') != 'creation' or job['root'] != store.identity:
+        application.close()
+        raise ValueError('The creation worker has no matching root admission. No sandbox was created.')
+    with manager_lifecycle.claim(store, key, fd), ExitStack() as ownership:
+        steps, watcher_error = [{'id': 'creation', 'label': 'Create sandbox', 'status': 'running'}], []
+        confirmed = False
+        done = threading.Event()
+        controller = creation.Creation()
+        def progress(index, total, label):
+            # The existing channel reports stage entry, not completion. Keep it
+            # as live progress rather than inventing confirmed partial effects.
+            try:
+                manager_jobs.publish(store, key, {'status': 'running', 'steps': steps,
+                    'progress': {'current': index, 'total': total, 'label': label}})
+            except (OSError, ValueError) as error:
+                print(manager_lifecycle.diagnostic(f'Cannot record creation progress for job {key}: {error}'), file=sys.stderr, flush=True)
+        controller.progress = progress
+        def watch_cancel():
+            while not done.wait(.1):
+                stage = 'Read cancellation request'
+                try:
+                    current = store.get('jobs', key)
+                    if current.get('cancel_requested'):
+                        accepted = controller.cancel()
+                        stage = 'Record cancellation acknowledgement'
+                        manager_jobs.publish(store, key, {'status': 'running', 'cancel_status': 'accepted' if accepted else 'too_late'}, expected=('running',))
+                        return
+                except Exception as error:
+                    watcher_error.append(f'{stage} for creation job {key}: {error}')
+                    controller.cancel()
+                    return
+        watcher = None
+        try:
+            ownership.enter_context(operation_locks.sandbox(job['name'], 'create'))
+            saved = store.get('reviews', job['review'])
+            if (not saved or saved.get('kind') != 'creation' or job['status'] != 'admitted'
+                    or any(saved[field] != job[field] for field in ('name', 'instance', 'revision', 'operation_digest'))):
+                raise ValueError('The creation admission changed. No sandbox was created; review the current draft.')
+            check_inputs(application, saved)
+            draft = saved['plan']['draft']
+            if job.get('cancel_requested'):
+                controller.cancel()
+            manager_jobs.publish(store, key, {'status': 'running', 'steps': steps,
+                **({'cancel_status': 'accepted'} if job.get('cancel_requested') else {})})
+            if not job.get('cancel_requested'):
+                watcher = threading.Thread(target=watch_cancel, name='factory-web-create-cancel')
+                watcher.start()
+            application.service.create(draft, None, lambda line: print(manager_lifecycle.diagnostic(line), flush=True), cancellation=controller)
+            confirmed = True
+            done.set()
+            if watcher:
+                watcher.join()
+            state = store.root / job['name']
+            if (state / '.manager-instance').exists():
+                if sandbox_instance(state) != job['instance']:
+                    raise ValueError('The new sandbox instance marker changed during creation. Its files were kept; inspect the created sandbox before proceeding.')
+            else:
+                atomic_json(state / '.manager-instance', job['instance'])
+            for step in steps:
+                if step['status'] == 'running':
+                    step['status'] = 'completed'
+            with store.locked():
+                current = store.get('jobs', key)
+                manager_jobs.publish(store, key, {'status': 'succeeded', 'steps': steps,
+                    **({'cancel_status': 'too_late'} if current.get('cancel_requested') and not current.get('cancel_status') else {}),
+                    **({'recording_error': manager_lifecycle.diagnostic('Creation completed, but cancellation monitoring reported: ' + watcher_error[0])} if watcher_error else {})})
+        except Exception as error:
+            uncertain = confirmed or controller.retry_blocked
+            cancelled = isinstance(error, creation.Cancelled) and not watcher_error and not uncertain
+            for step in steps:
+                if step['status'] == 'running':
+                    step['status'] = 'completed' if confirmed else 'uncertain' if uncertain else 'cancelled' if cancelled else 'failed'
+            message = ('Creation cancellation monitoring failed: ' + watcher_error[0] + '. Creation outcome: ' + str(error)) if watcher_error else str(error)
+            message = manager_lifecycle.diagnostic(f'{message} Workspace files and the saved creation draft are kept. Inspect any remaining partial sandbox in Factory; delete that exact partial attempt or choose a different name before retrying.')
+            try:
+                manager_jobs.publish(store, key, {'status': 'uncertain' if uncertain else 'cancelled' if cancelled else 'failed', 'steps': steps, 'error': message})
+            except Exception as recording:
+                raise ValueError(manager_lifecycle.diagnostic(f'{message} Saving the terminal creation receipt also failed: {recording}. Do not repeat uncertain effects.')) from error
+            raise
+        finally:
+            done.set()
+            if watcher:
+                watcher.join()
+            application.close()
+
+
+def main():
+    try:
+        root, key, fd = sys.argv[1:]
+        if sys.stdin.read() != 'run\n':
+            raise ValueError('Creation did not receive its trusted startup handoff. No sandbox was created.')
+        execute(root, key, int(fd))
+    except Exception as error:
+        print(manager_lifecycle.diagnostic(str(error)), file=sys.stderr, flush=True)
+        raise SystemExit(1) from None
+
+
+if __name__ == '__main__':
+    main()
