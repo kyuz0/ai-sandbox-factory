@@ -23,18 +23,21 @@ def check(output):
     report = output / 'result.json'
     report.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(prefix='factory-browser-folders-') as temporary, ExitStack() as cleanup:
-        root = Path(temporary)
+        root = Path(temporary).resolve()
         workspace = root / 'workspace'
         workspace.mkdir()
         for name in ('chosen', 'slow-success', 'slow-error', '.hidden'):
             (workspace / name).mkdir()
         (workspace / 'escape').symlink_to(root, target_is_directory=True)
         (workspace / 'private.env').write_text('synthetic-private-file')
+        reference = root / 'reference'
+        reference.mkdir()
         state = root / 'state'
         folder = state / 'example'
         folder.mkdir(parents=True)
         config = {'name': 'example', 'engine': 'podman', 'network': 'allowlist', 'options': {},
                   'model_providers': [], 'workspace': str(workspace), 'working_directory': '.',
+                  'extra_folders': [{'source':str(reference), 'name':'legacy'}],
                   'subagents': False, 'memory': '4g', 'profile': {'name': 'base'}}
         write_json(folder / 'config.json', config)
         before = (folder / 'config.json').read_bytes()
@@ -136,10 +139,42 @@ def check(output):
                     assert saved.value.status == 200, saved.value.text()
                     expect(field).to_have_value(str(workspace))
                     expect(page.get_by_role('dialog')).to_have_count(0)
+                    with page.expect_response(lambda response: response.url.endswith('/api/creation/draft')) as empty_saved:
+                        page.get_by_role('button', name='Add host folder', exact=True).click()
+                    assert empty_saved.value.status == 200, empty_saved.value.text()
+                    grant = page.locator('.folder-grant').first
+                    expect(grant.get_by_role('switch', name='Read-only', exact=True)).to_be_checked()
+                    grant.get_by_label('Name under /mnt', exact=True).press_sequentially('remove-me')
+                    expect(grant.get_by_label('Name under /mnt', exact=True)).to_be_focused()
+                    page.get_by_role('button', name='Add host folder', exact=True).click()
+                    second = page.locator('.folder-grant').nth(1)
+                    stable_id = second.get_by_label('Name under /mnt', exact=True).get_attribute('id')
+                    second.get_by_label('Name under /mnt', exact=True).press_sequentially('kept-name')
+                    expect(second.get_by_label('Name under /mnt', exact=True)).to_be_focused()
+                    page.get_by_role('button', name='Remove /mnt/remove-me, folder 1', exact=True).click()
+                    expect(page.locator('.folder-grant')).to_have_count(1)
+                    remaining = page.locator('.folder-grant').first
+                    assert remaining.get_by_label('Name under /mnt', exact=True).get_attribute('id') == stable_id
+                    expect(remaining.get_by_label('Name under /mnt', exact=True)).to_have_value('kept-name')
+                    remaining.get_by_role('button', name='Browse host folder…', exact=True).click()
+                    assert go(str(reference)).status == 200
+                    with page.expect_response(lambda response: response.url.endswith('/api/creation/draft') and response.request.post_data_json.get('values',{}).get('extra_folders') == [{'source':str(reference), 'name':'kept-name', 'read_only':True}]) as final_grant:
+                        page.get_by_role('button', name='Use this folder', exact=True).click()
+                    assert final_grant.value.status == 200, final_grant.value.text()
+                    expect(remaining.get_by_label('Folder on your computer', exact=True)).to_have_value(str(reference))
                     page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Sandboxes', exact=True).click()
+                    expect(page.get_by_role('heading', name='Sandboxes', exact=True)).to_be_visible()
+                    creation = next(row for row in app.store.list('drafts') if row['name'] == '@creation')
+                    self_values = creation['sections'][0]['values']
+                    assert self_values['extra_folders'] == [{'source': str(reference), 'name': 'kept-name', 'read_only': True}]
                     row = page.get_by_role('row').filter(has=page.get_by_text('example', exact=True))
                     row.get_by_role('button', name='Settings', exact=True).click()
                     page.get_by_role('navigation', name='Settings areas').get_by_role('button', name='Folders', exact=False).click()
+                    legacy = page.locator('.folder-grant').first
+                    expect(legacy.get_by_label('Folder on your computer', exact=True)).to_have_value(str(reference))
+                    expect(legacy.get_by_role('switch', name='Read-only', exact=True)).to_be_checked()
+                    page.get_by_role('button', name='Remove /mnt/legacy, folder 1', exact=True).click()
+                    expect(page.locator('.folder-grant')).to_have_count(0)
                     start = page.get_by_label('Starting directory', exact=True)
                     page.get_by_role('button', name='Browse starting directory…', exact=True).click()
                     expect(page.get_by_role('button', name='escape · Outside workspace', exact=True)).to_be_disabled()
@@ -150,10 +185,28 @@ def check(output):
                         page.get_by_role('button', name='Use this folder', exact=True).click()
                     assert saved.value.status == 200, saved.value.text()
                     expect(start).to_have_value('chosen')
+                    page.get_by_role('button', name='Add host folder', exact=True).click()
+                    page.get_by_role('button', name='Review all changes', exact=True).click()
+                    expect(page.get_by_role('alert')).to_contain_text('Additional folder 1')
+                    expect(page.locator('.folder-grant')).to_have_count(1)
+                    grant = page.locator('.folder-grant').first
+                    grant.get_by_label('Folder on your computer', exact=True).fill(str(reference))
+                    grant.get_by_label('Name under /mnt', exact=True).fill('reference')
+                    grant.get_by_role('switch', name='Read-only', exact=True).uncheck()
                     page.get_by_role('button', name='Review all changes', exact=True).click()
                     expect(page.get_by_role('heading', name='Review changes', exact=True)).to_be_visible()
                     expect(page.get_by_text('chosen', exact=True)).to_be_visible()
+                    expect(page.get_by_text('/mnt/reference · read and write', exact=False)).to_be_visible()
                     page.get_by_role('button', name='Back to editing', exact=True).click()
+                    page.set_viewport_size({'width':390, 'height':844})
+                    remove_grant = page.get_by_role('button', name='Remove /mnt/reference, folder 1', exact=True)
+                    remove_grant.scroll_into_view_if_needed()
+                    expect(remove_grant).to_be_visible()
+                    rectangle = remove_grant.bounding_box()
+                    assert rectangle and rectangle['width'] > 0 and rectangle['height'] > 0 and rectangle['x'] >= 0 and rectangle['x'] + rectangle['width'] <= 390
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                    page.screenshot(path=str(output / 'folder-grant-narrow.png'), full_page=True)
+                    page.set_viewport_size({'width':1536, 'height':1024})
                     page.get_by_role('button', name='Browse starting directory…', exact=True).click()
                     assert go('missing-typed-folder').status == 409
                     expect(page.get_by_role('dialog').get_by_role('alert')).to_contain_text('No such file')
@@ -224,6 +277,9 @@ def check(output):
                     assert (workspace / 'private.env').read_text() == 'synthetic-private-file'
                     assert not errors, errors
                     result = {'status': 'passed', 'flows': ['New workspace picker and durable draft', 'cancel and focus restoration',
+                        'empty folder rows autosave', 'row focus and identity survive edits and preceding removal', 'extra-folder picker reaches durable creation draft',
+                        'legacy saved grant defaults stay visible until explicit removal',
+                        'failed review retains incomplete row', 'native mount summary includes canonical path and access mode',
                         'hidden directories and pagination reset', 'workspace-scoped relative selection and blocked outside link', 'actual native combined preview',
                         'missing path preserved and retry', 'old success after newer listing', 'typing invalidates pending read', 'old failure after modal replacement',
                         '390px modal geometry', 'saved configuration and files unchanged'], 'console_errors': errors}

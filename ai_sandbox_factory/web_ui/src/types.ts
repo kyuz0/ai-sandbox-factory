@@ -1,4 +1,9 @@
-export type Value = string | boolean | string[];
+export interface FolderGrant {
+	source: string;
+	name: string;
+	read_only: boolean;
+}
+export type Value = string | boolean | string[] | FolderGrant[];
 export type Values = Record<string, Value>;
 export interface Form {
 	section: string;
@@ -20,6 +25,7 @@ export interface Field {
 	depends?: string;
 	group?: string;
 	browse?: { within?: string };
+	row_kind?: string;
 	visible_when?: Record<string, string>;
 }
 export interface Control {

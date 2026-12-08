@@ -25,10 +25,14 @@ def check(output):
         with (output / 'progress.log').open('a') as stream:
             stream.write(message + '\n')
     with tempfile.TemporaryDirectory(prefix='factory-web-key-runtime-') as temporary, ExitStack() as cleanup:
-        root = Path(temporary)
+        root = Path(temporary).resolve()
         state, workspace = root / 'state', root / 'workspace'
         workspace.mkdir()
         (workspace / 'demo-start').mkdir()
+        reference = root / 'reference'
+        reference.mkdir(mode=0o775)
+        reference.chmod(0o775)
+        (reference / 'keep.txt').write_text('Keep these reference files.')
         sentinel = workspace / 'user.txt'
         sentinel.write_text('Keep this project.')
         name = 'manager-key-runtime-' + uuid.uuid4().hex[:8]
@@ -74,6 +78,11 @@ def check(output):
                 expect(page.get_by_role('button', name='demo-start', exact=True)).to_be_visible()
                 page.get_by_role('button', name='Use this folder', exact=True).click()
                 expect(page.get_by_label('Workspace folder', exact=True)).to_have_value(str(workspace))
+                page.get_by_role('button', name='Add host folder', exact=True).click()
+                grant = page.locator('.folder-grant').first
+                grant.get_by_label('Folder on your computer', exact=True).fill(str(reference))
+                grant.get_by_label('Name under /mnt', exact=True).fill('reference')
+                expect(grant.get_by_role('switch', name='Read-only', exact=True)).to_be_checked()
                 for label, value in (('Coding agent', 'pi'), ('Container profile', 'base'), ('Container engine', 'podman'),
                                      ('Image setup', 'prebuilt'), ('Network mode', 'allowlist'), ('Editor', 'browser')):
                     page.get_by_label(label, exact=True).select_option(value)
@@ -97,6 +106,16 @@ def check(output):
                     idle()
                     return result
                 submit('Create and start sandbox', '/api/creation/apply')
+                initial_config = service.config(name)
+                def container_command(*command):
+                    return subprocess.run([initial_config['engine'], 'exec', sandbox.names(initial_config)[0], *command], capture_output=True, text=True)
+                read = container_command('cat', '/mnt/reference/keep.txt')
+                assert read.returncode == 0 and read.stdout == 'Keep these reference files.', read.stderr
+                denied = container_command('sh', '-c', 'printf blocked > /mnt/reference/blocked.txt')
+                assert denied.returncode != 0 and 'Read-only file system' in denied.stderr, denied.stderr
+                assert not (reference / 'blocked.txt').exists()
+                home = container_command('sh', '-c', 'printf keep-home > /home/node/keep-home.txt')
+                assert home.returncode == 0, home.stderr
                 original_rules = set(sandbox.parse_rules((state / name / 'allowlist.txt').read_text()))
                 def open_model_settings():
                     page.get_by_role('button', name='Sandboxes', exact=True).click()
@@ -120,6 +139,7 @@ def check(output):
                 expect(page.get_by_text('Selected folder:', exact=False)).to_contain_text('demo-start')
                 page.get_by_role('button', name='Use this folder', exact=True).click()
                 expect(page.get_by_label('Starting directory', exact=True)).to_have_value('demo-start')
+                page.locator('.folder-grant').first.get_by_role('switch', name='Read-only', exact=True).uncheck()
                 page.get_by_role('button', name='Review all changes', exact=True).click()
                 expect(page.get_by_role('heading', name='Review changes', exact=True)).to_be_visible()
                 expect(page.get_by_text('Connects selected host-local model ports', exact=False)).to_be_visible()
@@ -129,6 +149,10 @@ def check(output):
                 assert config['local_model_ports'] == str(server.server_port)
                 assert config['memory'] == '5g'
                 assert config['working_directory'] == 'demo-start'
+                assert config['extra_folders'] == [{'source': str(reference), 'name': 'reference', 'read_only': False}]
+                written = container_command('sh', '-c', 'printf allowed > /mnt/reference/allowed.txt')
+                assert written.returncode == 0, written.stderr
+                assert (reference / 'allowed.txt').read_text() == 'allowed'
                 assert any(row['name'] == 'local' for row in config['model_providers'])
                 updated_rules = set(sandbox.parse_rules((state / name / 'allowlist.txt').read_text()))
                 assert original_rules <= updated_rules and ('local-model.internal', server.server_port) in updated_rules
@@ -171,6 +195,8 @@ def check(output):
                 assert key not in saved, 'The entered key reached a manager record or log'
                 open_model_settings()
                 page.get_by_label('Host-local model ports', exact=True).fill('')
+                page.get_by_role('navigation', name='Settings areas').get_by_role('button', name='Folders', exact=False).click()
+                page.get_by_role('button', name='Remove /mnt/reference, folder 1', exact=True).click()
                 page.get_by_role('button', name='Review all changes', exact=True).click()
                 expect(page.get_by_text('Turns off local chat-model discovery.', exact=False)).to_be_visible()
                 disabled_job = submit('Apply all changes', f'/api/sandboxes/{name}/apply')
@@ -178,6 +204,13 @@ def check(output):
                 disabled = service.config(name)
                 assert disabled['local_model_ports'] is None
                 assert not any(row['name'] == 'local' for row in disabled['model_providers'])
+                assert disabled['extra_folders'] == []
+                removed = container_command('test', '-e', '/mnt/reference/keep.txt')
+                assert removed.returncode == 1, removed.stderr
+                kept_home = container_command('cat', '/home/node/keep-home.txt')
+                assert kept_home.returncode == 0 and kept_home.stdout == 'keep-home', kept_home.stderr
+                assert (reference / 'keep.txt').read_text() == 'Keep these reference files.'
+                assert (reference / 'allowed.txt').read_text() == 'allowed'
                 assert set(sandbox.parse_rules((state / name / 'allowlist.txt').read_text())) == updated_rules
                 assert sentinel.read_text() == 'Keep this project.'
                 assert not errors, errors
@@ -187,6 +220,8 @@ def check(output):
                     'workspace preserved', 'workspace environment and manager storage exclude key',
                     'local ports and memory changed in one existing-sandbox Apply', 'required gateway rule and local adapter included',
                     'host workspace picker used by actual creation owner', 'relative folder selection applied with other settings',
+                    'New includes read-only extra folder and rejects actual writes', 'combined Apply grants actual write access',
+                    'removing mount preserves host files and sandbox home',
                     'local and voice grouping and open state preserved', 'disabling discovery keeps unrelated network rules'],
                     'external_inference_calls': 0, 'synthetic_http_requests': len(server.requests), 'console_errors': errors}
             except Exception:

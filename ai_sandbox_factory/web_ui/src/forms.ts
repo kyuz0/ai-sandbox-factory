@@ -1,7 +1,23 @@
-import type { Control, Field, Form, Value, Values } from "./types";
+import type { Control, Field, FolderGrant, Form, Value, Values } from "./types";
+
+export const folderRows = (value: Value): value is FolderGrant[] =>
+	Array.isArray(value) &&
+	value.every(
+		(item) =>
+			typeof item === "object" &&
+			item !== null &&
+			typeof item.source === "string" &&
+			typeof item.name === "string" &&
+			typeof item.read_only === "boolean",
+	);
+const stringArray = (value: Value): value is string[] =>
+	Array.isArray(value) && value.every((item) => typeof item === "string");
 
 export const editable = (field: Field): boolean =>
-	["checkbox", "text", "textarea", "select", "multi"].includes(field.type);
+	["checkbox", "text", "textarea", "select", "multi"].includes(field.type) ||
+	(field.type === "rows" &&
+		field.key === "extra_folders" &&
+		field.row_kind === "folders");
 export function flatten(controls: Control[]): Control[] {
 	return controls.flatMap((control) => [
 		control,
@@ -9,10 +25,13 @@ export function flatten(controls: Control[]): Control[] {
 	]);
 }
 export function equal(a: Value, b: Value): boolean {
-	return (
-		JSON.stringify(Array.isArray(a) ? [...a].sort() : a) ===
-		JSON.stringify(Array.isArray(b) ? [...b].sort() : b)
-	);
+	const normalized = (value: Value) =>
+		stringArray(value)
+			? [...value].sort()
+			: folderRows(value)
+				? value.map((row) => [row.source, row.name, row.read_only])
+				: value;
+	return JSON.stringify(normalized(a)) === JSON.stringify(normalized(b));
 }
 export function changedForms(
 	controls: Control[],
@@ -62,10 +81,19 @@ export function display(
 	choices?: [string, string][],
 ): string {
 	if (typeof value === "boolean") return value ? "On" : "Off";
+	if (value !== undefined && folderRows(value))
+		return (
+			value
+				.map(
+					(row) =>
+						`${row.source} → /mnt/${row.name} · ${row.read_only ? "read-only" : "read and write"}`,
+				)
+				.join("\n") || "None"
+		);
 	const label = (item: string) =>
 		choices?.find(([, key]) => key === item)?.[0] || item;
 	return Array.isArray(value)
-		? value.map(label).join(", ") || "None"
+		? (value as string[]).map(label).join(", ") || "None"
 		: typeof value === "string"
 			? label(value).trim() || "Not set"
 			: "Not set";

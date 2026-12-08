@@ -126,6 +126,24 @@ The browser preserves drafts through cancellation, errors and typed-path changes
 old successes and failures are checked after body consumption and rendering.
 It also checks pagination reset, blocked outside links and narrow modal geometry.
 
+Additional host-folder grants use the shared row descriptors and native mount
+validation in New, Copy, browser Settings and terminal Settings:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_folder_grants test_manager_creation test_settings_controls test_settings_batch test_folders test_settings_workspace_ui test_cli_lifecycle
+```
+
+These checks preserve incomplete rows, explicit removal during Copy, canonical
+reviewed paths and read-only/write choices. They reject replaced reviewed paths
+at admission and native preparation, preserve literal spaces in paths, and check
+the internal creation flag through the real CLI parser. The terminal test reviews
+actual folder grants at 80×24 after mounting and layout complete.
+`browser_manager_folders.py` checks row focus and identity through edits and removal,
+exact durable creation saves, failed review and readable mount summaries.
+`browser_manager_provider_keys_runtime.py` creates a read-only mount, verifies a
+real write is refused, changes it to write access with the other settings, and
+removes it while preserving host files and the sandbox home.
+
 The model and credential checks reject secret-bearing endpoint drafts, bind password input to its
 review without persisting it, preserve newer companion assignments and distinguish
 known refusal from an uncertain admission. They force a competing caller before

@@ -105,7 +105,8 @@ class Application:
             if key == 'profile':
                 raise ValueError('Profile review is not enabled in this prototype because it can recover an interrupted replacement. Use the terminal manager.')
             fields = {field['key']: field for field in described[key].get('fields', [])
-                      if field.get('type') in ('checkbox', 'text', 'textarea', 'select', 'multi')
+                      if (field.get('type') in ('checkbox', 'text', 'textarea', 'select', 'multi')
+                          or key == 'directory' and field['key'] == 'extra_folders' and field.get('row_kind') == 'folders')
                       and not field.get('secret') and not field.get('private')}
             if described[key].get('settings_revision') is not None:
                 fields['settings_revision'] = {'label': 'Displayed settings revision', 'type': 'text'}
@@ -113,6 +114,9 @@ class Application:
                 raise ValueError(f'Draft section {key!r} contains an unavailable or private field. Credentials are never saved in drafts.')
             for field, value in values.items():
                 kind = fields[field]['type']
+                if kind == 'rows':
+                    from . import folders
+                    values = {**values, field: folders.draft_rows(value)}
                 if ((kind == 'checkbox' and type(value) is not bool)
                         or (kind in ('text', 'textarea', 'select') and not isinstance(value, str))
                         or (kind == 'multi' and (not isinstance(value, list) or any(not isinstance(item, str) for item in value)))):

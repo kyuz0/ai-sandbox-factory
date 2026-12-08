@@ -397,7 +397,7 @@ class Service:
                 raise ValueError('AWS access changed since this sandbox was selected. Reopen the profile to review it.')
             expected_aws_effect = changes.get('expected_aws_installation', 'ready')
             changes = {'aws_access': changes['aws_access']}
-        allowed = sandbox.EDITABLE_SETTINGS | special | {'expected_library_skills'}
+        allowed = sandbox.EDITABLE_SETTINGS | special | {'expected_library_skills', 'expected_extra_folders'}
         if 'expected_library_skills' in changes:
             expected = changes['expected_library_skills']
             if not isinstance(expected,dict) or any(not isinstance(key,str) or not isinstance(value,str) for key,value in expected.items()):
@@ -457,8 +457,8 @@ class Service:
             sandbox.validate_env(changes['env_file'])
         if 'working_directory' in changes:
             folders.working_directory(candidate['workspace'], candidate['working_directory'])
-        if 'extra_folders' in changes:
-            candidate['extra_folders'] = folders.validate_config(candidate, self.state)
+        if {'extra_folders', 'expected_extra_folders'} & changes.keys():
+            candidate['extra_folders'] = folders.validate_changes(config, changes, self.state)
         if native and ({'working_directory', 'extra_folders', 'env_file'} & changes.keys()):
             primary_workspace.validate_mounts(candidate, self.state)
         if 'aws_access' in changes:
@@ -697,6 +697,8 @@ class Service:
             folder_file = Path(temp) / 'folders.json'
             write_json(folder_file, draft.get('extra_folders', []))
             args += ['--folders-file', str(folder_file), '--working-directory', draft.get('working_directory', '.')]
+            if draft.get('_reviewed_folders'):
+                args += ['--reviewed-folders']
             if draft.get('reuse_from'):
                 args += ['--reuse-from', draft['reuse_from']]
                 if draft.get('_reuse_config_revision'):

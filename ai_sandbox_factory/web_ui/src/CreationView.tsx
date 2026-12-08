@@ -278,6 +278,24 @@ export function CreationView({
 							"Workspace folder",
 							"Enter an existing project folder on this computer. Its files are kept when you delete the sandbox.",
 						),
+						{
+							...text(
+								"working_directory",
+								"Starting directory",
+								"Relative to the workspace. Leave empty to use its root.",
+							),
+							...(values.workspace
+								? { browse: { within: String(values.workspace) } }
+								: {}),
+						},
+						{
+							key: "extra_folders",
+							label: "Additional host folders",
+							type: "rows",
+							row_kind: "folders",
+							value: values.extra_folders ?? [],
+							help: "Mounted separately under /mnt. New grants are read-only; choose read and write only when needed.",
+						} as Field,
 					],
 				},
 				{

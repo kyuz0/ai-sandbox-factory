@@ -17,7 +17,7 @@ _ABSENT = object()
 _CONNECTOR_LISTS = {'connector_ids'}
 _GUARDS = {'expected_connector_ids', 'expected_connector_operations',
            'expected_connector_routes', 'expected_connector_instructions',
-           'expected_aws_access', 'expected_aws_installation', 'expected_library_skills'}
+           'expected_aws_access', 'expected_aws_installation', 'expected_library_skills', 'expected_extra_folders'}
 
 
 def _patch(before, after, path=()):

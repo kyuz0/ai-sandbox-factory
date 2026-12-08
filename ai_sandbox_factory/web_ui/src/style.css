@@ -886,6 +886,35 @@
 :where(.directory-selection .modal-actions) {
 	margin-top: 18px;
 }
+:where(.folder-grants) {
+	display: grid;
+	gap: 24px;
+}
+:where(.folder-grant) {
+	min-width: 0;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	padding: 20px;
+}
+:where(.folder-grant legend) {
+	font-weight: 600;
+	padding-inline: 8px;
+	overflow-wrap: anywhere;
+}
+:where(.folder-grant .field) {
+	margin-bottom: 20px;
+}
+:where(.folder-grant > .field-help) {
+	margin: 12px 0 20px;
+}
+:where(.folder-grant > button) {
+	max-width: 100%;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+:where(.review-row > span) {
+	white-space: pre-line;
+}
 :where(.job-row) {
 	display: flex;
 	gap: 18px;

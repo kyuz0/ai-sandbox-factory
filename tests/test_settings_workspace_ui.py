@@ -192,7 +192,7 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertGreater(review.region.width,0)
                 self.assertGreater(review.region.height,0)
                 await pilot.click('#settings-review')
-                await wait_for(pilot,lambda:isinstance(app.screen,Review))
+                await wait_for(pilot,lambda:isinstance(app.screen,Review) and app.screen.is_mounted)
                 self.assertEqual([row['section'] for row in prepare.call_args.args[2]],['resources','directory'])
                 text=' '.join(str(item.render()) for item in app.screen.query(Static))
                 self.assertIn('Resources',text)
@@ -272,6 +272,53 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
             next(button for button in row.query(Button) if button.name == 'remove-row').press()
             await wait_for(pilot,lambda:not field._rows)
             self.assertEqual(field.value(),[])
+
+    async def test_real_folder_rows_keep_edits_and_review_mount_modes_at_80_columns(self):
+        from ai_sandbox_factory import operations
+        from ai_sandbox_factory.sandbox_options import write_json
+        self.describe.stop()
+        with tempfile.TemporaryDirectory(prefix='factory-tui-folder-data-') as data:
+            project, reference = Path(data) / 'project', Path(data) / 'reference'
+            project.mkdir(); reference.mkdir()
+            state = self.root / 'demo'; state.mkdir()
+            (state / 'allowlist.txt').write_text('')
+            write_json(state / 'config.json', {'name':'demo', 'engine':'podman', 'network':'allowlist',
+                'model_providers':[], 'options':{}, 'workspace':str(project), 'memory':'8g', 'subagents':False})
+            locks = self.root / 'locks'; locks.mkdir()
+            app = WorkspaceApp(self.root)
+            app.service = operations.Service(self.root)
+            self.addCleanup(app.service.close)
+            with patch('ai_sandbox_factory.operation_locks.private_runtime_dir', return_value=locks):
+                async with app.run_test(size=(80,24)) as pilot:
+                    await wait_for(pilot, lambda:isinstance(app.screen,SettingsWorkspace) and bool(app.screen.current) and not app.screen._render_owner)
+                    screen = app.screen
+                    await screen.show_section('directory')
+                    field = next(item for item in screen.fields if item.descriptor['key'] == 'extra_folders')
+                    field.query_one('#field-add', Button).press()
+                    await wait_for(pilot, lambda:len(field._rows) == 1)
+                    row = field._rows[0]
+                    self.assertTrue(row.query_one(Checkbox).value)
+                    inputs = list(row.query(Input))
+                    inputs[0].value = str(reference)
+                    inputs[1].value = 'reference'
+                    row.query_one(Checkbox).value = False
+                    await pilot.pause()
+                    expected = [{'source':str(reference), 'name':'reference', 'read_only':False}]
+                    self.assertEqual(field.value(), expected)
+                    await screen.show_section('resources')
+                    await screen.show_section('directory')
+                    field = next(item for item in screen.fields if item.descriptor['key'] == 'extra_folders')
+                    self.assertEqual(field.value(), expected)
+                    screen.query_one('#settings-review', Button).press()
+                    await wait_for(pilot, lambda:isinstance(app.screen,Review) and app.screen.is_mounted)
+                    await pilot.pause()
+                    rendered = '\n'.join(str(widget.render()) for widget in app.screen.query(Static))
+                    self.assertIn('/mnt/reference', rendered)
+                    self.assertIn('read and write', rendered)
+                    button = app.screen.query_one('#review-apply', Button)
+                    self.assertGreater(button.region.width, 0)
+                    self.assertLessEqual(button.region.right, 80)
+                    self.assertLessEqual(button.region.bottom, 24)
 
     async def test_real_descriptors_render_every_shared_section_at_80_columns(self):
         self.describe.stop()

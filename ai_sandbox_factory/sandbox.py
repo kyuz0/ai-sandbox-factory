@@ -1364,7 +1364,7 @@ def _create(args, state):
     config['working_directory'] = folders.working_directory(workspace, getattr(args, 'working_directory', '.'))
     config['extra_folders'] = folders.validate(
         json.loads(Path(args.folders_file).read_text()) if getattr(args, 'folders_file', None) else [],
-        workspace, state.parent, private_paths=[shared])
+        workspace, state.parent, private_paths=[shared], saved=getattr(args, 'reviewed_folders', False))
     if sharing:
         config[profile_edit.EDIT] = profile_edit.shared_source(reuse, config, state)
     if native:
@@ -1878,7 +1878,7 @@ def apply_settings(config, state, changes, *, apply_gate=None, revision=None):
             return
     if isinstance(changes, dict) and 'repositories' in changes:
         changes = {**changes, 'repositories': repositories.settings(changes['repositories'])}
-    allowed = EDITABLE_SETTINGS | {'expected_library_skills'}
+    allowed = EDITABLE_SETTINGS | {'expected_library_skills', 'expected_extra_folders'}
     if not isinstance(changes, dict) or set(changes) - allowed:
         raise ValueError('Unknown editable sandbox setting')
     if 'aws_access' in changes:
@@ -1892,10 +1892,11 @@ def apply_settings(config, state, changes, *, apply_gate=None, revision=None):
         if ssh == config.get('ssh', {'hosts': []}) and options(changes.get('options', saved_options)) == saved_options:
             print('No SSH or Git settings changed.')
             return
-    if set(changes) <= {'working_directory', 'extra_folders'}:
+    if set(changes) <= {'working_directory', 'extra_folders', 'expected_extra_folders'}:
         updated = {**config, **changes}
+        updated.pop('expected_extra_folders', None)
         updated['working_directory'] = folders.working_directory(updated['workspace'], updated.get('working_directory', '.'))
-        updated['extra_folders'] = folders.validate_config(updated, state.parent)
+        updated['extra_folders'] = folders.validate_changes(config, changes, state.parent)
         if native:
             primary_workspace.validate_mounts(updated, state.parent)
         if updated['extra_folders'] == config.get('extra_folders', []):
@@ -1916,9 +1917,9 @@ def prepare_settings(config, state, changes):
     native = primary_workspace.agent(config) != 'pi'
     updated = dict(config)
     updated.update({k: v for k, v in changes.items() if k not in
-                    ('allowlist', 'skill_source', 'skill_path', 'remove_skills', 'library_skills', 'expected_library_skills', 'curlie_list')})
+                    ('allowlist', 'skill_source', 'skill_path', 'remove_skills', 'library_skills', 'expected_library_skills', 'expected_extra_folders', 'curlie_list')})
     updated['working_directory'] = folders.working_directory(updated['workspace'], updated.get('working_directory', '.'))
-    updated['extra_folders'] = folders.validate_config(updated, state.parent)
+    updated['extra_folders'] = folders.validate_changes(config, changes, state.parent)
     if native:
         primary_workspace.validate_mounts(updated, state.parent)
     updated['extra_skills'] = [s for s in config.get('extra_skills', []) if s['name'] not in changes.get('remove_skills', [])]
@@ -2165,6 +2166,7 @@ def main(*, startup_notice=''):
     new.add_argument('--creation-token', help=argparse.SUPPRESS)
     new.add_argument('--working-directory', default='.', help='Starting folder relative to the workspace')
     new.add_argument('--folders-file', help='JSON list of additional host folders: source, name, read_only')
+    new.add_argument('--reviewed-folders', action='store_true', help=argparse.SUPPRESS)
     new.add_argument('--frozen-inputs', help=argparse.SUPPRESS)
     new.add_argument('--reuse-from', help='Reuse saved provider and skill packages and advisor settings from NAME; other settings use the supplied flags')
     new.add_argument('--reuse-instance', help=argparse.SUPPRESS)

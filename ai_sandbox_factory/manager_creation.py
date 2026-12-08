@@ -7,14 +7,14 @@ import threading
 import time
 from types import SimpleNamespace
 
-from . import (cli_lifecycle, creation, editor_settings, manager_jobs, manager_lifecycle,
+from . import (cli_lifecycle, creation, editor_settings, folders, manager_jobs, manager_lifecycle,
                operations, operation_locks, primary_workspace, registry, sandbox, settings_catalog)
 from .manager_store import atomic_json, identifier, sandbox_instance
 from .sandbox_options import SANDBOX_NAME, SANDBOX_NAME_ERROR, options
 
 NAMESPACE = '@creation'
 TEXT_FIELDS = frozenset(('name', 'workspace', 'profile', 'primary_agent', 'primary_auth', 'network',
-                        'memory', 'engine', 'image_source', 'editor', 'local_model_ports',
+                        'memory', 'engine', 'image_source', 'editor', 'local_model_ports', 'working_directory',
                         'source', 'source_instance', 'source_revision'))
 BOOL_FIELDS = frozenset(('browser',))
 REVIEW_OPTIONS = {
@@ -30,18 +30,23 @@ REVIEW_OPTIONS = {
 
 
 def safe_values(value):
-    if not isinstance(value, dict) or set(value) - (TEXT_FIELDS | BOOL_FIELDS):
+    if not isinstance(value, dict) or set(value) - (TEXT_FIELDS | BOOL_FIELDS | {'extra_folders'}):
         raise ValueError('Creation drafts accept only the displayed non-credential sandbox fields. Enter credentials through their dedicated setup controls.')
+    result = copy.deepcopy(value)
     for key, item in value.items():
+        if key == 'extra_folders':
+            result[key] = folders.draft_rows(item)
         if (key in TEXT_FIELDS and not isinstance(item, str)) or (key in BOOL_FIELDS and type(item) is not bool):
             raise ValueError(f'Creation field {key!r} must be {"text" if key in TEXT_FIELDS else "true or false"}. Keep the draft and correct that field.')
-    return copy.deepcopy(value)
+    return result
 
 
 def project(draft):
     return {key: str(draft.get(key) or '') for key in TEXT_FIELDS - {'source', 'source_instance', 'source_revision'}} | {
         'editor': draft.get('editor', {}).get('mode', 'browser'),
         'browser': options(draft.get('options'))['browser'],
+        'extra_folders': folders.draft_rows(draft.get('extra_folders', [])),
+        'working_directory': draft.get('working_directory') or '.',
         'source': '', 'source_instance': '', 'source_revision': ''}
 
 
@@ -121,6 +126,12 @@ def compile_draft(application, values):
             draft[key] = values[key]
     draft.update(name=name, memory=values.get('memory') or None, local_model_ports=values.get('local_model_ports') or None,
                  open_editor=False, editor=editor_settings.copy_choice({**draft.get('editor', {}), 'mode': values.get('editor', 'browser')}))
+    if 'working_directory' in values:
+        draft['working_directory'] = values['working_directory'] or '.'
+    if 'extra_folders' in values:
+        draft['extra_folders'] = folders.prepare_rows(values['extra_folders'], draft['workspace'], application.store.root,
+            private_paths=[draft.get('pi_config')])
+    draft['_reviewed_folders'] = True
     draft['options'] = options(draft.get('options'))
     draft['options']['browser'] = values.get('browser', draft['options']['browser'])
     if draft['network'] == 'unrestricted':

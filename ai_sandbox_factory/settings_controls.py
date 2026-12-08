@@ -35,10 +35,17 @@ class Field:
             value = image_sources.mode(config)
         elif self.key == 'working_directory':
             value = config.get(self.key, '.')
+        elif self.key == 'extra_folders':
+            value = folders.draft_rows([] if value is None else value)
         visibility = {'visible_when': {'voice_input_source': 'local' if self.key == 'voice_input_port' else 'custom'}} if self.key in ('voice_input_port', 'voice_input_url') else {}
-        browsing = {'browse': {'within': config['workspace']}} if self.key == 'working_directory' else {}
-        return {**visibility, **browsing, 'key': self.key, 'label': self.label, 'type': self.kind,
-                'value': bool(value) if self.kind == 'checkbox' else (value or [] if self.kind == 'multi' else value or ''),
+        browsing = {'browse': {'within': config['workspace']}} if self.key == 'working_directory' and config.get('workspace') else {}
+        rows = {'row_kind': 'folders', 'add_label': 'Add host folder', 'columns': [
+            {'key': 'source', 'label': 'Folder on your computer', 'type': 'text', 'default': '', 'browse': {}},
+            {'key': 'name', 'label': 'Name under /mnt', 'type': 'text', 'default': ''},
+            {'key': 'read_only', 'label': 'Read-only', 'type': 'checkbox', 'default': True},
+        ]} if self.key == 'extra_folders' else {}
+        return {**visibility, **browsing, **rows, 'key': self.key, 'label': self.label, 'type': self.kind,
+                'value': bool(value) if self.kind == 'checkbox' else (value or [] if self.kind in ('multi', 'rows') else value or ''),
                 'choices': self.choices, 'help': self.help, 'depends': self.depends,
                 'groups': self.choice_groups}
 
@@ -105,7 +112,9 @@ def groups(config):
         result['browser'] = ('Browser', (Field('browser', settings_catalog.CONTROL_LABELS['native_browser'], option=True),))
     result['resources'] = ('Resources', RESOURCES)
     result['directory'] = ('Starting directory', (Field('working_directory', 'Starting directory', 'text',
-        help='Relative to /workspace. Applies to the next client or terminal launch.'),))
+        help='Relative to /workspace. Applies to the next client or terminal launch.'),
+        Field('extra_folders', 'Additional host folders', 'rows',
+              help='Folders are mounted separately under /mnt. New grants are read-only. Removing a grant keeps its files on the host. Separately mounted filesystems inside an added folder are not included.')))
     result['packages'] = ('Install system packages', (Field('packages', 'Debian package names', 'text',
         help='Separate names with spaces or commas, for example jq ripgrep.'),))
     return result
@@ -173,8 +182,11 @@ def prepare(config, state, section, values):
             raise ValueError(f'{field.label} must be on or off.')
         if field.kind == 'multi' and (not isinstance(value,list) or any(not isinstance(item,str) for item in value)):
             raise ValueError(f'{field.label} must contain a list of its options.')
-        if field.kind not in ('checkbox','multi') and not isinstance(value, str):
+        if field.kind not in ('checkbox','multi','rows') and not isinstance(value, str):
             raise ValueError(f'{field.label} must be text.')
+        if key == 'extra_folders':
+            value = folders.prepare_rows(value, config['workspace'], Path(state).parent,
+                                         private_paths=[config.get('pi_config')])
         if key == 'local_model_ports':
             value = value.strip()
         selected = value if field.kind == 'multi' else [value]
@@ -196,9 +208,12 @@ def prepare(config, state, section, values):
         option_changes = {key:value for key,value in changed.items() if allowed[key].option}
         if option_changes:
             changes['options'] = {**selected_options, **option_changes}
+    if 'extra_folders' in changed:
+        changes['expected_extra_folders'] = changed['extra_folders']
     return {'operation':'update', 'changes':changes, 'title':title,
-            'summary':[{'label':allowed[key].label, 'before':allowed[key].describe(config,state)['value'],
-                        'after':value, 'type':allowed[key].kind, 'choices':allowed[key].choices}
+            'summary':[{'label':allowed[key].label, 'before':folders.captions(allowed[key].describe(config,state)['value']) if key == 'extra_folders' else allowed[key].describe(config,state)['value'],
+                        'after':folders.captions(value) if key == 'extra_folders' else value,
+                        'type':'textarea' if key == 'extra_folders' else allowed[key].kind, 'choices':allowed[key].choices}
                        for key,value in changed.items()]}
 
 # New settings must have fields above, a connector adapter declaration, or an
@@ -212,7 +227,6 @@ DEDICATED_OPTIONS = {
     'communications':'Channel setup and private credentials.',
 }
 DEDICATED_SETTINGS = {
-    'extra_folders':'Host folder selection and mount grants.',
     'advisors':'Advisor selection and sign-in.',
     'env_file':'Host credential environment file selection.',
     'model_providers':'Provider setup, discovery and private credentials.',

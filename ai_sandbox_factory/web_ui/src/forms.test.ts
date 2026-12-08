@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { changedCategories, changedForms, selectedMembers } from "./forms";
+import {
+	changedCategories,
+	changedForms,
+	equal,
+	selectedMembers,
+} from "./forms";
 import type { Control } from "./types";
 
 const controls: Control[] = [
@@ -34,6 +39,50 @@ const controls: Control[] = [
 ];
 
 describe("combined draft contract", () => {
+	it("retains folder changes and removals while ignoring object key order", () => {
+		const original = {
+			source: "/synthetic/reference",
+			name: "reference",
+			read_only: true,
+		};
+		expect(
+			equal(
+				[original],
+				[
+					{
+						read_only: true,
+						name: "reference",
+						source: "/synthetic/reference",
+					},
+				],
+			),
+		).toBe(true);
+		expect(equal([original], [{ ...original, read_only: false }])).toBe(false);
+		const folderControls: Control[] = [
+			{
+				id: "directory",
+				label: "Folders",
+				category: "folders",
+				fields: [
+					{
+						key: "extra_folders",
+						label: "Additional host folders",
+						type: "rows",
+						row_kind: "folders",
+						value: [original],
+					},
+				],
+			},
+		];
+		expect(
+			changedForms(folderControls, { directory: { extra_folders: [] } }),
+		).toEqual([{ section: "directory", values: { extra_folders: [] } }]);
+		expect(
+			changedForms(folderControls, {
+				directory: { extra_folders: [{ ...original, read_only: false }] },
+			})[0].values.extra_folders,
+		).toEqual([{ ...original, read_only: false }]);
+	});
 	it("preserves changes and removals across areas without unchanged snapshots", () => {
 		const forms = changedForms(controls, {
 			destinations: { website_groups: ["one"] },

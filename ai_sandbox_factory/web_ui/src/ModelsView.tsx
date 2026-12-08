@@ -561,8 +561,9 @@ export function ModelsView({
 							<p className="notice">
 								Your saved choice,{" "}
 								{values.provider ? `${values.provider}/` : ""}
-								{values.model}, is kept in this draft. It is not available in
-								this catalogue; refresh the source or choose another model.
+								{String(values.model)}, is kept in this draft. It is not
+								available in this catalogue; refresh the source or choose
+								another model.
 							</p>
 						) : null}
 						{!filtered.length && !loading ? (

@@ -305,7 +305,7 @@ def validate_draft(draft, state_root=None):
     if any(folders.overlaps(first, second) for first, second in pairs):
         raise ValueError('Workspace, shared Pi config, and the entire Factory state root must be separate, non-nested directories. Choose a project folder outside Factory’s private state.')
     folders.working_directory(workspace, draft.get('working_directory', '.'))
-    folders.validate_config(draft, state_root)
+    folders.validate_config(draft, state_root, saved=bool(draft.get('_reviewed_folders')))
     if primary_workspace.agent(draft) != 'pi':
         primary_workspace.validate_mounts(draft, state_root)
     sandbox.validate_env(draft.get('env_file'))

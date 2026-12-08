@@ -24,7 +24,7 @@ class Creation(unittest.TestCase):
         self.controller_type = creation.Creation
         temporary = tempfile.TemporaryDirectory(prefix='factory-manager-project-')
         self.addCleanup(temporary.cleanup)
-        self.workspace = Path(temporary.name)
+        self.workspace = Path(temporary.name).resolve()
         (self.workspace / 'user.txt').write_text('Keep this work.')
         self.values = {'name': 'new-example', 'workspace': str(self.workspace), 'profile': 'base',
                        'primary_agent': 'pi', 'primary_auth': 'login', 'network': 'allowlist',
@@ -77,6 +77,50 @@ class Creation(unittest.TestCase):
         self.assertEqual(sandbox.parse_rules(draft['allowlist']), [('local-model.internal', 18080), ('local-model.internal', 18081)])
         self.assertIn('local-model.internal:18080', json.dumps(review))
         self.assertEqual(self.app.draft(saved['id'])['revision'], 1)
+
+    def test_folder_drafts_keep_incomplete_rows_and_review_compiles_canonical_grants(self):
+        incomplete = {**self.values, 'extra_folders': [{'source': ''}], 'working_directory': '.'}
+        saved = self.app.creation_draft({'id': secrets.token_hex(16), 'revision': 0, 'values': incomplete})
+        self.assertEqual(self.app.draft(saved['id'])['sections'][0]['values']['extra_folders'], [{'source': '', 'name': '', 'read_only': True}])
+        with self.assertRaisesRegex(ValueError, 'Choose a host folder'):
+            self.app.creation_review({'draft': saved['id'], 'revision': saved['revision']}, 'session')
+        self.assertEqual(self.app.store.list('jobs'), [])
+        (self.workspace / 'start').mkdir()
+        with tempfile.TemporaryDirectory(prefix='factory-extra-data-') as data:
+            path = Path(data).resolve()
+            path.chmod(0o775)
+            value = {**self.values, 'extra_folders': [{'source': str(path), 'name': '', 'read_only': False}], 'working_directory': 'start'}
+            _, review, _ = self.reviewed(value)
+            actual = self.app.store.get('reviews', review['id'])['plan']['draft']
+            self.assertEqual(actual['extra_folders'], [{'source': str(path), 'name': path.name, 'read_only': False}])
+            self.assertEqual(actual['working_directory'], 'start')
+            self.assertIn('read and write', json.dumps(review))
+
+    def test_creation_folder_drafts_reject_nested_private_or_wrong_types(self):
+        for row in ({'source': '/synthetic', 'token': 'synthetic-secret'}, {'source': False}, {'read_only': 'yes'}):
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                self.app.creation_draft({'id': secrets.token_hex(16), 'revision': 0, 'values': {**self.values, 'extra_folders': [row]}})
+        self.assertEqual(self.app.store.list('drafts'), [])
+
+    def test_reviewed_creation_rejects_a_replaced_mount_and_keeps_literal_starting_path(self):
+        (self.workspace / 'start ').mkdir()
+        with tempfile.TemporaryDirectory(prefix='factory-create-reviewed-mount-') as data:
+            root = Path(data).resolve()
+            chosen, replacement = root / 'chosen ', root / 'replacement'
+            chosen.mkdir(); replacement.mkdir()
+            saved, review, body = self.reviewed({**self.values, 'working_directory':'start ',
+                'extra_folders':[{'source':str(chosen), 'name':'reference', 'read_only':False}]})
+            draft = self.app.store.get('reviews', review['id'])['plan']['draft']
+            self.assertEqual(draft['working_directory'], 'start ')
+            self.assertEqual(draft['extra_folders'][0]['source'], str(chosen))
+            chosen.rename(root / 'previous')
+            chosen.symlink_to(replacement, target_is_directory=True)
+            with patch.object(manager_lifecycle, 'launch') as launch, self.assertRaisesRegex(ValueError, 'Host folder changed location'):
+                self.app.creation_apply(body, 'session')
+            launch.assert_not_called()
+            self.assertEqual(self.app.store.list('jobs'), [])
+            self.assertEqual(self.app.draft(saved['id'])['revision'], 1)
+            self.assertFalse((self.root / self.values['name']).exists())
 
     def test_changed_draft_and_image_sources_require_a_new_review(self):
         saved, review, body = self.reviewed()
@@ -161,6 +205,19 @@ class Creation(unittest.TestCase):
         self.assertEqual(result['cancel_status'], 'accepted')
         self.assertFalse((self.root / self.values['name']).exists())
         self.assertTrue((self.workspace / 'user.txt').exists())
+
+    def test_copy_folder_grants_can_be_kept_or_explicitly_removed(self):
+        with tempfile.TemporaryDirectory(prefix='factory-copy-extra-') as data:
+            grant = {'source': str(Path(data).resolve()), 'name': 'reference', 'read_only': True}
+            config = {**self.config, 'profile': sandbox.load_profile('base'), 'workspace': str(self.workspace), 'extra_folders': [grant]}
+            write_json(self.state / 'config.json', config)
+            value = self.app.creation_template({'source': 'example'})['values']
+            self.assertEqual(value['extra_folders'], [grant])
+            value.update(name='copied', workspace=str(self.workspace))
+            for overrides, expected in (({}, [grant]), ({'extra_folders': []}, [])):
+                with self.subTest(clear=bool(overrides)):
+                    _, review, _ = self.reviewed({**value, **overrides})
+                    self.assertEqual(self.app.store.get('reviews', review['id'])['plan']['draft']['extra_folders'], expected)
 
     def test_copy_uses_applied_profile_and_refuses_changed_or_recreated_source(self):
         profile = sandbox.load_profile('base')

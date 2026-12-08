@@ -84,6 +84,19 @@ Browsing reads directory metadata only and does not create folders or grant moun
 If a path cannot be read, the picker keeps it with its diagnostic so you can
 correct it or return to Home folder or Workspace root.
 
+In New, Copy or **Settings → Folders**, choose **Add host folder** for an
+additional mount. Enter or browse its host path, then give it a name under `/mnt`
+or leave the name empty to use the folder name. New grants are read-only; turn
+off **Read-only** to allow the agent to change those host files. Each grant has
+its own removal button. Removal keeps the host files. Copied grants can be edited
+or removed before creation.
+
+Folder edits save with the other draft fields, including incomplete entries.
+Review identifies a missing or conflicting folder without discarding the draft.
+The review shows the resolved host paths, mount names and access modes. Applying
+changed mounts replaces sandbox processes while keeping the workspace and saved
+home. A reviewed folder that changes location requires a fresh review.
+
 ## Settings drafts
 
 Open a sandbox’s **Settings**, edit any supported areas, then choose **Review all
