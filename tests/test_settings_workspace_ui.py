@@ -171,6 +171,28 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
                        and app.screen.is_mounted and not app.screen._render_owner)
         return app.screen
 
+    async def test_advisor_groups_preserve_selection_and_limit_at_80_columns(self):
+        from ai_sandbox_factory.tui_widgets import WrappingCollapsible
+        app=WorkspaceApp(self.root)
+        async with app.run_test(size=(80,24)) as pilot:
+            screen=await self.ready(app,pilot)
+            await screen.show_section('advisors')
+            providers=next(field for field in screen.fields if field.descriptor['key']=='providers')
+            next(choice for choice in providers.query(Checkbox) if choice.choice_key=='codex').value=True
+            screen.query_one('#settings-group-advisor-limits',WrappingCollapsible).collapsed=False
+            limit=next(field for field in screen.fields if field.descriptor['key']=='max_calls')
+            limit.query_one(Input).value='3'
+            await pilot.pause()
+            await screen.show_section('resources')
+            await screen.show_section('advisors')
+            await pilot.pause()
+            providers=next(field for field in screen.fields if field.descriptor['key']=='providers')
+            self.assertTrue(next(choice for choice in providers.query(Checkbox) if choice.choice_key=='codex').value)
+            self.assertEqual(next(field for field in screen.fields if field.descriptor['key']=='max_calls').query_one(Input).value,'3')
+            self.assertFalse(screen.query_one('#settings-group-advisor-limits',WrappingCollapsible).collapsed)
+            self.assertEqual(screen.model.forms()[0]['section'],'advisors')
+            self.assertFalse(screen.query_one('#settings-review',Button).disabled)
+
     async def test_editor_password_group_and_environment_form_preserve_tui_draft_at_80_columns(self):
         from ai_sandbox_factory.tui_widgets import WrappingCollapsible
         app=WorkspaceApp(self.root)

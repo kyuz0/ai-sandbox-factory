@@ -161,8 +161,9 @@ def describe(config, state):
 
 def describe_host(config, state):
     """Host-only preferences never enter the embedded sandbox toolbar."""
-    from . import editor_controls
-    return [*describe(config,state),
+    from . import editor_controls, advisor_controls
+    advisor = advisor_controls.describe(config)
+    return [*describe(config,state), *([advisor] if advisor else []),
             {'id':'environment','label':'Environment file','fields':[
                 {'key':'env_file','label':'Environment file on this computer','type':'text','value':config.get('env_file') or '', 'browse':{'mode':'file'},
                  'help':'Optional file of literal UPPERCASE_NAME=value entries. Values are read on container start and are not shown in review. Leave empty to disconnect the file.'}]},

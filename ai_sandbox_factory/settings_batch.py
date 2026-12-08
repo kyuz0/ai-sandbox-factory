@@ -272,6 +272,9 @@ def prepare_forms(service, name, forms, *, discovery=None, editor_private=None):
             key = row['section']
             if key == 'profile':
                 value = prepare_profile(service, config, state, row['values'])
+            elif key == 'advisors':
+                from . import advisor_controls
+                value = advisor_controls.prepare(config, row['values'])
             elif key == 'editor':
                 from . import editor_controls
                 value = editor_controls.prepare(config, state, row['values'], editor_private)

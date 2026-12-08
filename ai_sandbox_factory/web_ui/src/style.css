@@ -118,6 +118,9 @@
 	font-weight: 650;
 	margin-bottom: 18px;
 }
+:where(h1, h2, h3, h4, legend) {
+	overflow-wrap: anywhere;
+}
 :where(code) {
 	font-family: var(--brand-font-mono);
 }

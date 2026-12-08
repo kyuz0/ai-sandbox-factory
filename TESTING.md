@@ -48,6 +48,21 @@ stale prompt reviews, partial completion, publication and restoration failures,
 and uncertain receipts without replay. The process regressions separately force
 cancellation, supervisor death, cleanup failure and late terminal publication.
 
+Advisor permission controls use the native companion schema:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_advisor_controls test_advisors test_browser_shell test_settings_workspace_ui test_settings_batch
+.venv/bin/python tests/browser_manager_advisors.py --output /tmp/factory-web-advisors
+```
+
+Owner checks serialize the combined candidate into the existing validator and
+provider configuration producer, verify its category, preserve default-provider
+order and test removing the default, clearing limits, disabled preferences and
+stale forms. Styled terminal checks run at 80×24. The browser check creates and
+deletes its own Pi sandbox, applies advisor and resource edits together, checks
+the actual companion configuration, then disables the grant. It checks narrow
+layout and retained model preferences without copying sign-ins or invoking a model.
+
 Native connector-row checks cover recoverable public drafts and existing grants:
 
 ```sh

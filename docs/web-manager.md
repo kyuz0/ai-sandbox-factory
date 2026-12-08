@@ -146,6 +146,25 @@ SSH and other settings in one combined review and Apply. Host sign-in, repositor
 token setup and SSH key setup still use their existing terminal commands. The
 browser grant form does not perform authentication or test live service access.
 
+## Pi advisors
+
+Under **Settings → Advisors (Codex/Claude/Antigravity)**, select the advisors Pi
+may consult. Optional Claude and Antigravity model preferences have their own
+collapsed groups and can be saved before enabling that advisor. **Usage and
+network** sets a positive call limit per chat and additional destinations for
+all enabled advisors. Clear the call limit to remove it.
+
+The existing default advisor stays first while it remains enabled. Removing it
+uses the first remaining advisor; the combined review shows the final order.
+Other settings edits keep that order and existing Antigravity effort preferences.
+Advisor permissions join the global review and Apply, which restarts sandbox
+processes while preserving project files and the private home.
+
+Enabling an advisor does not copy host credentials or verify its account. Apply
+first, then sign in and check the advisor through the terminal manager. Sign-in
+setup remains separate from saved permission and model preferences. These controls
+are available only for Pi in the host web manager and terminal settings.
+
 ## Editor and environment
 
 Under **Settings → Editor**, choose the browser editor or the agent’s terminal

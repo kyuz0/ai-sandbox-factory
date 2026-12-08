@@ -16,7 +16,7 @@ SECTION_CATEGORY = {
     'approvals': 'approval-settings', 'features': 'agent-tools', 'browser': 'agent-tools',
     'models': 'models', 'provider-plugins': 'models', 'resources': 'resources', 'directory': 'folders', 'skills': 'skills',
     'packages': 'resources', 'profile': 'resources', 'connectors': 'connectors',
-    'prompt': 'system-prompt', 'editor':'editor-settings', 'environment':'resources',
+    'prompt': 'system-prompt', 'editor':'editor-settings', 'environment':'resources', 'advisors':'advisors',
 }
 PUBLIC_REVIEW = ('id', 'title', 'operation', 'notes', 'runtime_effect', 'summary', 'packages',
                  'groups', 'review_groups', 'sections', 'information')
