@@ -316,9 +316,12 @@ It includes packaged browser assets;
 Node is needed only when rebuilding the frontend. See [prototype usage](web-manager.md).
 
 Reviewed Start, Stop, browser Open and Delete use detached existing operation owners with
-root-owned results. Creation/copy, terminal-client handoffs, dedicated setup
-forms, library operations and default TUI startup remain unfinished. The visible
-controls identify these limits. No runtime parity or general-release claim follows
+root-owned results. New/Copy, model catalogues and selection, hosted connections,
+private provider keys, shared provider settings, custom-adapter setup and Library
+profile/provider operations now have native workflows. Terminal-client handoffs,
+remaining dedicated setup and transfer forms, other Library areas, installation
+updates and default TUI startup remain unfinished. The visible controls identify
+these limits. No complete runtime parity or general-release claim follows
 from this checkpoint. Additional mutating workflows must pass their own durable-job and interruption
 gates before activation. Frontend maintenance/build-drift integration
 and the full installation/platform/release matrix also remain release gates.

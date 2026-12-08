@@ -11,7 +11,7 @@ from .sandbox_options import options
 CHOICE_FIELDS = frozenset(('source', 'provider', 'model', 'deployment', 'profile_id'))
 MODEL_FIELDS = ('id', 'provider', 'name', 'api', 'contextWindow', 'maxTokens', 'reasoning', 'input')
 ACTIONS = {'select': 'Select default chat model', 'approval': 'Select approval model',
-           'refresh': 'Refresh model catalogue', 'test': 'Test hosted model'}
+           'refresh': 'Refresh model catalogue', 'test': 'Test hosted model', 'configure': 'Configure custom adapter'}
 
 
 def sources(config):
@@ -33,6 +33,9 @@ def sources(config):
         name = row['name']
         if name != 'local' and provider_credentials.scope(name, row.get('manifest', {}).get('inference')):
             result.append({'id': 'plugin:' + name, 'kind': 'plugin', 'provider': name,
+                           'label': row.get('manifest', {}).get('name') or name})
+        elif name != 'local' and not row.get('manifest', {}).get('inference'):
+            result.append({'id': 'plugin:' + name, 'kind': 'adapter', 'provider': name,
                            'label': row.get('manifest', {}).get('name') or name})
     return result
 
@@ -64,7 +67,9 @@ def catalogue_owner(service, name, source, *, refresh=False):
         return service.plugin_model(name, 'catalogue', provider=source['provider'], refresh=refresh)
     if source['kind'] == 'hosted':
         return service.hosted_request(name, 'catalogue', provider=source['provider'], **({'refresh': True} if refresh else {}))
-    return {'models': service.approval_models(name)}
+    if source['kind'] == 'approval':
+        return {'models': service.approval_models(name)}
+    raise ValueError('This custom adapter manages its own Pi model configuration. Review Configure custom adapter, then reload Pi or FrostPi to choose its models.')
 
 
 def projected_catalogue(result, source):
@@ -109,6 +114,12 @@ def save_draft(application, name, body):
 def validate_choice(application, name, config, values, action):
     values = safe_values(values)
     source = source_choice(config, values.get('source'))
+    if action == 'configure':
+        if source['kind'] != 'adapter' or any(values.get(key) for key in CHOICE_FIELDS - {'source'}):
+            raise ValueError('Configure custom adapter accepts only an enabled custom adapter source, without a model selection or credentials.')
+        return source, None
+    if source['kind'] == 'adapter':
+        raise ValueError('This custom adapter supports Configure custom adapter. Choose its models inside Pi or FrostPi after reloading the session.')
     if action == 'test' and source['kind'] != 'hosted':
         raise ValueError('The hosted-model test applies to a configured hosted connection. Choose one of this sandbox’s hosted providers; no inference request was sent.')
     if action == 'refresh':
@@ -137,7 +148,7 @@ def validate_choice(application, name, config, values, action):
 def preview(application, name, body, session):
     if (set(body) != {'instance', 'draft', 'revision', 'action'} or not isinstance(body['action'], str)
             or body['action'] not in ACTIONS or type(body['revision']) is not int or body['revision'] < 1):
-        raise ValueError('Review a saved model choice for select, approval, refresh or an explicit hosted-model test; extra operation flags are not accepted.')
+        raise ValueError('Review a saved model choice for select, approval, refresh, configure or an explicit hosted-model test; extra operation flags are not accepted.')
     identifier(body['instance'])
     with application.sandbox(name, body['instance']) as (state, instance, config):
         manager_lifecycle.check_recovery(state)
@@ -148,7 +159,7 @@ def preview(application, name, body, session):
         if not isinstance(sections, list) or len(sections) != 1 or not isinstance(sections[0], dict) or sections[0].get('section') != 'model-choice' or 'values' not in sections[0]:
             raise ValueError(f'Saved model draft {row["id"]} does not contain one model-choice form. Its contents are kept; open another draft or save the current choice separately.')
         values = safe_values(sections[0]['values'])
-        if body['action'] == 'refresh':
+        if body['action'] in ('refresh', 'configure'):
             values = {'source': values.get('source', '')}
         source, model = validate_choice(application, name, config, values, body['action'])
         expected = application.service.current_model(name) if body['action'] == 'select' else None
@@ -157,14 +168,16 @@ def preview(application, name, body, session):
                 'expected_selection': expected, 'title': ACTIONS[body['action']],
                 'completion': 'The model choice was saved. Existing chats keep their current model; project overrides remain in effect.' if body['action'] == 'select' else
                 'The approval model was saved.' if body['action'] == 'approval' else
-                'The hosted model responded to the test. Your default model and saved drafts were kept.' if body['action'] == 'test' else 'The selected model catalogue was refreshed.'}
+                'The hosted model responded to the test. Your default model and saved drafts were kept.' if body['action'] == 'test' else
+                'The custom adapter reported ready. Reload Pi or FrostPi to choose its models; saved chats and drafts are kept.' if body['action'] == 'configure' else 'The selected model catalogue was refreshed.'}
         saved = {'id': key, 'kind': 'models', 'root': application.store.identity, 'name': name,
                  'instance': instance, 'revision': settings_plan.revision(state), 'plan': plan,
                  'session': manager_jobs.session_identity(session), 'operation_digest': manager_jobs.digest(plan),
                  'created': time.time()}
         application.store.put('reviews', key, saved)
-        before = (expected['provider'] + '/' + expected['model']).strip('/') if expected else options(config.get('options'))['approval_model'] if body['action'] == 'approval' else 'No test request sent' if body['action'] == 'test' else 'Saved catalogue'
-        after = ((values.get('provider', '') + '/' + values.get('model', '')).strip('/') if model else 'Fetch current catalogue')
+        before = (expected['provider'] + '/' + expected['model']).strip('/') if expected else options(config.get('options'))['approval_model'] if body['action'] == 'approval' else 'No test request sent' if body['action'] == 'test' else 'Applied adapter and settings' if body['action'] == 'configure' else 'Saved catalogue'
+        after = ((values.get('provider', '') + '/' + values.get('model', '')).strip('/') if model else
+                 'Run the applied adapter’s refresh operation' if body['action'] == 'configure' else 'Fetch current catalogue')
         return {'id': key, 'instance': instance, 'name': name, 'title': plan['title'], 'action': plan['action'], 'source': source['label'],
                 'before': before or 'Not selected', 'after': after, 'model': model,
                 'deployment': values.get('deployment', ''), 'profile_id': values.get('profile_id', ''),
@@ -172,6 +185,10 @@ def preview(application, name, body, session):
                            'The provider may charge for this request. Your chats, default model and saved drafts are kept.',
                            'The provider client may retry transient errors. Factory keeps an uncertain job and does not submit another test automatically.']
                           if plan['action'] == 'test' else
+                          ['Runs this sandbox’s applied adapter with its saved settings. It can contact its configured service and update Pi’s model configuration.',
+                           'The running sandbox, saved chats and drafts are kept. Reload Pi or FrostPi after setup to select its models.',
+                           'A failed or interrupted adapter may have changed model files. Inspect its diagnostic before another attempt; setup is not repeated automatically.']
+                          if plan['action'] == 'configure' else
                           ['No inference request is sent.', 'The existing sandbox and your saved drafts are kept.',
                            'The chat default applies to new conversations unless the project overrides it.'])}
 
@@ -245,7 +262,10 @@ def execute(root, key, fd):
                 values, source, service = plan['values'], plan['source'], application.service
                 phase = 'Apply reviewed model operation'
                 started = True
-                if plan['action'] == 'refresh':
+                if plan['action'] == 'configure':
+                    service.configure_adapter(job['name'], source['provider'],
+                                              lambda line: print(manager_lifecycle.diagnostic(line), flush=True))
+                elif plan['action'] == 'refresh':
                     result = catalogue_owner(service, job['name'], source, refresh=True)
                     if result.get('warning'):
                         refresh_warning = True

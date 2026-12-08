@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 import unittest
 from unittest.mock import patch
 
-from ai_sandbox_factory import hosted_models, host_platform, manager_jobs, manager_lifecycle, manager_models, operation_locks, operations
+from ai_sandbox_factory import hosted_models, host_platform, manager_jobs, manager_lifecycle, manager_models, model_providers, operation_locks, operations, sandbox
 from ai_sandbox_factory.sandbox_options import write_json
 import test_manager as fixture
 
@@ -63,6 +63,64 @@ class Models(unittest.TestCase):
         self.assertEqual([source['id'] for source in result['sources']], ['local', 'hosted:openrouter'])
         self.assertNotIn('synthetic-secret', json.dumps(result))
         self.assertNotIn('private.invalid', json.dumps(result))
+
+    def adapter(self):
+        self.config['model_providers'] = [{'name': 'custom', 'manifest': {'name': 'Custom adapter'}, 'settings': {}, 'digest': 'synthetic-digest'}]
+        write_json(self.state / 'config.json', self.config)
+        return {'source': 'plugin:custom', 'provider': '', 'model': '', 'deployment': '', 'profile_id': ''}
+
+    def test_custom_adapter_reaches_native_owner_once_and_retains_draft(self):
+        values = self.adapter()
+        values.update(provider='retained-provider', model='retained-model', deployment='retained-deployment', profile_id='retained-profile')
+        self.assertEqual(self.app.model_metadata('example')['sources'][-1]['kind'], 'adapter')
+        draft, review, body = self.reviewed(values, 'configure')
+        self.assertNotIn('No inference request', str(review['notes']))
+        def engine(args, **kwargs):
+            self.assertTrue(operation_locks.in_use('example'))
+            self.assertEqual(args[1:3], ['exec', '-i'])
+            self.assertEqual(json.loads(kwargs['input']), {'id': 'custom', 'action': 'refresh'})
+            self.current = {'provider': 'custom-provider', 'model': 'custom-model'}
+            return subprocess.CompletedProcess(args, 0, '{"state":"ready","message":"Custom models configured"}', '')
+        with patch.object(sandbox, 'run', side_effect=engine) as run:
+            result = self.execute(body)
+            self.assertEqual(result['status'], 'succeeded', result.get('error'))
+            self.assertEqual(self.app.model_apply('example', body, 'session')['id'], result['id'])
+            run.assert_called_once()
+        self.assertEqual(self.current['model'], 'custom-model')
+        self.assertEqual(self.app.draft(draft['id'])['sections'][0]['values'], values)
+
+    def test_custom_adapter_does_not_fall_through_to_catalogue_or_model_selection(self):
+        values = self.adapter()
+        with patch.object(operations.Service, 'approval_models', side_effect=AssertionError('adapter read approval catalogue')):
+            with self.assertRaisesRegex(ValueError, 'manages its own'):
+                self.app.model_catalogue('example', {'instance': self.generation, 'source': values['source']})
+            for action in ('select', 'approval', 'refresh', 'test'):
+                with self.subTest(action=action), self.assertRaisesRegex(ValueError, 'supports Configure'):
+                    self.reviewed(values, action)
+        with self.assertRaisesRegex(ValueError, 'only an enabled custom adapter'):
+            self.reviewed(self.values, 'configure')
+        self.config['model_providers'].append({'name': 'managed', 'manifest': {'inference': {
+            'origin': 'https://models.example.test', 'auth': {'type': 'bearer'}}}})
+        write_json(self.state / 'config.json', self.config)
+        with patch.object(model_providers, 'configure', side_effect=AssertionError('ran unselected adapter')):
+            for provider in ('local', 'missing', 'managed'):
+                with self.subTest(provider=provider), self.assertRaisesRegex(ValueError, 'not an enabled custom adapter'):
+                    self.app.service.configure_adapter('example', provider, lambda line: None)
+
+    def test_custom_adapter_non_ready_and_bad_replies_preserve_diagnostics_without_replay(self):
+        values = self.adapter()
+        replies = [(json.dumps({'state': state, 'message': 'Synthetic adapter detail'}), state)
+                   for state in ('offline', 'needs-auth', 'error')]
+        replies += [('[]', 'unsupported adapter result'), ('{"state":"surprise","message":"bad state"}', 'unsupported adapter result')]
+        for reply, diagnostic in replies:
+            with self.subTest(reply=reply):
+                _, _, body = self.reviewed(values, 'configure')
+                with patch.object(sandbox, 'run', return_value=subprocess.CompletedProcess([], 0, reply, '')) as run:
+                    result = self.execute(body)
+                    self.assertEqual(result['status'], 'uncertain', result)
+                    self.assertIn(diagnostic, result['error'])
+                    self.assertEqual(self.app.model_apply('example', body, 'session')['id'], result['id'])
+                    run.assert_called_once()
 
     def test_catalogue_requires_listed_source_and_drops_unadvertised_fields(self):
         with patch.object(self.catalogue_leaf, 'return_value', {'models': [{**self.model, 'credential': 'synthetic-secret'}]}), \

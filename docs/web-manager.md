@@ -140,7 +140,8 @@ Keys use the separate credential controls. A saved endpoint containing URL
 credentials or a query string is hidden; replace that endpoint or disable its
 plugin to change it. Ordinary incomplete edits remain recoverable drafts.
 After installation, refresh a managed plugin's catalogue in Models. Custom
-adapters can be configured with `ai-sandbox-factory configure SANDBOX --provider PROVIDER`.
+adapters can be configured from Models as described below, or with
+`ai-sandbox-factory configure SANDBOX --provider PROVIDER`.
 Package installation and source updates are available in Library.
 
 ## Library packages
@@ -177,6 +178,16 @@ in Settings. Choose an existing host-local, hosted or installed provider
 connection. Search its saved catalogue and choose a default chat model. Azure
 also needs the deployment name; AWS Bedrock can use an inference profile ID.
 **Approval reviewer** selects a separate reviewer or **Use current chat model**.
+
+An enabled custom adapter without managed inference has its own **Custom adapter
+setup** section. **Review adapter setup → Apply model operation** runs the
+sandbox's applied adapter with its saved settings. The adapter can contact its
+configured service and change Pi's model configuration. After it reports ready,
+reload Pi or FrostPi and choose its models there. Catalogue refresh and model
+selection controls are reserved for connections that support those operations.
+Your existing model-choice draft is kept when switching sources. If setup returns
+offline, requires authentication or stops without confirmation, Jobs retains its
+diagnostic and uncertain outcome; setup is never repeated automatically.
 
 **Review model choice** shows the current and proposed choice before **Apply model
 operation** starts a saved background job. The chat default applies to new

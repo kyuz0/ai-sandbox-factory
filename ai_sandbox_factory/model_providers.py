@@ -146,6 +146,7 @@ def configure(config, state, action="refresh", provider=None, secret=None, *, lo
         rows = [r for r in rows if r["name"] == provider]
     if not rows:
         raise ValueError("No matching provider is enabled")
+    results = []
     for row in rows:
         if row["name"] == "local" and not config.get("local_model_ports"):
             log(f"Select host model ports in {LOCAL_MODELS_PATH}.")
@@ -187,6 +188,12 @@ def configure(config, state, action="refresh", provider=None, secret=None, *, lo
         except json.JSONDecodeError as error:
             raise ValueError(f'{row["name"]}: {action} returned invalid JSON at line {error.lineno}, '
                              f'column {error.colno} ({error.msg}).') from None
+        if (not isinstance(response, dict) or response.get('state') not in ('ready', 'offline', 'needs-auth', 'error')
+                or not isinstance(response.get('message'), str)):
+            detail = (f'Expected a JSON object, received {type(response).__name__}.' if not isinstance(response, dict) else
+                      f'Received state {str(response.get("state"))[:100]!r} and a {type(response.get("message")).__name__} message.')
+            raise ValueError(f'{row["name"]}: {action} returned an unsupported adapter result. {diagnostic(detail, secret)} '
+                             'The result must contain a ready, offline, needs-auth or error state and a message. Check the installed adapter before retrying.')
         message = (
             row["name"]
             + ": "
@@ -197,6 +204,8 @@ def configure(config, state, action="refresh", provider=None, secret=None, *, lo
         if response.get("state") == "error":
             raise ValueError(message)
         log(diagnostic(message, secret))
+        results.append({'provider': row['name'], 'state': response['state'], 'message': diagnostic(response['message'], secret)})
+    return results
 
 
 def selected_settings(config):

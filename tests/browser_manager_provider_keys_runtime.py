@@ -231,7 +231,28 @@ def check(output):
                 selected_plugin = next(row for row in enabled['model_providers'] if row['name'] == 'fixture-plugin')
                 assert selected_plugin['settings'] == {'region': 'selected-region'}
                 assert 'expected_model_providers' not in enabled
-                service.provider(name, 'fixture-plugin', 'refresh', None, log)
+                page.get_by_role('button', name='Sandboxes', exact=True).click()
+                row = page.get_by_role('row').filter(has=page.get_by_text(name, exact=True))
+                row.get_by_label(f'More actions for {name}').click()
+                row.get_by_role('button', name='Models', exact=True).click()
+                page.get_by_label('Model source', exact=True).select_option('plugin:fixture-plugin')
+                expect(page.get_by_role('heading', name='Custom adapter setup', exact=True)).to_be_visible()
+                expect(page.get_by_role('button', name='Review catalogue refresh', exact=True)).to_have_count(0)
+                expect(page.get_by_label('Find a model', exact=True)).to_have_count(0)
+                page.get_by_role('button', name='Review adapter setup', exact=True).click()
+                expect(page.get_by_role('heading', name='Configure custom adapter', exact=True)).to_be_visible()
+                expect(page.get_by_text('It can contact its configured service', exact=False)).to_be_visible()
+                accepted = []
+                def lose_adapter_reply(route):
+                    response = route.fetch()
+                    assert response.status == 200, response.text()
+                    accepted.append(response.json())
+                    route.abort()
+                page.route('**/models/apply', lose_adapter_reply, times=1)
+                page.get_by_role('button', name='Apply model operation', exact=True).click()
+                expect(page.get_by_role('button', name='Retry same submission', exact=True)).to_be_visible()
+                adapter_job = submit('Retry same submission', f'/api/sandboxes/{name}/models/apply')
+                assert adapter_job['id'] == accepted[0]['id']
                 observed = container_command('cat', '/home/node/plugin-settings-observed.json')
                 assert observed.returncode == 0 and json.loads(observed.stdout) == {'region': 'selected-region'}, observed.stderr
                 updated_rules.add(('fixture-plugin.test', 443))
@@ -272,6 +293,7 @@ def check(output):
                     'New includes read-only extra folder and rejects actual writes', 'combined Apply grants actual write access',
                     'removing mount preserves host files and sandbox home',
                     'provider plugin settings and memory share one actual replacement', 'installed provider receives selected settings',
+                    'custom adapter setup through Models and native worker with lost-reply exact retry',
                     'disabling plugin removes executable package and preserves saved home data',
                     'local and voice grouping and open state preserved', 'disabling discovery keeps unrelated network rules'],
                     'external_inference_calls': 0, 'synthetic_http_requests': len(server.requests), 'console_errors': errors}

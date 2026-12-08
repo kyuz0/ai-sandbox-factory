@@ -872,6 +872,21 @@ class Service:
             activity.record(self.state / name, 'edited')
             return result
 
+    def configure_adapter(self, name, provider, log):
+        """Run one applied custom adapter without accepting credentials or actions."""
+        with self.changing(name, 'configure a custom model adapter in', pi=True) as config:
+            selected = next((row for row in config.get('model_providers', ()) if row['name'] == provider), None)
+            if not selected or provider == 'local' or selected.get('manifest', {}).get('inference'):
+                raise ValueError(f'Provider {provider!r} is not an enabled custom adapter. Use its local or managed model controls instead.')
+            results = model_providers.configure(config, self.state / name, 'refresh', provider, log=log)
+            if not isinstance(results, list) or len(results) != 1 or results[0].get('provider') != provider:
+                raise ValueError(f'Custom adapter {provider!r} returned no matching operation result. Inspect its diagnostic before retrying; its model files may have changed.')
+            result = results[0]
+            if result['state'] != 'ready':
+                raise ValueError(f'Custom adapter {provider!r} returned {result["state"]}: {result["message"]}. '
+                                 'Correct its connection or authentication, then review setup again; its model files may have changed.')
+            return result
+
     def save_communication_keys(self, name, changes, log):
         if changes:
             result = self.capture('communication-key', name, '--keys-stdin', payload=json.dumps(changes))

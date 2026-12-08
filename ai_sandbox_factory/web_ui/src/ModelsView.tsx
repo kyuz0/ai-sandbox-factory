@@ -31,7 +31,7 @@ interface Review {
 	id: string;
 	instance: string;
 	title: string;
-	action: "select" | "approval" | "refresh" | "test";
+	action: "select" | "approval" | "refresh" | "test" | "configure";
 	source: string;
 	before: string;
 	after: string;
@@ -161,8 +161,17 @@ export function ModelsView({
 		};
 	}, [base, writer]);
 	const sourceID = String(values.source);
+	const adapter =
+		data?.sources.find((row) => row.id === sourceID)?.kind === "adapter";
 	useEffect(() => {
 		if (!sourceID || !generation.current) return;
+		if (adapter) {
+			catalogueRequest.current += 1;
+			setModels([]);
+			setLoading(false);
+			setCatalogueError("");
+			return;
+		}
 		if (readRevision > 0) setError("");
 		let active = true;
 		const request = ++catalogueRequest.current;
@@ -195,7 +204,7 @@ export function ModelsView({
 		return () => {
 			active = false;
 		};
-	}, [base, sourceID, readRevision]);
+	}, [base, sourceID, readRevision, adapter]);
 	function change(next: Values) {
 		snapshot.current = next;
 		setValues(next);
@@ -232,7 +241,9 @@ export function ModelsView({
 			if (live.current) setBusy(false);
 		}
 	}
-	async function preview(action: "select" | "approval" | "refresh" | "test") {
+	async function preview(
+		action: "select" | "approval" | "refresh" | "test" | "configure",
+	) {
 		setBusy(true);
 		setError("");
 		try {
@@ -484,97 +495,113 @@ export function ModelsView({
 							</p>
 						) : null}
 					</section>
-					<section className="form-section">
-						<h2>{approval ? "Approval models" : "Chat models"}</h2>
-						<button
-							type="button"
-							disabled={busy || loading || !data}
-							onClick={() => setReadRevision((value) => value + 1)}
-						>
-							Read saved catalogue again
-						</button>
-						<label className="search-box">
-							<Search size={20} />
-							<input
-								aria-label="Find a model"
-								value={query}
-								placeholder="Find a model…"
-								onChange={(event) => setQuery(event.target.value)}
-							/>
-						</label>
-						{loading ? (
-							<p role="status">
-								<LoaderCircle size={20} className="spin" /> Reading saved
-								catalogue…
+					{adapter ? (
+						<section className="form-section">
+							<h2>Custom adapter setup</h2>
+							<p>
+								This adapter manages its own Pi model configuration. Review its
+								setup, then reload Pi or FrostPi to choose its models.
 							</p>
-						) : null}
-						{catalogueError ? (
-							<p className="error" role="alert">
-								{catalogueError}
-							</p>
-						) : null}
-						<fieldset className="model-choices" aria-label="Available models">
-							{filtered.map((model) => (
-								<label
-									key={`${model.provider}/${model.id}`}
-									className="model-choice"
-								>
-									<input
-										type="radio"
-										name="selected-model"
-										disabled={busy}
-										checked={
-											model.id === values.model &&
-											model.provider === values.provider
-										}
-										onChange={() =>
-											change({
-												...snapshot.current,
-												provider: model.provider,
-												model: model.id,
-											})
-										}
-									/>
-									<span>
-										<strong>{model.name || model.id}</strong>
-										<code>
-											{model.provider ? `${model.provider}/` : ""}
-											{model.id}
-										</code>
-										<small>
-											{[
-												model.input?.includes("image") ? "Accepts images" : "",
-												model.reasoning ? "Supports thinking" : "",
-												model.contextWindow
-													? model.contextWindow.toLocaleString() +
-														" context tokens"
-													: "",
-											]
-												.filter(Boolean)
-												.join(" · ")}
-										</small>
-									</span>
-								</label>
-							))}
-						</fieldset>
-						{values.model && !choice && !loading ? (
-							<p className="notice">
-								Your saved choice,{" "}
-								{values.provider ? `${values.provider}/` : ""}
-								{String(values.model)}, is kept in this draft. It is not
-								available in this catalogue; refresh the source or choose
-								another model.
-							</p>
-						) : null}
-						{!filtered.length && !loading ? (
 							<p className="quiet">
-								{query
-									? "No models match this search."
-									: "No saved models are available from this source. Check its configuration or refresh the catalogue."}
+								Your saved model choices stay in this draft. Setup uses this
+								sandbox’s applied adapter and settings.
 							</p>
-						) : null}
-					</section>
-					{source?.provider === "azure" || values.deployment ? (
+						</section>
+					) : (
+						<section className="form-section">
+							<h2>{approval ? "Approval models" : "Chat models"}</h2>
+							<button
+								type="button"
+								disabled={busy || loading || !data}
+								onClick={() => setReadRevision((value) => value + 1)}
+							>
+								Read saved catalogue again
+							</button>
+							<label className="search-box">
+								<Search size={20} />
+								<input
+									aria-label="Find a model"
+									value={query}
+									placeholder="Find a model…"
+									onChange={(event) => setQuery(event.target.value)}
+								/>
+							</label>
+							{loading ? (
+								<p role="status">
+									<LoaderCircle size={20} className="spin" /> Reading saved
+									catalogue…
+								</p>
+							) : null}
+							{catalogueError ? (
+								<p className="error" role="alert">
+									{catalogueError}
+								</p>
+							) : null}
+							<fieldset className="model-choices" aria-label="Available models">
+								{filtered.map((model) => (
+									<label
+										key={`${model.provider}/${model.id}`}
+										className="model-choice"
+									>
+										<input
+											type="radio"
+											name="selected-model"
+											disabled={busy}
+											checked={
+												model.id === values.model &&
+												model.provider === values.provider
+											}
+											onChange={() =>
+												change({
+													...snapshot.current,
+													provider: model.provider,
+													model: model.id,
+												})
+											}
+										/>
+										<span>
+											<strong>{model.name || model.id}</strong>
+											<code>
+												{model.provider ? `${model.provider}/` : ""}
+												{model.id}
+											</code>
+											<small>
+												{[
+													model.input?.includes("image")
+														? "Accepts images"
+														: "",
+													model.reasoning ? "Supports thinking" : "",
+													model.contextWindow
+														? model.contextWindow.toLocaleString() +
+															" context tokens"
+														: "",
+												]
+													.filter(Boolean)
+													.join(" · ")}
+											</small>
+										</span>
+									</label>
+								))}
+							</fieldset>
+							{values.model && !choice && !loading ? (
+								<p className="notice">
+									Your saved choice,{" "}
+									{values.provider ? `${values.provider}/` : ""}
+									{String(values.model)}, is kept in this draft. It is not
+									available in this catalogue; refresh the source or choose
+									another model.
+								</p>
+							) : null}
+							{!filtered.length && !loading ? (
+								<p className="quiet">
+									{query
+										? "No models match this search."
+										: "No saved models are available from this source. Check its configuration or refresh the catalogue."}
+								</p>
+							) : null}
+						</section>
+					)}
+					{!adapter && (source?.provider === "azure" || values.deployment) ? (
 						<section className="form-section">
 							<h2>Azure deployment</h2>
 							<div className="field">
@@ -597,7 +624,8 @@ export function ModelsView({
 							</div>
 						</section>
 					) : null}
-					{source?.provider === "amazon-bedrock" || values.profile_id ? (
+					{!adapter &&
+					(source?.provider === "amazon-bedrock" || values.profile_id) ? (
 						<section className="form-section">
 							<h2>Bedrock inference profile</h2>
 							<div className="field">
@@ -661,7 +689,7 @@ export function ModelsView({
 				>
 					{review && !submitted ? "Back to models" : "Back"}
 				</button>
-				{!review && !approval ? (
+				{!review && !approval && !adapter ? (
 					<button
 						type="button"
 						disabled={busy || !source || !!saveError}
@@ -682,9 +710,15 @@ export function ModelsView({
 				<button
 					type="button"
 					className="primary"
-					disabled={busy || !!saveError || !data || (!review && !choice)}
+					disabled={
+						busy || !!saveError || !data || (!review && !choice && !adapter)
+					}
 					onClick={() =>
-						void (review ? apply() : preview(approval ? "approval" : "select"))
+						void (review
+							? apply()
+							: preview(
+									adapter ? "configure" : approval ? "approval" : "select",
+								))
 					}
 				>
 					{busy ? <LoaderCircle size={18} className="spin" /> : null}
@@ -694,7 +728,9 @@ export function ModelsView({
 							: review.action === "test"
 								? "Send test request"
 								: "Apply model operation"
-						: "Review model choice"}
+						: adapter
+							? "Review adapter setup"
+							: "Review model choice"}
 				</button>
 			</footer>
 			{discard ? (

@@ -14,7 +14,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import uvicorn
-from ai_sandbox_factory import manager_application, manager_http, manager_lifecycle, manager_models, operations, voice_input
+from ai_sandbox_factory import manager_application, manager_http, manager_lifecycle, manager_models, operations, sandbox, voice_input
 from ai_sandbox_factory.sandbox_options import write_json
 
 
@@ -33,6 +33,13 @@ def check(output):
         config = {'name': 'example', 'engine': 'podman', 'network': 'allowlist', 'options': {},
                   'model_providers': [], 'local_model_ports': '18080', 'hosted_connections': {'openrouter': {}},
                   'workspace': str(root / 'workspace'), 'subagents': False, 'memory': '4g', 'profile': {'name': 'base'}}
+        adapter = root / 'adapter'
+        adapter.mkdir()
+        manifest = {'name': 'custom', 'entry': 'adapter.mjs', 'settings': {}}
+        write_json(adapter / 'provider.json', manifest)
+        (adapter / 'adapter.mjs').write_text('export async function run(){return {state:"ready",message:"Synthetic custom adapter"}}\n')
+        config['model_providers'] = [{'name': 'custom', 'manifest': manifest, 'path': str(adapter),
+                                      'digest': sandbox.tree_digest(adapter), 'settings': {}}]
         write_json(state / 'config.json', config)
         (state / 'allowlist.txt').write_text('')
         app = manager_application.Application(root)
@@ -86,14 +93,53 @@ def check(output):
                 page = browser.new_page(viewport={'width': 1536, 'height': 1024})
                 errors = []
                 page.on('pageerror', lambda error: errors.append(str(error)))
+                page.add_init_script('''
+                    window.__catalogueConsumed = false;
+                    const originalFetch = window.fetch.bind(window);
+                    window.fetch = async (...args) => {
+                        const response = await originalFetch(...args);
+                        if (String(args[0]).endsWith('/models/catalogue')) {
+                            const text = response.text.bind(response);
+                            response.text = async () => {
+                                const body = await text();
+                                setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => {
+                                    window.__catalogueConsumed = true;
+                                })), 0);
+                                return body;
+                            };
+                        }
+                        return response;
+                    };
+                ''')
                 try:
                     page.goto(http.pair())
+                    held = []
+                    def hold_catalogue(route):
+                        held.append(route)
+                    page.route('**/models/catalogue', hold_catalogue, times=1)
                     def models():
                         row = page.get_by_role('row').filter(has=page.get_by_text('example', exact=True))
                         row.get_by_label('More actions for example').click()
                         row.get_by_role('button', name='Models', exact=True).click()
                         expect(page.get_by_label('Model source', exact=True)).to_be_visible()
                     models()
+                    expect(page.get_by_text('Reading saved catalogue…', exact=False)).to_be_visible()
+                    expect(page.get_by_role('button', name='Review model test', exact=True)).to_have_count(0)
+                    page.get_by_label('Model source', exact=True).select_option('plugin:custom')
+                    expect(page.get_by_role('heading', name='Custom adapter setup', exact=True)).to_be_visible()
+                    held[0].fulfill(json={'models': [{'id': 'obsolete-model', 'provider': 'obsolete-provider'}]})
+                    page.wait_for_function('() => window.__catalogueConsumed === true')
+                    expect(page.get_by_label('Find a model', exact=True)).to_have_count(0)
+                    expect(page.get_by_role('radio', name='obsolete-model', exact=False)).to_have_count(0)
+                    expect(page.get_by_role('button', name='Review adapter setup', exact=True)).to_be_enabled()
+                    page.set_viewport_size({'width': 390, 'height': 844})
+                    setup = page.get_by_role('button', name='Review adapter setup', exact=True)
+                    expect(setup).to_be_in_viewport()
+                    rectangle = setup.bounding_box()
+                    assert rectangle and rectangle['width'] > 0 and rectangle['height'] > 0 and rectangle['x'] >= 0 and rectangle['x'] + rectangle['width'] <= 390
+                    assert page.evaluate('() => document.documentElement.scrollWidth <= innerWidth')
+                    page.screenshot(path=str(output / 'custom-adapter-narrow.png'), full_page=True)
+                    page.set_viewport_size({'width': 1536, 'height': 1024})
                     expect(page.get_by_role('button', name='Review model test', exact=True)).to_have_count(0)
                     page.get_by_label('Model source', exact=True).select_option('hosted:openrouter')
                     page.get_by_role('radio', name='Synthetic model', exact=False).check()
@@ -171,6 +217,7 @@ def check(output):
                     report.write_text(json.dumps({'status': 'passed', 'synthetic_tests': owner.call_count,
                         'external_inference_calls': 0, 'flows': ['hosted-only test control', 'explicit cost and limits review',
                         'Back preserves draft', 'narrow review', 'actual API and durable admission',
+                        'custom adapter ignores old catalogue completion and hides selection controls',
                         'lost reply retry returns original result without inference replay', 'saved draft retained',
                         'speech discovery from rendered settings', 'old speech result cannot replace current source',
                         'explicit discovered-model selection saves the draft', 'speech failure preserves manual input',

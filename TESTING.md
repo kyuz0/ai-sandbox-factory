@@ -109,6 +109,11 @@ during navigation and after a newer edit, and keep a permitted fresh refresh.
 The runtime browser check installs a synthetic plugin, applies its settings with
 other areas, explicitly refreshes the installed adapter, and disables it while
 preserving its saved home data. It also checks the plugin form at 390 pixels.
+Adapter setup runs through Models, reviewed admission and the native container
+worker. A lost submission reply must return the same job, and the actual adapter's
+written settings are checked before disabling it. `test_manager_models` also
+covers custom-adapter catalogue/action refusals, managed-provider separation and
+offline, authentication-required, error and malformed results without replay.
 
 Owner tests exercise native assignment, save-only, replacement, disconnect and
 Forget with synthetic companion and credential-store boundaries. They enforce
