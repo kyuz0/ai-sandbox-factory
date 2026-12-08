@@ -116,7 +116,10 @@ class Store:
             info = os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
                 raise ValueError(f'Manager record {path} is not a private regular file. Restore its permissions.')
-            return json.load(stream)
+            try:
+                return json.load(stream)
+            except (ValueError, UnicodeError) as error:
+                raise ValueError(f'Cannot read private manager record {path}: {error}. Keep a recovery copy and correct the reported JSON problem before retrying.') from error
 
     def get(self, kind, key):
         identifier(key)

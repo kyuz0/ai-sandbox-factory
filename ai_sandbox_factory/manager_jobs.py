@@ -28,41 +28,46 @@ def session_identity(session):
 
 def public(job):
     return {key: copy.deepcopy(job[key]) for key in
-            ('id', 'invocation', 'name', 'title', 'status', 'created', 'updated', 'error', 'steps', 'exit_code', 'completion', 'recording_error', 'dispatch_warning') if key in job}
+            ('id', 'invocation', 'name', 'title', 'status', 'created', 'updated', 'error', 'steps', 'exit_code', 'completion', 'recording_error', 'dispatch_warning', 'kind', 'request_id', 'decision', 'delivery', 'request_state', 'delivery_error') if key in job}
+
+
+def _existing(store, review, invocation, fingerprint):
+    for path in (store.path / 'jobs').glob('*.json'):
+        row = store.read(str(path.relative_to(store.path)))
+        if row.get('review', row['id']) == review:
+            if row['invocation'] != invocation or row['fingerprint'] != fingerprint:
+                raise ValueError('This review has already been submitted. Open its job; a consumed review cannot start another operation.')
+            return row
+        if row['invocation'] == invocation:
+            raise ValueError('This invocation ID already identifies a different reviewed action. Open its original job.')
+    return None
 
 
 def existing(store, review, invocation, fingerprint):
     """Authenticated retry lookup precedes lifecycle ownership or state reads."""
     with store.locked():
-        job = store.read(f'jobs/{review}.json')
-        if job:
-            if job['invocation'] != invocation or job['fingerprint'] != fingerprint:
-                raise ValueError('This review has already been submitted. Open its job; a consumed review cannot start another operation.')
-            return public(job)
-        for path in (store.path / 'jobs').glob('*.json'):
-            row = store.read(str(path.relative_to(store.path)))
-            if row['invocation'] == invocation:
-                raise ValueError('This invocation ID already identifies a different reviewed action. Open its original job.')
-    return None
+        job = _existing(store, review, invocation, fingerprint)
+        return public(job) if job else None
 
 
-def admit(store, review, invocation, fingerprint, saved):
+def admit(store, review, invocation, fingerprint, saved, *, job_id=None):
     """Caller owns lifecycle and slot; one record both consumes and admits."""
     with store.locked():
-        old = store.read(f'jobs/{review}.json')
+        old = _existing(store, review, invocation, fingerprint)
         if old:
-            if old['invocation'] != invocation or old['fingerprint'] != fingerprint:
-                raise ValueError('This review was already consumed by another invocation. Open its original job.')
             return old, False
-        for path in (store.path / 'jobs').glob('*.json'):
-            if store.read(str(path.relative_to(store.path)))['invocation'] == invocation:
-                raise ValueError('This invocation ID already belongs to another reviewed action.')
-        job = {'id': review, 'invocation': invocation, 'fingerprint': fingerprint,
+        key = identifier(job_id or review)
+        if store.read(f'jobs/{key}.json'):
+            raise ValueError('The selected worker job ID is already saved. Review the operation again.')
+        job = {'id': key, 'review': review, 'invocation': invocation, 'fingerprint': fingerprint,
                'root': store.identity, 'name': saved['name'], 'instance': saved['instance'],
                'revision': saved['revision'], 'operation_digest': saved['operation_digest'],
                'title': saved['plan']['title'], 'completion': saved['plan'].get('completion', 'Settings updated.'),
-               'status': 'admitted', 'created': time.time(), 'updated': time.time(), 'steps': []}
-        atomic_json(store.path / 'jobs' / f'{review}.json', job)
+               'status': 'admitted', 'created': time.time(), 'updated': time.time(), 'steps': [],
+               **{field: saved[field] for field in ('kind', 'request_binding', 'request_id', 'decision') if field in saved}}
+        if job.get('kind') == 'request':
+            job['delivery'] = 'pending'
+        atomic_json(store.path / 'jobs' / f'{key}.json', job)
         return job, True
 
 
@@ -84,12 +89,12 @@ def verify(state, key, plan, revision):
     return store
 
 
-def publish(store, key, value, *, expected=None):
+def publish(store, key, value, *, expected=None, refine=False):
     with store.locked():
         job = store.read(f'jobs/{identifier(key)}.json')
         if not job:
             raise ValueError(f'Cannot record web job {key}: its durable admission is missing. Review current settings before retrying.')
-        if job['status'] in TERMINAL or (expected is not None and job['status'] not in expected):
+        if (job['status'] in TERMINAL and not (refine and job['status'] == 'uncertain')) or (expected is not None and job['status'] not in expected):
             return public(job)
         steps = copy.deepcopy(value.get('steps', job.get('steps', [])))
         job.update(status=value['status'], steps=steps, updated=time.time())
@@ -97,7 +102,7 @@ def publish(store, key, value, *, expected=None):
             job.pop('dispatch_warning', None)
             if 'error' not in value:
                 job.pop('error', None)
-        for field in ('error', 'exit_code', 'recording_error'):
+        for field in ('error', 'exit_code', 'recording_error', 'delivery', 'request_state', 'completion'):
             if field in value:
                 job[field] = value[field]
         atomic_json(store.path / 'jobs' / f'{key}.json', job)
@@ -130,6 +135,7 @@ def execution(state, key, plan, revision):
 def dispatch_error(store, key, error):
     # A failed stdin handoff may follow a successful Popen. Preserve a live or
     # terminal worker; only observation under both free locks can declare uncertainty.
+    key = identifier(key)
     with store.locked():
         job = store.read(f'jobs/{key}.json')
         if job and job['status'] not in TERMINAL:
@@ -159,6 +165,9 @@ def observe(store, key):
     job = store.get('jobs', key)
     if job is None:
         raise ValueError(f'Web job {key} is not saved in this Factory root. Refresh Jobs.')
+    if job.get('kind') == 'request':
+        from . import manager_requests
+        return manager_requests.observe(store, job)
     if job['status'] in TERMINAL:
         return public(job)
     state = store.root / job['name']

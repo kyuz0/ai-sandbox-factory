@@ -2693,7 +2693,7 @@ both browser recording codecs and WAV where the provider supports them.
 Run the HTTP, private-record and controller regressions with the owning runner:
 
 ```sh
-.venv/bin/python tests/check_button_heights.py test_manager test_settings_controls test_browser_shell test_cli_parity
+.venv/bin/python tests/check_button_heights.py test_manager test_manager_jobs test_manager_requests test_settings_controls test_settings_requests test_browser_shell test_cli_parity
 npm run lint --prefix ai_sandbox_factory/web_ui
 npm test --prefix ai_sandbox_factory/web_ui
 npm run build --prefix ai_sandbox_factory/web_ui
@@ -2718,8 +2718,8 @@ link from the disposable root, never a link to someone’s active editing sessio
 
 The fixture saves screenshots at desktop and narrow widths and reports console
 errors. It explicitly discards only its own draft after testing failure recovery. Use `--browser firefox --smoke` for the focused pairing, inventory, settings and
-narrow-layout smoke. Lifecycle and Apply are not
-part of this prototype’s supported workflows. See [web manager usage](docs/web-manager.md).
+narrow-layout smoke. This draft fixture does not exercise Apply or lifecycle.
+See [web manager usage](docs/web-manager.md) for current capabilities.
 
 `tests/test_manager_jobs.py` forces admission/retry and receipt-publication races.
 Its child-process helper uses the real detached settings workers while substituting
@@ -2739,3 +2739,32 @@ preference through the real browser and worker, restarts/re-pairs the controller
 and verifies the root result after deleting only the fixture’s sandbox state.
 It starts no containers and uses no credentials or model calls. This test does
 not establish container replacement or agent-request delivery coverage.
+
+The request suite uses the production receiver, decision owner and delivery
+finalizer. Forced-order tests cover a live worker after a lost startup reply,
+lock continuity, rejected input before handoff, receiver commit with a lost
+reply, and independent execution and delivery failures. Both accepted and
+rejected requests retain manual drafts. For the built browser review and decisions:
+
+```sh
+.venv/bin/python tests/browser_manager_requests.py --output /tmp/factory-manager-request-check
+```
+
+This browser fixture checks multi-area confirmation and rejection through actual
+HTTP routes and request authority, hostile reason text, desktop/narrow layouts
+and draft preservation. It starts no containers and calls no models; its already
+available approval does not establish a runtime-changing installation or replacement.
+
+For a real container-backed request mutation using an existing prepared image:
+
+```sh
+.venv/bin/python tests/browser_manager_runtime.py --image "$FACTORY_TEST_IMAGE" \
+  --output /tmp/factory-manager-runtime-check
+```
+
+This owns a uniquely named disposable workspace and request companion. The
+installed helper submits an installation request; the browser approves it and
+the real worker installs `hello` through APT. The fixture verifies execution,
+receiver delivery, unchanged container identity and a preserved workspace file,
+then removes its containers and request volumes. It uses ordinary Debian package
+repositories and no model or account credentials. It does not test replacement.

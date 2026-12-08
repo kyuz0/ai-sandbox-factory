@@ -13,6 +13,7 @@ import type {
 	Value,
 	Values,
 } from "./types";
+import { useFooterSpace } from "./useFooterSpace";
 
 function ReviewRows({ groups }: { groups: ReviewGroup[] }) {
 	return (
@@ -125,7 +126,7 @@ export function SettingsView({
 	const [busy, setBusy] = useState(false);
 	const [discard, setDiscard] = useState(false);
 	const [discardError, setDiscardError] = useState("");
-	const footer = useRef<HTMLElement>(null);
+	const footer = useFooterSpace();
 	const [savedDrafts, setSavedDrafts] = useState(data.drafts);
 	const mounted = useRef(true);
 	const action = useRef(0);
@@ -170,19 +171,8 @@ export function SettingsView({
 				event.returnValue = "";
 			}
 		}
-		const element = footer.current;
-		const observer = new ResizeObserver(() => {
-			element
-				?.closest<HTMLElement>(".settings-page")
-				?.style.setProperty(
-					"--draft-footer-height",
-					`${element.getBoundingClientRect().height}px`,
-				);
-		});
-		if (element) observer.observe(element);
 		window.addEventListener("beforeunload", protectPending);
 		return () => {
-			observer.disconnect();
 			mounted.current = false;
 			action.current += 1;
 			window.removeEventListener("beforeunload", protectPending);

@@ -129,6 +129,12 @@ def worker_binding(state, job):
     return binding if isinstance(binding, dict) and binding.get('job') == job.get('id') else None
 
 
+def write_receipt(state, receipt):
+    write_json(request_access.directory(state) / 'job.json', receipt)
+    from . import manager_requests
+    manager_requests.mirror(state, receipt)
+
+
 def _receipt(state):
     path = Path(state) / 'settings-requests/job.json'
     try:
@@ -182,7 +188,7 @@ def completed(state, binding, job):
                             for row in job['steps']]
     if job.get('error'):
         receipt['host_error'] = job['error'] + ('\n' + job['output'] if job.get('output') else '')
-    write_json(path, receipt)
+    write_receipt(state, receipt)
     # Neither success nor failure becomes public while an inherited lifecycle
     # or job lock can still block review of the agent's next request.
 
@@ -196,7 +202,14 @@ def _publication(config, state, receipt):
 def _settle(publication):
     # This frozen destination and CAS message need no saved-state reads or
     # writes after releasing lifecycle ownership, including after deletion.
-    return request_access.control(*publication)
+    from . import manager_requests
+    try:
+        result = request_access.control(*publication)
+    except (OSError, ValueError) as error:
+        manager_requests.delivered(publication[1], publication[2], error=error)
+        raise
+    manager_requests.delivered(publication[1], publication[2])
+    return result
 
 
 def _delivery_key(state, binding):
@@ -348,7 +361,7 @@ class Requests:
                                     details.append(result['error'])
                             if any(details):
                                 receipt['host_error'] = '\n'.join(detail for detail in details if detail)
-                            write_json(request_access.directory(state) / 'job.json', receipt)
+                            write_receipt(state, receipt)
                     publication = _publication(config, state, receipt)
                     scope.close()
                     _settle(publication)
@@ -401,11 +414,11 @@ class Requests:
             write_json(request_access.directory(state) / 'review.json', review)
             return {'name': name, **review, 'ready': True, 'reason': contract.visible_text(current['request']['reason'])}
 
-    def approve(self, name, review_id):
+    def approve(self, name, review_id, *, on_admitted=None):
         terminal = []
         failure = None
         try:
-            return self._approve(name, review_id, terminal)
+            return self._approve(name, review_id, terminal, on_admitted=on_admitted)
         except Exception as error:
             failure = error
             raise
@@ -422,7 +435,7 @@ class Requests:
                         raise ValueError(f'{failure}. Its saved result could not be delivered: {delivery}') from failure
                     raise
 
-    def _approve(self, name, review_id, terminal):
+    def _approve(self, name, review_id, terminal, *, on_admitted=None):
         if (not isinstance(review_id, str) or len(review_id) != 64
                 or any(char not in '0123456789abcdef' for char in review_id)):
             raise ValueError('Review ID must be the 64-character hexadecimal review_id returned by requests review.')
@@ -449,36 +462,47 @@ class Requests:
                 receipt = {'binding': binding, 'state': 'prepared', 'revision': review['revision'],
                            **{key:review[key] for key in ('intent', 'intents', 'groups') if key in review}, 'summary': review['summary'],
                            'operation_digest': review['operation_digest']}
-                receipt_path = request_access.directory(state) / 'job.json'
-                write_json(receipt_path, receipt)
+                if on_admitted is not None:
+                    on_admitted(plan, binding, review)
+                write_receipt(state, receipt)
                 try:
                     request_access.control(config, state.parent, {'operation': 'claim', 'instance': value['instance'],
                         'id': current['id'], 'hash': current['hash'], 'job': job})
-                except (OSError, ValueError):
-                    receipt['state'] = 'abandoned'
-                    write_json(receipt_path, receipt)
+                except (OSError, ValueError) as error:
+                    receipt.update(state='abandoned', host_error=f'Could not claim the reviewed request: {error}. Refresh its status before retrying.')
+                    write_receipt(state, receipt)
                     raise
                 # Remove the single-use review only after winning the CAS.
                 review_path.unlink()
                 if not needed:
                     receipt.update(state='already_satisfied', message=' '.join(notes))
-                    write_json(receipt_path, receipt)
+                    write_receipt(state, receipt)
                     terminal.append((state, binding, _publication(config, state, receipt)))
                     return {'id': current['id'], 'state': receipt['state'], 'message': receipt['message']}
                 try:
                     launched = settings_jobs.start_job(state, plan, lock_fd=lock_fd, identifier=job, request_binding=binding)
+                except settings_jobs.DispatchUncertain:
+                    # The child can already be applying this exact approval.
+                    # Keep prepared authority and leave publication to its
+                    # worker or the existing post-lock recovery owner.
+                    raise
                 except Exception as error:
                     receipt.update(state='failed', host_error=f'Cannot start the approved settings update: {error}',
                         message='The approved settings update could not start. Ask the user to open this request in Factory for its diagnostic and review the current settings before retrying.')
-                    write_json(receipt_path, receipt)
+                    write_receipt(state, receipt)
                     terminal.append((state, binding, None))
                     raise
                 return {'id': current['id'], 'state': 'applying', 'job': launched}
 
-    def reject(self, name, request_id):
+    def reject(self, name, request_id, *, on_decision=None):
         contract.identifier(request_id)
         with operation_locks.sandbox(name, 'reject the settings request for'):
             state, config, value = self._context(name)
+            if on_decision is not None:
+                _, _, _, current = self._current(name, request_id, recover=False)
+                if not current or current['state'] != 'pending':
+                    raise ValueError('This request is no longer pending. Refresh its status before deciding it.')
+                on_decision(value, current)
             publication = ({'engine':config['engine']}, state.parent.resolve(),
                            {'operation':'reject','instance':value['instance'],'id':request_id})
             review_path = state / 'settings-requests/review.json'

@@ -158,6 +158,16 @@ class ManagerTests(ManagerFixture, unittest.TestCase):
         with self.assertRaises(OSError):
             self.app.draft(body['id'])
 
+    def test_corrupt_private_record_keeps_content_and_identifies_its_path(self):
+        body = self.body()
+        self.app.save_draft('example', body)
+        path = self.app.store.path / 'drafts' / (body['id'] + '.json')
+        path.write_bytes(b'{broken synthetic record')
+        with self.assertRaisesRegex(ValueError, 'Cannot read private manager record') as failure:
+            self.app.draft(body['id'])
+        self.assertIn(str(path), str(failure.exception))
+        self.assertEqual(path.read_bytes(), b'{broken synthetic record')
+
     def test_real_inventory_forwards_observation_flag_and_retains_shared_watch(self):
         row = {'name': 'example', 'config': self.config}
         reply = subprocess.CompletedProcess([], 0, stdout=json.dumps([row]))

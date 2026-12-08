@@ -954,3 +954,51 @@
 :where(.job-steps > li > p) {
 	grid-column: 1 / -1;
 }
+
+:where(.request-detail > button + .form-section) {
+	margin-top: 32px;
+}
+:where(.request-detail .form-section) {
+	margin-bottom: 32px;
+}
+:where(.request-group) {
+	margin: 24px 0;
+}
+:where(.request-group li) {
+	margin: 10px 0;
+}
+:where(.request-reason) {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	line-height: 1.7;
+}
+:where(.request-actions > span) {
+	display: block;
+	flex: 1;
+	line-height: 1.5;
+}
+
+@media (max-width: 780px) {
+	:where(.request-actions) {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	:where(.request-actions > span) {
+		grid-column: 1 / -1;
+	}
+}
+
+:where(.breadcrumb) {
+	max-width: 100%;
+	white-space: normal;
+	overflow-wrap: anywhere;
+	text-align: left;
+}
+:where(.request-detail > button) {
+	max-width: 100%;
+	white-space: normal;
+}
+:where(.request-actions > button) {
+	min-width: 0;
+	white-space: normal;
+}

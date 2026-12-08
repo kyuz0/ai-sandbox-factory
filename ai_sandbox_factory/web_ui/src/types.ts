@@ -68,6 +68,12 @@ export interface Job {
 	completion?: string;
 	recording_error?: string;
 	dispatch_warning?: string;
+	kind?: string;
+	decision?: string;
+	request_id?: string;
+	delivery?: string;
+	delivery_error?: string;
+	request_state?: string;
 	steps?: { id: string; label: string; status: string; error?: string }[];
 }
 export interface Inventory {
@@ -113,4 +119,34 @@ export interface Review {
 	review_groups?: ReviewGroup[];
 	groups?: ReviewGroup[];
 	information?: string[];
+}
+
+export interface RequestGroup {
+	id?: string;
+	label: string;
+	summary: string[];
+}
+export interface RequestStatus {
+	name: string;
+	id?: string;
+	state: string;
+	status_label: string;
+	reason: string;
+	summary?: string[];
+	groups?: RequestGroup[];
+	host_error?: string;
+}
+export interface RequestReview {
+	id: string;
+	name: string;
+	instance: string;
+	request_id: string;
+	ready: boolean;
+	reason: string;
+	summary: string[];
+	groups?: RequestGroup[];
+	notes: string[];
+	information?: string[];
+	approve_label?: string;
+	message?: string;
 }

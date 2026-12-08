@@ -181,6 +181,20 @@ class Application:
                     manager_jobs.dispatch_error(self.store, review, error)
                 return manager_jobs.public(self.store.get('jobs', review))
 
+    def request_status(self, name, key):
+        from .manager_requests import Requests
+        return Requests(self).status(name, key)
+
+    def request_review(self, name, body, session):
+        from .manager_requests import Requests
+        if set(body) != {'id'}:
+            raise ValueError('Review requires the exact pending request ID.')
+        return Requests(self).review(name, body['id'], session)
+
+    def request_decide(self, name, body, session):
+        from .manager_requests import Requests
+        return Requests(self).decide(name, body, session)
+
     def job(self, key):
         identifier(key)
         return manager_jobs.observe(self.store, key)

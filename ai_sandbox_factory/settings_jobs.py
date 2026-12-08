@@ -12,6 +12,10 @@ from . import browser_features, host_platform, operation_locks, operations, sett
 from .sandbox_options import write_json
 
 
+class DispatchUncertain(ValueError):
+    """A spawned worker may have accepted its input; its effects need inspection."""
+
+
 def directory(state):
     path = Path(state) / 'browser-controls'
     path.mkdir(mode=0o700, exist_ok=True)
@@ -108,13 +112,15 @@ def start_job(state, plan, *, lock_fd=None, identifier=None, request_binding=Non
         if request_binding:
             request['settings_request'] = request_binding
         write_json(path / 'request.json', request)
-        write_json(path / 'job.json', {'id': identifier, 'status': 'running',
+        job = {'id': identifier, 'status': 'running',
             'operation': plan.get('operation', 'update'),
             **({'request_id': request_binding['id']} if request_binding else {}),
             'network_before': json.loads((Path(state) / 'config.json').read_text()).get('network', 'allowlist'),
             'controls_before': settings_controls.describe(json.loads((Path(state) / 'config.json').read_text()),state),
             'title': plan.get('title','Settings'), 'effect': 'replace' if replaces_editor else plan['runtime_effect'],
-            'completion': plan.get('completion','Settings updated.')})
+            'completion': plan.get('completion','Settings updated.')}
+        write_json(path / 'job.json', job)
+        process, handoff = None, False
         try:
             with (path / 'job.log').open('w') as log:
                 child = operation_locks.factory_child(Path(state).name)
@@ -123,16 +129,32 @@ def start_job(state, plan, *, lock_fd=None, identifier=None, request_binding=Non
                     'apply', str(state), plan['revision'], str(lock_fd), *([manager_job] if manager_job else [])),
                     stdin=subprocess.PIPE, text=True, stdout=log, stderr=log, start_new_session=True,
                     **child)
-                host_platform.reap_background(process)
+                try:
+                    host_platform.reap_background(process)
+                except Exception:
+                    # Input is still withheld. Reap the owned child before
+                    # closing stdin, so EOF cannot authorize an unowned worker.
+                    try:
+                        process.kill()
+                    except ProcessLookupError:
+                        pass
+                    process.wait()
+                    process.stdin.close()
+                    raise
+                handoff = True
                 try:
                     process.stdin.write(json.dumps({'keys':plan.get('web_keys', {}),'remove':plan.get('clear_keys',[])}))
                 finally:
                     process.stdin.close()
-        except OSError as error:
+        except Exception as error:
+            if process is not None and handoff:
+                raise DispatchUncertain(f'Worker {identifier} was spawned, but its startup acknowledgement was not confirmed: {error}. Check its saved result before retrying; its effects must not be repeated automatically.') from error
             message = f'Could not start {plan.get("title", "the settings change")}: {error}. Retry after correcting the reported cause.'
             write_json(path / 'job.json', {'id': identifier, 'status': 'failed', 'error': message})
             raise ValueError(message) from error
-        return json.loads((path/'job.json').read_text())
+        # This is a launch acknowledgement. The worker owns subsequent status;
+        # reading its rotating file here can race a valid result replacement.
+        return job
 
 
 def apply_search(state, argv, keys, revision, lock_fd, changes, clear_keys=()):

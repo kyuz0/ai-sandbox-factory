@@ -125,12 +125,18 @@ class HTTP:
                             raise ValueError('Discard requires the exact saved draft revision.')
                         await asyncio.to_thread(self.application.store.discard_draft, parts[2], body['revision'])
                         value = {'discarded': True}
+                    elif request.method == 'GET' and len(parts) == 5 and parts[:2] == ['api', 'sandboxes'] and parts[3] == 'requests':
+                        value = await asyncio.to_thread(self.application.request_status, parts[2], parts[4])
                     elif len(parts) == 4 and parts[:2] == ['api', 'sandboxes']:
                         name, action = parts[2:]
                         if request.method == 'GET' and action == 'settings':
                             value = await asyncio.to_thread(self.application.settings, name)
                         elif request.method == 'POST' and action == 'draft':
                             value = await asyncio.to_thread(self.application.save_draft, name, body)
+                        elif request.method == 'POST' and action == 'request-review':
+                            value = await asyncio.to_thread(self.application.request_review, name, body, session)
+                        elif request.method == 'POST' and action == 'request-decision':
+                            value = await asyncio.to_thread(self.application.request_decide, name, body, session)
                         elif request.method == 'POST' and action == 'apply':
                             value = await asyncio.to_thread(self.application.apply, name, body, session)
                         elif request.method == 'POST' and action == 'preview':

@@ -310,10 +310,12 @@ a failing-bind case; do not weaken the product default to keep tests quiet.
 The first prototype implements a paired loopback controller, inventory projection,
 shared settings categories, private host drafts with revision checks and recovery,
 the shared combined-settings preview, and admitted background settings Apply
-with canonical job outcomes. It includes packaged browser assets;
+with canonical job outcomes. Model requests support grouped review, approval,
+rejection and separate execution/delivery status through the existing request owner.
+It includes packaged browser assets;
 Node is needed only when rebuilding the frontend. See [prototype usage](web-manager.md).
 
-Model-request decisions, lifecycle jobs, creation/copy, dedicated setup
+Lifecycle jobs, creation/copy, dedicated setup
 forms, library operations and default TUI startup remain unfinished. The visible
 controls identify these limits. No runtime parity or general-release claim follows
 from this checkpoint. Additional mutating workflows must pass their own durable-job and interruption

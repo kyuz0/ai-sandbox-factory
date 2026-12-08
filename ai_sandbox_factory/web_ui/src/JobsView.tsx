@@ -3,7 +3,11 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 import type { Job } from "./types";
 
-export function JobsView() {
+export function JobsView({
+	onRequest,
+}: {
+	onRequest: (name: string, id: string) => void;
+}) {
 	const [jobs, setJobs] = useState<Job[]>([]);
 	const [error, setError] = useState("");
 	const [loading, setLoading] = useState(true);
@@ -77,9 +81,33 @@ export function JobsView() {
 						<p role="status">
 							<LoaderCircle className="spin" size={18} />{" "}
 							{job.status === "admitted"
-								? "Starting the admitted worker…"
+								? job.decision === "reject"
+									? "Waiting for the request receiver to acknowledge rejection…"
+									: "Starting the admitted worker…"
 								: "The settings worker is applying this review…"}
 						</p>
+					) : null}
+					{job.kind === "request" ? (
+						<p className="notice">
+							Agent notification:{" "}
+							{job.delivery === "delivered"
+								? "delivered"
+								: job.delivery === "unknown" || job.delivery === "unconfirmed"
+									? "not confirmed; refresh the request status"
+									: "awaiting delivery after completion"}
+							.
+						</p>
+					) : null}
+					{job.delivery_error ? (
+						<p className="error">{job.delivery_error}</p>
+					) : null}
+					{job.request_id ? (
+						<button
+							type="button"
+							onClick={() => onRequest(job.name, job.request_id || "")}
+						>
+							View request
+						</button>
 					) : null}
 					{job.error ? (
 						<p className="error">

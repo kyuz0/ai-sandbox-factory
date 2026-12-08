@@ -15,6 +15,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, pair, signOut } from "./api";
 import { JobsView } from "./JobsView";
+import { RequestView } from "./RequestView";
 import { SettingsView } from "./SettingsView";
 import type { Inventory, Sandbox, SettingsData } from "./types";
 
@@ -30,6 +31,10 @@ const running = (row: Sandbox) => row.status === "running";
 export function App() {
 	const [inventory, setInventory] = useState<Inventory | null>(null);
 	const [page, setPage] = useState<Page>("sandboxes");
+	const [activeRequest, setActiveRequest] = useState<{
+		name: string;
+		id: string;
+	} | null>(null);
 	const [selected, setSelected] = useState<SettingsData | null>(null);
 	const [query, setQuery] = useState("");
 	const [filter, setFilter] = useState("all");
@@ -75,6 +80,13 @@ export function App() {
 		};
 	}, [refresh]);
 
+	const connected = inventory !== null;
+	useEffect(() => {
+		if (!connected) return;
+		const timer = setInterval(() => void refresh(), 5000);
+		return () => clearInterval(timer);
+	}, [connected, refresh]);
+
 	async function navigate(next: Page) {
 		const owner = ++selectionRequest.current;
 		try {
@@ -82,6 +94,7 @@ export function App() {
 			if (owner !== selectionRequest.current) return;
 			guard.current = null;
 			setSelected(null);
+			setActiveRequest(null);
 			setPage(next);
 			setNote("");
 		} catch (reason) {
@@ -134,11 +147,12 @@ export function App() {
 						<button
 							type="button"
 							className="text-button"
-							onClick={() =>
-								setNote(
-									`Request review for ${row.name} is still available in the terminal manager. Web approval is not enabled in this prototype.`,
-								)
-							}
+							onClick={() => {
+								if (row.request.id) {
+									setActiveRequest({ name: row.name, id: row.request.id });
+									setPage("requests");
+								}
+							}}
 						>
 							Review request
 						</button>
@@ -240,32 +254,34 @@ export function App() {
 					/>
 				) : (
 					<>
-						<header className="page-heading">
-							<div>
-								<h1>
-									{page === "sandboxes"
-										? "Sandboxes"
-										: page === "library"
-											? "Library"
-											: page === "jobs"
-												? "Jobs"
-												: page === "requests"
-													? "Settings requests"
-													: "App settings"}
-								</h1>
-								<p className="subtitle">
-									{page === "sandboxes"
-										? "Create, open and manage your isolated workspaces."
-										: page === "requests"
-											? "Review what your agents need, separately from your own settings drafts."
-											: page === "jobs"
-												? "Track operations started from this web manager."
-												: page === "library"
-													? "Profiles, providers, skills and prompt add-ons."
-													: "Your local Factory web connection."}
-								</p>
-							</div>
-						</header>
+						{!(page === "requests" && activeRequest) ? (
+							<header className="page-heading">
+								<div>
+									<h1>
+										{page === "sandboxes"
+											? "Sandboxes"
+											: page === "library"
+												? "Library"
+												: page === "jobs"
+													? "Jobs"
+													: page === "requests"
+														? "Settings requests"
+														: "App settings"}
+									</h1>
+									<p className="subtitle">
+										{page === "sandboxes"
+											? "Create, open and manage your isolated workspaces."
+											: page === "requests"
+												? "Review what your agents need, separately from your own settings drafts."
+												: page === "jobs"
+													? "Track operations started from this web manager."
+													: page === "library"
+														? "Profiles, providers, skills and prompt add-ons."
+														: "Your local Factory web connection."}
+									</p>
+								</div>
+							</header>
+						) : null}
 						{page === "sandboxes" ? (
 							<>
 								<div className="table-tools">
@@ -389,9 +405,34 @@ export function App() {
 								{requestList}
 							</>
 						) : page === "requests" ? (
-							requestList
+							activeRequest ? (
+								<RequestView
+									key={`${activeRequest.name}-${activeRequest.id}`}
+									name={activeRequest.name}
+									requestId={activeRequest.id}
+									onBack={() => setActiveRequest(null)}
+									onJob={() => {
+										setActiveRequest(null);
+										setPage("jobs");
+										void refresh();
+									}}
+									onSettings={() => {
+										const row = inventory?.sandboxes.find(
+											(row) => row.name === activeRequest.name,
+										);
+										if (row) void openSettings(row);
+									}}
+								/>
+							) : (
+								requestList
+							)
 						) : page === "jobs" ? (
-							<JobsView />
+							<JobsView
+								onRequest={(name, id) => {
+									setActiveRequest({ name, id });
+									setPage("requests");
+								}}
+							/>
 						) : page === "library" ? (
 							<section className="empty-section">
 								<BookOpen size={30} />
@@ -413,11 +454,13 @@ export function App() {
 									type="button"
 									onClick={() =>
 										signOut()
-											.then(() =>
+											.then(() => {
+												request.current += 1;
+												setInventory(null);
 												setError(
 													"Signed out. Open a fresh Factory web link to reconnect.",
-												),
-											)
+												);
+											})
 											.catch((reason) => setError(String(reason)))
 									}
 								>

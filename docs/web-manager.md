@@ -3,8 +3,8 @@
 The native browser manager uses Factory’s saved sandboxes and shared settings
 forms. It runs on an automatically selected IPv4 loopback port. This prototype
 supports inventory, filtering, settings drafts, combined review and background
-settings Apply with saved job results. It cannot approve model requests, create or
-start sandboxes yet. Those actions remain available in the terminal manager. Starting the web manager does not start
+settings Apply with saved job results, and model-request review and decisions.
+It cannot create or start sandboxes yet. Those actions remain available in the terminal manager. Starting the web manager does not start
 or stop any sandbox.
 
 ## Open and stop
@@ -60,6 +60,18 @@ keep the in-memory edits, pause autosaving and offer retry or a separate new dra
 Credential fields are excluded from drafts. Dedicated setup forms that are not
 implemented in the browser direct you to the terminal manager. Profile review is
 also unavailable because that workflow can recover an interrupted replacement.
+
+## Model requests
+
+The requests bell opens the selected request. Its review shows all requested
+changes together, with the agent’s reason separate from their effects and help.
+Approve or reject that exact review; your own settings draft remains intact.
+Requests needing additional setup link to Settings before approval.
+
+Jobs distinguish completed changes from delivery of the result to the agent.
+If a worker’s startup reply is lost, the job retains its recorded result or
+reports uncertainty instead of repeating the operation. A delivery error includes
+its cause. Reopen the request to check the receiver’s current status.
 
 ## Development
 
