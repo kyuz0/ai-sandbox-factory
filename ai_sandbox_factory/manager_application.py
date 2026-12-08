@@ -31,6 +31,10 @@ class Application:
     def close(self):
         self.service.close()
 
+    def folders(self, body):
+        from . import manager_folders
+        return manager_folders.listing(self.store.root, body)
+
     def state(self, name):
         if not isinstance(name, str) or not SANDBOX_NAME.fullmatch(name):
             raise ValueError('Choose a saved sandbox by its listed name; directory paths are not sandbox names.')

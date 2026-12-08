@@ -28,6 +28,7 @@ def check(output):
         root = Path(temporary)
         state, workspace = root / 'state', root / 'workspace'
         workspace.mkdir()
+        (workspace / 'demo-start').mkdir()
         sentinel = workspace / 'user.txt'
         sentinel.write_text('Keep this project.')
         name = 'manager-key-runtime-' + uuid.uuid4().hex[:8]
@@ -62,9 +63,17 @@ def check(output):
             try:
                 page.goto(url)
                 page.get_by_role('button', name='New sandbox', exact=True).click()
-                for label, value in (('Sandbox name', name), ('Workspace folder', str(workspace)),
+                for label, value in (('Sandbox name', name),
                                      ('Memory limit', '4g'), ('Host-local model ports', '')):
                     page.get_by_label(label, exact=True).fill(value)
+                page.get_by_role('button', name='Browse workspace folder…', exact=True).click()
+                page.get_by_label('Folder path', exact=True).fill(str(workspace))
+                with page.expect_response(lambda response: response.url.endswith('/api/folders/list') and response.request.post_data_json.get('path') == str(workspace)) as listed:
+                    page.get_by_role('button', name='Go', exact=True).click()
+                assert listed.value.status == 200, listed.value.text()
+                expect(page.get_by_role('button', name='demo-start', exact=True)).to_be_visible()
+                page.get_by_role('button', name='Use this folder', exact=True).click()
+                expect(page.get_by_label('Workspace folder', exact=True)).to_have_value(str(workspace))
                 for label, value in (('Coding agent', 'pi'), ('Container profile', 'base'), ('Container engine', 'podman'),
                                      ('Image setup', 'prebuilt'), ('Network mode', 'allowlist'), ('Editor', 'browser')):
                     page.get_by_label(label, exact=True).select_option(value)
@@ -105,6 +114,12 @@ def check(output):
                 page.get_by_role('navigation', name='Settings areas').get_by_role('button', name='Network and Web Search', exact=False).click()
                 destinations = page.get_by_label('Additional allowed destinations', exact=True)
                 destinations.fill(destinations.input_value() + '\nfixture-preserved.example:443')
+                page.get_by_role('navigation', name='Settings areas').get_by_role('button', name='Folders', exact=False).click()
+                page.get_by_role('button', name='Browse starting directory…', exact=True).click()
+                page.get_by_role('button', name='demo-start', exact=True).click()
+                expect(page.get_by_text('Selected folder:', exact=False)).to_contain_text('demo-start')
+                page.get_by_role('button', name='Use this folder', exact=True).click()
+                expect(page.get_by_label('Starting directory', exact=True)).to_have_value('demo-start')
                 page.get_by_role('button', name='Review all changes', exact=True).click()
                 expect(page.get_by_role('heading', name='Review changes', exact=True)).to_be_visible()
                 expect(page.get_by_text('Connects selected host-local model ports', exact=False)).to_be_visible()
@@ -113,6 +128,7 @@ def check(output):
                 config = service.config(name)
                 assert config['local_model_ports'] == str(server.server_port)
                 assert config['memory'] == '5g'
+                assert config['working_directory'] == 'demo-start'
                 assert any(row['name'] == 'local' for row in config['model_providers'])
                 updated_rules = set(sandbox.parse_rules((state / name / 'allowlist.txt').read_text()))
                 assert original_rules <= updated_rules and ('local-model.internal', server.server_port) in updated_rules
@@ -170,6 +186,7 @@ def check(output):
                     'installed Pi inference through gateway', 'native web disconnect', 'container identity preserved',
                     'workspace preserved', 'workspace environment and manager storage exclude key',
                     'local ports and memory changed in one existing-sandbox Apply', 'required gateway rule and local adapter included',
+                    'host workspace picker used by actual creation owner', 'relative folder selection applied with other settings',
                     'local and voice grouping and open state preserved', 'disabling discovery keeps unrelated network rules'],
                     'external_inference_calls': 0, 'synthetic_http_requests': len(server.requests), 'console_errors': errors}
             except Exception:

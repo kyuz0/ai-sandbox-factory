@@ -36,7 +36,8 @@ class Field:
         elif self.key == 'working_directory':
             value = config.get(self.key, '.')
         visibility = {'visible_when': {'voice_input_source': 'local' if self.key == 'voice_input_port' else 'custom'}} if self.key in ('voice_input_port', 'voice_input_url') else {}
-        return {**visibility, 'key': self.key, 'label': self.label, 'type': self.kind,
+        browsing = {'browse': {'within': config['workspace']}} if self.key == 'working_directory' else {}
+        return {**visibility, **browsing, 'key': self.key, 'label': self.label, 'type': self.kind,
                 'value': bool(value) if self.kind == 'checkbox' else (value or [] if self.kind == 'multi' else value or ''),
                 'choices': self.choices, 'help': self.help, 'depends': self.depends,
                 'groups': self.choice_groups}

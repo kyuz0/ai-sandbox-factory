@@ -130,6 +130,8 @@ class HTTP:
                     parts = path.strip('/').split('/')
                     if request.method == 'GET' and path == '/api/inventory':
                         value = await self.inventory()
+                    elif request.method == 'POST' and path == '/api/folders/list':
+                        value = await asyncio.to_thread(self.application.folders, body)
                     elif request.method == 'POST' and path == '/api/voice/catalogue':
                         value = await self.speech_catalogue(body)
                     elif request.method == 'GET' and path == '/api/creation':

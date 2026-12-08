@@ -68,6 +68,22 @@ If a worker stops without confirming its result or cleanup, Jobs retains the
 uncertainty and its diagnostic. Inspect that exact partial sandbox before deleting
 it or choosing another name; Factory never automatically repeats the creation.
 
+## Choose host folders
+
+In New sandbox, **Browse workspace folder…** opens the folders on the computer
+running Factory. Enter a path and choose **Go**, or navigate the folder list.
+**Show hidden folders** includes dot directories. Large lists have page controls.
+**Use this folder** updates the creation draft; **Cancel** or Escape keeps the
+previous field. You can also type the workspace path directly in the form.
+
+Under **Settings → Folders**, **Browse starting directory…** selects the workspace
+root or one of its subfolders. It saves a relative path in the settings draft and
+joins the combined review. A starting-directory-only change applies to the next
+client or terminal launch. Links outside the workspace cannot be selected here.
+Browsing reads directory metadata only and does not create folders or grant mounts.
+If a path cannot be read, the picker keeps it with its diagnostic so you can
+correct it or return to Home folder or Workspace root.
+
 ## Settings drafts
 
 Open a sandbox’s **Settings**, edit any supported areas, then choose **Review all

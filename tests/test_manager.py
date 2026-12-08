@@ -259,6 +259,30 @@ class ManagerHTTP(ManagerFixture, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200)
         return code, {**self.headers, 'Authorization': 'Bearer ' + response.json()['token']}
 
+    async def test_folder_metadata_needs_browser_authority_and_never_returns_file_content(self):
+        with tempfile.TemporaryDirectory(prefix='factory-folder-http-') as directory:
+            folder = Path(directory)
+            (folder / 'project').mkdir()
+            (folder / 'private.env').write_text('synthetic-file-content')
+            body = {'path': str(folder)}
+            with patch.object(self.app, 'folders', wraps=self.app.folders) as read:
+                self.assertEqual((await self.client.post('/api/folders/list', json=body, headers=self.headers)).status_code, 403)
+                read.assert_not_called()
+                _, headers = await self.pair_browser()
+                for changes, status in (({'Origin': 'https://unrelated.example'}, 403), ({'Host': 'unrelated.example'}, 403), ({'X-Factory-Build': 'obsolete'}, 409)):
+                    response = await self.client.post('/api/folders/list', json=body, headers={**headers, **changes})
+                    self.assertEqual(response.status_code, status)
+                read.assert_not_called()
+                response = await self.client.post('/api/folders/list', json=body, headers=headers)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual([row['name'] for row in response.json()['entries']], ['project'])
+            self.assertNotIn('private.env', response.text)
+            self.assertNotIn('synthetic-file-content', response.text)
+            self.assertEqual(response.headers['cache-control'], 'no-store')
+            refused = await self.client.post('/api/folders/list', json={'path': str(self.root)}, headers=headers)
+            self.assertEqual(refused.status_code, 409)
+            self.assertIn('Factory private state', refused.json()['error'])
+
     async def test_private_reads_pair_replay_wrong_origin_missing_origin_and_permitted_draft(self):
         for path in ('/api/inventory', '/api/jobs', '/api/drafts/' + 'a' * 32):
             self.assertEqual((await self.client.get(path)).status_code, 403)

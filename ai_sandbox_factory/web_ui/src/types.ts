@@ -19,6 +19,7 @@ export interface Field {
 	help?: string;
 	depends?: string;
 	group?: string;
+	browse?: { within?: string };
 	visible_when?: Record<string, string>;
 }
 export interface Control {

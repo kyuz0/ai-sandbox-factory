@@ -1,5 +1,6 @@
 import { ChevronDown } from "lucide-react";
 import { Fragment, type ReactNode, useId, useState } from "react";
+import { DirectoryPicker } from "./DirectoryPicker";
 import { editable, selectedMembers } from "./forms";
 import { SpeechModels } from "./SpeechModels";
 import type { Control, Field, Value, Values } from "./types";
@@ -116,6 +117,7 @@ function FieldInput({
 	onChange: (value: Value) => void;
 }) {
 	const id = useId();
+	const [browsing, setBrowsing] = useState(false);
 	if (
 		field.visible_when &&
 		Object.entries(field.visible_when).some(
@@ -192,6 +194,27 @@ function FieldInput({
 				<p className="field-help" id={`${id}-help`}>
 					{field.help}
 				</p>
+			) : null}
+			{field.browse ? (
+				<button
+					type="button"
+					className="text-button"
+					disabled={disabled}
+					onClick={() => setBrowsing(true)}
+				>
+					Browse {field.label.toLowerCase()}…
+				</button>
+			) : null}
+			{browsing ? (
+				<DirectoryPicker
+					initial={String(value)}
+					within={field.browse?.within}
+					onCancel={() => setBrowsing(false)}
+					onSelect={(selected) => {
+						onChange(selected);
+						setBrowsing(false);
+					}}
+				/>
 			) : null}
 		</div>
 	);

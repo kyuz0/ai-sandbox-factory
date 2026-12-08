@@ -109,7 +109,24 @@ contents, disables discovery through Settings, and removes its resources. Local
 and voice groups retain their independent expansion while editing. These checks
 use no external inference.
 
-These checks reject secret-bearing endpoint drafts, bind password input to its
+The runtime check also selects its workspace through the host-folder picker and
+applies a picked relative starting directory with the other settings. Directory
+selection has separate metadata and built-browser coverage:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_folders test_manager test_settings_controls
+.venv/bin/python tests/browser_manager_folders.py --output /tmp/factory-web-folders
+```
+
+These checks cover paired browser authority, directory-only output, workspace
+containment, private-state refusal, hidden folders and pagination, missing paths,
+permission errors, broken links and symlink loops. Forced replacement before and
+after opening the directory verifies enumeration stays on its checked descriptor.
+The browser preserves drafts through cancellation, errors and typed-path changes;
+old successes and failures are checked after body consumption and rendering.
+It also checks pagination reset, blocked outside links and narrow modal geometry.
+
+The model and credential checks reject secret-bearing endpoint drafts, bind password input to its
 review without persisting it, preserve newer companion assignments and distinguish
 known refusal from an uncertain admission. They force a competing caller before
 admission, config-only removal with a credential still present, constructor failure

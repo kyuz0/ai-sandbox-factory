@@ -823,6 +823,69 @@
 	gap: 14px;
 	margin-top: 46px;
 }
+:where(.directory-picker[open]) {
+	display: flex;
+	flex-direction: column;
+	gap: 18px;
+	max-width: 720px;
+	max-height: calc(100dvh - 32px);
+	overflow: hidden;
+}
+:where(.directory-picker h2, .directory-picker p) {
+	margin: 0;
+}
+:where(.directory-path label) {
+	display: block;
+	margin-bottom: 8px;
+}
+:where(.directory-path-actions, .directory-toolbar) {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+}
+:where(.directory-path-actions input) {
+	flex: 1;
+	min-width: 0;
+	width: 100%;
+}
+:where(.directory-toolbar) {
+	flex-wrap: wrap;
+}
+:where(.directory-list) {
+	min-height: 80px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	border-block: 1px solid var(--line);
+	padding-block: 12px;
+}
+:where(.directory-list ul) {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+:where(.directory-list li button) {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	text-align: left;
+	width: 100%;
+	border-color: transparent;
+	background: transparent;
+}
+:where(
+	.directory-list li button span,
+	.directory-selection code,
+	.directory-picker .error
+) {
+	overflow-wrap: anywhere;
+	min-width: 0;
+}
+:where(.directory-selection) {
+	flex-shrink: 0;
+}
+:where(.directory-selection .modal-actions) {
+	margin-top: 18px;
+}
 :where(.job-row) {
 	display: flex;
 	gap: 18px;

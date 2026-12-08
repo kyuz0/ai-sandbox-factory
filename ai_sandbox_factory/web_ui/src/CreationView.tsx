@@ -228,6 +228,7 @@ export function CreationView({
 		type: "text",
 		value: values[key] ?? "",
 		help,
+		...(key === "workspace" ? { browse: {} } : {}),
 	});
 	const select = (
 		key: string,
