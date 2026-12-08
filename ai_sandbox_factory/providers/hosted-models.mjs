@@ -62,6 +62,25 @@ function safeModel(model) {
   return {id: model.id, name: model.name, api: model.api, contextWindow: model.contextWindow,
     maxTokens: model.maxTokens, reasoning: model.reasoning, input: model.input};
 }
+function selectedDefault(settings) {
+  const global = settings.getGlobalSettings();
+  return {provider: global.defaultProvider || '', model: global.defaultModel || ''};
+}
+function rejectSelection(message) {
+  const error = new Error(message);
+  error.factorySelectionRejected = true;
+  throw error;
+}
+function modelSettings(variants) {
+  const settings = SettingsManager.create('/workspace', dir);
+  const errors = settings.drainErrors();
+  if (errors.length) {
+    rejectSelection('Cannot read saved model settings. ' + errors.map(item =>
+      (item.path || item.scope) + ': ' + diagnostic(item.error, variants)).join(' — ') +
+      ' Correct the reported file before reviewing model selection.');
+  }
+  return settings;
+}
 function localProviders(ports) {
   const endpoints = new Set(ports.map(port => new URL('http://local-model.internal:' + port).origin));
   const file = modelsPath + '.local-lab-state.json';
@@ -84,6 +103,10 @@ function localProviders(ports) {
 }
 async function main(r, variants) {
   if (r.action === 'status') return {providers: ids.map(status)};
+  if (r.action === 'current-selection') {
+    const settings = modelSettings(variants);
+    return selectedDefault(settings);
+  }
   if (r.action === 'approval-catalogue') {
     const rt = await runtime();
     const available = await rt.getAvailable();
@@ -152,6 +175,18 @@ async function main(r, variants) {
   }
   if (!model) throw Error('Choose a model from the catalogue.');
   if (r.action === 'select') {
+    const settings = modelSettings(variants);
+    if (r.expectedSelection !== undefined) {
+      const expected = r.expectedSelection;
+      if (!expected || typeof expected !== 'object' || Array.isArray(expected) ||
+          Object.keys(expected).sort().join(',') !== 'model,provider' ||
+          typeof expected.provider !== 'string' || typeof expected.model !== 'string') {
+        rejectSelection('Model selection review must identify the previous provider and model. Review the current choice again.');
+      }
+      if (!isDeepStrictEqual(selectedDefault(settings), expected)) {
+        rejectSelection('The default chat model changed after review. Review its current value before selecting another model.');
+      }
+    }
     if (!plugin && !local && id === 'azure' && r.deployment) {
       if (/[,=\r\n]/.test(r.deployment)) throw Error('Invalid Azure deployment name.');
       await AuthStorage.create(authPath).modify(id, async current => {
@@ -176,7 +211,6 @@ async function main(r, variants) {
       provider.models.push({...definition, id: chosen, name: model.name + ' · ' + chosen});
       write(modelsPath, config);
     }
-    const settings = SettingsManager.create('/workspace', dir);
     settings.setDefaultModelAndProvider(id, chosen);
     await settings.flush();
     const errors = settings.drainErrors();
@@ -211,5 +245,6 @@ try {
   console.log(JSON.stringify(await locked(dir,()=>main(request, variants))));
 } catch (error) {
   const failure = new Error(operation, {cause: error});
-  console.log(JSON.stringify({error: diagnostic(failure, variants)})); process.exitCode = 1;
+  console.log(JSON.stringify({error: diagnostic(failure, variants),
+    ...(error.factorySelectionRejected === true ? {rejected_before_write: true} : {})})); process.exitCode = 1;
 }

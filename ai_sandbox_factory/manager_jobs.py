@@ -168,7 +168,7 @@ def observe(store, key):
     if job.get('kind') == 'request':
         from . import manager_requests
         return manager_requests.observe(store, job)
-    if job.get('kind') in ('lifecycle', 'creation'):
+    if job.get('kind') in ('lifecycle', 'creation', 'models'):
         from . import manager_lifecycle
         return manager_lifecycle.observe(store, job)
     if job['status'] in TERMINAL:

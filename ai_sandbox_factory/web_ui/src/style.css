@@ -478,6 +478,51 @@
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
+:where(.models-detail > .form-section) {
+	margin-top: 32px;
+}
+:where(.model-choices) {
+	display: grid;
+	margin-top: 24px;
+	gap: 12px;
+	border: 0;
+	padding: 0;
+	min-width: 0;
+}
+:where(.model-choice) {
+	display: flex;
+	align-items: start;
+	gap: 16px;
+	padding: 16px;
+	border: 1px solid #50565c;
+	border-radius: 5px;
+	cursor: pointer;
+}
+:where(.model-choice > input) {
+	flex: 0 0 20px;
+	width: 20px;
+	height: 20px;
+	margin-top: 3px;
+}
+:where(.model-choice > span) {
+	display: grid;
+	gap: 6px;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+:where(.model-choice code, .model-choice small) {
+	color: #c4c8cd;
+}
+:where(.model-draft-row) {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px;
+}
+:where(.settings-model-actions) {
+	margin-bottom: 32px;
+	padding-bottom: 24px;
+	border-bottom: 1px solid #50565c;
+}
 :where(.form-section > .form-section) {
 	margin-top: 46px;
 }

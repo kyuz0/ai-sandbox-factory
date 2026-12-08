@@ -4,7 +4,8 @@ The native browser manager uses Factory’s saved sandboxes and shared settings
 forms. It runs on an automatically selected IPv4 loopback port. This prototype
 supports inventory, filtering, settings drafts, combined review and background
 settings Apply with saved job results, model-request review and decisions,
-New and Copy, and reviewed Start, Stop, Open and Delete actions.
+New and Copy, model catalogue and selection controls, and reviewed Start, Stop,
+Open and Delete actions.
 Starting the web manager does not start
 or stop any sandbox.
 
@@ -89,6 +90,32 @@ keep the in-memory edits, pause autosaving and offer retry or a separate new dra
 Credential fields are excluded from drafts. Dedicated setup forms that are not
 implemented in the browser direct you to the terminal manager. Profile review is
 also unavailable because that workflow can recover an interrupted replacement.
+
+## Model catalogues and choices
+
+For Pi, open **More actions → Models**, or **Choose models** under Model Providers
+in Settings. Choose an existing host-local, hosted or installed provider
+connection. Search its saved catalogue and choose a default chat model. Azure
+also needs the deployment name; AWS Bedrock can use an inference profile ID.
+**Approval reviewer** selects a separate reviewer or **Use current chat model**.
+
+**Review model choice** shows the current and proposed choice before **Apply model
+operation** starts a saved background job. The chat default applies to new
+conversations; existing chats and project model overrides keep their choices.
+**Review catalogue refresh** explicitly fetches updated metadata without making
+an inference request. Reading a catalogue never starts a stopped sandbox.
+
+Model choices save as private drafts, separately from settings edits. **Saved
+model drafts** can resume a choice; after sandbox recreation, **Recover as new
+draft** keeps the old draft and requires a fresh review. Changing the connection,
+model metadata or default after review requires reviewing the current choice
+again. A repeated Apply returns the original job instead of repeating its effects.
+An interrupted operation whose effects cannot be confirmed remains uncertain
+in Jobs, with its diagnostic and saved draft intact.
+
+Adding or removing connections, credentials, speech setup and inference tests
+still use the terminal manager. Model catalogue and selection controls do not
+send provider credentials to the browser or make paid inference calls.
 
 ## Model requests
 

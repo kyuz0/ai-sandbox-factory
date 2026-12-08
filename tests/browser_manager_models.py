@@ -1,0 +1,245 @@
+"""Built web model selection through real Factory/Pi owners, with metadata only."""
+import argparse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import uuid
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from playwright.sync_api import expect, sync_playwright
+from ai_sandbox_factory import manager, manager_application, operations, sandbox
+
+
+def check(output):
+    output.mkdir(parents=True, exist_ok=True)
+    report = output / 'models-result.json'
+    report.unlink(missing_ok=True)
+    requests = []
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+        def do_GET(self):
+            requests.append(('GET', self.path))
+            if self.path == '/v1/models':
+                value = {'data': [{'id': 'factory-fixture-one', 'context_length': 32768},
+                                  {'id': 'factory-fixture-two', 'context_length': 32768}]}
+            elif self.path == '/props':
+                value = {'modalities': {'vision': False}}
+            else:
+                self.send_error(404)
+                return
+            payload = json.dumps(value).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+        def do_POST(self):
+            requests.append(('POST', self.path))
+            self.send_error(405, 'Inference is disabled in this metadata-only fixture')
+    with tempfile.TemporaryDirectory(prefix='factory-browser-models-') as temporary, \
+            ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+        root = Path(temporary)
+        state_root, workspace = root / 'state', root / 'project'
+        workspace.mkdir()
+        sentinel = workspace / 'user.txt'
+        sentinel.write_text('Keep this project.')
+        name = 'manager-models-' + uuid.uuid4().hex[:8]
+        manager_started = False
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        def milestone(text):
+            print(text, flush=True)
+            with (output / 'progress.log').open('a') as log:
+                log.write(text + '\n')
+        def command(*args):
+            reply = subprocess.run([sys.executable, '-m', 'ai_sandbox_factory', '--state-dir', str(state_root), *args],
+                                   cwd=ROOT, capture_output=True, text=True)
+            if reply.returncode:
+                raise AssertionError(f'Fixture {args[0]} exited {reply.returncode}: {reply.stderr or reply.stdout}')
+            return reply
+        try:
+            url = manager.start(state_root)
+            manager_started = True
+            errors = []
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch()
+                try:
+                    page = browser.new_page(viewport={'width': 1536, 'height': 1024})
+                    page.on('pageerror', lambda error: errors.append(str(error)))
+                    page.goto(url)
+                    expect(page).to_have_title('AI Sandbox Factory')
+                    milestone('Creating a disposable local-model sandbox through the browser')
+                    page.get_by_role('button', name='New sandbox', exact=True).click()
+                    for label, value in (('Sandbox name', name), ('Workspace folder', str(workspace)),
+                                         ('Memory limit', '4g'), ('Host-local model ports', str(server.server_port))):
+                        page.get_by_label(label, exact=True).fill(value)
+                    for label, value in (('Coding agent', 'pi'), ('Container profile', 'base'), ('Container engine', 'podman'),
+                                         ('Image setup', 'prebuilt'), ('Network mode', 'allowlist'), ('Editor', 'browser')):
+                        page.get_by_label(label, exact=True).select_option(value)
+                    page.get_by_label('Browser tools', exact=True).uncheck()
+                    page.get_by_role('button', name='Review sandbox', exact=True).click()
+                    expect(page.get_by_role('heading', name='Review new sandbox', exact=True)).to_be_visible()
+                    expect(page.get_by_text(f'local-model.internal:{server.server_port}', exact=False)).to_be_visible()
+                    with page.expect_response(lambda response: response.url.endswith('/api/creation/apply')) as creation_reply:
+                        page.get_by_role('button', name='Create and start sandbox', exact=True).click()
+                    assert creation_reply.value.status == 200, creation_reply.value.text()
+                    creation_job = creation_reply.value.json()
+                    creation_card = page.locator(f'[data-job-id="{creation_job["id"]}"]')
+                    expect(creation_card.locator('p').first).to_contain_text(re.compile(r'\b(succeeded|failed|cancelled|uncertain)\b'), timeout=600000)
+                    app = manager_application.Application(state_root)
+                    try:
+                        receipt = app.job(creation_job['id'])
+                        assert receipt['status'] == 'succeeded', receipt.get('error', receipt)
+                    finally:
+                        app.close()
+                    config = json.loads((state_root / name / 'config.json').read_text())
+                    service = operations.Service(state_root)
+                    try:
+                        catalogue = service.local_models(name)
+                        assert {model['id'] for model in catalogue['models']} >= {'factory-fixture-one', 'factory-fixture-two'}, catalogue
+                    finally:
+                        service.close()
+                    milestone('Browser-created local-model sandbox is ready')
+                    def open_models():
+                        page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Sandboxes', exact=True).click()
+                        row = page.get_by_role('row').filter(has=page.get_by_text(name, exact=True))
+                        row.get_by_label('More actions for ' + name).click()
+                        row.get_by_role('button', name='Models', exact=True).click()
+                        expect(page.get_by_role('heading', name='Models', exact=True)).to_be_visible()
+                    pending, seen = {}, set()
+                    pattern = '**/models/catalogue'
+                    def gate_catalogue(route):
+                        source = route.request.post_data_json['source']
+                        if source in ('local', 'approval') and source not in seen:
+                            seen.add(source)
+                            pending[source] = route
+                            page.evaluate('(source) => { window.fixtureHeldCatalogues ??= {}; window.fixtureHeldCatalogues[source] = true; }', source)
+                        else:
+                            route.continue_()
+                    page.route(pattern, gate_catalogue)
+                    try:
+                        open_models()
+                        page.wait_for_function('() => window.fixtureHeldCatalogues?.local === true')
+                        page.get_by_label('Model source', exact=True).select_option('approval')
+                        pending.pop('local').fulfill(json={'models': [{'provider': 'old', 'id': 'old', 'name': 'Delayed local result must not appear'}]})
+                        # The current request starts only after the old response's
+                        # consumer finishes. Gate that new response independently
+                        # so fresh data cannot hide a stale-render bug.
+                        page.wait_for_function('() => window.fixtureHeldCatalogues?.approval === true')
+                        expect(page.get_by_text('Delayed local result must not appear', exact=True)).to_have_count(0)
+                        expect(page.get_by_role('button', name='Read saved catalogue again', exact=True)).to_be_disabled()
+                        with page.expect_response(lambda response: response.url.endswith('/models/catalogue') and response.request.post_data_json['source'] == 'approval'):
+                            pending.pop('approval').continue_()
+                        expect(page.get_by_role('button', name='Read saved catalogue again', exact=True)).to_be_enabled()
+                    finally:
+                        for route in pending.values():
+                            route.continue_()
+                        page.unroute(pattern, gate_catalogue)
+                    page.get_by_label('Model source', exact=True).select_option('local')
+                    first = page.get_by_role('radio', name=re.compile('factory-fixture-one'))
+                    expect(first).to_be_visible(timeout=30000)
+                    first.check()
+                    page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Jobs', exact=True).click()
+                    open_models()
+                    page.get_by_text('Saved model drafts', exact=True).click()
+                    page.get_by_role('button', name=re.compile('^Resume draft')).first.click()
+                    expect(page.get_by_role('radio', name=re.compile('factory-fixture-one'))).to_be_checked()
+                    def complete(action='Review model choice'):
+                        page.get_by_role('button', name=action, exact=True).click()
+                        expect(page.get_by_role('button', name='Apply model operation', exact=True)).to_be_enabled()
+                        with page.expect_response(lambda response: response.url.endswith('/models/apply')) as response:
+                            page.get_by_role('button', name='Apply model operation', exact=True).click()
+                        assert response.value.status == 200, response.value.text()
+                        job = response.value.json()
+                        card = page.locator(f'[data-job-id="{job["id"]}"]')
+                        expect(card.locator('p').first).to_contain_text(re.compile(r'\b(succeeded|failed|uncertain)\b'), timeout=120000)
+                        app = manager_application.Application(state_root)
+                        try:
+                            receipt = app.job(job['id'])
+                            assert receipt['status'] == 'succeeded', receipt.get('error')
+                        finally:
+                            app.close()
+                        return job
+                    jobs = [complete()]
+                    service = operations.Service(state_root)
+                    try:
+                        assert service.current_model(name)['model'] == 'factory-fixture-one'
+                    finally:
+                        service.close()
+                    milestone('Browser default-model selection completed')
+                    open_models()
+                    page.get_by_role('radio', name=re.compile('factory-fixture-two')).check()
+                    jobs.append(complete())
+                    service = operations.Service(state_root)
+                    try:
+                        assert service.current_model(name)['model'] == 'factory-fixture-two'
+                    finally:
+                        service.close()
+                    open_models()
+                    previous_fetches = requests.count(('GET', '/v1/models'))
+                    jobs.append(complete('Review catalogue refresh'))
+                    assert requests.count(('GET', '/v1/models')) > previous_fetches, 'Catalogue refresh did not fetch current model metadata'
+                    open_models()
+                    page.get_by_label('Model source', exact=True).select_option('approval')
+                    page.get_by_role('radio', name=re.compile('Use current chat model')).check()
+                    jobs.append(complete())
+                    assert json.loads((state_root / name / 'config.json').read_text())['options']['approval_model'] == 'current'
+                    open_models()
+                    page.set_viewport_size({'width': 390, 'height': 844})
+                    expect(page.get_by_role('radio', name=re.compile('factory-fixture-one'))).to_be_visible(timeout=30000)
+                    assert page.evaluate('() => document.documentElement.scrollWidth <= innerWidth'), 'Model choices overflow a narrow screen'
+                    expect(page.get_by_role('heading', name='Chat models', exact=True)).to_be_visible()
+                    # The fixed actions may cover content while scrolling. Every
+                    # model must still be positionable above them, including the
+                    # final row; positive geometry verifies actual reachability.
+                    choices = page.locator('label.model-choice')
+                    for index in range(choices.count()):
+                        choice = choices.nth(index)
+                        choice.evaluate('(element) => element.scrollIntoView({block:"start", behavior:"instant"})')
+                        rectangle = choice.bounding_box()
+                        footer = page.locator('footer.draft-footer').bounding_box()
+                        assert rectangle and footer and rectangle['width'] > 0 and rectangle['height'] > 0
+                        assert rectangle['y'] >= 0 and rectangle['y'] + rectangle['height'] <= footer['y'], 'A model remains hidden beneath the fixed actions'
+                    page.screenshot(path=str(output / 'models-narrow.png'), full_page=True)
+                    page.set_viewport_size({'width': 1536, 'height': 1024})
+                    command('down', name)
+                    with page.expect_response(lambda response: response.url.endswith('/models/catalogue') and response.request.post_data_json['source'] == 'approval'):
+                        page.get_by_label('Model source', exact=True).select_option('approval')
+                    page.get_by_label('Model source', exact=True).select_option('local')
+                    expect(page.get_by_role('alert')).to_contain_text('Start the sandbox', timeout=30000)
+                    stopped = sandbox.inspect(config, sandbox.names(config)[0])
+                    assert stopped and not stopped['State']['Running'], 'Model catalogue silently started the stopped sandbox'
+                    assert not errors, errors
+                    assert not any(method == 'POST' for method, _ in requests), requests
+                    report.write_text(json.dumps({'status': 'passed', 'flows': ['New with reviewed host-local ports and required gateway destination',
+                        'real local metadata discovery', 'forced old/new catalogue consumers', 'saved model draft across navigation',
+                        'two default-model selections through actual Pi', 'explicit catalogue refresh', 'reviewer uses current chat model',
+                        'narrow models layout', 'offline diagnostic preserves stopped container'],
+                        'jobs': [job['id'] for job in jobs], 'inference_calls': 0, 'console_errors': errors}, indent=2) + '\n')
+                except Exception:
+                    (output / 'failure.txt').write_text(page.locator('body').inner_text()[:16000] + '\nConsole: ' + json.dumps(errors))
+                    page.screenshot(path=str(output / 'failure.png'), full_page=True)
+                    raise
+                finally:
+                    browser.close()
+        finally:
+            if manager_started:
+                manager.stop(state_root)
+            if (state_root / name).is_dir():
+                command('delete', name)
+            server.shutdown()
+            thread.join()
+            assert sentinel.read_text() == 'Keep this project.'
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output', required=True, type=Path)
+    check(parser.parse_args().output.resolve())

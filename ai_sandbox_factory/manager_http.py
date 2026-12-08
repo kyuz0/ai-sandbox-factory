@@ -143,6 +143,20 @@ class HTTP:
                             raise ValueError('Discard requires the exact saved draft revision.')
                         await asyncio.to_thread(self.application.store.discard_draft, parts[2], body['revision'])
                         value = {'discarded': True}
+                    elif len(parts) in (4, 5) and parts[:2] == ['api', 'sandboxes'] and parts[3] == 'models':
+                        name = parts[2]
+                        if request.method == 'GET' and len(parts) == 4:
+                            value = await asyncio.to_thread(self.application.model_metadata, name)
+                        elif request.method == 'POST' and len(parts) == 5 and parts[4] == 'catalogue':
+                            value = await asyncio.to_thread(self.application.model_catalogue, name, body)
+                        elif request.method == 'POST' and len(parts) == 5 and parts[4] == 'draft':
+                            value = await asyncio.to_thread(self.application.model_draft, name, body)
+                        elif request.method == 'POST' and len(parts) == 5 and parts[4] == 'review':
+                            value = await asyncio.to_thread(self.application.model_review, name, body, session)
+                        elif request.method == 'POST' and len(parts) == 5 and parts[4] == 'apply':
+                            value = await asyncio.to_thread(self.application.model_apply, name, body, session)
+                        else:
+                            raise ValueError('Choose a listed model catalogue, draft, review or Apply operation.')
                     elif request.method == 'GET' and len(parts) == 5 and parts[:2] == ['api', 'sandboxes'] and parts[3] == 'requests':
                         value = await asyncio.to_thread(self.application.request_status, parts[2], parts[4])
                     elif len(parts) == 4 and parts[:2] == ['api', 'sandboxes']:

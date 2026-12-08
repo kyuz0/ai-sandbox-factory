@@ -70,6 +70,14 @@ class Creation(unittest.TestCase):
         launched.assert_not_called()
         self.assertEqual(self.app.draft(saved['id'])['revision'], 1)
 
+    def test_local_model_ports_compile_the_required_provider_and_reviewed_destinations(self):
+        saved, review, body = self.reviewed({**self.values, 'local_model_ports': '18080,18081'})
+        draft = self.app.store.get('reviews', review['id'])['plan']['draft']
+        self.assertIn('local', draft['model_providers'])
+        self.assertEqual(sandbox.parse_rules(draft['allowlist']), [('local-model.internal', 18080), ('local-model.internal', 18081)])
+        self.assertIn('local-model.internal:18080', json.dumps(review))
+        self.assertEqual(self.app.draft(saved['id'])['revision'], 1)
+
     def test_changed_draft_and_image_sources_require_a_new_review(self):
         saved, review, body = self.reviewed()
         self.app.creation_draft({'id': saved['id'], 'revision': 1, 'values': {**self.values, 'memory': '8g'}})

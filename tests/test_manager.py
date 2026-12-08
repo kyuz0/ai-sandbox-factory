@@ -1,5 +1,6 @@
 """Web manager authority, observed inventory and recoverable host draft contracts."""
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ from unittest.mock import patch
 
 import httpx
 
-from ai_sandbox_factory import manager, manager_application, manager_http, manager_jobs, manager_store, operations, settings_batch
+from ai_sandbox_factory import manager, manager_application, manager_http, manager_jobs, manager_store, operation_locks, operations, settings_batch
 from ai_sandbox_factory.sandbox_options import write_json
 
 
@@ -47,6 +48,36 @@ class ManagerFixture:
 
 
 class ManagerTests(ManagerFixture, unittest.TestCase):
+    def test_settings_autosave_survives_native_ownership_and_raced_replacement_stays_bound(self):
+        body = self.body()
+        entered, release = threading.Event(), threading.Event()
+        def operation():
+            with operation_locks.sandbox('example', 'hold a native operation for'):
+                entered.set()
+                release.wait()
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            owner = executor.submit(operation)
+            try:
+                self.assertTrue(entered.wait(5), 'native operation never acquired ownership')
+                saved = self.app.save_draft('example', body)
+                self.assertEqual(saved['revision'], 1)
+            finally:
+                release.set()
+                owner.result(5)
+        config = self.app.service.config
+        replacement = secrets.token_hex(16)
+        def replace(name):
+            value = config(name)
+            manager_store.atomic_json(self.state / '.manager-instance', replacement)
+            return value
+        with patch.object(self.app.service, 'config', side_effect=replace):
+            raced = self.app.save_draft('example', {**body, 'revision': 1})
+        self.assertEqual(raced['instance'], body['instance'])
+        self.assertEqual(manager_store.sandbox_instance(self.state), replacement)
+        with self.assertRaisesRegex(ValueError, 'recreated'):
+            self.app.preview('example', {'instance': body['instance'], 'sections': body['sections']}, 'session')
+        self.assertEqual(self.app.draft(body['id']), raced)
+
     def test_save_restore_conflict_and_explicit_discard_leave_configuration_untouched(self):
         before = (self.state / 'config.json').read_bytes()
         body = self.body()
@@ -277,6 +308,26 @@ class ManagerHTTP(ManagerFixture, unittest.IsolatedAsyncioTestCase):
         recovered = await self.client.get('/api/drafts/' + body['id'], headers=headers)
         self.assertEqual(recovered.json()['sections'][0]['values'], body['values'])
         self.assertEqual(self.app.store.list('jobs'), [])
+
+    async def test_model_routes_require_pairing_and_keep_credentials_out_of_drafts(self):
+        base = '/api/sandboxes/example/models'
+        self.assertEqual((await self.client.get(base)).status_code, 403)
+        for action in ('catalogue', 'draft', 'review', 'apply'):
+            self.assertEqual((await self.client.post(base + '/' + action, json={}, headers=self.headers)).status_code, 403)
+        self.assertFalse((self.state / '.manager-instance').exists())
+        _, headers = await self.pair_browser()
+        value = await self.client.get(base, headers=headers)
+        self.assertEqual(value.status_code, 200, value.text)
+        body = {'id': secrets.token_hex(16), 'instance': value.json()['instance'], 'revision': 0,
+                'values': {'source': 'approval', 'provider': '', 'model': 'Still typing'}}
+        saved = await self.client.post(base + '/draft', json=body, headers=headers)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        rejected = await self.client.post(base + '/draft', json={**body, 'revision': 1,
+            'values': {**body['values'], 'api_key': 'synthetic-secret'}}, headers=headers)
+        self.assertEqual(rejected.status_code, 409)
+        self.assertNotIn('synthetic-secret', rejected.text)
+        self.assertEqual(self.app.draft(body['id'])['sections'][0]['values'], body['values'])
+        self.assertEqual(self.app.settings('example')['drafts'], [])
 
     async def test_http_settings_actual_combined_review_and_revisioned_discard(self):
         _, headers = await self.pair_browser()

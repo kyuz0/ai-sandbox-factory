@@ -50,7 +50,7 @@ export function DiscardDialog({
 	onCancel: () => void;
 	onDiscard: () => void;
 	error: string;
-	kind?: "settings" | "creation";
+	kind?: "settings" | "creation" | "model";
 }) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	useEffect(() => {
@@ -105,11 +105,13 @@ export function SettingsView({
 	onBack,
 	onJob,
 	guard,
+	onModels,
 }: {
 	data: SettingsData;
 	onBack: () => void;
 	onJob: (job: Job) => void;
 	guard: RefObject<(() => Promise<void>) | null>;
+	onModels?: () => void;
 }) {
 	const [area, setArea] = useState("network-settings");
 	const [edits, setEdits] = useState<Record<string, Values>>({});
@@ -385,6 +387,20 @@ export function SettingsView({
 					</nav>
 					<fieldset disabled={busy} className="settings-form">
 						<h2>{active?.label}</h2>
+						{area === "models" &&
+						onModels &&
+						controls.some((control) => control.id === "models") ? (
+							<section className="settings-model-actions">
+								<h3>Chat and approval models</h3>
+								<p>
+									Choose from configured connections. Your unsaved settings are
+									kept in their own draft and take effect after Apply.
+								</p>
+								<button type="button" onClick={onModels}>
+									Choose models
+								</button>
+							</section>
+						) : null}
 						{savedDrafts.length ? (
 							<details className="saved-drafts">
 								<summary>Saved drafts ({savedDrafts.length})</summary>

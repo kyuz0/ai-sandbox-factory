@@ -17,6 +17,7 @@ import { api, pair, signOut } from "./api";
 import { CreationView } from "./CreationView";
 import { JobsView } from "./JobsView";
 import { type LifecycleAction, LifecycleView } from "./LifecycleView";
+import { ModelsView } from "./ModelsView";
 import { RequestView } from "./RequestView";
 import { SettingsView } from "./SettingsView";
 import type { Inventory, Sandbox, SettingsData } from "./types";
@@ -39,6 +40,7 @@ export function App() {
 	} | null>(null);
 	const [selected, setSelected] = useState<SettingsData | null>(null);
 	const [creation, setCreation] = useState<{ source: string } | null>(null);
+	const [modelsName, setModelsName] = useState<string | null>(null);
 	const [lifecycle, setLifecycle] = useState<{
 		name: string;
 		action: LifecycleAction;
@@ -102,6 +104,7 @@ export function App() {
 			guard.current = null;
 			setSelected(null);
 			setCreation(null);
+			setModelsName(null);
 			setActiveRequest(null);
 			setLifecycle(null);
 			setPage(next);
@@ -109,7 +112,7 @@ export function App() {
 		} catch (reason) {
 			if (owner === selectionRequest.current)
 				setNote(
-					`Navigation paused to keep your edits. Use Retry saving or Save as new draft in Settings. ${reason instanceof Error ? reason.message : String(reason)}`,
+					`Navigation paused to keep your edits. Use Retry saving or Save as new draft in the current form. ${reason instanceof Error ? reason.message : String(reason)}`,
 				);
 		}
 	}
@@ -121,6 +124,7 @@ export function App() {
 			if (owner !== selectionRequest.current) return;
 			guard.current = null;
 			setSelected(null);
+			setModelsName(null);
 			setLifecycle(null);
 			setActiveRequest(null);
 			setCreation({ source });
@@ -131,6 +135,25 @@ export function App() {
 				setNote(
 					`Keep your current edits by retrying their save before opening another form. ${reason}`,
 				);
+		}
+	}
+
+	async function openModels(name: string) {
+		const owner = ++selectionRequest.current;
+		try {
+			if (guard.current) await guard.current();
+			if (owner !== selectionRequest.current) return;
+			guard.current = null;
+			setSelected(null);
+			setCreation(null);
+			setLifecycle(null);
+			setActiveRequest(null);
+			setModelsName(name);
+			setPage("sandboxes");
+			setNote("");
+		} catch (reason) {
+			if (owner === selectionRequest.current)
+				setNote(`Save your current draft before opening Models. ${reason}`);
 		}
 	}
 
@@ -234,7 +257,7 @@ export function App() {
 							<span className="request-count">{requests.length}</span>
 						) : null}
 					</button>
-					{page === "sandboxes" && !selected && !creation ? (
+					{page === "sandboxes" && !selected && !creation && !modelsName ? (
 						<button
 							type="button"
 							className="primary"
@@ -267,7 +290,21 @@ export function App() {
 						</button>
 					</div>
 				) : null}
-				{creation ? (
+				{modelsName ? (
+					<ModelsView
+						key={modelsName}
+						name={modelsName}
+						guard={guard}
+						onBack={() => void navigate("sandboxes")}
+						onJob={() => {
+							guard.current = null;
+							selectionRequest.current += 1;
+							setModelsName(null);
+							setPage("jobs");
+							void refresh();
+						}}
+					/>
+				) : creation ? (
 					<CreationView
 						key={creation.source}
 						source={creation.source}
@@ -304,6 +341,7 @@ export function App() {
 						}}
 						key={`${selected.name}-${selected.instance}`}
 						data={selected}
+						onModels={() => void openModels(selected.name)}
 						guard={guard}
 						onBack={() => navigate("sandboxes")}
 					/>
@@ -451,6 +489,14 @@ export function App() {
 																>
 																	Copy settings
 																</button>
+																{row.agent === "pi" ? (
+																	<button
+																		type="button"
+																		onClick={() => void openModels(row.name)}
+																	>
+																		Models
+																	</button>
+																) : null}
 																<button
 																	type="button"
 																	onClick={() =>

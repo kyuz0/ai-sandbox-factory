@@ -109,8 +109,12 @@ def compile_draft(application, values):
             draft['_reuse_instance'] = instance
             draft['_reuse_state_revision'] = values['source_revision']
     else:
-        draft = cli_lifecycle.complete_draft({key: item for key, item in values.items()
-            if key in cli_lifecycle.REQUEST_FIELDS and key not in ('memory', 'editor', 'local_model_ports')},
+        initial = {key: item for key, item in values.items()
+            if key in cli_lifecycle.REQUEST_FIELDS and key not in ('memory', 'editor', 'local_model_ports')}
+        if ports := values.get('local_model_ports'):
+            initial.update(local_model_ports=ports,
+                allowlist='\n'.join(f'local-model.internal:{port}' for port in sandbox.local_model_ports(ports)))
+        draft = cli_lifecycle.complete_draft(initial,
             SimpleNamespace(name=name, start=True, open=False, use_defaults=False, secrets_stdin=False))
     for key in ('workspace', 'profile', 'primary_agent', 'primary_auth', 'network', 'engine', 'image_source'):
         if key in values:
@@ -127,6 +131,11 @@ def compile_draft(application, values):
     draft['model_providers'] = providers
     if draft.get('local_model_ports') and primary_workspace.agent(draft) == 'pi':
         draft['model_providers'] = {**providers, 'local': {}}
+        rules = sandbox.parse_rules(draft.get('allowlist', ''))
+        for port in sandbox.local_model_ports(draft['local_model_ports']):
+            if ('local-model.internal', port) not in rules:
+                rules.append(('local-model.internal', port))
+        draft['allowlist'] = '\n'.join(f'{host}:{port}' for host, port in rules)
     profile = sandbox.load_profile(draft['profile'])
     draft['profile'] = profile['path']
     draft['_profile_digest'] = profile['digest']

@@ -819,6 +819,11 @@ class Service:
             activity.record(self.state / name, 'edited')
             return result
 
+    def current_model(self, name):
+        """Read the global default targeted by model selection; leave project overrides intact."""
+        with operation_locks.sandbox(name, 'read the selected model in'):
+            return hosted_models.request(self.pi_config(name), 'current-selection')
+
     def hosted_test(self, name, provider, model, **values):
         with self.changing(name, 'test a model in', pi=True):
             return hosted_models.select(self.config(name), provider, model, test=True, **values)
@@ -836,16 +841,17 @@ class Service:
             return hosted_models.request(config, 'local-catalogue',
                                          localPorts=sandbox.local_model_ports(config['local_model_ports']))
 
-    def local_select(self, name, provider, model):
+    def local_select(self, name, provider, model, *, expected_selection=None):
         with self.changing(name, 'select a local model in', pi=True) as config:
             if not config.get('local_model_ports'):
                 raise ValueError(f'No local model ports are configured for {name}. Enable a local server in Model Providers.')
             result = hosted_models.request(config, 'select', provider=provider, model=model,
-                                          localPorts=sandbox.local_model_ports(config['local_model_ports']))
+                                          localPorts=sandbox.local_model_ports(config['local_model_ports']),
+                                          **({'expectedSelection': expected_selection} if expected_selection is not None else {}))
             activity.record(self.state / name, 'edited')
             return result
 
-    def plugin_model(self, name, action, *, provider, refresh=False, model=None):
+    def plugin_model(self, name, action, *, provider, refresh=False, model=None, expected_selection=None):
         with self.changing(name, 'configure a plugin model in', pi=True):
             config = self.config(name)
             manifest = next((row['manifest'] for row in config.get('model_providers', ())
@@ -858,7 +864,8 @@ class Service:
                 return hosted_models.request(config, 'catalogue', provider=provider, plugin=True)
             if action != 'select':
                 raise ValueError('Unsupported model operation.')
-            result = hosted_models.request(config, 'select', provider=provider, plugin=True, model=model)
+            result = hosted_models.request(config, 'select', provider=provider, plugin=True, model=model,
+                                          **({'expectedSelection': expected_selection} if expected_selection is not None else {}))
             activity.record(self.state / name, 'edited')
             return result
 

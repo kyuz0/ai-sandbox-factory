@@ -139,7 +139,7 @@ def launch(store, job, lock_fd):
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
                 raise ValueError(f'The lifecycle diagnostic {path} must be a private regular file owned by your user. Correct its permissions before starting another review.')
             log.truncate(0)
-            module = 'ai_sandbox_factory.manager_creation' if job.get('kind') == 'creation' else 'ai_sandbox_factory.manager_lifecycle'
+            module = {'creation': 'ai_sandbox_factory.manager_creation', 'models': 'ai_sandbox_factory.manager_models'}.get(job.get('kind'), 'ai_sandbox_factory.manager_lifecycle')
             process = subprocess.Popen(host_platform.python_command(module,
                 str(store.root), job['id'], str(lock_fd)), stdin=subprocess.PIPE,
                 stdout=log, stderr=log, text=True, start_new_session=True, **child)

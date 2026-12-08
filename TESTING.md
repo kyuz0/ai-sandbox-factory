@@ -42,6 +42,26 @@ copied profile selection, narrow layout, worker completion and separate private
 homes without model calls or credentials. The process regressions separately force
 cancellation, supervisor death, cleanup failure and late terminal publication.
 
+Model catalogue and selection checks use synthetic metadata, without inference
+requests or account credentials:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_models test_cli_local_models test_operation_locks
+.venv/bin/python tests/browser_manager_models.py --output /tmp/factory-web-models-check
+.venv/bin/python tests/model_selection_runtime.py --image PREPARED_PI_IMAGE
+```
+
+The browser check creates a uniquely named sandbox through New, discovers its
+local HTTP fixture, resumes a saved model draft, applies two defaults, refreshes
+the catalogue and selects the current chat model for approvals. It forces old
+and new catalogue responses independently, checks the narrow layout and stopped
+sandbox diagnostic, and removes its containers and private data. The runtime
+check uses a prepared Pi image with networking disabled. On a Linux host it
+checks the actual engine process's lifecycle descriptor through worker death,
+output after pipe closure, completion and container descriptor exclusion. It also
+checks installed Pi's default selection, stale reviews, Azure deployments,
+Bedrock profiles and preservation of unreadable settings and project overrides.
+
 Run `tests/check_button_heights.py --preflight` before pushing. It checks Python
 syntax without executing files or writing bytecode, then runs the shared settings
 navigation, CLI parity and settings coverage checks. It also includes new,

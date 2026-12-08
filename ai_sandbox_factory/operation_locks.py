@@ -12,8 +12,9 @@ from .host_platform import private_runtime_dir
 
 _held = local()
 _HANDOFF = 'AI_SANDBOX_FACTORY_OPERATION_LOCK'
-# Only trusted Factory subprocesses receive this descriptor. Consume the handoff
-# before any engine/agent command can inherit its environment, and restore CLOEXEC.
+# Only trusted host Factory workers and engine clients receive this descriptor.
+# Consume Factory reentry authority before any engine/agent command can inherit
+# its environment, and restore CLOEXEC. Engine clients receive no reentry token.
 _inherited = os.environ.pop(_HANDOFF, None)
 
 
@@ -61,6 +62,16 @@ def factory_child(name):
     if fd is None:
         return {}
     return {'pass_fds': (fd,), 'env': {**os.environ, _HANDOFF: json.dumps([name, fd])}}
+
+
+def engine_child(name):
+    """Retain lifecycle ownership while a trusted host engine RPC completes.
+
+    This grants no Factory reentry authority. The engine must not forward the
+    descriptor to its container (no preserve-fds or equivalent option).
+    """
+    held = factory_child(name)
+    return {'pass_fds': held['pass_fds']} if held else {}
 
 
 def in_use(name):

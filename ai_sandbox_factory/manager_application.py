@@ -120,11 +120,23 @@ class Application:
     def save_draft(self, name, body):
         if set(body) != {'id', 'instance', 'revision', 'sections'}:
             raise ValueError('Save requires the draft ID, sandbox instance, revision and sections.')
-        identifier(body['instance'])
-        with self.sandbox(name, body['instance']) as (state, generation, config):
-            sections = self.safe_sections(config, state, body['sections'])
-            return self.store.save_draft(body['id'], name=name, instance=generation,
-                                         revision=body['revision'], sections=sections)
+        state = self.draft_target(name, body['instance'])
+        config = self.service.config(name)
+        sections = self.safe_sections(config, state, body['sections'])
+        return self.store.save_draft(body['id'], name=name, instance=body['instance'],
+                                     revision=body['revision'], sections=sections)
+
+    def draft_target(self, name, expected):
+        """Keep pure private draft writes independent of native operation locks.
+
+        A concurrent replacement may leave an old-generation draft, never an
+        authority to apply it to that replacement. Review and Apply own lifecycle.
+        """
+        identifier(expected)
+        state = self.state(name)
+        if sandbox_instance(state) != expected:
+            raise ValueError(f'Sandbox {name!r} was recreated. Your previous draft is kept; reopen its current settings before saving another draft.')
+        return state
 
     def draft(self, key):
         value = self.store.get('drafts', key)
@@ -210,6 +222,26 @@ class Application:
     def creation_metadata(self):
         from . import manager_creation
         return manager_creation.metadata(self)
+
+    def model_metadata(self, name):
+        from . import manager_models
+        return manager_models.metadata(self, name)
+
+    def model_catalogue(self, name, body):
+        from . import manager_models
+        return manager_models.catalogue(self, name, body)
+
+    def model_draft(self, name, body):
+        from . import manager_models
+        return manager_models.save_draft(self, name, body)
+
+    def model_review(self, name, body, session):
+        from . import manager_models
+        return manager_models.preview(self, name, body, session)
+
+    def model_apply(self, name, body, session):
+        from . import manager_models
+        return manager_models.apply(self, name, body, session)
 
     def creation_template(self, body):
         from . import manager_creation
