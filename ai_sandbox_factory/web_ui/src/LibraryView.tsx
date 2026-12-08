@@ -19,9 +19,9 @@ import { DiscardDialog } from "./SettingsView";
 import type { Draft, Job } from "./types";
 import { useFooterSpace } from "./useFooterSpace";
 
-type Kind = "profile" | "provider";
+type Kind = "profile" | "provider" | "prompt";
 type Values = Record<
-	"kind" | "action" | "name" | "source" | "ref" | "subdir",
+	"kind" | "action" | "name" | "source" | "ref" | "subdir" | "key" | "text",
 	string
 >;
 interface Package {
@@ -46,6 +46,8 @@ interface Review {
 	kept: string[];
 	confirmation: string;
 	resolved_source: string;
+	registry_dir: string;
+	before: { name: string; text: string } | null;
 }
 const initial = (kind: Kind): Values => ({
 	kind,
@@ -54,8 +56,14 @@ const initial = (kind: Kind): Values => ({
 	source: "",
 	ref: "",
 	subdir: ".",
+	key: "",
+	text: "",
 });
-const kindLabels = { profile: "Profiles", provider: "Provider plugins" };
+const kindLabels = {
+	profile: "Profiles",
+	provider: "Provider plugins",
+	prompt: "System prompt add-ons",
+};
 const actionLabels: Record<string, string> = {
 	add: "Install package",
 	update: "Fetch update",
@@ -93,6 +101,12 @@ export function LibraryView({
 	const [browsing, setBrowsing] = useState(false);
 	const [discard, setDiscard] = useState(false);
 	const footer = useFooterSpace(editing);
+	const prompt = values.kind === "prompt";
+	const actionLabel = prompt
+		? values.action === "remove"
+			? "Remove add-on"
+			: "Save add-on"
+		: actionLabels[values.action];
 	const queue = useRef<DraftQueue | null>(null);
 	if (!queue.current)
 		queue.current = new DraftQueue(
@@ -159,8 +173,10 @@ export function LibraryView({
 					? { id: draft.id, revision: draft.revision }
 					: { id: newID(), revision: 0 },
 			);
+			next = { ...initial(next.kind as Kind), ...next };
 			snapshot.current = next;
 			setValues(next);
+			setKind(next.kind as Kind);
 			setEditing(true);
 			setReview(null);
 			setConfirmation("");
@@ -312,7 +328,7 @@ export function LibraryView({
 					>
 						<ArrowLeft size={20} /> Library
 					</button>
-					<h2>{review?.title || actionLabels[values.action]}</h2>
+					<h2>{review?.title || actionLabel}</h2>
 					<p className="subtitle">
 						{kindLabels[values.kind as Kind]}
 						{values.name ? ` · ${values.name}` : ""}
@@ -324,12 +340,18 @@ export function LibraryView({
 								<dl className="creation-summary">
 									{(
 										[
-											["Package name", review.values.name],
-											["Package type", review.values.kind],
+											[
+												prompt ? "Add-on name" : "Package name",
+												review.values.name,
+											],
+											[
+												prompt ? "Library folder" : "Package type",
+												prompt ? review.registry_dir : review.values.kind,
+											],
 											...(review.resolved_source
 												? [["Resolved source folder", review.resolved_source]]
 												: []),
-											...(review.values.action !== "remove"
+											...(!prompt && review.values.action !== "remove"
 												? [
 														["Source", review.values.source],
 														[
@@ -347,6 +369,22 @@ export function LibraryView({
 										</div>
 									))}
 								</dl>
+								{prompt && review.before ? (
+									<>
+										<h4>Current instructions · {review.before.name}</h4>
+										<pre className="worker-diagnostic">
+											{review.before.text}
+										</pre>
+									</>
+								) : null}
+								{prompt && values.action !== "remove" ? (
+									<>
+										<h4>Proposed instructions</h4>
+										<pre className="worker-diagnostic">
+											{review.values.text}
+										</pre>
+									</>
+								) : null}
 							</section>
 							<section className="form-section">
 								<h3>What will happen</h3>
@@ -363,7 +401,8 @@ export function LibraryView({
 							{review.confirmation ? (
 								<div className="form-section">
 									<label htmlFor="library-confirmation">
-										Type {review.confirmation} to unregister this package
+										Type {review.confirmation} to{" "}
+										{prompt ? "remove this add-on" : "unregister this package"}
 									</label>
 									<input
 										id="library-confirmation"
@@ -377,8 +416,41 @@ export function LibraryView({
 					) : (
 						<fieldset disabled={busy} className="creation-fields">
 							<section className="form-section">
-								<h3>Package source</h3>
-								{values.action === "add" ? (
+								<h3>{prompt ? "Add-on instructions" : "Package source"}</h3>
+								{prompt && values.action === "remove" ? (
+									<>
+										<h4>{values.name}</h4>
+										<pre className="worker-diagnostic">{values.text}</pre>
+										<p>
+											Review the saved instructions before confirming removal.
+											Existing sandbox copies are kept.
+										</p>
+									</>
+								) : prompt ? (
+									<>
+										<div className="field">
+											<label htmlFor="prompt-name">Add-on name</label>
+											<input
+												id="prompt-name"
+												value={values.name}
+												onChange={(event) => change("name", event.target.value)}
+											/>
+										</div>
+										<div className="field">
+											<label htmlFor="prompt-text">Instructions</label>
+											<textarea
+												id="prompt-text"
+												rows={12}
+												value={values.text}
+												onChange={(event) => change("text", event.target.value)}
+											/>
+											<p className="field-help">
+												Saved privately in Library. Existing sandbox copies keep
+												their own instructions.
+											</p>
+										</div>
+									</>
+								) : values.action === "add" ? (
 									<>
 										<div className="field">
 											<label htmlFor="library-name">Library name</label>
@@ -484,7 +556,9 @@ export function LibraryView({
 									? "Saving…"
 									: identity.revision
 										? "Draft saved on this computer"
-										: "Choose the package source to begin."}
+										: prompt
+											? "Write the instructions to begin."
+											: "Choose the package source to begin."}
 							</span>
 						</div>
 						{review ? (
@@ -512,7 +586,7 @@ export function LibraryView({
 										? "Submitting…"
 										: unconfirmed
 											? "Retry exact submission"
-											: actionLabels[values.action]}
+											: actionLabel}
 								</button>
 							</>
 						) : (
@@ -530,7 +604,11 @@ export function LibraryView({
 									disabled={busy}
 									onClick={() => void preview()}
 								>
-									{busy ? "Reviewing…" : "Review package action"}
+									{busy
+										? "Reviewing…"
+										: prompt
+											? "Review add-on changes"
+											: "Review package action"}
 								</button>
 							</>
 						)}
@@ -554,23 +632,25 @@ export function LibraryView({
 			) : (
 				<>
 					<nav className="library-tabs" aria-label="Library areas">
-						{Object.entries(kindLabels).map(([key, label]) => (
-							<button
-								key={key}
-								type="button"
-								className={
-									area === "packages" && kind === key ? "selected" : ""
-								}
-								aria-pressed={area === "packages" && kind === key}
-								onClick={() => {
-									setKind(key as Kind);
-									setArea("packages");
-								}}
-							>
-								{label}
-							</button>
-						))}
-						{["Skills", "AWS access", "System prompt add-ons"].map((label) => (
+						{Object.entries(kindLabels)
+							.filter(([key]) => key !== "prompt")
+							.map(([key, label]) => (
+								<button
+									key={key}
+									type="button"
+									className={
+										area === "packages" && kind === key ? "selected" : ""
+									}
+									aria-pressed={area === "packages" && kind === key}
+									onClick={() => {
+										setKind(key as Kind);
+										setArea("packages");
+									}}
+								>
+									{label}
+								</button>
+							))}
+						{["Skills", "AWS access"].map((label) => (
 							<button
 								key={label}
 								type="button"
@@ -581,6 +661,19 @@ export function LibraryView({
 								{label}
 							</button>
 						))}
+						<button
+							type="button"
+							aria-pressed={area === "packages" && kind === "prompt"}
+							className={
+								area === "packages" && kind === "prompt" ? "selected" : ""
+							}
+							onClick={() => {
+								setKind("prompt");
+								setArea("packages");
+							}}
+						>
+							System prompt add-ons
+						</button>
 					</nav>
 					{area === "packages" ? (
 						<>
@@ -599,13 +692,14 @@ export function LibraryView({
 									disabled={busy || !data}
 									onClick={() => void open(initial(kind))}
 								>
-									<Plus size={18} /> Install {kind}…
+									<Plus size={18} />{" "}
+									{kind === "prompt" ? "New add-on…" : `Install ${kind}…`}
 								</button>
 							</div>
 							<p className="quiet">
-								Library updates prepare packages for new sandboxes and explicit
-								source updates. They keep running sandboxes and their applied
-								snapshots.
+								{kind === "prompt"
+									? "Save extra instructions to reuse in your sandboxes. Editing or removing a Library add-on keeps copies already assigned to sandboxes."
+									: "Library updates prepare packages for new sandboxes and explicit source updates. They keep running sandboxes and their applied snapshots."}
 							</p>
 							{loading ? (
 								<p role="status">
@@ -638,11 +732,13 @@ export function LibraryView({
 												<p>{item.description}</p>
 											</div>
 											<p className="quiet">
-												{item.builtin
-													? "Built in · updated with Factory"
-													: item.commit
-														? `Git commit ${item.commit.slice(0, 12)}`
-														: "Installed from a local folder"}
+												{item.kind === "prompt"
+													? "Saved instructions"
+													: item.builtin
+														? "Built in · updated with Factory"
+														: item.commit
+															? `Git commit ${item.commit.slice(0, 12)}`
+															: "Installed from a local folder"}
 											</p>
 											{item.error ? (
 												<p className="error">{item.error}</p>
@@ -652,22 +748,30 @@ export function LibraryView({
 													<button
 														type="button"
 														disabled={busy}
-														aria-label={`Fetch update for ${item.name}`}
+														aria-label={
+															item.kind === "prompt"
+																? `Edit add-on ${item.name}`
+																: `Fetch update for ${item.name}`
+														}
 														onClick={() => void open(item.values as Values)}
 													>
-														Fetch update…
+														{item.kind === "prompt" ? "Edit…" : "Fetch update…"}
 													</button>
 												) : null}
 												{item.remove_values ? (
 													<button
 														type="button"
 														disabled={busy}
-														aria-label={`Unregister ${item.name}`}
+														aria-label={
+															item.kind === "prompt"
+																? `Remove add-on ${item.name}`
+																: `Unregister ${item.name}`
+														}
 														onClick={() =>
 															void open(item.remove_values as Values)
 														}
 													>
-														Unregister…
+														{item.kind === "prompt" ? "Remove…" : "Unregister…"}
 													</button>
 												) : null}
 											</div>
@@ -676,8 +780,9 @@ export function LibraryView({
 							</div>
 							{data && !data.packages.some((item) => item.kind === kind) ? (
 								<p>
-									No packages in this area. Install a trusted package to add
-									one.
+									{kind === "prompt"
+										? "No add-ons saved. Create one to reuse its instructions in your sandboxes."
+										: "No packages in this area. Install a trusted package to add one."}
 								</p>
 							) : null}
 						</>

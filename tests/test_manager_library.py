@@ -6,12 +6,13 @@ from pathlib import Path
 import secrets
 import shutil
 import signal
+import stat
 import tempfile
 import time
 import unittest
 from unittest.mock import patch
 
-from ai_sandbox_factory import host_platform, manager_application, manager_jobs, manager_library, manager_lifecycle, registry, sandbox
+from ai_sandbox_factory import host_platform, manager_application, manager_jobs, manager_library, manager_lifecycle, prompt_library, registry, sandbox
 from ai_sandbox_factory.sandbox_options import write_json
 
 
@@ -79,6 +80,147 @@ class Library(unittest.TestCase):
                     self.assertEqual(self.app.library_apply(body, self.session)['id'], installed['id'])
                 self.assertIn('source', review['values'])
         self.assertEqual(len(self.app.store.list('drafts')), 6)
+
+    def test_prompt_create_edit_remove_keep_full_drafts_and_existing_sandbox_copy(self):
+        values = {'kind': 'prompt', 'action': 'add', 'name': 'Research <sources>', 'text': 'Use primary sources.\n\nInclude dates and links.', 'key': ''}
+        review, body, result = self.run_values(values)
+        self.assertEqual(result['status'], 'succeeded', result)
+        self.assertEqual(review['registry_dir'], str(registry.root().resolve()))
+        key, saved = next(iter(prompt_library.entries().items()))
+        state = self.root / 'saved-sandbox'
+        prompt_library.assign(state, saved)
+        row = next(row for row in self.app.library()['packages'] if row['kind'] == 'prompt')
+        edited = {**row['values'], 'name': 'Revised research', 'text': 'Read the original report.\nPreserve this second line.'}
+        review, _, result = self.run_values(edited)
+        self.assertEqual(result['status'], 'succeeded', result)
+        self.assertEqual(review['before'], saved)
+        self.assertEqual(prompt_library.entries()[key]['text'], edited['text'])
+        self.assertEqual(prompt_library.selection(state), saved)
+        row = next(row for row in self.app.library()['packages'] if row['kind'] == 'prompt')
+        _, _, result = self.run_values(row['remove_values'])
+        self.assertEqual(result['status'], 'succeeded', result)
+        self.assertEqual(prompt_library.entries(), {})
+        self.assertEqual(prompt_library.selection(state), saved)
+        self.assertEqual(len(self.app.store.list('drafts')), 3)
+        with patch.object(manager_lifecycle, 'launch', side_effect=AssertionError('Replayed saved instructions')):
+            self.assertEqual(self.app.library_apply(body, self.session)['status'], 'succeeded')
+
+    def test_prompt_partial_draft_stale_review_and_native_compare_before_write(self):
+        values = {'kind': 'prompt', 'action': 'add', 'name': '', 'text': 'Unfinished\nprivate instructions', 'key': ''}
+        draft = self.app.library_draft({'id': secrets.token_hex(16), 'revision': 0, 'values': values})
+        with self.assertRaisesRegex(ValueError, 'Enter a name'):
+            self.app.library_review({'draft': draft['id'], 'revision': 1}, self.session)
+        self.assertEqual(self.app.draft(draft['id'])['sections'][0]['values']['text'], values['text'])
+        key = prompt_library.save('Original', 'Keep these instructions.')
+        row = next(row for row in self.app.library()['packages'] if row['kind'] == 'prompt')
+        _, body = self.review({**row['values'], 'text': 'Proposed edit.'})
+        prompt_library.save('Newer edit', 'Keep the newer instructions.', key)
+        with self.assertRaisesRegex(ValueError, 'changed after review'):
+            self.app.library_apply(body, self.session)
+        current = prompt_library.entries()[key]
+        revision = prompt_library.revision(current)
+        prompt_library.save('Latest edit', 'Keep the latest instructions.', key)
+        for operation in (lambda: prompt_library.save('Old', 'Stale', key, expected=revision),
+                          lambda: prompt_library.remove(key, expected=revision)):
+            with self.assertRaises(registry.RegistryChanged):
+                operation()
+        self.assertEqual(prompt_library.entries()[key]['text'], 'Keep the latest instructions.')
+        state = self.root / 'saved-sandbox'
+        prompt_library.assign(state, current)
+        with self.assertRaises(registry.RegistryChanged):
+            prompt_library.assign(state, None, expected={'name': 'Stale', 'text': 'Stale'})
+        self.assertEqual(prompt_library.selection(state), current)
+
+    def test_prompt_commit_with_lost_native_reply_is_uncertain_and_not_replayed(self):
+        values = {'kind': 'prompt', 'action': 'add', 'name': 'Retained after interruption', 'text': 'Keep all of this text.\nSecond line.', 'key': ''}
+        _, body = self.review(values)
+        save = prompt_library.save
+        def lost_reply(name, text, key=None, *, expected=prompt_library._UNREVIEWED, expected_root=None):
+            save(name, text, key, expected=expected, expected_root=expected_root)
+            raise OSError('Synthetic lost prompt save reply')
+        with patch.object(prompt_library, 'save', side_effect=lost_reply), patch.object(manager_lifecycle, 'launch', side_effect=self.inline):
+            result = self.app.library_apply(body, self.session)
+        self.assertEqual(result['status'], 'uncertain', result)
+        self.assertIn('Synthetic lost prompt save reply', result['error'])
+        with patch.object(prompt_library, 'save', side_effect=AssertionError('Duplicated prompt save')):
+            self.assertEqual(self.app.library_apply(body, self.session)['id'], result['id'])
+        self.assertEqual(next(iter(prompt_library.entries().values()))['text'], values['text'])
+
+    def test_prompt_native_write_rejects_retargeted_library_alias(self):
+        first, second, alias = (self.root / name for name in ('first-library', 'second-library', 'library-alias'))
+        first.mkdir()
+        second.mkdir()
+        alias.symlink_to(first, target_is_directory=True)
+        with patch.dict(os.environ, SANDBOX_REGISTRY_DIR=str(alias)):
+            key = prompt_library.save('Original', 'Keep the original instructions.')
+            write_json(second / prompt_library.LIBRARY_FILE, prompt_library.entries())
+            before = (first / prompt_library.LIBRARY_FILE).read_bytes()
+            values = next(row['values'] for row in self.app.library()['packages'] if row['kind'] == 'prompt')
+            for action in ('add', 'update', 'remove'):
+                with self.subTest(action=action):
+                    request = ({'kind': 'prompt', 'action': 'add', 'key': '', 'name': 'New add-on', 'text': 'New instructions.'} if action == 'add'
+                               else {**values, 'action': action, **({'text': 'Proposed edit.'} if action == 'update' else {})})
+                    _, body = self.review(request)
+                    owner = prompt_library.remove if action == 'remove' else prompt_library.save
+                    def retarget(*args, **kwargs):
+                        self.assertEqual(kwargs['expected_root'], str(first.resolve()))
+                        alias.unlink()
+                        alias.symlink_to(second, target_is_directory=True)
+                        return owner(*args, **kwargs)
+                    with patch.object(prompt_library, 'remove' if action == 'remove' else 'save', side_effect=retarget), patch.object(manager_lifecycle, 'launch', side_effect=self.inline):
+                        result = self.app.library_apply(body, self.session)
+                    self.assertEqual(result['status'], 'failed', result)
+                    self.assertIn('Library directory changed', result['error'])
+                    self.assertEqual((first / prompt_library.LIBRARY_FILE).read_bytes(), before)
+                    self.assertEqual((second / prompt_library.LIBRARY_FILE).read_bytes(), before)
+                    alias.unlink()
+                    alias.symlink_to(first, target_is_directory=True)
+            self.assertIn(key, prompt_library.entries())
+
+    def test_prompt_directory_sync_failure_keeps_committed_instructions_and_uncertain_job(self):
+        with registry.locked() as base:
+            inode = base.stat().st_ino
+        _, body = self.review({'kind': 'prompt', 'action': 'add', 'name': 'Durable notes', 'text': 'Keep these instructions.', 'key': ''})
+        sync = os.fsync
+        def fail_directory(fd):
+            info = os.fstat(fd)
+            if stat.S_ISDIR(info.st_mode) and info.st_ino == inode:
+                raise OSError('Synthetic prompt directory sync failure')
+            return sync(fd)
+        with patch.object(os, 'fsync', side_effect=fail_directory), patch.object(manager_lifecycle, 'launch', side_effect=self.inline):
+            result = self.app.library_apply(body, self.session)
+        self.assertEqual(result['status'], 'uncertain', result)
+        self.assertIn('directory sync failure', result['error'])
+        self.assertEqual(next(iter(prompt_library.entries().values()))['text'], 'Keep these instructions.')
+        with patch.object(prompt_library, 'save', side_effect=AssertionError('Replayed an uncertain write')):
+            self.assertEqual(self.app.library_apply(body, self.session)['id'], result['id'])
+
+    def test_prompt_duplicate_names_are_known_refusals_and_legacy_keys_remain_data(self):
+        with registry.locked() as base:
+            write_json(base / prompt_library.LIBRARY_FILE, {'legacy / literal key': {'name': 'Original', 'text': 'Keep legacy instructions.'}})
+        row = next(row for row in self.app.library()['packages'] if row['kind'] == 'prompt')
+        self.assertEqual(row['values']['key'], 'legacy / literal key')
+        _, _, result = self.run_values({**row['values'], 'text': 'Updated legacy instructions.'})
+        self.assertEqual(result['status'], 'succeeded', result)
+        self.assertEqual(prompt_library.entries()['legacy / literal key']['text'], 'Updated legacy instructions.')
+        with self.assertRaisesRegex(prompt_library.InvalidPrompt, 'already exists'):
+            self.review({'kind': 'prompt', 'action': 'add', 'name': 'ORIGINAL', 'text': 'Duplicate', 'key': ''})
+        _, body = self.review({'kind': 'prompt', 'action': 'add', 'name': 'Concurrent name', 'text': 'My proposed instructions.', 'key': ''})
+        save = prompt_library.save
+        def competing_save(name, text, key=None, *, expected=prompt_library._UNREVIEWED, expected_root=None):
+            save(name, 'Keep the competing instructions.')
+            return save(name, text, key, expected=expected, expected_root=expected_root)
+        with patch.object(prompt_library, 'save', side_effect=competing_save), patch.object(manager_lifecycle, 'launch', side_effect=self.inline):
+            result = self.app.library_apply(body, self.session)
+        self.assertEqual(result['status'], 'failed', result)
+        self.assertIn('already exists', result['error'])
+        self.assertIn('Keep the competing instructions.', [row['text'] for row in prompt_library.entries().values()])
+        with registry.locked() as base:
+            write_json(base / prompt_library.LIBRARY_FILE, {'': {'name': 'Preserve', 'text': 'Keep these instructions.'}})
+        raw = (base / prompt_library.LIBRARY_FILE).read_bytes()
+        with self.assertRaisesRegex(ValueError, 'empty entry ID'):
+            prompt_library.entries()
+        self.assertEqual((base / prompt_library.LIBRARY_FILE).read_bytes(), raw)
 
     def test_url_credentials_are_rejected_in_drafts_reviews_and_legacy_metadata(self):
         for source in ('https://token@host.test/repo', 'HTTPS://name:synthetic-secret@host.test/repo',

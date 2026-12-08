@@ -360,8 +360,10 @@ def export(source, dest, ref=None, *, subdir=".", check=True, expected_source=No
 
 
 @contextmanager
-def locked():
-    base = root()
+def locked(*, expected_root=None):
+    base = root() if expected_root is None else root().resolve()
+    if expected_root is not None and str(base) != str(expected_root):
+        raise RegistryChanged('The Library directory changed after review. Reopen Library and review its current location; no entry was changed.')
     base.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (base / "registry.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)

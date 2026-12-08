@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from ai_sandbox_factory import manager, manager_application, registry, sandbox
+from ai_sandbox_factory import manager, manager_application, prompt_library, registry, sandbox
 from ai_sandbox_factory.sandbox_options import write_json
 
 
@@ -78,7 +78,7 @@ def check(output):
                 expect(page).to_have_title('AI Sandbox Factory')
                 def library(kind):
                     page.get_by_role('button', name='Library', exact=True).click()
-                    page.get_by_role('navigation', name='Library areas').get_by_role('button', name='Profiles' if kind == 'profile' else 'Provider plugins', exact=True).click()
+                    page.get_by_role('navigation', name='Library areas').get_by_role('button', name={'profile':'Profiles', 'provider':'Provider plugins', 'prompt':'System prompt add-ons'}[kind], exact=True).click()
                     expect(page.get_by_role('button', name='Refresh Library', exact=True)).to_be_enabled()
                 def submit(label):
                     with page.expect_response(lambda response: response.url.endswith('/api/library/apply')) as response:
@@ -87,6 +87,7 @@ def check(output):
                     accepted = response.value.json()
                     card = page.locator(f'[data-job-id="{accepted["id"]}"]')
                     expect(card.locator('p').first).to_contain_text('succeeded', timeout=60000)
+                    page.wait_for_function('() => !Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom)')
                     result = application.job(accepted['id'])
                     assert result['status'] == 'succeeded', result
                     return result
@@ -199,6 +200,55 @@ def check(output):
                 assert registry.installed('profile') == {}
                 assert sentinel.read_text() == 'Keep this source file.'
                 assert len(application.store.list('drafts')) == 6
+                library('prompt')
+                page.get_by_role('button', name='New add-on…', exact=True).click()
+                instructions = 'Use primary sources.\n\nTreat <script> and {{braces}} as literal text.'
+                page.get_by_label('Instructions', exact=True).fill(instructions)
+                page.get_by_role('button', name='Review add-on changes', exact=True).click()
+                expect(page.get_by_role('alert')).to_contain_text('Enter a name')
+                page.locator('.library-page .breadcrumb').click()
+                page.get_by_text('Saved Library drafts', exact=True).click()
+                page.get_by_role('button', name='Save add-on · Untitled add-on', exact=True).click()
+                expect(page.get_by_label('Instructions', exact=True)).to_have_value(instructions)
+                page.get_by_label('Add-on name', exact=True).fill('Browser notes <literal>')
+                page.set_viewport_size({'width':390, 'height':844})
+                field = page.get_by_label('Instructions', exact=True)
+                field.scroll_into_view_if_needed()
+                rectangle = field.bounding_box()
+                assert rectangle and rectangle['width'] > 0 and rectangle['height'] > 0 and rectangle['x'] >= 0 and rectangle['x'] + rectangle['width'] <= 390
+                actions = page.locator('.library-detail > footer').bounding_box()
+                assert actions and actions['height'] > 0 and rectangle['y'] + rectangle['height'] <= actions['y'], (rectangle, actions)
+                expect(page.get_by_role('button', name='Review add-on changes', exact=True)).to_be_in_viewport()
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                page.screenshot(path=str(output / 'prompt-narrow.png'))
+                page.set_viewport_size({'width':1536, 'height':1024})
+                page.get_by_role('button', name='Review add-on changes', exact=True).click()
+                expect(page.locator('pre')).to_have_text(instructions)
+                submit('Save add-on')
+                saved_prompt = next(iter(prompt_library.entries().values()))
+                copied_prompt = root / 'applied-prompt-copy'
+                prompt_library.assign(copied_prompt, saved_prompt)
+                library('prompt')
+                page.get_by_role('button', name='Edit add-on Browser notes <literal>', exact=True).click()
+                page.get_by_label('Add-on name', exact=True).fill('Edited browser notes')
+                page.get_by_label('Instructions', exact=True).fill('New instructions.\nKeep this second line.')
+                page.get_by_role('button', name='Review add-on changes', exact=True).click()
+                expect(page.locator('pre').first).to_have_text(instructions)
+                expect(page.locator('pre').nth(1)).to_have_text('New instructions.\nKeep this second line.')
+                submit('Save add-on')
+                library('prompt')
+                page.get_by_role('button', name='Remove add-on Edited browser notes', exact=True).click()
+                expect(page.get_by_role('heading', name='Add-on instructions', exact=True)).to_be_visible()
+                expect(page.get_by_text('Review the saved instructions before confirming removal.', exact=False)).to_be_visible()
+                expect(page.locator('pre')).to_have_text('New instructions.\nKeep this second line.')
+                expect(page.get_by_role('heading', name='Package source', exact=True)).to_have_count(0)
+                page.get_by_role('button', name='Review add-on changes', exact=True).click()
+                expect(page.get_by_role('button', name='Remove add-on', exact=True)).to_be_disabled()
+                page.get_by_label('Type Edited browser notes to remove this add-on', exact=True).fill('Edited browser notes')
+                submit('Remove add-on')
+                assert prompt_library.entries() == {}
+                assert prompt_library.selection(copied_prompt) == saved_prompt
+                assert len(application.store.list('drafts')) == 9
                 # A known admission refusal restores editing, without suggesting an unknown job.
                 library('provider')
                 page.get_by_role('button', name='Install provider…', exact=True).click()
@@ -214,7 +264,7 @@ def check(output):
                 expect(page.get_by_role('alert')).not_to_contain_text('Check Jobs')
                 expect(page.get_by_role('button', name='Back to editing', exact=True)).to_be_enabled()
                 expect(page.get_by_role('button', name='Retry exact submission', exact=True)).to_have_count(0)
-                assert len(application.store.list('jobs')) == 6
+                assert len(application.store.list('jobs')) == 9
                 page.get_by_role('button', name='Back to editing', exact=True).click()
                 expect(page.get_by_label('Library name', exact=True)).to_have_value('competing-provider')
                 registry.remove('provider', 'competing-provider')
@@ -246,6 +296,7 @@ def check(output):
                     'lost Apply reply reuses one exact job', 'incomplete draft survives failed preview and navigation', 'directory picker selects source',
                     'profile/provider snapshots and host source files preserved', 'removal needs exact package confirmation',
                     '390px form and fixed footer geometry', 'known admission refusal preserves editable draft',
+                    'multiline prompt draft recovery, complete before/after and confirmed removal preserve assigned copy',
                     'obsolete success/failure after view replacement ignored'], 'console_errors':errors,
                     'external_git_sources':[], 'external_inference_calls':0, 'jobs':len(application.store.list('jobs'))}
             except Exception:

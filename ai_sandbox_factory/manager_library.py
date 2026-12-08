@@ -6,21 +6,42 @@ import sys
 import time
 from urllib.parse import urlsplit
 
-from . import manager_jobs, manager_lifecycle, registry
+from . import manager_jobs, manager_lifecycle, prompt_library, registry
 from .manager_store import Store, identifier
 
 NAMESPACE = '@library'
 JOB_NAME = 'Library'
-FIELDS = frozenset(('kind', 'action', 'name', 'source', 'ref', 'subdir'))
+FIELDS = frozenset(('kind', 'action', 'name', 'source', 'ref', 'subdir', 'key', 'text'))
 ACTIONS = {'add': 'Install', 'update': 'Fetch update', 'remove': 'Unregister'}
+
+
+def title(values):
+    if values['kind'] == 'prompt':
+        return ('Remove add-on' if values['action'] == 'remove' else 'Save add-on') + ' · ' + (values['name'] or 'Untitled add-on')
+    return f'{ACTIONS[values["action"]]} {values["kind"]} · ' + (values['name'] or 'Untitled package')
+
+
+def record_revision(values, *, registrations=None, prompts=None):
+    if values['kind'] == 'prompt':
+        return prompt_library.revision((prompt_library.entries() if prompts is None else prompts).get(values['key']))
+    return registry.registration_revision(values['kind'], values['name'], data=registrations)
 
 
 def safe_values(values):
     if not isinstance(values, dict) or values.keys() - FIELDS or any(not isinstance(value, str) for value in values.values()):
         raise ValueError('Library drafts accept only package type, action, name, source, saved Git ref and subdirectory text. Credentials are not Library fields.')
     result = {'kind': 'profile', 'action': 'add', 'name': '', 'source': '', 'ref': '', 'subdir': '.', **values}
-    if result['kind'] not in registry.KINDS or result['action'] not in ACTIONS:
-        raise ValueError('Choose Profiles or Provider plugins, then Install, Fetch update or Unregister.')
+    if result['kind'] == 'prompt':
+        result = {'key': '', 'text': '', **result}
+        if result['action'] not in ACTIONS or result['source'] or result['ref'] or result['subdir'] != '.':
+            raise ValueError('Prompt add-ons accept a name and instructions, without a package source or Git ref.')
+        if '\x00' in result['text'] or any(not char.isprintable() for char in result['name']):
+            raise ValueError('Use a single-line prompt name and instructions without null characters. Your current text stays in this tab.')
+        return result
+    if result['kind'] not in registry.KINDS or result['action'] not in ACTIONS or values.get('key') or values.get('text'):
+        raise ValueError('Choose Profiles or Provider plugins for package operations, or System prompt add-ons to save instructions.')
+    result.pop('key', None)
+    result.pop('text', None)
     if any(ord(char) < 32 or ord(char) == 127 for value in result.values() for char in value):
         raise ValueError('Library fields must be single-line text without control characters. Keep your draft and correct the affected field.')
     source = result['source']
@@ -63,8 +84,12 @@ def metadata(application):
                 except ValueError:
                     item['error'] = 'The saved source may contain URL credentials or unsupported text. Its source is hidden; use the terminal Library to correct it. Applied sandboxes are kept.'
             packages.append(item)
+    for key, value in prompt_library.entries().items():
+        values = safe_values({'kind': 'prompt', 'action': 'update', 'key': key, **value})
+        packages.append({'kind': 'prompt', 'name': value['name'], 'description': value['text'][:160] + ('…' if len(value['text']) > 160 else ''), 'builtin': False,
+                         'values': values, 'remove_values': {**values, 'action': 'remove'}})
     return {'packages': packages, 'drafts': [{key: row[key] for key in ('id', 'revision', 'updated')}
-        | {'label': f'{ACTIONS[row["sections"][0]["values"]["action"]]} {row["sections"][0]["values"]["kind"]} · ' + (row['sections'][0]['values'].get('name') or 'Untitled package')}
+        | {'label': title(row['sections'][0]['values'])}
         for row in application.store.list('drafts') if row['name'] == NAMESPACE]}
 
 
@@ -75,9 +100,25 @@ def save_draft(application, body):
         revision=body['revision'], sections=[{'section': 'library', 'values': safe_values(body['values'])}])
 
 
-def plan_values(values, registrations=None):
+def plan_values(values, registrations=None, prompts=None):
     values = safe_values(values)
     kind, name, action = values['kind'], values['name'], values['action']
+    if kind == 'prompt':
+        prompts = prompt_library.entries() if prompts is None else prompts
+        value = prompt_library.prompt({'name': name, 'text': values['text']})
+        if action != 'remove' and any(row['name'].casefold() == value['name'].casefold() for key, row in prompts.items() if key != values['key']):
+            raise prompt_library.InvalidPrompt('name', 'An add-on with that name already exists. Choose another name or edit its existing entry.')
+        if action == 'add' and values['key']:
+            raise ValueError('A new prompt add-on must not replace an existing entry. Use its Edit action instead.')
+        if action != 'add':
+            if not values['key']:
+                raise ValueError('Choose the exact saved prompt add-on to edit or remove; its entry ID must not be empty.')
+            previous = prompts.get(values['key'])
+            if previous is None:
+                raise ValueError('This prompt add-on was removed. Keep this draft and save it as a new add-on instead.')
+            if action == 'remove' and previous != value:
+                raise ValueError('The prompt add-on selected for removal changed. Review its current name and instructions before removing it.')
+        return {**values, **value}
     if not registry.NAME.fullmatch(name):
         raise ValueError(f'Library package name {name!r} cannot be used. {registry.NAME_ERROR}')
     builtin = Path(registry.__file__).parent / ('profiles' if kind == 'profile' else 'providers') / name
@@ -114,15 +155,18 @@ def preview(application, body, session):
     if (not draft or draft['name'] != NAMESPACE or draft['instance'] != application.store.identity
             or draft['revision'] != body['revision']):
         raise ValueError('The Library draft changed or belongs to another Factory root. Resume its current saved revision; your edits are kept.')
-    registrations = registry.read_registry(registry.root())
-    values = plan_values(draft['sections'][0]['values'], registrations)
+    is_prompt = draft['sections'][0]['values'].get('kind') == 'prompt'
+    registrations = {} if is_prompt else registry.read_registry(registry.root())
+    prompts = prompt_library.entries() if is_prompt else {}
+    values = plan_values(draft['sections'][0]['values'], registrations, prompts)
     directory = str(registry.root().resolve())
-    revision = registry.registration_revision(values['kind'], values['name'], data=registrations)
-    source = registry.source_url(values['source']) if values['action'] != 'remove' else ''
+    revision = record_revision(values, registrations=registrations, prompts=prompts)
+    source = registry.source_url(values['source']) if values['kind'] != 'prompt' and values['action'] != 'remove' else ''
     local_source = source if source and Path(source).is_dir() else None
     plan = {'values': values, 'registry_dir': directory, 'local_source': local_source,
-            'title': f'{ACTIONS[values["action"]]} {values["kind"]} · {values["name"]}',
-            'completion': f'{values["kind"].capitalize()} {values["name"]!r} ' + ('unregistered.' if values['action'] == 'remove' else 'installed in Library.')}
+            'title': title(values),
+            'completion': (f'Prompt add-on {values["name"]!r} ' + ('removed from Library.' if values['action'] == 'remove' else 'saved in Library.')
+                           if values['kind'] == 'prompt' else f'{values["kind"].capitalize()} {values["name"]!r} ' + ('unregistered.' if values['action'] == 'remove' else 'installed in Library.'))}
     key = secrets.token_hex(16)
     saved = {'id': key, 'kind': 'library', 'root': application.store.identity, 'name': JOB_NAME,
              'instance': application.store.identity, 'revision': revision, 'operation_digest': manager_jobs.digest(plan),
@@ -132,9 +176,12 @@ def preview(application, body, session):
         'Fetches and validates the requested source on Apply. A local folder uses its current contents; a Git repository without a saved ref uses its current default branch. This review does not fetch or inspect new package files.',
         'A profile may also fetch a remote Git repository declared by its manifest. Manifest-selected host folders are not imported. Git uses your host sign-in.',
         'Packages are trusted build inputs. Factory does not run their code on the host.'])
+    if values['kind'] == 'prompt':
+        notes = ['Changes only this Library add-on. Existing sandbox copies, project files, saved chats and drafts are kept.']
     return {'id': key, 'title': plan['title'], 'values': values, 'notes': notes,
+            'registry_dir': directory, 'before': prompts.get(values.get('key')) if values['kind'] == 'prompt' else None,
             'resolved_source': local_source if local_source != values['source'] else '',
-            'kept': ['Running sandboxes, applied package snapshots, project files, private homes and saved chats are kept.'],
+            'kept': ['Existing sandbox prompt copies, project files, private homes, saved chats and drafts are kept.'] if values['kind'] == 'prompt' else ['Running sandboxes, applied package snapshots, project files, private homes and saved chats are kept.'],
             'confirmation': values['name'] if values['action'] == 'remove' else ''}
 
 
@@ -146,13 +193,17 @@ def checked(store, saved, job=None):
         raise ValueError('This Library review no longer matches its Factory root, package registry or exact operation. Open Library and review again; no package was changed.')
     if job and any(job[field] != saved[field] for field in ('root', 'name', 'instance', 'revision', 'operation_digest')):
         raise ValueError('The Library worker no longer matches its admitted review. No package was changed.')
-    registrations = registry.read_registry(registry.root())
-    values = plan_values(plan['values'], registrations)
+    is_prompt = plan['values']['kind'] == 'prompt'
+    registrations = {} if is_prompt else registry.read_registry(registry.root())
+    prompts = prompt_library.entries() if is_prompt else {}
+    values = plan_values(plan['values'], registrations, prompts)
     if values != plan['values']:
         raise ValueError('The reviewed package source changed directory targets. Refresh Library and review the current folder before applying; no files were imported.')
     if plan['local_source'] is not None and registry.source_url(values['source']) != plan['local_source']:
         raise ValueError('The reviewed local source changed directory targets. Review its current resolved folder before applying; no files were imported.')
-    if registry.registration_revision(values['kind'], values['name'], data=registrations) != saved['revision']:
+    if record_revision(values, registrations=registrations, prompts=prompts) != saved['revision']:
+        if is_prompt:
+            raise ValueError(f'Prompt add-on {values["name"]!r} changed after review. Review its current instructions before applying; no add-on was changed.')
         raise ValueError(f'The Library registration {values["name"]!r} changed after review. Refresh Library and review its current source; no package was changed.')
     return plan
 
@@ -211,7 +262,12 @@ def execute(root, key, fd):
             manager_jobs.publish(store, key, {'status': 'running', 'steps': steps})
             values = plan['values']
             started = True
-            if values['action'] == 'add':
+            if values['kind'] == 'prompt':
+                if values['action'] == 'remove':
+                    prompt_library.remove(values['key'], expected=saved['revision'], expected_root=plan['registry_dir'])
+                else:
+                    prompt_library.save(values['name'], values['text'], values['key'] or None, expected=saved['revision'], expected_root=plan['registry_dir'])
+            elif values['action'] == 'add':
                 registry.add(values['kind'], values['name'], values['source'], values['ref'] or None,
                              subdir=values['subdir'] or '.', expected=saved['revision'], expected_source=plan['local_source'])
             elif values['action'] == 'update':
@@ -224,9 +280,13 @@ def execute(root, key, fd):
             return True
         except BaseException as error:
             uncertain = returned
-            if started and not returned and not isinstance(error, registry.RegistryChanged):
+            if started and not returned and not isinstance(error, (registry.RegistryChanged, prompt_library.InvalidPrompt)):
                 try:
-                    uncertain = registry.registration_revision(saved['plan']['values']['kind'], saved['plan']['values']['name']) != saved['revision']
+                    uncertain = record_revision(saved['plan']['values']) != saved['revision']
+                    # A new add-on receives its ID inside the native save. An interrupted
+                    # write may have committed even though this worker never got the ID.
+                    if saved['plan']['values']['kind'] == 'prompt' and not saved['plan']['values']['key']:
+                        uncertain = True
                 except (OSError, ValueError):
                     uncertain = True
             status = 'uncertain' if uncertain else 'failed'

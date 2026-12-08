@@ -1293,3 +1293,6 @@
 	grid-column: 1 / -1;
 	font-size: 14px;
 }
+:where(html) {
+	scroll-padding-bottom: var(--draft-scroll-reserve, 0px);
+}

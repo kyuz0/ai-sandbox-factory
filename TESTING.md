@@ -190,6 +190,12 @@ responses. Reviewed plain-folder copies reject file, directory and root symlink
 replacement after validation. The browser exercises failed review and known
 admission refusal, exact retry, explicit removal confirmation and the fixed action
 footer at 390 pixels. No remote Git source, container or model request is used.
+Prompt add-ons also exercise private multiline draft recovery, literal text in
+the complete before/after review, exact-name removal and preservation of assigned
+sandbox copies. Native tests force an alias change between review and write for
+create, edit and remove, and directory-sync failure after replacement. The latter
+keeps readable instructions and an uncertain job without replay. Duplicate names
+are rejected before review and when a competing save occurs during execution.
 
 Credential process cases gate the actual private stdin handoff and native
 credential subprocess boundary. They verify natural worker exit, retention of

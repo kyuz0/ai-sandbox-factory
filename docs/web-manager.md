@@ -171,7 +171,15 @@ Library operations appear in Jobs and keep their draft. If a submission reply is
 lost, **Retry exact submission** returns the same job. If a worker dies without
 confirming its effects, Jobs records an uncertain result and does not repeat it.
 A changed registration or local source target requires a fresh review.
-Skills, AWS access and system prompt add-ons still use the terminal Library.
+**System prompt add-ons** has its own Library area. **New add-on…** saves a name
+and multiline instructions. **Edit…** keeps a recoverable private draft and shows
+the complete current and proposed instructions before saving. **Remove…** shows
+the saved instructions and requires typing the exact add-on name. Editing or
+removing a Library entry keeps copies already assigned to sandboxes. Prompt-only
+Library operations do not contact a container or model. Sandbox assignment and
+creation selection still use the terminal manager in this prototype.
+
+Skills and AWS access still use the terminal Library.
 
 For Pi, open **More actions → Models**, or **Choose models** under Model Providers
 in Settings. Choose an existing host-local, hosted or installed provider
