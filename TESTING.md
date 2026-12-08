@@ -170,6 +170,22 @@ admission, config-only removal with a credential still present, constructor fail
 and post-write failure. The frontend API tests retain that distinction across
 HTTP refusals and lost transport.
 
+Library package management uses native registry workers with synthetic local
+folders and a local Git repository:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_library test_registry test_manager_lifecycle test_manager
+.venv/bin/python tests/browser_manager_library.py --output /tmp/factory-web-library
+```
+
+These checks install, update and unregister profiles and providers while keeping
+host sources, applied snapshots and saved drafts. They force registration changes,
+local source replacement, a lost Apply reply, worker death and obsolete metadata
+responses. Reviewed plain-folder copies reject file, directory and root symlink
+replacement after validation. The browser exercises failed review and known
+admission refusal, exact retry, explicit removal confirmation and the fixed action
+footer at 390 pixels. No remote Git source, container or model request is used.
+
 Credential process cases gate the actual private stdin handoff and native
 credential subprocess boundary. They verify natural worker exit, retention of
 both host locks after supervisor death, truncated-input rejection and recovery

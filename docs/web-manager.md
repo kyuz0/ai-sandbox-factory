@@ -141,8 +141,36 @@ credentials or a query string is hidden; replace that endpoint or disable its
 plugin to change it. Ordinary incomplete edits remain recoverable drafts.
 After installation, refresh a managed plugin's catalogue in Models. Custom
 adapters can be configured with `ai-sandbox-factory configure SANDBOX --provider PROVIDER`.
-Package installation and source updates still use the terminal Library in this
-prototype.
+Package installation and source updates are available in Library.
+
+## Library packages
+
+Open **Library → Profiles** or **Provider plugins** to install a trusted package
+from a Git HTTPS/SSH URL or a local folder. Give it a Library name, optionally
+choose a saved Git ref and enter its package subdirectory. **Browse source folder…**
+uses the host-folder picker. Incomplete edits save as recoverable Library drafts;
+switching pages keeps them. **Saved Library drafts** resumes an acknowledged save.
+
+**Review package action** shows the exact source and operation. Apply fetches and
+validates the package; review does not fetch or inspect new package files. A local
+folder uses its current contents. Git uses the saved ref, or the current default
+branch when none is saved. A profile can fetch an additional remote Git source
+declared by its manifest. Manifest-selected host folders are not imported through
+this reviewed operation. Use host Git sign-in; source fields cannot contain URL
+credentials, query strings or fragments.
+
+**Fetch update…** keeps the registered source, saved ref and subdirectory.
+Built-in packages update with Factory. **Unregister…** requires typing the package
+name and removes its Library registration. Downloaded and applied snapshots,
+running sandboxes, project files, private homes and saved conversations are kept.
+An existing sandbox adopts a newer package only through its explicit source-update
+workflow.
+
+Library operations appear in Jobs and keep their draft. If a submission reply is
+lost, **Retry exact submission** returns the same job. If a worker dies without
+confirming its effects, Jobs records an uncertain result and does not repeat it.
+A changed registration or local source target requires a fresh review.
+Skills, AWS access and system prompt add-ons still use the terminal Library.
 
 For Pi, open **More actions → Models**, or **Choose models** under Model Providers
 in Settings. Choose an existing host-local, hosted or installed provider

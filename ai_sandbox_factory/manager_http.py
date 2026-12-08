@@ -132,6 +132,14 @@ class HTTP:
                         value = await self.inventory()
                     elif request.method == 'POST' and path == '/api/folders/list':
                         value = await asyncio.to_thread(self.application.folders, body)
+                    elif request.method == 'GET' and path == '/api/library':
+                        value = await asyncio.to_thread(self.application.library)
+                    elif request.method == 'POST' and path == '/api/library/draft':
+                        value = await asyncio.to_thread(self.application.library_draft, body)
+                    elif request.method == 'POST' and path == '/api/library/review':
+                        value = await asyncio.to_thread(self.application.library_review, body, session)
+                    elif request.method == 'POST' and path == '/api/library/apply':
+                        value = await asyncio.to_thread(self.application.library_apply, body, session)
                     elif request.method == 'POST' and path == '/api/voice/catalogue':
                         value = await self.speech_catalogue(body)
                     elif request.method == 'GET' and path == '/api/creation':

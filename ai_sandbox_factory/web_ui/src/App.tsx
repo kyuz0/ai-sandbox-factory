@@ -17,6 +17,7 @@ import { api, pair, signOut } from "./api";
 import { ConnectionsView } from "./ConnectionsView";
 import { CreationView } from "./CreationView";
 import { JobsView } from "./JobsView";
+import { LibraryView } from "./LibraryView";
 import { type LifecycleAction, LifecycleView } from "./LifecycleView";
 import { ModelsView } from "./ModelsView";
 import { RequestView } from "./RequestView";
@@ -643,15 +644,16 @@ export function App() {
 								}}
 							/>
 						) : page === "library" ? (
-							<section className="empty-section">
-								<BookOpen size={30} />
-								<h2>Library management is available in the terminal</h2>
-								<p>
-									This prototype focuses on live sandboxes, recoverable settings
-									drafts and combined review. Installed packages and profiles
-									are kept.
-								</p>
-							</section>
+							<LibraryView
+								guard={guard}
+								onJobs={() => void navigate("jobs")}
+								onJob={() => {
+									guard.current = null;
+									selectionRequest.current += 1;
+									setPage("jobs");
+									void refresh();
+								}}
+							/>
 						) : (
 							<section className="form-section">
 								<h2>Paired with this computer</h2>

@@ -190,6 +190,9 @@ def observe(store, key):
     if job.get('kind') == 'request':
         from . import manager_requests
         return manager_requests.observe(store, job)
+    if job.get('kind') == 'library':
+        from . import manager_library
+        return manager_library.observe(store, job)
     if job.get('kind') in ('lifecycle', 'creation', 'models', 'connection'):
         from . import manager_lifecycle
         return manager_lifecycle.observe(store, job)

@@ -50,7 +50,7 @@ export function DiscardDialog({
 	onCancel: () => void;
 	onDiscard: () => void;
 	error: string;
-	kind?: "settings" | "creation" | "model" | "connection";
+	kind?: "settings" | "creation" | "model" | "connection" | "library";
 }) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	useEffect(() => {

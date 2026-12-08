@@ -43,7 +43,8 @@ A local native browser manager is also available as an [experimental prototype](
 It supports inventory, recoverable settings drafts, combined review and background
 settings Apply, model-request decisions, New and Copy, and reviewed Start, Stop,
 Open and Delete. It also configures hosted Pi model connections, reads model
-catalogues and reviews default chat and approval-model choices. Use the terminal
+catalogues, reviews default chat and approval-model choices, and manages profile
+and provider packages in Library. Use the terminal
 manager for terminal clients and specialized setup.
 
 ## Create a sandbox

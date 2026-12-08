@@ -133,7 +133,7 @@ def launch(store, job, lock_fd, *, private_input=None):
     try:
         if private_input is not None and (job.get('kind') != 'connection' or not isinstance(private_input, str)):
             raise ValueError('Private connection input can be sent only to its designated credential worker.')
-        child = operation_locks.factory_child(job['name'])
+        child = {} if job.get('kind') == 'library' else operation_locks.factory_child(job['name'])
         child['pass_fds'] = tuple(dict.fromkeys((*child.get('pass_fds', ()), lock_fd)))
         path = store.path / 'jobs' / f'{job["id"]}.log'
         with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600), 'w') as log:
@@ -142,7 +142,8 @@ def launch(store, job, lock_fd, *, private_input=None):
                 raise ValueError(f'The lifecycle diagnostic {path} must be a private regular file owned by your user. Correct its permissions before starting another review.')
             log.truncate(0)
             module = {'creation': 'ai_sandbox_factory.manager_creation', 'models': 'ai_sandbox_factory.manager_models',
-                      'connection': 'ai_sandbox_factory.manager_connections'}.get(job.get('kind'), 'ai_sandbox_factory.manager_lifecycle')
+                      'connection': 'ai_sandbox_factory.manager_connections',
+                      'library': 'ai_sandbox_factory.manager_library'}.get(job.get('kind'), 'ai_sandbox_factory.manager_lifecycle')
             process = subprocess.Popen(host_platform.python_command(module,
                 str(store.root), job['id'], str(lock_fd)), stdin=subprocess.PIPE,
                 stdout=log, stderr=log, text=True, start_new_session=True, **child)

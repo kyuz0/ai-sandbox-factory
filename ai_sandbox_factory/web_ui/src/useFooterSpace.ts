@@ -1,9 +1,10 @@
 import { useEffect, useRef } from "react";
 
 /** Reserve the measured action footer height, including wrapped narrow layouts. */
-export function useFooterSpace() {
+export function useFooterSpace(enabled = true) {
 	const footer = useRef<HTMLElement>(null);
 	useEffect(() => {
+		if (!enabled) return;
 		const element = footer.current;
 		const observer = new ResizeObserver(() => {
 			element
@@ -15,6 +16,6 @@ export function useFooterSpace() {
 		});
 		if (element) observer.observe(element);
 		return () => observer.disconnect();
-	}, []);
+	}, [enabled]);
 	return footer;
 }

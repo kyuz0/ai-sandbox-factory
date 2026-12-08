@@ -35,6 +35,22 @@ class Application:
         from . import manager_folders
         return manager_folders.listing(self.store.root, body)
 
+    def library(self):
+        from . import manager_library
+        return manager_library.metadata(self)
+
+    def library_draft(self, body):
+        from . import manager_library
+        return manager_library.save_draft(self, body)
+
+    def library_review(self, body, session):
+        from . import manager_library
+        return manager_library.preview(self, body, session)
+
+    def library_apply(self, body, session):
+        from . import manager_library
+        return manager_library.apply(self, body, session)
+
     def state(self, name):
         if not isinstance(name, str) or not SANDBOX_NAME.fullmatch(name):
             raise ValueError('Choose a saved sandbox by its listed name; directory paths are not sandbox names.')
