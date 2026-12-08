@@ -1,5 +1,5 @@
 import { ChevronDown } from "lucide-react";
-import { Fragment, useId, useState } from "react";
+import { Fragment, type ReactNode, useId, useState } from "react";
 import { editable, selectedMembers } from "./forms";
 import { SpeechModels } from "./SpeechModels";
 import type { Control, Field, Value, Values } from "./types";
@@ -197,6 +197,29 @@ function FieldInput({
 	);
 }
 
+function FieldGroup({
+	group,
+	children,
+}: {
+	group: NonNullable<Control["groups"]>[number];
+	children: ReactNode;
+}) {
+	const [open, setOpen] = useState(group.collapsed === false);
+	return (
+		<details
+			className="expand-group"
+			open={open}
+			onToggle={(event) => setOpen(event.currentTarget.open)}
+		>
+			<summary>
+				<ChevronDown size={18} />
+				{group.label}
+			</summary>
+			{children}
+		</details>
+	);
+}
+
 export function ControlFields({
 	control,
 	edits,
@@ -264,15 +287,11 @@ export function ControlFields({
 					{(control.groups || [])
 						.filter((group) => grouped.has(group.id))
 						.map((group) => (
-							<details className="expand-group" key={group.id}>
-								<summary>
-									<ChevronDown size={18} />
-									{group.label}
-								</summary>
+							<FieldGroup group={group} key={group.id}>
 								{fields(
 									control.fields.filter((field) => field.group === group.id),
 								)}
-							</details>
+							</FieldGroup>
 						))}
 				</>
 			)}

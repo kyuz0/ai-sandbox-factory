@@ -99,10 +99,15 @@ hosted/managed review separation, exact endpoint scopes, preserved newer
 assignments, private metadata projection and uncertain results without replay.
 The browser check retains a typed password and draft through Forget, refreshes
 both saved-key lists and forces a lost assignment reply. The runtime check creates
-one disposable sandbox through New, assigns its key through the actual companion,
+one disposable sandbox through New without local ports, then applies ports and
+memory together through Settings. It checks one completed configuration stage,
+the local provider and required gateway rule, and retained unrelated rules. It
+assigns its key through the actual companion,
 discovers an authenticated local HTTP fixture and uses installed Pi through the
 gateway. It disconnects the key, checks unchanged container identities and workspace
-contents, then removes its resources. These checks use no external inference.
+contents, disables discovery through Settings, and removes its resources. Local
+and voice groups retain their independent expansion while editing. These checks
+use no external inference.
 
 These checks reject secret-bearing endpoint drafts, bind password input to its
 review without persisting it, preserve newer companion assignments and distinguish

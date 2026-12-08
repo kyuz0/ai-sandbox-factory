@@ -100,3 +100,37 @@ def normalize(config, state, changes):
         if cached := curlie_catalog.metadata():
             result = {**result, 'curlie_list': cached['revision']}
     return result
+
+
+def local_port_changes(config, state, changes):
+    """Complete the explicit local-model form after combining section deltas."""
+    if 'local_model_ports' not in changes:
+        return changes
+    from . import sandbox, settings_transfer
+    value = changes['local_model_ports']
+    if value is not None and not isinstance(value, str):
+        raise ValueError('Host-local model ports must be text, such as 8000,8081 or 8000-8003. Leave the field empty to turn local models off.')
+    value = (value.strip() or None) if isinstance(value, str) else None
+    try:
+        ports = sandbox.local_model_ports(value) if value else []
+    except ValueError as error:
+        raise ValueError(f'Host-local model ports {value!r} cannot be used: {error}. Enter comma-separated ports or increasing ranges from 1 to 65535, or leave the field empty.') from None
+    providers = {row['name']: row.get('settings', {}) for row in config.get('model_providers', ())}
+    selected = changes.get('model_providers', providers)
+    if not isinstance(selected, dict):
+        raise ValueError('Provider choices must map installed provider names to their nonsecret settings. Reload Model Providers before reviewing.')
+    updated = settings_transfer.providers_for_local_ports(selected, value)
+    result = {**changes, 'local_model_ports': value or None}
+    if updated != providers:
+        result['model_providers'] = updated
+    else:
+        result.pop('model_providers', None)
+    # Use the draft's final destinations, not a baseline snapshot from one form.
+    text = result['allowlist'] if 'allowlist' in result else (Path(state) / 'allowlist.txt').read_text()
+    rules = sandbox.parse_rules(text)
+    for port in ports:
+        if ('local-model.internal', port) not in rules:
+            rules.append(('local-model.internal', port))
+    if rules != sandbox.parse_rules(text):
+        result['allowlist'] = '\n'.join(f'{host}:{port}' for host, port in rules)
+    return result

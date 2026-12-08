@@ -93,6 +93,13 @@ also unavailable because that workflow can recover an interrupted replacement.
 
 ## Model catalogues and choices
 
+Under **Settings → Model Providers → Local models**, enter the host-local server
+ports or ranges. The change joins edits from other settings areas in one review
+and Apply. Factory includes the local provider and required gateway destinations
+while keeping other network rules. Leave the ports empty to turn off local chat
+discovery. Voice input has its own service setting. Host-local connections require
+rootless Podman with Restricted networking.
+
 For Pi, open **More actions → Models**, or **Choose models** under Model Providers
 in Settings. Choose an existing host-local, hosted or installed provider
 connection. Search its saved catalogue and choose a default chat model. Azure

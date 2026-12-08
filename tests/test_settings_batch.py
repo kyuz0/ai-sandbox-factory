@@ -50,6 +50,97 @@ class CombinedSettings(unittest.TestCase):
         self.assertEqual(forward['changes']['memory'], '12g')
         self.assertEqual(self.config, original)
 
+    def test_local_ports_merge_final_destinations_and_keep_other_provider_settings(self):
+        self.config['model_providers'] = [{'name': 'fixture-plugin', 'settings': {'region': 'fixture-region'}}]
+        sections = [self.prepare('models', {'local_model_ports': '18080-18081'}),
+                    self.prepare('destinations', {'allowlist': 'new.example:443'}),
+                    self.prepare('resources', {'memory': '12g'})]
+        for selected in (sections, list(reversed(sections))):
+            with self.subTest(order=[key for key, _ in selected]):
+                plan = settings_batch.compose(self.config, self.state, selected)
+                self.assertEqual(plan['changes']['model_providers'], {'fixture-plugin': {'region': 'fixture-region'}, 'local': {}})
+                self.assertEqual(set(sandbox.parse_rules(plan['changes']['allowlist'])),
+                    {('new.example', 443), ('local-model.internal', 18080), ('local-model.internal', 18081)})
+                self.assertNotIn('old.example', plan['changes']['allowlist'])
+                self.assertEqual(plan['changes']['memory'], '12g')
+                self.assertEqual(plan['section_steps']['models'], ['configuration'])
+        self.assertEqual((self.state / 'allowlist.txt').read_text(), 'old.example:443\n')
+
+    def test_turning_off_ports_keeps_voice_and_existing_network_rules(self):
+        self.config.update(local_model_ports='18080', model_providers=[{'name': 'local', 'settings': {}},
+            {'name': 'fixture-plugin', 'settings': {'region': 'fixture-region'}}],
+            options={'voice_input': True, 'voice_input_source': 'local', 'voice_input_port': '18080', 'voice_input_model': 'fixture-asr'})
+        (self.state / 'allowlist.txt').write_text('old.example:443\nlocal-model.internal:18080\n')
+        plan = settings_batch.compose(self.config, self.state, [self.prepare('models', {'local_model_ports': ''})])
+        self.assertIsNone(plan['changes']['local_model_ports'])
+        self.assertEqual(plan['changes']['model_providers'], {'fixture-plugin': {'region': 'fixture-region'}})
+        self.assertNotIn('options', plan['changes'])
+        self.assertNotIn('allowlist', plan['changes'])
+        self.assertTrue(options(self.config['options'])['voice_input'])
+
+    def test_local_chat_and_voice_ports_share_the_final_gateway_configuration(self):
+        for prior_voice, selected_voice in ((None, '18081'), ('18082', '18081'), ('18082', None)):
+            with self.subTest(prior=prior_voice, selected=selected_voice):
+                self.config['options'] = {'voice_input': bool(prior_voice), 'voice_input_source': 'local',
+                    'voice_input_port': prior_voice or '', 'voice_input_model': 'fixture-asr'}
+                (self.state / 'allowlist.txt').write_text('old.example:443\n' +
+                    (f'local-model.internal:{prior_voice}\n' if prior_voice else ''))
+                write_json(self.state / 'config.json', self.config)
+                plan = settings_batch.compose(self.config, self.state, [self.prepare('models', {
+                    'local_model_ports': '18080', 'voice_input': bool(selected_voice),
+                    'voice_input_source': 'local', 'voice_input_port': selected_voice or '',
+                    'voice_input_model': 'fixture-asr'})])
+                expected = {('old.example', 443), ('local-model.internal', 18080)}
+                if selected_voice:
+                    expected.add(('local-model.internal', int(selected_voice)))
+                self.assertEqual(set(sandbox.parse_rules(plan['changes']['allowlist'])), expected)
+                self.assertEqual(settings_batch.preview(operations.Service(self.root), 'demo', plan)['runtime_effect'], 'replace')
+
+    def test_local_port_form_rejects_invalid_values_and_native_clients_without_mutation(self):
+        for value in ('70000', '18081-18080', 'bad-port'):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'Host-local model ports .*cannot be used'):
+                settings_batch.compose(self.config, self.state, [self.prepare('models', {'local_model_ports': value})])
+        native = {**self.config, 'primary_agent': 'codex'}
+        with self.assertRaisesRegex(ValueError, 'not available'):
+            settings_controls.prepare(native, self.state, 'models', {'local_model_ports': '18080'})
+        self.assertEqual((self.state / 'allowlist.txt').read_text(), 'old.example:443\n')
+
+    def test_disabling_ports_and_switching_to_unrestricted_uses_the_combined_choice(self):
+        self.config.update(local_model_ports='18080', model_providers=[{'name': 'local', 'settings': {}}])
+        plan = settings_batch.compose(self.config, self.state, [self.prepare('models', {'local_model_ports': ''}),
+            self.prepare('network', {'network': 'unrestricted'})])
+        self.assertIsNone(plan['changes']['local_model_ports'])
+        self.assertEqual(plan['changes']['model_providers'], {})
+        self.assertEqual(plan['changes']['allowlist'], '')
+        self.assertEqual(plan['changes']['network'], 'unrestricted')
+        write_json(self.state / 'config.json', self.config)
+        review = settings_batch.preview(operations.Service(self.root), 'demo', plan)
+        self.assertEqual(review['runtime_effect'], 'replace')
+        self.assertTrue(any('Unrestricted networking has no active allowlist.' in note for note in review['notes']))
+
+    def test_local_port_review_uses_native_preview_and_keeps_raw_update_validation(self):
+        plan = settings_batch.compose(self.config, self.state, [self.prepare('models', {'local_model_ports': '18080'})])
+        service = operations.Service(self.root)
+        review = settings_batch.preview(service, 'demo', plan)
+        self.assertEqual(review['runtime_effect'], 'replace')
+        self.assertTrue(any('adds their required destinations' in note for note in review['notes']))
+        # Raw CLI/API callers supply their intended rules explicitly. The form
+        # compiler adds destinations only for the reviewed form operation.
+        with self.assertRaisesRegex(ValueError, 'Add local-model.internal:18080 to the allowlist'):
+            service.preview_settings('demo', {'local_model_ports': '18080'})
+
+    def test_local_ports_use_native_engine_and_network_restrictions_and_trim_outer_space(self):
+        plan = settings_batch.compose(self.config, self.state, [self.prepare('models', {'local_model_ports': ' 18080 '})])
+        self.assertEqual(plan['changes']['local_model_ports'], '18080')
+        self.assertEqual(self.prepare('models', {'local_model_ports': '   '})[1]['changes'], {})
+        for config in ({**self.config, 'network': 'unrestricted'}, {**self.config, 'engine': 'docker'}):
+            with self.subTest(config={key: config[key] for key in ('engine', 'network')}), \
+                    self.assertRaisesRegex(ValueError, 'Host-local models require rootless Podman with restricted networking'):
+                settings_batch.compose(config, self.state, [('models', settings_controls.prepare(config, self.state, 'models', {'local_model_ports': '18080'}))])
+        with self.assertRaisesRegex(ValueError, 'Turn off Local models.*before choosing Unrestricted'):
+            settings_batch.compose(self.config, self.state, [self.prepare('models', {'local_model_ports': '18080'}),
+                self.prepare('network', {'network': 'unrestricted'})])
+
     def test_search_provider_edits_merge_with_mode_and_other_options(self):
         providers = {name: web_access.provider_settings(name, {'has_key': True})
                      for name in ('brave', 'tavily')}

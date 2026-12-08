@@ -63,7 +63,7 @@ def check(output):
                 page.goto(url)
                 page.get_by_role('button', name='New sandbox', exact=True).click()
                 for label, value in (('Sandbox name', name), ('Workspace folder', str(workspace)),
-                                     ('Memory limit', '4g'), ('Host-local model ports', str(server.server_port))):
+                                     ('Memory limit', '4g'), ('Host-local model ports', '')):
                     page.get_by_label(label, exact=True).fill(value)
                 for label, value in (('Coding agent', 'pi'), ('Container profile', 'base'), ('Container engine', 'podman'),
                                      ('Image setup', 'prebuilt'), ('Network mode', 'allowlist'), ('Editor', 'browser')):
@@ -88,7 +88,35 @@ def check(output):
                     idle()
                     return result
                 submit('Create and start sandbox', '/api/creation/apply')
+                original_rules = set(sandbox.parse_rules((state / name / 'allowlist.txt').read_text()))
+                def open_model_settings():
+                    page.get_by_role('button', name='Sandboxes', exact=True).click()
+                    row = page.get_by_role('row').filter(has=page.get_by_text(name, exact=True))
+                    row.get_by_role('button', name='Settings', exact=True).click()
+                    page.get_by_role('navigation', name='Settings areas').get_by_role('button', name='Model Providers', exact=False).click()
+                    expect(page.get_by_label('Host-local model ports', exact=True)).to_be_visible()
+                    expect(page.get_by_role('switch', name='Enable voice input in FrostPi', exact=True)).not_to_be_visible()
+                open_model_settings()
+                page.get_by_text('Voice input', exact=True).click()
+                page.get_by_label('Host-local model ports', exact=True).fill(str(server.server_port))
+                expect(page.get_by_role('switch', name='Enable voice input in FrostPi', exact=True)).to_be_visible()
+                page.get_by_role('navigation', name='Settings areas').get_by_role('button', name='Resources & environment', exact=False).click()
+                page.get_by_label('Memory limit', exact=True).fill('5g')
+                page.get_by_role('navigation', name='Settings areas').get_by_role('button', name='Network and Web Search', exact=False).click()
+                destinations = page.get_by_label('Additional allowed destinations', exact=True)
+                destinations.fill(destinations.input_value() + '\nfixture-preserved.example:443')
+                page.get_by_role('button', name='Review all changes', exact=True).click()
+                expect(page.get_by_role('heading', name='Review changes', exact=True)).to_be_visible()
+                expect(page.get_by_text('Connects selected host-local model ports', exact=False)).to_be_visible()
+                source_job = submit('Apply all changes', f'/api/sandboxes/{name}/apply')
+                assert sum(step['id'] == 'configuration' and step['status'] == 'completed' for step in source_job['steps']) == 1
                 config = service.config(name)
+                assert config['local_model_ports'] == str(server.server_port)
+                assert config['memory'] == '5g'
+                assert any(row['name'] == 'local' for row in config['model_providers'])
+                updated_rules = set(sandbox.parse_rules((state / name / 'allowlist.txt').read_text()))
+                assert original_rules <= updated_rules and ('local-model.internal', server.server_port) in updated_rules
+                assert ('fixture-preserved.example', 443) in updated_rules
                 dev, worker = sandbox.names(config)[0], inference.names(config)[0]
                 before = {container: sandbox.inspect(config, container)['Id'] for container in (dev, worker)}
                 def open_keys():
@@ -125,11 +153,24 @@ def check(output):
                 assert sentinel.read_text() == 'Keep this project.'
                 saved = ''.join(path.read_text(errors='replace') for path in (state / '.manager').rglob('*') if path.is_file() and path.suffix in ('.json', '.log'))
                 assert key not in saved, 'The entered key reached a manager record or log'
+                open_model_settings()
+                page.get_by_label('Host-local model ports', exact=True).fill('')
+                page.get_by_role('button', name='Review all changes', exact=True).click()
+                expect(page.get_by_text('Turns off local chat-model discovery.', exact=False)).to_be_visible()
+                disabled_job = submit('Apply all changes', f'/api/sandboxes/{name}/apply')
+                assert sum(step['id'] == 'configuration' and step['status'] == 'completed' for step in disabled_job['steps']) == 1
+                disabled = service.config(name)
+                assert disabled['local_model_ports'] is None
+                assert not any(row['name'] == 'local' for row in disabled['model_providers'])
+                assert set(sandbox.parse_rules((state / name / 'allowlist.txt').read_text())) == updated_rules
+                assert sentinel.read_text() == 'Keep this project.'
                 assert not errors, errors
                 result = {'status': 'passed', 'sandbox': name, 'flows': ['New through actual creation owner',
                     'native web key assignment', 'actual credential companion', 'authenticated local model discovery',
                     'installed Pi inference through gateway', 'native web disconnect', 'container identity preserved',
-                    'workspace preserved', 'workspace environment and manager storage exclude key'],
+                    'workspace preserved', 'workspace environment and manager storage exclude key',
+                    'local ports and memory changed in one existing-sandbox Apply', 'required gateway rule and local adapter included',
+                    'local and voice grouping and open state preserved', 'disabling discovery keeps unrelated network rules'],
                     'external_inference_calls': 0, 'synthetic_http_requests': len(server.requests), 'console_errors': errors}
             except Exception:
                 (output / 'failure.txt').write_text(page.locator('body').inner_text()[:18000])

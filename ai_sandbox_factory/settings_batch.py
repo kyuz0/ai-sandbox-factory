@@ -174,7 +174,13 @@ def compose(config, state, sections):
         combined['options'] = {**options(combined.get('options', config.get('options'))), **selected}
     else:
         combined.update(selected)
-    combined = settings_plan.normalize(config, state, combined)
+    combined = settings_plan.normalize(config, state, settings_plan.local_port_changes(config, state, combined))
+    if 'local_model_ports' in combined:
+        from . import sandbox
+        # Voice normalization also owns gateway destinations. Validate only
+        # after both chat and speech have contributed their final rules.
+        text = combined['allowlist'] if 'allowlist' in combined else (Path(state) / 'allowlist.txt').read_text()
+        sandbox.configure_local_gateway({**config, **combined}, combined['local_model_ports'], sandbox.parse_rules(text))
     return {'operation': 'batch', 'title': 'Settings changes', 'changes': combined,
             'groups': groups, 'sections': [row['id'] for row in groups],
             'section_steps': section_steps,
@@ -307,6 +313,10 @@ def preview(service, name, plan):
     reviewed_changes = {**changes, 'library_skills':changes.get('library_skills', [])} if plan.get('skill_import') else changes
     reviewed = service.preview_settings(name, reviewed_changes)
     notes = list(reviewed['notes']) if reviewed_changes else []
+    if 'local_model_ports' in changes:
+        notes.append('Connects selected host-local model ports through the model gateway and adds their required destinations. Other network rules are kept.'
+                     if changes['local_model_ports'] else 'Turns off local chat-model discovery. Voice input keeps its own speech-service setting.'
+                     + (' Unrestricted networking has no active allowlist.' if changes.get('network', config.get('network', 'allowlist')) == 'unrestricted' else ' Other network rules are kept.'))
     if plan.get('skill_replacements'):
         notes.append('Replaces the installed versions of: ' + ', '.join(plan['skill_replacements']) + '.')
     effect = reviewed['runtime_effect'] if reviewed_changes else 'none'

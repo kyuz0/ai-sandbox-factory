@@ -49,6 +49,15 @@ class Controls(unittest.TestCase):
         self.assertFalse(option_keys & controls.DEDICATED_OPTIONS.keys())
         self.assertFalse(config_keys & controls.DEDICATED_SETTINGS.keys())
 
+    def test_model_source_and_voice_controls_keep_separate_shared_groups(self):
+        descriptor = next(row for row in controls.describe(self.config, self.state) if row['id'] == 'models')
+        self.assertEqual([row['id'] for row in descriptor['groups']], ['local-models', 'voice-input'])
+        self.assertFalse(descriptor['groups'][0]['collapsed'])
+        self.assertTrue(descriptor['groups'][1]['collapsed'])
+        fields = {row['key']: row for row in descriptor['fields']}
+        self.assertEqual(fields['local_model_ports']['group'], 'local-models')
+        self.assertTrue(all(row['group'] == 'voice-input' for key, row in fields.items() if key != 'local_model_ports'))
+
     def test_agent_visibility_and_native_shortcuts(self):
         for agent in ('pi','codex','claude','agy'):
             config={**self.config,'primary_agent':agent}

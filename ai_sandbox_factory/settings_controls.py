@@ -89,6 +89,8 @@ def groups(config):
     if selected == 'pi':
         result['features'] = (settings_catalog.PI_FEATURES_LABEL, FEATURES)
         result['models'] = (settings_catalog.CATEGORIES['models'].label, (
+            Field('local_model_ports', 'Host-local model ports', 'text',
+                  help='Enter ports or ranges, for example 8000,8081 or 8000-8003. Leave empty to turn off local chat-model discovery. Factory adds the required model-gateway destinations; other network rules are kept.'),
             Field('voice_input', 'Enable voice input in FrostPi', option=True),
             Field('voice_input_source', 'Speech service', 'select', True, voice_input.SOURCES, depends='voice_input'),
             Field('voice_input_url', 'Transcription API base URL', 'text', True, depends='voice_input'),
@@ -115,10 +117,11 @@ def describe(config, state):
     if primary_workspace.agent(config) == 'pi':
         models = next(row for row in controls if row['id'] == 'models')
         models['status'] = ''
-        models['groups'] = [{'id': 'voice-input', 'label': settings_catalog.VOICE_INPUT.label,
+        models['groups'] = [{'id': 'local-models', 'label': settings_catalog.LOCAL_MODELS_LABEL, 'collapsed': False},
+                           {'id': 'voice-input', 'label': settings_catalog.VOICE_INPUT.label,
                              'state_field': 'voice_input', 'collapsed': True}]
         for field in models['fields']:
-            field['group'] = 'voice-input'
+            field['group'] = 'local-models' if field['key'] == 'local_model_ports' else 'voice-input'
         index = next(index for index,row in enumerate(controls) if row['id'] == 'approvals')
         controls.insert(index,browser_features.web_search(config))
     index = next(index for index,row in enumerate(controls) if row['id'] == 'resources')
@@ -171,6 +174,8 @@ def prepare(config, state, section, values):
             raise ValueError(f'{field.label} must contain a list of its options.')
         if field.kind not in ('checkbox','multi') and not isinstance(value, str):
             raise ValueError(f'{field.label} must be text.')
+        if key == 'local_model_ports':
+            value = value.strip()
         selected = value if field.kind == 'multi' else [value]
         if field.choices and any(item not in {value for _,value in field.choices} for item in selected):
             raise ValueError(f'Choose {field.label} from its listed options.')
@@ -209,7 +214,6 @@ DEDICATED_SETTINGS = {
     'extra_folders':'Host folder selection and mount grants.',
     'advisors':'Advisor selection and sign-in.',
     'env_file':'Host credential environment file selection.',
-    'local_model_ports':'Local model setup and connection checks.',
     'model_providers':'Provider setup, discovery and private credentials.',
     'curlie_list':'Website-list download and version selection.',
 }
