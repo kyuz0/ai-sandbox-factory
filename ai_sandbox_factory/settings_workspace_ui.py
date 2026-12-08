@@ -52,7 +52,10 @@ class Field(Vertical):
         else:
             yield Label(field['label'], markup=False)
             if kind == 'select':
-                yield Select(field['choices'], value=value, allow_blank=False, id='field-value')
+                choices = field['choices']
+                if value not in {item for _, item in choices}:
+                    choices = [('Saved choice unavailable', value), *choices]
+                yield Select(choices, value=value, allow_blank=False, id='field-value')
             elif kind == 'textarea':
                 yield TextArea(str(value or ''), id='field-value')
             elif kind == 'multi':

@@ -52,7 +52,7 @@ def job_status(state):
         result = settings_batch.read_result(state, job['id'])
         if result:
             job['steps'] = result['steps']
-            if not running and job['status'] == 'interrupted' and result.get('status') in ('succeeded', 'failed'):
+            if not running and job['status'] == 'interrupted' and result.get('status') in ('succeeded', 'failed', 'uncertain'):
                 job.update(status=result['status'], exit_code=0 if result['status'] == 'succeeded' else 1)
                 if result['status'] == 'succeeded':
                     job.pop('error', None)
@@ -62,9 +62,9 @@ def job_status(state):
                 for step in job['steps']:
                     if step['status'] == 'running':
                         step['status'] = 'uncertain'
-    if job.get('status') == 'failed' and operation_locks.in_use(Path(state).name):
+    if job.get('status') in ('failed', 'uncertain') and operation_locks.in_use(Path(state).name):
         job['error'] += ' Factory is still finishing an operation for this sandbox. Wait for it before retrying.'
-    if job['status'] in ('failed','interrupted'):
+    if job['status'] in ('failed','interrupted','uncertain'):
         job['output'] = diagnostic_output(state)
     return job
 
@@ -103,7 +103,7 @@ def start_job(state, plan, *, lock_fd=None, identifier=None, request_binding=Non
         if plan.get('operation', 'update') in ('update', 'batch'):
             write_json(path / 'changes.json', plan.get('changes', {}))
         request = {key:plan[key] for key in ('operation','packages','destination','profile_revision','skill_import',
-                                             'profile','groups','sections','clear_keys') if key in plan}
+                                             'profile','groups','sections','clear_keys','prompt') if key in plan}
         if request_binding and manager_job:
             raise ValueError('A settings job cannot use both model-request and web-review authority.')
         if manager_job:
@@ -307,18 +307,21 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=(), *, manager_job=N
                 if diagnostic:
                     print(diagnostic, flush=True)
             job.update(status='succeeded' if result.returncode == 0 else 'failed', exit_code=result.returncode)
+            if request.get('operation') == 'batch' and receipt and receipt['status'] == 'uncertain':
+                job.update(status='uncertain', error=receipt['error'])
             if result.returncode:
                 lines = (path / 'job.log').read_text(errors='replace').strip().splitlines()
                 detail = lines[-1] if lines else 'No diagnostic output.'
                 detail = re.sub(r'^(?:Error: |Update command exited with status -?\d+: )+', '', detail)
-                job['error'] = f'{job.get("title", "Settings change")} failed (exit {result.returncode}). ' + detail
+                if job['status'] != 'uncertain':
+                    job['error'] = f'{job.get("title", "Settings change")} failed (exit {result.returncode}). ' + detail
         except Exception as error:
             detail = str(error)
             for secret in keys.values():
                 if secret:
                     detail = detail.replace(secret,'[redacted]')
             job.update(status='failed', error=f'Could not run {job.get("title", "the settings change")}: {detail}. See {path / "job.log"}.')
-        if job['status'] == 'failed':
+        if job['status'] in ('failed', 'uncertain'):
             job['output'] = diagnostic_output(state)
         write_json(path / 'job.json', job)
         if manager_job:

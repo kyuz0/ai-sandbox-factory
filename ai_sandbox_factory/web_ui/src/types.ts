@@ -45,6 +45,7 @@ export interface Control {
 		collapsed?: boolean;
 		state_field?: string;
 	}[];
+	prompt_previews?: Record<string, { name: string; text: string }>;
 }
 export interface RequestSummary {
 	id?: string;

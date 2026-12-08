@@ -154,12 +154,17 @@ def describe(config, state):
                      'services': sorted(profile_services.selected(config)),
                      'fields': [] if editable else [{**field.describe(config, state), 'value': str(destination)}]})
     controls.append(connector_controls.describe(config, state))
+    from . import prompt_controls, prompt_library
+    controls.append(prompt_controls.describe(prompt_library.selection(state)))
     return controls
 
 
 def prepare(config, state, section, values):
     """Translate one form into existing CLI inputs, rejecting hidden/unknown keys."""
     from . import browser_features
+    if section == 'prompt':
+        from . import prompt_controls
+        return prompt_controls.prepare(state, values)
     if section.startswith('model-provider:'):
         from . import provider_controls
         return provider_controls.prepare(config, section, values)

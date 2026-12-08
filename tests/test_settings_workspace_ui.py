@@ -7,7 +7,7 @@ from threading import Event
 import unittest
 from unittest.mock import patch
 
-from textual.widgets import Button, Checkbox, Input, OptionList, Static
+from textual.widgets import Button, Checkbox, Input, OptionList, Select, Static, TextArea
 
 from ai_sandbox_factory import settings_controls, settings_draft
 from ai_sandbox_factory.settings_workspace_ui import Review, SettingsWorkspace
@@ -311,6 +311,50 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(model.query_one(Input).value, 'speech-demo')
             self.assertFalse(screen.query_one('#settings-review', Button).disabled)
             self.assertEqual(screen.model.forms()[0]['section'], 'models')
+
+    async def test_prompt_sources_keep_custom_buffer_across_navigation(self):
+        from ai_sandbox_factory import prompt_controls, prompt_library, registry
+        with patch.object(registry, 'root', return_value=self.root / 'library'):
+            key = prompt_library.save('Research', 'Use primary sources.')
+            descriptor = prompt_controls.describe(None)
+            choice = 'library:' + key + ':' + prompt_library.revision(prompt_library.entries()[key])
+            self.described.side_effect = lambda *_: copy.deepcopy([*descriptors(), descriptor])
+            app = WorkspaceApp(self.root)
+            async with app.run_test(size=(80, 24)) as pilot:
+                screen = await self.ready(app, pilot)
+                await screen.show_section('prompt')
+                await wait_for(pilot, lambda:bool(screen.fields) and all(field.is_mounted for field in screen.fields))
+                fields = {field.descriptor['key']:field for field in screen.fields}
+                fields['prompt_choice'].query_one(Select).value = 'custom'
+                await pilot.pause()
+                self.assertTrue(fields['prompt_text'].display)
+                fields['prompt_name'].query_one(Input).value = 'Keep this draft'
+                fields['prompt_text'].query_one(TextArea).load_text('First line.\nSecond line.')
+                await pilot.pause()
+                for selected in (choice, 'none', 'custom'):
+                    fields['prompt_choice'].query_one(Select).value = selected
+                    await pilot.pause()
+                    self.assertEqual(fields['prompt_text'].value(), 'First line.\nSecond line.')
+                    self.assertEqual(fields['prompt_text'].display, selected == 'custom')
+                await screen.show_section('resources')
+                await screen.show_section('prompt')
+                await wait_for(pilot, lambda:bool(screen.fields) and all(field.is_mounted for field in screen.fields))
+                values = {field.descriptor['key']:field.value() for field in screen.fields}
+                self.assertEqual(values, {'prompt_choice':'custom', 'prompt_name':'Keep this draft',
+                                          'prompt_text':'First line.\nSecond line.'})
+                self.assertFalse(screen.query_one('#settings-review', Button).disabled)
+
+    async def test_unavailable_prompt_source_keeps_its_exact_selection(self):
+        descriptor = dict(id='prompt', label='Custom system prompt add-on', fields=[dict(
+            key='prompt_choice', label='Prompt add-on', type='select', value='library:removed:revision',
+            choices=[('No add-on', 'none'), ('Custom instructions', 'custom')])])
+        self.described.side_effect = lambda *_: copy.deepcopy([*descriptors(), descriptor])
+        app = WorkspaceApp(self.root)
+        async with app.run_test(size=(80, 24)) as pilot:
+            screen = await self.ready(app, pilot)
+            await screen.show_section('prompt')
+            await wait_for(pilot, lambda:bool(screen.fields) and screen.fields[0].is_mounted)
+            self.assertEqual(screen.fields[0].query_one(Select).value, 'library:removed:revision')
 
     async def test_group_selection_filtering_and_rows_keep_hierarchy(self):
         app=WorkspaceApp(self.root)

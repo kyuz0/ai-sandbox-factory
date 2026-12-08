@@ -43,7 +43,8 @@ manager does not create example sandboxes or seed fictitious running containers.
 ## Create and copy
 
 Choose **New sandbox**, enter an existing workspace folder, and choose the coding
-agent, profile, resources, networking and editor. Pi can connect to the listed
+agent, profile, resources, networking and editor. Choose a Library prompt add-on,
+write custom instructions, or keep the agent’s usual prompt. Pi can connect to the listed
 host-local model ports. After creation, use **Model connections** to configure
 a hosted provider. Other dedicated connection forms still use the terminal manager.
 
@@ -176,8 +177,17 @@ and multiline instructions. **Edit…** keeps a recoverable private draft and sh
 the complete current and proposed instructions before saving. **Remove…** shows
 the saved instructions and requires typing the exact add-on name. Editing or
 removing a Library entry keeps copies already assigned to sandboxes. Prompt-only
-Library operations do not contact a container or model. Sandbox assignment and
-creation selection still use the terminal manager in this prototype.
+Library operations do not contact a container or model.
+
+In sandbox **Settings → Custom system prompt add-on**, choose a saved Library
+entry, keep the sandbox’s current copy, write custom instructions, or select
+**No add-on**. Custom name and instructions stay in the draft when you switch
+sources. Review shows the complete current and proposed text alongside changes
+from other areas. Apply saves a separate sandbox copy after any configuration
+changes. Prompt-only changes also work while stopped and do not replace the
+container. Pi reads the new instructions on its next turn; other agents use them
+when next opened. Copy settings keeps the source’s assigned copy. Changing or
+removing a Library entry after review does not alter the reviewed snapshot.
 
 Skills and AWS access still use the terminal Library.
 

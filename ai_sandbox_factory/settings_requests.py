@@ -145,6 +145,11 @@ def _receipt(state):
 
 def execution(plan):
     """The exact executable input covered by a request review and receipt."""
+    changes = plan.get('changes', {})
+    forbidden = {'prompt', 'prompt_choice', 'prompt_name', 'prompt_text', 'system_prompt'}
+    if (forbidden & plan.keys() or isinstance(changes, dict) and forbidden & changes.keys()
+            or any(row == 'prompt' or isinstance(row, dict) and row.get('id') == 'prompt' for row in plan.get('steps', []))):
+        raise ValueError('Settings requests cannot change prompt add-ons. Use manual Factory settings for those instructions.')
     operation = plan.get('operation', 'update')
     if operation == 'update':
         return plan['changes']
@@ -152,7 +157,7 @@ def execution(plan):
         return {'operation': operation, 'packages': system_packages.package_names(plan['packages'])}
     if operation == 'batch':
         if plan.get('profile') or plan.get('skill_import') or plan.get('web_keys') or plan.get('clear_keys'):
-            raise ValueError('Settings requests cannot change profiles, import skills or supply credentials.')
+            raise ValueError('Settings requests cannot change profiles or prompt add-ons, import skills or supply credentials. Use manual Factory settings for those changes.')
         return {'operation': operation, 'changes': plan['changes'],
                 'packages': system_packages.package_names(plan['packages']) if plan.get('packages') else []}
     raise ValueError(f'Settings requests cannot run operation {operation!r}. Review the request again.')

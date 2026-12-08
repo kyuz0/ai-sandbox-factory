@@ -8,14 +8,14 @@ import time
 from types import SimpleNamespace
 
 from . import (cli_lifecycle, creation, editor_settings, folders, manager_jobs, manager_lifecycle,
-               operations, operation_locks, primary_workspace, registry, sandbox, settings_catalog)
+               operations, operation_locks, primary_workspace, prompt_controls, registry, sandbox, settings_catalog)
 from .manager_store import atomic_json, identifier, sandbox_instance
 from .sandbox_options import SANDBOX_NAME, SANDBOX_NAME_ERROR, options
 
 NAMESPACE = '@creation'
 TEXT_FIELDS = frozenset(('name', 'workspace', 'profile', 'primary_agent', 'primary_auth', 'network',
                         'memory', 'engine', 'image_source', 'editor', 'local_model_ports', 'working_directory',
-                        'source', 'source_instance', 'source_revision'))
+                        'source', 'source_instance', 'source_revision', *prompt_controls.FIELDS))
 BOOL_FIELDS = frozenset(('browser',))
 REVIEW_OPTIONS = {
     'approval-settings': {'approval_model': 'Reviewer model'},
@@ -47,6 +47,7 @@ def project(draft):
         'browser': options(draft.get('options'))['browser'],
         'extra_folders': folders.draft_rows(draft.get('extra_folders', [])),
         'working_directory': draft.get('working_directory') or '.',
+        **prompt_controls.defaults(draft.get('system_prompt')),
         'source': '', 'source_instance': '', 'source_revision': ''}
 
 
@@ -64,7 +65,8 @@ def metadata(application):
             fields = row['sections'][0]['values']
             drafts.append({key: row[key] for key in ('id', 'revision', 'updated')} | {
                 'label': fields.get('name') or 'Untitled sandbox', 'source': fields.get('source', '')})
-    return {'values': values, 'profiles': profiles, 'agents': list(primary_workspace.AGENTS.items()), 'drafts': drafts}
+    return {'values': values, 'profiles': profiles, 'agents': list(primary_workspace.AGENTS.items()), 'drafts': drafts,
+            'prompt': prompt_controls.describe(defaults.get('system_prompt'))}
 
 
 def template(application, name):
@@ -75,7 +77,7 @@ def template(application, name):
         values = project(draft)
         values.update(name='', workspace='', source=name, source_instance=instance,
                       source_revision=operations.copy_revision({'name': name, 'config': config}, application.store.root))
-        return {'values': values, 'profile': {'id': values['profile'],
+        return {'values': values, 'prompt': prompt_controls.describe(draft.get('system_prompt')), 'profile': {'id': values['profile'],
             'label': 'Applied profile · ' + config['profile']['name'],
             'agents': config['profile'].get('agents', list(primary_workspace.AGENTS) if config['profile']['name'] == 'base' else ['pi'])}}
 
@@ -132,6 +134,9 @@ def compile_draft(application, values):
         draft['extra_folders'] = folders.prepare_rows(values['extra_folders'], draft['workspace'], application.store.root,
             private_paths=[draft.get('pi_config')])
     draft['_reviewed_folders'] = True
+    if 'prompt_choice' in values:
+        current = draft.get('system_prompt') if source else operations.load_defaults().get('system_prompt')
+        draft['system_prompt'] = prompt_controls.resolve({key: values[key] for key in prompt_controls.FIELDS if key in values}, current)
     draft['options'] = options(draft.get('options'))
     draft['options']['browser'] = values.get('browser', draft['options']['browser'])
     if draft['network'] == 'unrestricted':
@@ -206,8 +211,9 @@ def review_groups(draft, profile):
         ('SSH destinations', '\n'.join(f'{row["alias"]}: {row["user"]}@{row["hostname"]}:{row["port"]}' for row in draft.get('ssh', {}).get('hosts', [])) or 'None'),
         ('AWS permissions', display(draft.get('aws_access'))),
         ('Advisors', ', '.join(draft.get('advisors', {}).get('providers', [])) or 'None')])
-    if draft.get('system_prompt'):
-        add(settings_catalog.CATEGORIES['system-prompt'].label, [('Name', draft['system_prompt']['name']), ('Instructions', draft['system_prompt']['text'])])
+    prompt = draft.get('system_prompt')
+    add(settings_catalog.CATEGORIES['system-prompt'].label, [('Add-on', prompt['name'] if prompt else settings_catalog.NO_SYSTEM_PROMPT_ADD_ON),
+        *([('Instructions', prompt['text'])] if prompt else [])])
     for category, fields in REVIEW_OPTIONS.items():
         label = settings_catalog.CATEGORIES[category].label
         group = next((row for row in groups if row['label'] == label), None)

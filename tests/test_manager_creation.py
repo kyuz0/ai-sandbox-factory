@@ -12,7 +12,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from ai_sandbox_factory import creation, host_platform, manager_creation, manager_lifecycle, manager_store, operation_locks, operations, sandbox
+from ai_sandbox_factory import creation, host_platform, manager_creation, manager_lifecycle, manager_store, operation_locks, operations, prompt_controls, prompt_library, sandbox
 from ai_sandbox_factory.manager_store import sandbox_instance
 from ai_sandbox_factory.sandbox_options import write_json
 import test_manager as fixture
@@ -77,6 +77,46 @@ class Creation(unittest.TestCase):
         self.assertEqual(sandbox.parse_rules(draft['allowlist']), [('local-model.internal', 18080), ('local-model.internal', 18081)])
         self.assertIn('local-model.internal:18080', json.dumps(review))
         self.assertEqual(self.app.draft(saved['id'])['revision'], 1)
+
+    def test_creation_prompt_choice_materializes_a_snapshot_and_keeps_custom_buffer(self):
+        with patch.dict(os.environ, SANDBOX_REGISTRY_DIR=str(self.root / 'library')):
+            key = prompt_library.save('Research', 'Use primary sources.\nKeep dates.')
+            selected = prompt_library.entries()[key]
+            choice = 'library:' + key + ':' + prompt_library.revision(selected)
+            value = {**self.values, 'prompt_choice': choice, 'prompt_name': 'Keep this custom buffer', 'prompt_text': 'Unfinished\ncustom instructions.'}
+            saved, review, body = self.reviewed(value)
+            plan = self.app.store.get('reviews', review['id'])
+            self.assertEqual(plan['plan']['draft']['system_prompt'], selected)
+            self.assertIn('Use primary sources.', json.dumps(review))
+            self.assertEqual(self.app.draft(saved['id'])['sections'][0]['values'], value)
+            prompt_library.save('New Library version', 'New instructions.', key)
+            manager_creation.check_inputs(self.app, plan)
+            self.assertEqual(plan['plan']['draft']['system_prompt'], selected)
+            with self.assertRaisesRegex(ValueError, 'changed or was removed'):
+                self.reviewed(value)
+
+    def test_creation_custom_prompt_validation_is_deferred_and_saved_choice_needs_a_source(self):
+        value = {**self.values, 'prompt_choice': 'custom', 'prompt_name': '', 'prompt_text': 'Keep this incomplete draft.'}
+        draft = self.app.creation_draft({'id': secrets.token_hex(16), 'revision': 0, 'values': value})
+        with self.assertRaisesRegex(ValueError, 'custom name and instructions'):
+            self.app.creation_review({'draft': draft['id'], 'revision': 1}, 'session')
+        self.assertEqual(self.app.draft(draft['id'])['sections'][0]['values'], value)
+        with self.assertRaisesRegex(ValueError, 'changed or was removed'):
+            self.reviewed({**self.values, 'prompt_choice': 'saved:' + prompt_library.revision({'name': 'Forged', 'text': 'Forged'})})
+
+    def test_copy_prompt_can_be_kept_changed_or_cleared_without_modifying_source(self):
+        source = {'name': 'Source instructions', 'text': 'Keep this source copy.'}
+        write_json(self.state / 'config.json', {**self.config, 'profile': sandbox.load_profile('base'), 'workspace': str(self.workspace)})
+        prompt_library.assign(self.state, source)
+        value = self.app.creation_template({'source': 'example'})['values']
+        self.assertEqual(value['prompt_choice'], prompt_controls.defaults(source)['prompt_choice'])
+        value.update(name='copied', workspace=str(self.workspace))
+        for changes, expected in (({}, source), ({'prompt_choice': 'none'}, None),
+                                  ({'prompt_choice': 'custom', 'prompt_name': 'New copy', 'prompt_text': 'New instructions.'}, {'name': 'New copy', 'text': 'New instructions.'})):
+            with self.subTest(changes=changes):
+                _, review, _ = self.reviewed({**value, **changes})
+                self.assertEqual(self.app.store.get('reviews', review['id'])['plan']['draft']['system_prompt'], expected)
+                self.assertEqual(prompt_library.selection(self.state), source)
 
     def test_folder_drafts_keep_incomplete_rows_and_review_compiles_canonical_grants(self):
         incomplete = {**self.values, 'extra_folders': [{'source': ''}], 'working_directory': '.'}

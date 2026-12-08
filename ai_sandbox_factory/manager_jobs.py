@@ -11,7 +11,7 @@ from .manager_store import Store, atomic_json, identifier, sandbox_instance
 
 TERMINAL = frozenset(('succeeded', 'failed', 'uncertain', 'cancelled'))
 EXECUTION_FIELDS = ('operation', 'packages', 'destination', 'profile_revision', 'skill_import',
-                    'profile', 'groups', 'sections', 'clear_keys', 'changes')
+                    'profile', 'groups', 'sections', 'clear_keys', 'prompt', 'changes')
 
 
 class ReviewRefused(ValueError):
@@ -146,7 +146,11 @@ def execution(state, key, plan, revision):
         try:
             yield save, receipt_binding(store.get('jobs', key))
         except BaseException as error:
-            last.update(status='failed', error=str(error))
+            uncertain = last['status'] == 'uncertain' or any(step['status'] == 'uncertain' for step in last['steps'])
+            detail = str(error)
+            if uncertain and last.get('error') and last['error'] not in detail:
+                detail = last['error'] + '\nCannot record the uncertain result: ' + detail
+            last.update(status='uncertain' if uncertain else 'failed', error=detail)
             try:
                 publish(store, key, last)
             except OSError as recording:
@@ -178,7 +182,7 @@ def adopt_terminal(store, key, state):
         return None
     receipt = settings_batch.read_result(state, key)
     if (receipt and receipt.get('manager') == receipt_binding(current)
-            and receipt['status'] in ('succeeded', 'failed')):
+            and receipt['status'] in ('succeeded', 'failed', 'uncertain')):
         return publish(store, key, receipt)
     return None
 

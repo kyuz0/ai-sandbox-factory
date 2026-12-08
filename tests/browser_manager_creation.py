@@ -1,17 +1,77 @@
 """Built web New/Copy through the real creation workers and container engine."""
 import argparse
+from contextlib import ExitStack
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
 import uuid
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from playwright.sync_api import expect, sync_playwright
-from ai_sandbox_factory import manager, manager_application, sandbox
+from ai_sandbox_factory import manager, manager_application, prompt_library, sandbox
+
+
+def check_prompt_request(config, expected, excluded, output):
+    """Observe installed Pi's actual request using only container loopback."""
+    script = r'''
+        import fs from 'node:fs';
+        import os from 'node:os';
+        import path from 'node:path';
+        import http from 'node:http';
+        import {spawn} from 'node:child_process';
+        const file=path.join(process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(),'.pi/agent'),'models.json');
+        const previous=fs.existsSync(file) ? fs.readFileSync(file) : null;
+        const observed=[];
+        const server=http.createServer(async(req,res)=>{
+            try {
+                let body=''; for await(const chunk of req) body+=chunk;
+                observed.push(JSON.parse(body));
+                res.writeHead(200,{'content-type':'text/event-stream'});
+                res.end('data: '+JSON.stringify({id:'prompt-fixture',object:'chat.completion.chunk',
+                    choices:[{index:0,delta:{role:'assistant',content:'PROMPT_FIXTURE_OK'},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n');
+            } catch(error) {
+                res.writeHead(500,{'content-type':'application/json'});
+                res.end(JSON.stringify({error:{message:'Synthetic prompt fixture: '+error.message}}));
+            }
+        });
+        await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+        try {
+            const saved=previous ? JSON.parse(previous) : {};
+            fs.mkdirSync(path.dirname(file),{recursive:true});
+            fs.writeFileSync(file,JSON.stringify({...saved,providers:{...saved.providers,'prompt-fixture':{
+                baseUrl:`http://127.0.0.1:${server.address().port}/v1`,apiKey:'synthetic',api:'openai-completions',
+                models:[{id:'prompt-fixture',name:'Prompt fixture',reasoning:false,input:['text'],contextWindow:8192,maxTokens:1024,
+                    cost:{input:0,output:0,cacheRead:0,cacheWrite:0}}]}}}));
+            const child=spawn('pi',['--no-session','--provider','prompt-fixture','--model','prompt-fixture','-p','Return the synthetic response.'],{stdio:['ignore','pipe','pipe']});
+            let out='',err='';child.stdout.on('data',chunk=>out+=chunk);child.stderr.on('data',chunk=>err+=chunk);
+            const code=await new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',resolve)});
+            if(code!==0 || !out.includes('PROMPT_FIXTURE_OK'))throw new Error(`Installed Pi exited ${code}: ${err} ${out}`);
+            if(!observed.length)throw new Error('Installed Pi did not send its prompt to the synthetic server');
+            console.log(JSON.stringify(observed));
+        } finally {
+            if(previous)fs.writeFileSync(file,previous);else fs.rmSync(file,{force:true});
+            server.closeAllConnections();
+            await new Promise(resolve=>server.close(resolve));
+        }
+    '''
+    result = subprocess.run([config['engine'], 'exec', sandbox.names(config)[0], 'node', '--input-type=module', '-e', script],
+                            capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, f'Installed Pi prompt fixture exited {result.returncode}: {result.stderr}'
+    requests = json.loads(result.stdout)
+    (output / ('pi-prompt-' + str(len(list(output.glob('pi-prompt-*.json')))) + '.json')).write_text(json.dumps(requests, indent=2))
+    matching = [request for request in requests if any(row['role'] == 'user' and row['content'] in (
+                'Return the synthetic response.', [{'type':'text','text':'Return the synthetic response.'}]) for row in request['messages'])]
+    assert len(matching) == 1, 'Expected one primary Pi prompt request; inspect the retained synthetic requests'
+    system = '\n'.join(str(row['content']) for row in matching[0]['messages'] if row['role'] in ('system', 'developer'))
+    assert expected in system, 'The installed Pi request omitted the selected prompt instructions'
+    assert excluded not in system, 'An unselected custom draft leaked into Pi’s request'
+    return len(requests)
 
 
 def check(output):
@@ -19,8 +79,13 @@ def check(output):
     report = output / 'creation-result.json'
     report.unlink(missing_ok=True)
     errors = []
-    with tempfile.TemporaryDirectory(prefix='factory-browser-creation-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='factory-browser-creation-') as temporary, ExitStack() as cleanup:
         root = Path(temporary)
+        cleanup.enter_context(patch.dict(os.environ, {'SANDBOX_REGISTRY_DIR': str(root / 'library')}))
+        key = prompt_library.save('Research fixture', 'Use original sources.\nInclude publication dates.')
+        selected_prompt = prompt_library.entries()[key]
+        choice = 'library:' + key + ':' + prompt_library.revision(selected_prompt)
+        custom_prompt = {'name':'Retained draft', 'text':'Keep this custom first line.\nKeep this custom second line.'}
         state_root = root / 'state'
         first, second = root / 'project', root / 'copy-project'
         first.mkdir()
@@ -59,14 +124,24 @@ def check(output):
                     page.get_by_label('Editor', exact=True).select_option('browser')
                     page.get_by_label('Browser tools', exact=True).uncheck()
                     page.get_by_label('Host-local model ports', exact=True).fill('')
+                    page.get_by_label('Prompt add-on', exact=True).select_option('custom')
+                    page.get_by_label('Custom add-on name', exact=True).fill(custom_prompt['name'])
+                    page.get_by_label('Custom instructions', exact=True).fill(custom_prompt['text'])
+                    page.get_by_label('Prompt add-on', exact=True).select_option(choice)
+                    expect(page.get_by_text(selected_prompt['text'], exact=True)).to_be_visible()
                     page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Jobs', exact=True).click()
                     page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Sandboxes', exact=True).click()
                     page.get_by_role('button', name='New sandbox', exact=True).click()
                     page.get_by_text('Saved creation drafts', exact=True).click()
                     page.get_by_role('button', name='Resume ' + names[0], exact=True).click()
                     expect(page.get_by_label('Workspace folder', exact=True)).to_have_value(str(first))
+                    expect(page.get_by_label('Prompt add-on', exact=True)).to_have_value(choice)
+                    page.get_by_label('Prompt add-on', exact=True).select_option('custom')
+                    expect(page.get_by_label('Custom instructions', exact=True)).to_have_value(custom_prompt['text'])
+                    page.get_by_label('Prompt add-on', exact=True).select_option(choice)
                     page.get_by_role('button', name='Review sandbox', exact=True).click()
                     expect(page.get_by_role('heading', name='Review new sandbox', exact=True)).to_be_visible()
+                    expect(page.get_by_text(selected_prompt['text'], exact=True)).to_be_visible()
                     page.set_viewport_size({'width': 390, 'height': 844})
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'Creation review overflows a narrow screen'
                     page.screenshot(path=str(output / 'creation-review-narrow.png'), full_page=True)
@@ -95,6 +170,8 @@ def check(output):
                         return job
                     jobs = [submit()]
                     config = json.loads((state_root / names[0] / 'config.json').read_text())
+                    assert prompt_library.selection(state_root / names[0]) == selected_prompt
+                    model_calls = check_prompt_request(config, selected_prompt['text'], custom_prompt['text'], output)
                     dev = sandbox.names(config)[0]
                     subprocess.run(['podman', 'exec', dev, 'sh', '-c', 'printf synthetic > /home/node/.copy-sentinel'], check=True)
                     page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Sandboxes', exact=True).click()
@@ -103,6 +180,7 @@ def check(output):
                     row.get_by_role('button', name='Copy settings', exact=True).click()
                     expect(page.get_by_label('Sandbox name', exact=True)).to_have_value('')
                     expect(page.get_by_label('Workspace folder', exact=True)).to_have_value('')
+                    expect(page.get_by_label('Prompt add-on', exact=True)).to_have_value('saved:' + prompt_library.revision(selected_prompt))
                     page.get_by_label('Sandbox name', exact=True).fill(names[1])
                     page.get_by_label('Workspace folder', exact=True).fill(str(second))
                     page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Jobs', exact=True).click()
@@ -118,6 +196,72 @@ def check(output):
                     subprocess.run(['podman', 'exec', sandbox.names(copied)[0], 'test', '!', '-e', '/home/node/.copy-sentinel'], check=True)
                     assert copied['workspace'] == str(second)
                     assert copied['profile']['digest'] == config['profile']['digest']
+                    assert prompt_library.selection(state_root / names[1]) == selected_prompt
+                    # Save prompt and approval settings together through the actual
+                    # detached worker, then clear only the source's sandbox copy.
+                    settings_drafts = set()
+                    def prompt_settings():
+                        page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Sandboxes', exact=True).click()
+                        row = page.get_by_role('row').filter(has=page.get_by_text(names[0], exact=True))
+                        row.get_by_role('button', name='Settings', exact=True).click()
+                        page.get_by_role('navigation', name='Settings areas').get_by_role('button', name='Custom system prompt add-on', exact=False).click()
+                    def apply_settings():
+                        page.get_by_role('button', name='Review all changes', exact=True).click()
+                        expect(page.get_by_role('heading', name='Review changes', exact=True)).to_be_visible()
+                        with page.expect_response(lambda response: response.url.endswith('/api/sandboxes/' + names[0] + '/apply')) as response:
+                            page.get_by_role('button', name='Apply all changes', exact=True).click()
+                        assert response.value.status == 200, response.value.text()
+                        job = response.value.json()
+                        card = page.locator(f'[data-job-id="{job["id"]}"]')
+                        expect(card).to_contain_text(re.compile(r'\b(succeeded|failed|uncertain)\b'), timeout=60000)
+                        app = manager_application.Application(state_root)
+                        try:
+                            receipt = app.job(job['id'])
+                            assert receipt['status'] == 'succeeded', receipt
+                        finally:
+                            app.close()
+                        jobs.append(job)
+                        return receipt
+                    prompt_settings()
+                    with page.expect_response(lambda response: response.request.method == 'POST' and response.url.endswith('/draft')) as saved_settings:
+                        page.get_by_label('Prompt add-on', exact=True).select_option('custom')
+                    assert saved_settings.value.status == 200, saved_settings.value.text()
+                    settings_drafts.add(saved_settings.value.json()['id'])
+                    page.get_by_label('Custom add-on name', exact=True).fill(custom_prompt['name'])
+                    page.get_by_label('Custom instructions', exact=True).fill(custom_prompt['text'])
+                    for source in ('none', choice, 'custom'):
+                        page.get_by_label('Prompt add-on', exact=True).select_option(source)
+                    expect(page.get_by_label('Custom instructions', exact=True)).to_have_value(custom_prompt['text'])
+                    page.set_viewport_size({'width':390, 'height':844})
+                    instructions = page.get_by_label('Custom instructions', exact=True)
+                    instructions.scroll_into_view_if_needed()
+                    rectangle, footer = instructions.bounding_box(), page.locator('footer.draft-footer').bounding_box()
+                    assert rectangle and footer and rectangle['width'] > 0 and rectangle['height'] > 0
+                    assert rectangle['y'] + rectangle['height'] <= footer['y'], 'Prompt editor overlaps the fixed actions'
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                    page.screenshot(path=str(output / 'prompt-settings-narrow.png'))
+                    page.set_viewport_size({'width':1536, 'height':1024})
+                    page.get_by_role('navigation', name='Settings areas').get_by_role('button', name='Approvals & sandbox', exact=False).click()
+                    approval = page.get_by_label('Approval mode', exact=True)
+                    approval.select_option('manual')
+                    receipt = apply_settings()
+                    assert [(step['id'],step['status']) for step in receipt['steps']] == [('configuration','completed'),('prompt','completed')]
+                    assert prompt_library.selection(state_root / names[0]) == custom_prompt
+                    model_calls += check_prompt_request(config, custom_prompt['text'], selected_prompt['text'], output)
+                    command('down', names[0])
+                    container_id = sandbox.inspect(config, dev)['Id']
+                    prompt_settings()
+                    with page.expect_response(lambda response: response.request.method == 'POST' and response.url.endswith('/draft')) as saved_settings:
+                        page.get_by_label('Prompt add-on', exact=True).select_option('none')
+                    assert saved_settings.value.status == 200, saved_settings.value.text()
+                    settings_drafts.add(saved_settings.value.json()['id'])
+                    receipt = apply_settings()
+                    assert [(step['id'],step['status']) for step in receipt['steps']] == [('prompt','completed')]
+                    unchanged = sandbox.inspect(config, dev)
+                    assert unchanged['Id'] == container_id and not unchanged['State']['Running']
+                    assert prompt_library.selection(state_root / names[0]) is None
+                    assert prompt_library.selection(state_root / names[1]) == selected_prompt
+                    assert prompt_library.entries()[key] == selected_prompt
                     page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Sandboxes', exact=True).click()
                     page.get_by_role('button', name='New sandbox', exact=True).click()
                     page.get_by_label('Sandbox name', exact=True).fill('disposable-draft')
@@ -132,7 +276,13 @@ def check(output):
                     app = manager_application.Application(state_root)
                     try:
                         assert all(app.job(job['id'])['status'] == 'succeeded' for job in jobs)
-                        assert len(app.store.list('drafts')) == 2
+                        drafts = app.store.list('drafts')
+                        (output / 'draft-owners.json').write_text(json.dumps([
+                            {key:draft[key] for key in ('id','name')} for draft in drafts], indent=2))
+                        assert len(settings_drafts) == 2
+                        assert len(drafts) == 2 + len(settings_drafts)
+                        assert sum(draft['name'] == '@creation' for draft in drafts) == 2
+                        assert {draft['id'] for draft in drafts if draft['name'] == names[0]} == settings_drafts
                     finally:
                         app.close()
                     # The actual worker/cancellation owner is exercised in the
@@ -164,8 +314,12 @@ def check(output):
                     report.write_text(json.dumps({'status': 'passed', 'flows': ['autosaved creation draft across navigation',
                         'grouped review and back', 'narrow review', 'real creation and container readiness',
                         'copy applied profile to fresh workspace', 'separate private home', 'durable jobs and drafts',
+                        'prompt selection and custom buffer recovery', 'copied prompt snapshot',
+                        'combined prompt and approval Apply', 'installed Pi selected prompt with unselected drafts excluded',
+                        'stopped prompt-only clear without replacement preserves Library and copied sandbox',
                         'explicit draft discard preserves other drafts', 'immediate cancellation acknowledgement with paused status feed'],
-                        'jobs': [job['id'] for job in jobs], 'model_calls': 0, 'console_errors': errors}, indent=2) + '\n')
+                        'jobs': [job['id'] for job in jobs], 'synthetic_model_calls': model_calls,
+                        'external_model_calls': 0, 'console_errors': errors}, indent=2) + '\n')
                 finally:
                     browser.close()
         finally:

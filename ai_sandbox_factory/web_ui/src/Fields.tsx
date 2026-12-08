@@ -182,6 +182,11 @@ function FieldInput({
 							disabled={disabled}
 							onChange={(event) => onChange(event.target.value)}
 						>
+							{!(field.choices || []).some(
+								([, key]) => key === String(value),
+							) ? (
+								<option value={String(value)}>Saved choice unavailable</option>
+							) : null}
 							{(field.choices || []).map(([label, key]) => (
 								<option key={key} value={key}>
 									{label}
@@ -292,6 +297,41 @@ export function ControlFields({
 						values={values}
 						onSelect={(id) => onChange(control.id, field.key, id)}
 					/>
+				) : null}
+				{field.key === "prompt_choice" &&
+				control.prompt_previews &&
+				(values.prompt_choice ?? field.value) !== "custom" ? (
+					control.prompt_previews[
+						String(values.prompt_choice ?? field.value)
+					] ? (
+						<div className="prompt-preview">
+							<h4>
+								Selected instructions ·{" "}
+								{
+									control.prompt_previews[
+										String(values.prompt_choice ?? field.value)
+									].name
+								}
+							</h4>
+							<pre className="worker-diagnostic">
+								{
+									control.prompt_previews[
+										String(values.prompt_choice ?? field.value)
+									].text
+								}
+							</pre>
+						</div>
+					) : (values.prompt_choice ?? field.value) === "none" ? (
+						<p className="field-help">
+							The agent keeps its usual instructions. Your custom draft is
+							retained for later.
+						</p>
+					) : (
+						<p className="notice">
+							This saved add-on choice changed or was removed. Choose its
+							current entry or use Custom instructions; your draft is kept.
+						</p>
+					)
 				) : null}
 			</Fragment>
 		));

@@ -19,6 +19,10 @@ from .sandbox_options import DEFAULTS, memory_limit, options, write_json
 from .settings_catalog import ADVISORS_PATH
 
 
+class PromptActivityError(RuntimeError):
+    """The prompt was saved, but its activity timestamp was not recorded."""
+
+
 def profile_titles():
     installed = registry.installed('profile')
     return {name: installed_profile_title(name) if name in installed else title
@@ -577,13 +581,16 @@ class Service:
                 raise ValueError(effect + str(error)) from error
             return {'changed': True, 'editor_stopped': bool(running)}
 
-    def assign_prompt(self, name, value):
+    def assign_prompt(self, name, value, *, expected=prompt_library._UNREVIEWED):
         # The prompt is saved separately from config.json and publishes its own context.
         with operation_locks.sandbox(name, 'save the system prompt add-on for'):
             self.config(name)
-            changed = prompt_library.assign(self.state / name, value)
+            changed = prompt_library.assign(self.state / name, value, **({'expected': expected} if expected is not prompt_library._UNREVIEWED else {}))
             if changed:
-                activity.record(self.state / name, 'edited')
+                try:
+                    activity.record(self.state / name, 'edited')
+                except Exception as error:
+                    raise PromptActivityError(f'The prompt add-on was saved and its context published, but recording activity for {name} failed: {error}. The prompt change is complete; do not repeat it to repair the activity timestamp.') from error
             return changed
 
     def review_profile(self, name):

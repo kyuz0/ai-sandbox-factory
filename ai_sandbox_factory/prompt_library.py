@@ -2,6 +2,7 @@
 
 import json
 import hashlib
+import os
 from pathlib import Path
 import uuid
 
@@ -21,6 +22,22 @@ class InvalidPrompt(ValueError):
     def __init__(self, field, message):
         super().__init__(message)
         self.field = field
+
+
+class AssignmentUncertain(RuntimeError):
+    """The previous prompt could not be confirmed after a failed publication."""
+
+
+def _remove_durable(path):
+    path.unlink(missing_ok=True)
+    try:
+        descriptor = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    except FileNotFoundError:
+        return  # Publication failed before creating the runtime directory.
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 def prompt(value):
@@ -139,18 +156,46 @@ def assign(state, value, *, expected=_UNREVIEWED):
             for directory in ('primary-agent', 'primary-runtime'):
                 path = state / directory / 'context.md'
                 references[path] = path.read_text() if path.is_file() else ''
+        published = {state / directory / filename: None
+                     for directory in ('runtime-config', 'primary-runtime')
+                     for filename in ('sandbox-context.md', 'sandbox-state.json')}
+        for path in published:
+            if path.is_file():
+                published[path] = path.read_text()
         try:
             durable_json(prompt_file, _with_connectors(state, value))
             if references:
                 config = json.loads((state / 'config.json').read_text())
                 primary_agents.write_context(config, state)
             runtime_context.publish_saved(state)
-        except Exception:
-            if existed:
-                durable_json(prompt_file, previous)
-            else:
-                prompt_file.unlink(missing_ok=True)
+        except Exception as error:
+            failures = []
+            try:
+                if existed:
+                    durable_json(prompt_file, previous)
+                else:
+                    _remove_durable(prompt_file)
+            except Exception as recovery:
+                failures.append(f'Cannot restore prompt copy at {prompt_file}: {recovery}')
             for path, text in references.items():
-                write_text(path, text)
+                try:
+                    write_text(path, text)
+                except Exception as recovery:
+                    failures.append(f'Cannot restore agent context at {path}: {recovery}')
+            for path, text in published.items():
+                try:
+                    current = path.read_text() if path.exists() else None
+                    if current != text:
+                        if text is None:
+                            _remove_durable(path)
+                        else:
+                            write_text(path, text)
+                    if (path.read_text() if path.exists() else None) != text:
+                        raise OSError('The restored contents differ from the previous published context')
+                except Exception as recovery:
+                    failures.append(f'Cannot restore published sandbox context at {path}: {recovery}')
+            if failures:
+                raise AssignmentUncertain(f'Cannot publish the prompt add-on: {error}. '
+                    + ' '.join(failures) + ' The active instructions are uncertain. Review the current sandbox copy and context before explicitly retrying; Factory will not replay this change.') from error
             raise
     return True

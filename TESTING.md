@@ -28,7 +28,7 @@ mkdir -p "$TMPDIR"
 The local web manager's creation checks run through its existing creation owner:
 
 ```sh
-.venv/bin/python tests/check_button_heights.py test_manager_creation test_copy_settings test_creation
+.venv/bin/python tests/check_button_heights.py test_manager_creation test_copy_settings test_creation test_prompt_controls test_runtime_context test_manager_jobs test_settings_workspace_ui
 npm run lint --prefix ai_sandbox_factory/web_ui
 npm run test --prefix ai_sandbox_factory/web_ui
 npm run build --prefix ai_sandbox_factory/web_ui
@@ -38,8 +38,14 @@ npm run build --prefix ai_sandbox_factory/web_ui
 The browser check creates two uniquely named disposable Pi sandboxes using current
 Factory images, exercises New and Copy through the built application and removes
 its own resources. It checks saved drafts across navigation, grouped review,
-copied profile selection, narrow layout, worker completion and separate private
-homes without model calls or credentials. The process regressions separately force
+copied profile and prompt selection, narrow layout, worker completion and separate private
+homes. It applies prompt instructions with another settings area, clears a stopped
+sandbox’s copy without replacing or starting it, and preserves Library and peer
+copies. Installed Pi sends synthetic requests to a container-loopback fixture;
+the check inspects the exact primary prompt separately from session-title requests.
+No external inference or account credentials are used. Owner regressions force
+stale prompt reviews, partial completion, publication and restoration failures,
+and uncertain receipts without replay. The process regressions separately force
 cancellation, supervisor death, cleanup failure and late terminal publication.
 
 Model catalogue and selection checks use synthetic metadata, without inference

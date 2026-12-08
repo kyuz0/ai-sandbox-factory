@@ -4,7 +4,7 @@ import { APIError, api, newID } from "./api";
 import { DraftQueue } from "./draftQueue";
 import { ControlFields } from "./Fields";
 import { DiscardDialog } from "./SettingsView";
-import type { Draft, Field, Job, Values } from "./types";
+import type { Control, Draft, Field, Job, Values } from "./types";
 import { useFooterSpace } from "./useFooterSpace";
 
 interface Profile {
@@ -17,6 +17,7 @@ interface Metadata {
 	profiles: Profile[];
 	agents: [string, string][];
 	drafts: { id: string; revision: number; label: string; source: string }[];
+	prompt: Control;
 }
 interface Review {
 	id: string;
@@ -77,9 +78,12 @@ export function CreationView({
 		void Promise.all([
 			api<Metadata>("/api/creation"),
 			source
-				? api<{ values: Values; profile: Profile }>("/api/creation/template", {
-						source,
-					})
+				? api<{ values: Values; profile: Profile; prompt: Control }>(
+						"/api/creation/template",
+						{
+							source,
+						},
+					)
 				: null,
 		])
 			.then(([data, copied]) => {
@@ -88,6 +92,7 @@ export function CreationView({
 					copied
 						? {
 								...data,
+								prompt: copied.prompt,
 								profiles: [
 									...data.profiles.filter((p) => p.id !== copied.profile.id),
 									copied.profile,
@@ -249,7 +254,12 @@ export function CreationView({
 					...choices,
 				],
 	});
-	const groups = metadata
+	const groups: {
+		label: string;
+		fields: Field[];
+		description?: string;
+		prompt_previews?: Control["prompt_previews"];
+	}[] = metadata
 		? [
 				{
 					label: "Sandbox",
@@ -378,6 +388,7 @@ export function CreationView({
 							},
 						]
 					: []),
+				metadata.prompt,
 			]
 		: [];
 	return (
@@ -472,7 +483,9 @@ export function CreationView({
 										id: group.label,
 										category: "creation",
 										label: group.label,
+										description: group.description,
 										fields: group.fields,
+										prompt_previews: group.prompt_previews,
 									}}
 									edits={{ [group.label]: values }}
 									onChange={(_section, key, value) => change(key, value)}

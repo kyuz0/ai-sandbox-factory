@@ -59,6 +59,7 @@ def compose(config, state, sections):
     seen, section_steps = set(), {}
     instructions = []
     single_completion = None
+    prompt = None
     additive = {'library_skills': [], 'remove_skills': []}
     skill_replacements = []
     for section, prepared in sections:
@@ -76,6 +77,12 @@ def compose(config, state, sections):
                 steps.append('configuration')
             if operation == 'profile-fork':
                 summary = [{'label': 'Editable profile folder', 'before': '', 'after': prepared['destination'], 'type': 'text'}]
+        elif operation == 'assign-prompt':
+            if prepared.get('prompt') is not None:
+                if prompt is not None:
+                    raise ValueError('A combined review can assign only one prompt add-on. Review its current instructions again.')
+                prompt = copy.deepcopy(prepared['prompt'])
+                steps.append('prompt')
         elif operation == 'install-system-packages':
             packages.extend(system_packages.package_names(prepared['packages']))
             steps.append('packages')
@@ -204,6 +211,7 @@ def compose(config, state, sections):
             **({'skill_import': imports} if imports else {}),
             **({'skill_replacements': sorted(set(skill_replacements))} if skill_replacements else {}),
             **({'profile': profile} if profile else {}),
+            **({'prompt': prompt} if prompt is not None else {}),
             'instructions': instructions,
             'completion': single_completion if len(groups) == 1 and single_completion else 'All reviewed settings changes applied.'}
 
@@ -338,6 +346,18 @@ def preview(service, name, plan):
     if plan.get('skill_replacements'):
         notes.append('Replaces the installed versions of: ' + ', '.join(plan['skill_replacements']) + '.')
     effect = reviewed['runtime_effect'] if reviewed_changes else 'none'
+    if 'prompt' in plan:
+        from . import prompt_library
+        selected = plan['prompt']
+        if not isinstance(selected, dict) or selected.keys() != {'value', 'expected'}:
+            raise ValueError('The prompt stage must include the reviewed instructions and previous sandbox copy. Review the prompt section again.')
+        prompt_library.prompt(selected['value'])
+        prompt_library.prompt(selected['expected'])
+        if prompt_library.selection(state) != selected['expected']:
+            raise ValueError('The sandbox prompt add-on changed after review. Review its current instructions; no settings were applied.')
+        notes.append('Saves a separate sandbox copy of the reviewed instructions. Pi reads it on its next turn; other agents use it when next opened. Library entries and custom drafts are kept.')
+        if effect == 'none':
+            effect = 'prompt'
     if plan.get('profile'):
         profile = plan['profile']
         if profile['operation'] == 'profile-apply':
@@ -358,7 +378,7 @@ def preview(service, name, plan):
         effect = 'credentials'
     if effect == 'replace':
         notes.append('Files stored only in the old container, including manually installed system packages, will be removed.')
-    return {**plan, **({'completion':reviewed['completion']} if len(plan.get('groups', [])) == 1 and reviewed.get('completion') else {}),
+    return {**plan, **({'completion':reviewed['completion']} if len(plan.get('groups', [])) == 1 and reviewed_changes and reviewed.get('completion') else {}),
             'revision': reviewed['revision'], 'runtime_effect': effect,
             'notes': list(dict.fromkeys(notes)) or ['No settings changed.'],
             'information': list(system_packages.INSTALL_NOTES) if plan.get('packages') else []}
@@ -429,10 +449,10 @@ def read_result(state, identifier):
     try:
         value = json.loads(path.read_text())
         if (not isinstance(value, dict) or value.get('id') != identifier
-                or value.get('status') not in ('running', 'succeeded', 'failed') or not isinstance(value.get('steps'), list)
-                or any(not isinstance(row, dict) or row.get('id') not in ('clear-keys', 'configuration', 'save-keys', 'packages')
+                or value.get('status') not in ('running', 'succeeded', 'failed', 'uncertain') or not isinstance(value.get('steps'), list)
+                or any(not isinstance(row, dict) or row.get('id') not in ('clear-keys', 'configuration', 'prompt', 'save-keys', 'packages')
                        or not isinstance(row.get('label'), str)
-                       or row.get('status') not in ('pending', 'running', 'completed', 'failed', 'restored') for row in value['steps'])):
+                       or row.get('status') not in ('pending', 'running', 'completed', 'failed', 'restored', 'uncertain') for row in value['steps'])):
             raise ValueError('the result must identify this job and contain recognized execution steps and outcomes')
         return value
     except FileNotFoundError:
@@ -465,6 +485,8 @@ def _execute(state, plan, revision, identifier, lock_fd, keys=None, *, publish=N
     stages = ([('clear-keys', 'Remove keys for changed providers')] if plan.get('clear_keys') else [])
     if plan.get('changes') or plan.get('profile', {}).get('runtime_effect', 'none') != 'none' or plan.get('skill_import'):
         stages.append(('configuration', 'Apply settings'))
+    if 'prompt' in plan:
+        stages.append(('prompt', 'Save prompt add-on'))
     if keys:
         stages.append(('save-keys', 'Save Web Search keys'))
     if plan.get('packages'):
@@ -573,6 +595,8 @@ def _execute(state, plan, revision, identifier, lock_fd, keys=None, *, publish=N
                     # save or APT installation fails. Its receipt remains true.
                     with runtime_context.applied(state, require_save=True):
                         apply_configuration(service.config(state.name), state, plan)
+                elif current['id'] == 'prompt':
+                    service.assign_prompt(state.name, plan['prompt']['value'], expected=plan['prompt']['expected'])
                 else:
                     system_packages.install(service.config(state.name), plan['packages'], None, pass_fds=child['pass_fds'])
                 current['status'] = 'completed'
@@ -580,13 +604,19 @@ def _execute(state, plan, revision, identifier, lock_fd, keys=None, *, publish=N
             receipt['status'] = 'succeeded'
             save_receipt()
         except BaseException as error:
-            receipt.update(status='failed', error=redact(str(error)))
+            from . import prompt_library
+            uncertain = isinstance(error, prompt_library.AssignmentUncertain)
+            activity_failure = current is not None and current['id'] == 'prompt' and isinstance(error, operations.PromptActivityError)
+            if activity_failure:
+                current['status'] = 'completed'
+            receipt.update(status='uncertain' if uncertain else 'failed', error=redact(str(error)))
             confirmed = current is not None and current['status'] == 'completed'
             if confirmed:
-                receipt['recording_error'] = (f'{current["label"]} completed, but Factory could not record its result '
-                                            f'at {file}: {redact(str(error))}. Review the current settings before retrying.')
+                receipt['recording_error'] = (redact(str(error)) if activity_failure else
+                    f'{current["label"]} completed, but Factory could not record its result '
+                    f'at {file}: {redact(str(error))}. Review the current settings before retrying.')
             elif current is not None:
-                current.update(status='failed', error=redact(str(error)))
+                current.update(status='uncertain' if uncertain else 'failed', error=redact(str(error)))
             if (not confirmed and current and current['id'] in ('configuration', 'clear-keys') and plan.get('clear_keys')
                     and not (state / 'profile-preparation').exists()):
                 # A failed replacement can restore the old endpoint. Restore
