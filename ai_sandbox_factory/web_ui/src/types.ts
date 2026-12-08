@@ -66,6 +66,7 @@ export interface Job {
 	error?: string;
 	created: number;
 	output?: string;
+	editor_ready?: boolean;
 	completion?: string;
 	recording_error?: string;
 	dispatch_warning?: string;

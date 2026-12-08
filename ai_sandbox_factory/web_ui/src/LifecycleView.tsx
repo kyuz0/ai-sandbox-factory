@@ -4,7 +4,7 @@ import { api, newID } from "./api";
 import type { Job } from "./types";
 import { useFooterSpace } from "./useFooterSpace";
 
-export type LifecycleAction = "start" | "stop" | "delete";
+export type LifecycleAction = "start" | "stop" | "delete" | "open";
 interface Review {
 	id: string;
 	instance: string;

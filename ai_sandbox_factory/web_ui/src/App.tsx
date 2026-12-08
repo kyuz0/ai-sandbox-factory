@@ -379,6 +379,17 @@ export function App() {
 																onClick={() =>
 																	setLifecycle({
 																		name: row.name,
+																		action: "open",
+																	})
+																}
+															>
+																Open
+															</button>
+															<button
+																type="button"
+																onClick={() =>
+																	setLifecycle({
+																		name: row.name,
 																		action: running(row) ? "stop" : "start",
 																	})
 																}

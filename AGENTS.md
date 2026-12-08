@@ -325,7 +325,11 @@ native tool activation and formatting when wrapping execution.
   registration order; two entries can accidentally match sorted storage order.
   Keep live enrollment tokens out of fixture assertion diagnostics.
   Browser command fixtures must verify the focused palette and selected label
-  before keyboard acceptance. A disappearing menu succeeds only when the
+  before keyboard acceptance. When stubbing or restoring browser functions,
+  use block-bodied `page.evaluate` callbacks that return no function value;
+  Playwright can invoke a bare function-valued expression. Check that restoration
+  itself creates no navigation or popup before observing the intended action.
+  A disappearing menu succeeds only when the
   intended result is independently observed. Force moving options, completed
   navigation, lost focus and wrong selection in regressions; do not force-click
   an unstable option or send Enter to an unrelated control.

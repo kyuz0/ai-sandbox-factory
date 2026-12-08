@@ -258,3 +258,94 @@ class Lifecycle(TestCase):
 
     def test_post_handoff_acknowledgement_loss_keeps_live_worker_and_one_result(self):
         self.run_detached(lose_ack=True)
+
+
+class OpenEditor(TestCase):
+    setUp = Lifecycle.setUp
+    reviewed = Lifecycle.reviewed
+
+    def opened(self, *, ready=True):
+        review, body = self.reviewed('open')
+        code = secrets.token_urlsafe(32)
+        def open_editor(config, state, archive=None, background=False, open_tab=True):
+            self.assertTrue(background)
+            self.assertFalse(open_tab)
+            self.assertTrue(operation_locks.in_use('example'))
+            print('Sandbox toolbar: http://127.0.0.1:9876/#pair=' + code)
+        def launch(store, job, fd):
+            with patch.object(operations.Service, 'start', return_value=None), \
+                    patch.object(manager_lifecycle.browser_shell, 'open_editor', side_effect=open_editor), \
+                    patch.object(manager_lifecycle.sandbox, 'inspect', return_value={'Id': 'synthetic-editor-container', 'State': {'Running': True}}), \
+                    patch.object(manager_lifecycle.browser_editor, 'runtime', return_value={'container': 'synthetic-editor-container'} if ready else None):
+                if ready:
+                    manager_lifecycle.execute(store.root, job['id'], os.dup(fd))
+                else:
+                    with self.assertRaisesRegex(ValueError, 'confirm readiness'):
+                        manager_lifecycle.execute(store.root, job['id'], os.dup(fd))
+        with patch.object(manager_lifecycle, 'launch', side_effect=launch):
+            result = self.app.lifecycle_apply('example', body, self.session)
+        self.assertFalse(code in json.dumps(self.app.store.list('jobs')), 'An editor pairing code was persisted in job history')
+        self.assertNotIn('editor_container', result)
+        return result
+
+    def test_ready_editor_uses_existing_owners_and_issues_fresh_unpersisted_links(self):
+        job = self.opened()
+        self.assertEqual(job['status'], 'succeeded')
+        self.assertTrue(job['editor_ready'])
+        self.assertTrue(all(step['status'] == 'completed' for step in job['steps']))
+        replies = ['http://127.0.0.1:9876/#pair=' + secrets.token_urlsafe(32) for _ in range(2)]
+        with patch.object(manager_lifecycle.sandbox, 'inspect', return_value={'Id': 'synthetic-editor-container', 'State': {'Running': True}}), \
+                patch.object(manager_lifecycle.browser_editor, 'runtime', return_value={'container': 'synthetic-editor-container'}), \
+                patch.object(manager_lifecycle.browser_shell, 'origin', return_value='http://127.0.0.1:9876'), \
+                patch.object(manager_lifecycle.browser_shell, 'control', side_effect=replies):
+            self.assertNotEqual(self.app.editor_link(job['id'])['url'], self.app.editor_link(job['id'])['url'])
+        stored = json.dumps(self.app.store.list('jobs'))
+        self.assertFalse(any(value in stored for value in replies), 'A fresh pairing link was persisted')
+        self.assertFalse(operation_locks.in_use('example'))
+
+    def test_terminal_preference_and_changed_editor_review_do_not_override_user_choice(self):
+        from ai_sandbox_factory.sandbox_options import write_json
+        review, body = self.reviewed('open')
+        write_json(self.state / 'editor.json', {'mode': 'pi'})
+        with patch.object(manager_lifecycle, 'launch') as launched:
+            with self.assertRaisesRegex(ValueError, 'preferences changed'):
+                self.app.lifecycle_apply('example', body, self.session)
+            with self.assertRaisesRegex(ValueError, 'terminal client'):
+                self.reviewed('open')
+        launched.assert_not_called()
+
+    def test_missing_ready_editor_does_not_claim_success_or_issue_a_link(self):
+        result = self.opened(ready=False)
+        self.assertEqual(result['status'], 'failed')
+        self.assertEqual([step['status'] for step in result['steps']], ['completed', 'failed'])
+        with self.assertRaisesRegex(ValueError, 'no ready browser editor'):
+            self.app.editor_link(result['id'])
+
+    def test_replaced_container_and_unverified_toolbar_origin_cannot_receive_an_old_link(self):
+        result = self.opened()
+        with patch.object(manager_lifecycle.sandbox, 'inspect', return_value={'Id': 'new-container', 'State': {'Running': True}}), \
+                patch.object(manager_lifecycle.browser_editor, 'runtime', return_value={'container': 'new-container'}), \
+                patch.object(manager_lifecycle.browser_shell, 'control') as pair:
+            with self.assertRaisesRegex(ValueError, 'no longer ready'):
+                self.app.editor_link(result['id'])
+            pair.assert_not_called()
+        with patch.object(manager_lifecycle.sandbox, 'inspect', return_value={'Id': 'synthetic-editor-container', 'State': {'Running': True}}), \
+                patch.object(manager_lifecycle.browser_editor, 'runtime', return_value={'container': 'synthetic-editor-container'}), \
+                patch.object(manager_lifecycle.browser_shell, 'origin', return_value='http://127.0.0.1:9876'), \
+                patch.object(manager_lifecycle.browser_shell, 'control', return_value='http://unrelated.example/#pair=' + secrets.token_urlsafe(32)):
+            with self.assertRaisesRegex(ValueError, 'unexpected pairing address'):
+                self.app.editor_link(result['id'])
+
+    def test_link_respects_current_client_choice_and_root_identity(self):
+        result = self.opened()
+        from ai_sandbox_factory.sandbox_options import write_json
+        write_json(self.state / 'editor.json', {'mode': 'pi'})
+        with patch.object(manager_lifecycle.browser_shell, 'control') as pair:
+            with self.assertRaisesRegex(ValueError, 'now uses a terminal'):
+                self.app.editor_link(result['id'])
+            job = self.app.store.get('jobs', result['id'])
+            job['root'] = secrets.token_hex(16)
+            self.app.store.put('jobs', result['id'], job)
+            with self.assertRaisesRegex(ValueError, 'another Factory state root'):
+                self.app.editor_link(result['id'])
+        pair.assert_not_called()

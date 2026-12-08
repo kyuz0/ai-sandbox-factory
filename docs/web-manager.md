@@ -4,8 +4,8 @@ The native browser manager uses Factory’s saved sandboxes and shared settings
 forms. It runs on an automatically selected IPv4 loopback port. This prototype
 supports inventory, filtering, settings drafts, combined review and background
 settings Apply with saved job results, model-request review and decisions,
-and reviewed Start, Stop and Delete actions. Creation and opening editors remain
-in the terminal manager. Starting the web manager does not start
+and reviewed Start, Stop, Open and Delete actions. Creation remains in the
+terminal manager. Starting the web manager does not start
 or stop any sandbox.
 
 ## Open and stop
@@ -86,6 +86,12 @@ If any changes before execution, review the current state again. Jobs retain the
 result after deletion. If a worker stops without confirming completion, its steps
 remain visible as uncertain; Factory does not repeat the action automatically.
 Failed jobs include their cause and available worker diagnostics.
+
+**Open** starts the sandbox if needed and prepares its saved browser editor.
+When the job completes, choose **Open editor** for a fresh paired tab. The link
+is checked against the ready container and is not saved in job history. If the
+sandbox uses a terminal client, open it through the terminal manager or change
+its Editor setting to Browser; the web manager keeps that preference intact.
 
 ## Development
 

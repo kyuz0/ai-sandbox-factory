@@ -7,17 +7,18 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Error as PlaywrightError, expect, sync_playwright
 from ai_sandbox_factory import manager, manager_store, sandbox
 from ai_sandbox_factory.sandbox_options import write_json
 from browser_manager_runtime import engine
 
 
-def check(image, output):
+def check(image, output, open_editor=False):
     output.mkdir(parents=True, exist_ok=True)
     report = output / 'lifecycle-result.json'
     report.unlink(missing_ok=True)
@@ -35,7 +36,7 @@ def check(image, output):
             assert value.returncode == 0, value.stderr or value.stdout
             return value.stdout
         cli('create', name, '--profile', 'base', '--workspace', str(workspace), '--engine', 'podman',
-            '--network', 'unrestricted', '--editor', 'cli', '--no-browser', '--json')
+            '--network', 'unrestricted', '--editor', 'browser' if open_editor else 'cli', '--no-browser', '--json')
         state = state_root / name
         config = json.loads((state / 'config.json').read_text())
         # Select the caller's already-prepared image using the supported saved
@@ -59,7 +60,7 @@ def check(image, output):
                     with page.expect_response(lambda response: response.url.endswith('/api/inventory')):
                         page.get_by_role('button', name='Refresh', exact=True).click()
                 def submit(action):
-                    label = {'start': 'Start sandbox', 'stop': 'Stop sandbox', 'delete': 'Delete sandbox'}[action]
+                    label = {'start': 'Start sandbox', 'stop': 'Stop sandbox', 'delete': 'Delete sandbox', 'open': 'Open editor'}[action]
                     if action == 'delete':
                         row().get_by_label(f'More actions for {name}', exact=True).click()
                         row().get_by_role('button', name=label, exact=True).click()
@@ -92,6 +93,66 @@ def check(image, output):
                 instance = json.loads((state / '.manager-instance').read_text())
                 draft = store.save_draft(secrets.token_hex(16), name=name, instance=instance,
                     revision=0, sections=[{'section': 'resources', 'values': {'memory': '8g'}}])
+                opened = None
+                if open_editor:
+                    inventory()
+                    opened = submit('open')
+                    card = page.locator(f'[data-job-id="{opened["id"]}"]')
+                    links = []
+                    page.on('request', lambda request: links.append(request.url) if request.url.endswith('/editor-link') else None)
+                    page.evaluate('() => { window.fixtureRealOpen = window.open; window.open = () => null; }')
+                    card.get_by_role('button', name='Open editor', exact=True).click()
+                    expect(card.get_by_role('alert')).to_contain_text('blocked the editor tab')
+                    assert not links, 'A blocked tab still minted a pairing code'
+                    page.evaluate('() => { window.open = window.fixtureRealOpen; delete window.fixtureRealOpen; }')
+                    assert len(page.context.pages) == 1, 'Restoring the native opener created an unrelated tab'
+                    with page.expect_response(lambda response: response.url.endswith('/editor-link')) as link_response, page.expect_popup() as popup:
+                        card.get_by_role('button', name='Open editor', exact=True).click()
+                    editor = popup.value
+                    editor.on('pageerror', lambda error: errors.append(str(error)))
+                    response = link_response.value
+                    assert response.status == 200, response.text()
+                    destination = response.json()['url']
+                    editor.wait_for_url(lambda url: str(url).split('#')[0] == destination.split('#')[0], timeout=15000)
+                    assert len(page.context.pages) == 2, 'Open editor created more than one tab'
+                    (output / 'editor-navigation.json').write_text(json.dumps({'status': response.status,
+                        'expected': destination.split('#')[0], 'actual': editor.url.split('#')[0]}, indent=2))
+                    assert editor.url.split('#')[0] == destination.split('#')[0], 'The new tab did not reach the verified editor address'
+                    try:
+                        expect(editor.frame_locator('#editor').locator('.monaco-workbench')).to_be_visible(timeout=90000)
+                    except AssertionError:
+                        editor.screenshot(path=str(output / 'editor-load-error.png'), full_page=True)
+                        (output / 'editor-load-error.json').write_text(json.dumps([{'url': frame.url.split('#')[0],
+                            'text': frame.locator('body').inner_text(timeout=10000)[:2000]} for frame in editor.frames], indent=2))
+                        raise
+                    assert editor.evaluate('window.opener === null'), 'The editor retained access to the Factory opener'
+                    deadline = time.monotonic() + 40
+                    while True:
+                        try:
+                            frostpi = next((frame for frame in editor.frames if
+                                frame.get_by_label('Message Pi', exact=True).count() or
+                                frame.get_by_role('heading', name='Start or resume a Pi session', exact=True).count()), None)
+                        except PlaywrightError as error:
+                            if 'Frame was detached' not in str(error):
+                                raise
+                            frostpi = None
+                        if frostpi:
+                            break
+                        if time.monotonic() >= deadline:
+                            editor.screenshot(path=str(output / 'frostpi-load-error.png'), full_page=True)
+                            raise AssertionError('The opened editor did not render FrostPi’s composer or empty-session home')
+                        editor.wait_for_timeout(100)
+                    editor.screenshot(path=str(output / 'opened-editor.png'), full_page=True)
+                    (output / 'editor-frames.json').write_text(json.dumps([{'url': frame.url.split('#')[0],
+                        'text': frame.locator('body').inner_text(timeout=10000)[:1500]} for frame in editor.frames], indent=2))
+                    assert not any('#pair=' in (path.read_text(errors='replace')) for path in (store.path / 'jobs').glob('*.log')), 'A pairing code was written to a job log'
+                    with page.expect_popup() as unpaired:
+                        page.evaluate('(url) => { const tab = window.open(url, "_blank"); if (tab) tab.opener = null; }', destination.split('#')[0])
+                    public = unpaired.value
+                    expect(public.get_by_text('This page is not connected to Factory. Open the sandbox again from Factory.', exact=True)).to_be_visible()
+                    assert public.locator('#editor').get_attribute('src') in (None, ''), 'An unpaired navigation received the editor frame'
+                    public.close()
+                    editor.close()
                 inventory()
                 stopped = submit('stop')
                 assert engine('inspect', '--format', '{{.State.Running}}', container) == 'false'
@@ -110,7 +171,9 @@ def check(image, output):
                 assert not engine('volume', 'ls', '--filter', 'name=' + container, '--format', '{{.Name}}')
                 assert not errors, errors
                 report.write_text(json.dumps({'status': 'passed', 'jobs': [value['id'] for value in (started, stopped, resumed, deleted)],
+                    'editor_opened': bool(opened),
                     'flows': ['actual CLI saved configuration', 'browser Start', 'actual readiness', 'browser Stop',
+                              *(['real toolbar and FrostPi home/composer', 'one tab without opener', 'unpaired navigation denied'] if opened else []),
                               'same-container resume', 'private home preserved', 'named deletion confirmation',
                               'workspace and drafts kept', 'terminal result after deletion', 'owned resources removed'],
                     'model_calls': 0, 'console_errors': errors}, indent=2) + '\n')
@@ -122,5 +185,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--image', required=True)
     parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--open-editor', action='store_true')
     args = parser.parse_args()
-    check(args.image, args.output.resolve())
+    check(args.image, args.output.resolve(), args.open_editor)

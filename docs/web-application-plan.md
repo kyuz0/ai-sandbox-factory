@@ -315,8 +315,8 @@ rejection and separate execution/delivery status through the existing request ow
 It includes packaged browser assets;
 Node is needed only when rebuilding the frontend. See [prototype usage](web-manager.md).
 
-Reviewed Start, Stop and Delete use detached existing operation owners with
-root-owned results. Creation/copy, Open, dedicated setup
+Reviewed Start, Stop, browser Open and Delete use detached existing operation owners with
+root-owned results. Creation/copy, terminal-client handoffs, dedicated setup
 forms, library operations and default TUI startup remain unfinished. The visible
 controls identify these limits. No runtime parity or general-release claim follows
 from this checkpoint. Additional mutating workflows must pass their own durable-job and interruption

@@ -118,6 +118,10 @@ class HTTP:
                         value = {'jobs': await asyncio.to_thread(self.application.jobs)}
                     elif request.method == 'GET' and len(parts) == 3 and parts[:2] == ['api', 'jobs']:
                         value = await asyncio.to_thread(self.application.job, parts[2])
+                    elif request.method == 'POST' and len(parts) == 4 and parts[:2] == ['api', 'jobs'] and parts[3] == 'editor-link':
+                        if body:
+                            raise ValueError('Open editor uses only its completed job ID; extra connection choices are not accepted.')
+                        value = await asyncio.to_thread(self.application.editor_link, parts[2])
                     elif request.method == 'GET' and len(parts) == 3 and parts[:2] == ['api', 'drafts']:
                         value = await asyncio.to_thread(self.application.draft, parts[2])
                     elif request.method == 'POST' and len(parts) == 4 and parts[:2] == ['api', 'drafts'] and parts[3] == 'discard':
@@ -162,6 +166,7 @@ class HTTP:
                 detail = str(error)
             response = JSONResponse({'error': detail}, status_code=409 if isinstance(error, ValueError) else 503)
         response.headers.update({'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+                                 'Cross-Origin-Opener-Policy': 'same-origin',
                                  'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY',
                                  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"})
         return response

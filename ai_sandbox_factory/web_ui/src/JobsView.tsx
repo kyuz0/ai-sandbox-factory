@@ -1,6 +1,7 @@
 import { Check, Info, LoaderCircle, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "./api";
+import { EditorLink } from "./EditorLink";
 import type { Job } from "./types";
 
 export function JobsView({
@@ -76,6 +77,9 @@ export function JobsView({
 					</p>
 					{job.status === "succeeded" ? (
 						<p>{job.completion || "All reviewed changes completed."}</p>
+					) : null}
+					{job.status === "succeeded" && job.editor_ready ? (
+						<EditorLink job={job.id} />
 					) : null}
 					{job.status === "admitted" || job.status === "running" ? (
 						<p role="status">

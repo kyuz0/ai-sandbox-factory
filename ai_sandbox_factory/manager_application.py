@@ -63,7 +63,7 @@ class Application:
                                        ('id', 'state', 'attention', 'label', 'summary', 'status_label') if key in request}})
         return {'sandboxes': result, 'root': self.store.identity, 'jobs': self.jobs(),
                 'capabilities': {'settings': True, 'apply': True, 'lifecycle': True},
-                'preview': 'Local development build: settings and Start, Stop and Delete run as reviewed durable jobs. Creation and Open are still being implemented.'}
+                'preview': 'Local development build: settings and Start, Stop, browser Open and Delete run as reviewed durable jobs. Creation and dedicated setup forms are still being implemented.'}
 
     def settings(self, name):
         with self.sandbox(name) as (state, generation, config):
@@ -202,6 +202,10 @@ class Application:
     def lifecycle_apply(self, name, body, session):
         from . import manager_lifecycle
         return manager_lifecycle.apply(self, name, body, session)
+
+    def editor_link(self, key):
+        from . import manager_lifecycle
+        return manager_lifecycle.editor_link(self, key)
 
     def job(self, key):
         identifier(key)

@@ -2785,4 +2785,11 @@ saved image-reference field. Actual Start reaches readiness; Stop/resume retain
 container identity and a private-home file. Named deletion removes the owned
 containers and volumes while keeping the project, web draft and root job result.
 The fixture also checks the narrow deletion review and cleans its own resources.
-It uses no accounts or model requests. Creation and Open are not covered by it.
+It uses no accounts or model requests. Creation is not covered by it.
+Add `--open-editor` to exercise the existing toolbar, installed browser editor
+and FrostPi composer or empty-session home. This checks a blocked popup without
+minting a code, exactly one intended tab with no opener, and an unpaired public
+navigation that cannot obtain the editor frame. Stop immediately afterward must
+finish without a leaked daemon lifecycle lock. Pairing codes must not appear in
+the saved job history or worker log. Open's focused owner tests also reject
+changed client preferences, root identities and container bindings.

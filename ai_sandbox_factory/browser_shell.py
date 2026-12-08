@@ -500,7 +500,7 @@ class Shell:
             head = await asyncio.wait_for(reader.readuntil(b'\r\n\r\n'), 60)
             parsed = urlsplit(self.url)
             try:
-                headers = browser_editor.validate_head(head, parsed.netloc, parsed.scheme)
+                headers = browser_editor.validate_head(head, parsed.netloc, parsed.scheme, public_document_navigation=True)
             except ValueError as error:
                 raise ValueError(f'Browser control request rejected: {error}. Open the sandbox again from Factory.') from error
             method, target, _ = head.decode('ascii').split('\r\n', 1)[0].split(' ')

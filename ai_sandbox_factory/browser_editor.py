@@ -108,7 +108,7 @@ def ensure_installation(container, cache, archive=None, arch='x86_64'):
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def validate_head(head, host, scheme="http", *, embedded_navigation=False, toolbar_origin=''):
+def validate_head(head, host, scheme="http", *, embedded_navigation=False, toolbar_origin='', public_document_navigation=False):
     """Validate browser origin and authority before creating the fixed connector."""
     if len(head) > 16384:
         raise ValueError('Headers too large')
@@ -143,8 +143,16 @@ def validate_head(head, host, scheme="http", *, embedded_navigation=False, toolb
     # both URLs use the same host. Its origin-only referrer still identifies
     # the trusted toolbar; never extend this exception to other requests.
     trusted_toolbar_navigation = toolbar_navigation and headers.get('referer') == toolbar_origin + '/'
-    if (headers.get('sec-fetch-site') == 'cross-site' and not trusted_toolbar_navigation) or (
-            headers.get('sec-fetch-site') == 'same-site' and not safe_navigation):
+    # Only the unauthenticated toolbar HTML shell opts into public navigation.
+    # Pairing and private controls still require their own exact-origin authority;
+    # editor relays and other requests retain their existing Fetch-Site checks.
+    public_navigation = (public_document_navigation and method == 'GET' and target == '/'
+        and 'origin' not in headers and 'upgrade' not in headers
+        and 'upgrade' not in headers.get('connection', '').lower()
+        and headers.get('content-length', '0') == '0'
+        and headers.get('sec-fetch-mode') == 'navigate' and headers.get('sec-fetch-dest') == 'document')
+    if (headers.get('sec-fetch-site') == 'cross-site' and not (trusted_toolbar_navigation or public_navigation)) or (
+            headers.get('sec-fetch-site') == 'same-site' and not (safe_navigation or public_navigation)):
         raise ValueError('Cross-site request')
     if 'expect' in headers or 'transfer-encoding' in headers or not headers.get('content-length', '0').isdigit():
         raise ValueError('Unsupported request framing')
