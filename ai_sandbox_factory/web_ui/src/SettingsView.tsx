@@ -50,7 +50,7 @@ export function DiscardDialog({
 	onCancel: () => void;
 	onDiscard: () => void;
 	error: string;
-	kind?: "settings" | "creation" | "model";
+	kind?: "settings" | "creation" | "model" | "connection";
 }) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	useEffect(() => {
@@ -106,12 +106,14 @@ export function SettingsView({
 	onJob,
 	guard,
 	onModels,
+	onConnections,
 }: {
 	data: SettingsData;
 	onBack: () => void;
 	onJob: (job: Job) => void;
 	guard: RefObject<(() => Promise<void>) | null>;
 	onModels?: () => void;
+	onConnections?: () => void;
 }) {
 	const [area, setArea] = useState("network-settings");
 	const [edits, setEdits] = useState<Record<string, Values>>({});
@@ -399,6 +401,11 @@ export function SettingsView({
 								<button type="button" onClick={onModels}>
 									Choose models
 								</button>
+								{onConnections ? (
+									<button type="button" onClick={onConnections}>
+										Manage connections
+									</button>
+								) : null}
 							</section>
 						) : null}
 						{savedDrafts.length ? (

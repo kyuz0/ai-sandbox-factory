@@ -1,6 +1,6 @@
 import { ArrowLeft, LoaderCircle } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
-import { api, newID } from "./api";
+import { APIError, api, newID } from "./api";
 import { DraftQueue } from "./draftQueue";
 import { ControlFields } from "./Fields";
 import { DiscardDialog } from "./SettingsView";
@@ -210,6 +210,10 @@ export function CreationView({
 			admissionPending.current = false;
 			if (live.current) onJob(job);
 		} catch (reason) {
+			if (reason instanceof APIError && reason.admission === "not-admitted") {
+				admissionPending.current = false;
+				if (live.current) setSubmitted(false);
+			}
 			if (live.current)
 				setError(
 					`${reason} Check Jobs or retry this exact submission. Creation is never repeated automatically.`,

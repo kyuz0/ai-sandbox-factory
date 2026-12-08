@@ -291,7 +291,9 @@ native tool activation and formatting when wrapping execution.
 
 - Verify changed test harnesses on the declared minimum and latest stable Python before publishing.
   Mock shared operation boundaries with their real signatures, including keyword-only
-  parameters, and keep a permitted call through the actual entry point. Arrange a
+  parameters. Create an autospec once from the real owner; change that fixture's
+  return value or side effect instead of trying to autospec an already mocked owner.
+  Keep a permitted call through the actual entry point. Arrange a
   rendered control's initial value explicitly so the tested action really changes it.
   When changing a form or review contract, update affected fixture request shapes,
   job stage receipts and navigation assumptions together. Keep focused component

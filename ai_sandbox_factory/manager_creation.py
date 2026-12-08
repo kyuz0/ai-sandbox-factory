@@ -260,14 +260,18 @@ def apply(application, body, session):
     prior = manager_jobs.existing(application.store, body['review'], body['invocation'], fingerprint)
     if prior:
         return manager_lifecycle.public(application.store, application.store.get('jobs', prior['id']))
-    saved = application.store.get('reviews', body['review'])
-    if (not saved or saved.get('kind') != 'creation' or saved['root'] != application.store.identity
-            or saved['session'] != manager_jobs.session_identity(session)):
-        raise ValueError('This creation review belongs to another session or Factory root. Review the saved draft again.')
-    with operation_locks.sandbox(saved['name'], 'create'), manager_lifecycle.claim(application.store, saved['id']) as fd:
-        check_inputs(application, saved)
+    with ExitStack() as ownership:
+        with manager_jobs.review_validation(application.store, body['review'], body['invocation'], fingerprint):
+            saved = application.store.get('reviews', body['review'])
+            if (not saved or saved.get('kind') != 'creation' or saved['root'] != application.store.identity
+                    or saved['session'] != manager_jobs.session_identity(session)):
+                raise ValueError('This creation review belongs to another session or Factory root. Review the saved draft again.')
+            ownership.enter_context(operation_locks.sandbox(saved['name'], 'create'))
+            fd = ownership.enter_context(manager_lifecycle.claim(application.store, saved['id']))
+            check_inputs(application, saved)
         with application.store.locked():
-            draft_record(application, saved['draft_id'], saved['draft_revision'])
+            with manager_jobs.review_validation(application.store, body['review'], body['invocation'], fingerprint):
+                draft_record(application, saved['draft_id'], saved['draft_revision'])
             job, created = manager_jobs.admit(application.store, saved['id'], body['invocation'], fingerprint, saved)
         if created:
             manager_lifecycle.launch(application.store, job, fd)

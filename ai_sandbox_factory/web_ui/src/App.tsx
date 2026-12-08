@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, pair, signOut } from "./api";
+import { ConnectionsView } from "./ConnectionsView";
 import { CreationView } from "./CreationView";
 import { JobsView } from "./JobsView";
 import { type LifecycleAction, LifecycleView } from "./LifecycleView";
@@ -41,6 +42,7 @@ export function App() {
 	const [selected, setSelected] = useState<SettingsData | null>(null);
 	const [creation, setCreation] = useState<{ source: string } | null>(null);
 	const [modelsName, setModelsName] = useState<string | null>(null);
+	const [connectionsName, setConnectionsName] = useState<string | null>(null);
 	const [lifecycle, setLifecycle] = useState<{
 		name: string;
 		action: LifecycleAction;
@@ -105,6 +107,7 @@ export function App() {
 			setSelected(null);
 			setCreation(null);
 			setModelsName(null);
+			setConnectionsName(null);
 			setActiveRequest(null);
 			setLifecycle(null);
 			setPage(next);
@@ -125,6 +128,7 @@ export function App() {
 			guard.current = null;
 			setSelected(null);
 			setModelsName(null);
+			setConnectionsName(null);
 			setLifecycle(null);
 			setActiveRequest(null);
 			setCreation({ source });
@@ -149,11 +153,34 @@ export function App() {
 			setLifecycle(null);
 			setActiveRequest(null);
 			setModelsName(name);
+			setConnectionsName(null);
 			setPage("sandboxes");
 			setNote("");
 		} catch (reason) {
 			if (owner === selectionRequest.current)
 				setNote(`Save your current draft before opening Models. ${reason}`);
+		}
+	}
+
+	async function openConnections(name: string) {
+		const owner = ++selectionRequest.current;
+		try {
+			if (guard.current) await guard.current();
+			if (owner !== selectionRequest.current) return;
+			guard.current = null;
+			setSelected(null);
+			setCreation(null);
+			setModelsName(null);
+			setLifecycle(null);
+			setActiveRequest(null);
+			setConnectionsName(name);
+			setPage("sandboxes");
+			setNote("");
+		} catch (reason) {
+			if (owner === selectionRequest.current)
+				setNote(
+					`Keep your current form before opening model connections. ${reason}`,
+				);
 		}
 	}
 
@@ -257,7 +284,11 @@ export function App() {
 							<span className="request-count">{requests.length}</span>
 						) : null}
 					</button>
-					{page === "sandboxes" && !selected && !creation && !modelsName ? (
+					{page === "sandboxes" &&
+					!selected &&
+					!creation &&
+					!modelsName &&
+					!connectionsName ? (
 						<button
 							type="button"
 							className="primary"
@@ -290,11 +321,26 @@ export function App() {
 						</button>
 					</div>
 				) : null}
-				{modelsName ? (
+				{connectionsName ? (
+					<ConnectionsView
+						key={connectionsName}
+						name={connectionsName}
+						guard={guard}
+						onBack={() => void navigate("sandboxes")}
+						onJob={() => {
+							guard.current = null;
+							selectionRequest.current += 1;
+							setConnectionsName(null);
+							setPage("jobs");
+							void refresh();
+						}}
+					/>
+				) : modelsName ? (
 					<ModelsView
 						key={modelsName}
 						name={modelsName}
 						guard={guard}
+						onConnections={() => void openConnections(modelsName)}
 						onBack={() => void navigate("sandboxes")}
 						onJob={() => {
 							guard.current = null;
@@ -342,6 +388,7 @@ export function App() {
 						key={`${selected.name}-${selected.instance}`}
 						data={selected}
 						onModels={() => void openModels(selected.name)}
+						onConnections={() => void openConnections(selected.name)}
 						guard={guard}
 						onBack={() => navigate("sandboxes")}
 					/>
@@ -495,6 +542,16 @@ export function App() {
 																		onClick={() => void openModels(row.name)}
 																	>
 																		Models
+																	</button>
+																) : null}
+																{row.agent === "pi" ? (
+																	<button
+																		type="button"
+																		onClick={() =>
+																			void openConnections(row.name)
+																		}
+																	>
+																		Model connections
 																	</button>
 																) : null}
 																<button

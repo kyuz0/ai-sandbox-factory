@@ -62,6 +62,48 @@ output after pipe closure, completion and container descriptor exclusion. It als
 checks installed Pi's default selection, stale reviews, Azure deployments,
 Bedrock profiles and preservation of unreadable settings and project overrides.
 
+Hosted connection forms and credential handoff have separate synthetic checks:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_connections test_manager test_manager_lifecycle test_manager_models test_hosted_models test_cli_contracts
+```
+
+These checks reject secret-bearing endpoint drafts, bind password input to its
+review without persisting it, preserve newer companion assignments and distinguish
+known refusal from an uncertain admission. They force a competing caller before
+admission, config-only removal with a credential still present, constructor failure
+and post-write failure. The frontend API tests retain that distinction across
+HTTP refusals and lost transport.
+
+Credential process cases gate the actual private stdin handoff and native
+credential subprocess boundary. They verify natural worker exit, retention of
+both host locks after supervisor death, truncated-input rejection and recovery
+without redispatch. The host engine receives descriptors; the container does not.
+
+The built forms also have a synthetic browser check without a provider key or
+container creation:
+
+```sh
+.venv/bin/python tests/browser_manager_connections.py --render-only --output /tmp/factory-web-connection-forms
+```
+
+It checks Bedrock’s saved-key capabilities, retained passwords across authentication
+changes and the credential fields sent through the actual review API. Inventory
+is a fixture; the form, draft and review handlers are the application’s own.
+
+An opt-in browser check uses a supplied Hugging Face test token for credential
+verification and metadata, without inference or a remembered workstation key:
+
+```sh
+.venv/bin/python tests/browser_manager_connections.py --test-key-file /private/test-key.env --output /tmp/factory-web-connection-check
+```
+
+It creates one disposable sandbox through New, preserves password entry during
+cancelled navigation, explicitly leaves without passwords, resumes the nonsecret
+draft, recovers from known and uncertain submissions, and saves and removes the
+actual provider connection. It checks editor and manager credential exclusion,
+the narrow review and the resulting companion state, then removes its own data.
+
 Run `tests/check_button_heights.py --preflight` before pushing. It checks Python
 syntax without executing files or writing bytecode, then runs the shared settings
 navigation, CLI parity and settings coverage checks. It also includes new,

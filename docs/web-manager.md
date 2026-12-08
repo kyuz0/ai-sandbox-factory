@@ -44,8 +44,8 @@ manager does not create example sandboxes or seed fictitious running containers.
 
 Choose **New sandbox**, enter an existing workspace folder, and choose the coding
 agent, profile, resources, networking and editor. Pi can connect to the listed
-host-local model ports. Hosted provider setup and other dedicated connection
-forms still use the terminal manager.
+host-local model ports. After creation, use **Model connections** to configure
+a hosted provider. Other dedicated connection forms still use the terminal manager.
 
 **Review sandbox** shows the configuration under its settings categories before
 **Create and start sandbox** starts a background job. Edits save as you type;
@@ -113,9 +113,50 @@ again. A repeated Apply returns the original job instead of repeating its effect
 An interrupted operation whose effects cannot be confirmed remains uncertain
 in Jobs, with its diagnostic and saved draft intact.
 
-Adding or removing connections, credentials, speech setup and inference tests
-still use the terminal manager. Model catalogue and selection controls do not
-send provider credentials to the browser or make paid inference calls.
+Hosted connection and credential controls are described below. Plugin/local
+server key management, forgetting workstation keys, speech model discovery and
+inference tests still use the terminal manager. Catalogue and selection controls
+do not send saved provider credentials to the browser or make inference calls.
+
+## Hosted model connections
+
+Open **More actions → Model connections**, or **Manage connections** from Models
+or Settings. Choose a supported provider, its endpoint or AWS region where
+required, and enter credentials or choose a saved key for that exact provider
+and endpoint. Leave password fields empty to keep the assigned credentials when
+the connection settings are unchanged.
+
+**Save entered key on this computer as** optionally saves a reusable API key in
+the existing system credential store. **Replace a saved key** names the key to
+replace; review shows both names. Other sandboxes keep their currently assigned
+credentials. AWS IAM uses its separate access key, secret key and optional session
+token fields. Bedrock credentials are stored for this sandbox only; workstation
+key-saving controls are disabled for those authentication methods.
+Only the selected credential source is used; changing authentication
+methods keeps the other entered values in this form.
+
+Connection fields save to a separate private draft. Password fields remain in
+memory and are excluded from drafts, review records and job history. Leaving a
+form with entered credentials offers **Keep editing** or **Leave without
+passwords**; the latter keeps the nonsecret draft for recovery. Invalid or
+incomplete endpoints are not acknowledged as saved. Complete an HTTPS endpoint
+without embedded credentials or a query string, then choose **Retry saving**.
+
+**Review connection** shows the provider, routing, credential choice and any
+workstation key replacement. **Save connection** runs the existing
+credential owner as a background job. It may contact the selected provider to
+verify a key. Typed credentials go to the existing private companion and optional
+system store; upstream keys are not written into the editor or browser storage.
+
+**Review removal** identifies the connection and its current credential. Type
+the provider ID and choose **Remove connection** to confirm. Connections used by approvals, voice input or document
+search retain their existing removal checks. If a named assignment changes after
+review, review the newer assignment before removing or replacing it.
+
+A confirmed refusal keeps the form editable. An unknown result retains the same
+submission for **Retry submission** and Jobs; it does not automatically start
+another copy. Reopening Factory after a restart keeps the nonsecret draft, while
+an unsubmitted credential review needs fresh password entry and review.
 
 ## Model requests
 

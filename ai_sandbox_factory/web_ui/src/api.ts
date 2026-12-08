@@ -4,6 +4,15 @@ interface Session {
 	build: string;
 }
 const key = "factory-manager-session-v1";
+export class APIError extends Error {
+	constructor(
+		message: string,
+		public readonly status: number,
+		public readonly admission?: string,
+	) {
+		super(message);
+	}
+}
 let session: Session | null = null;
 try {
 	session = JSON.parse(sessionStorage.getItem(key) || "null") as Session | null;
@@ -26,11 +35,26 @@ export async function api<T>(path: string, body?: object): Promise<T> {
 		...(body === undefined ? {} : { body: JSON.stringify(body) }),
 		cache: "no-store",
 	});
-	const result = await response.json();
+	const text = await response.text();
+	let result: unknown;
+	try {
+		result = JSON.parse(text);
+	} catch {
+		throw new APIError(
+			`Factory returned HTTP ${response.status} without a JSON control reply: ${text.slice(0, 4096) || "No response body."}${text.length > 4096 ? " [Response truncated]" : ""} Check the manager connection before retrying.`,
+			response.status,
+		);
+	}
+	const error =
+		typeof result === "object" && result !== null
+			? (result as { error?: unknown; admission?: unknown })
+			: null;
 	if (!response.ok)
-		throw new Error(
-			result.error ||
+		throw new APIError(
+			(typeof error?.error === "string" ? error.error : "") ||
 				`Factory returned HTTP ${response.status}. Reload the manager.`,
+			response.status,
+			typeof error?.admission === "string" ? error.admission : undefined,
 		);
 	return result as T;
 }

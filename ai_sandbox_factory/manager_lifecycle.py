@@ -128,9 +128,11 @@ def preview(application, name, body, session):
                 'confirmation': name if action == 'delete' else ''}
 
 
-def launch(store, job, lock_fd):
+def launch(store, job, lock_fd, *, private_input=None):
     process, handoff = None, False
     try:
+        if private_input is not None and (job.get('kind') != 'connection' or not isinstance(private_input, str)):
+            raise ValueError('Private connection input can be sent only to its designated credential worker.')
         child = operation_locks.factory_child(job['name'])
         child['pass_fds'] = tuple(dict.fromkeys((*child.get('pass_fds', ()), lock_fd)))
         path = store.path / 'jobs' / f'{job["id"]}.log'
@@ -139,7 +141,8 @@ def launch(store, job, lock_fd):
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
                 raise ValueError(f'The lifecycle diagnostic {path} must be a private regular file owned by your user. Correct its permissions before starting another review.')
             log.truncate(0)
-            module = {'creation': 'ai_sandbox_factory.manager_creation', 'models': 'ai_sandbox_factory.manager_models'}.get(job.get('kind'), 'ai_sandbox_factory.manager_lifecycle')
+            module = {'creation': 'ai_sandbox_factory.manager_creation', 'models': 'ai_sandbox_factory.manager_models',
+                      'connection': 'ai_sandbox_factory.manager_connections'}.get(job.get('kind'), 'ai_sandbox_factory.manager_lifecycle')
             process = subprocess.Popen(host_platform.python_command(module,
                 str(store.root), job['id'], str(lock_fd)), stdin=subprocess.PIPE,
                 stdout=log, stderr=log, text=True, start_new_session=True, **child)
@@ -155,7 +158,7 @@ def launch(store, job, lock_fd):
                 raise
             handoff = True
             try:
-                process.stdin.write('run\n')
+                process.stdin.write('run\n' if private_input is None else private_input)
             finally:
                 process.stdin.close()
     except Exception as error:
@@ -175,26 +178,28 @@ def apply(application, name, body, session):
     prior = manager_jobs.existing(application.store, body['review'], body['invocation'], fingerprint)
     if prior:
         return public(application.store, application.store.get('jobs', prior['id']))
-    with application.sandbox(name, body['instance']) as (state, generation, config):
-        validate_config(config, name)
-        check_recovery(state)
-        saved = application.store.get('reviews', body['review'])
-        if (not saved or saved.get('kind') != 'lifecycle' or saved['root'] != application.store.identity
-                or saved['name'] != name or saved['instance'] != generation
-                or saved['session'] != manager_jobs.session_identity(session)):
-            raise ValueError('This lifecycle review belongs to another session or sandbox instance. Review the current sandbox again.')
-        plan = saved['plan']
-        if body['confirmation'] != (name if plan['action'] == 'delete' else ''):
-            raise ValueError(f'Type the exact sandbox name {name!r} to confirm deletion of its private data. No deletion was started.')
-        settings_plan.check(state, saved['revision'])
-        check_editor(state, plan)
-        if containers(config) != plan['containers']:
-            raise ValueError('The sandbox containers changed after review. Review their current identities and state again; no operation was started.')
-        with claim(application.store, body['review']) as fd:
-            job, created = manager_jobs.admit(application.store, body['review'], body['invocation'], fingerprint, saved)
-            if created:
-                launch(application.store, job, fd)
-            return public(application.store, application.store.get('jobs', job['id']))
+    with ExitStack() as ownership:
+        with manager_jobs.review_validation(application.store, body['review'], body['invocation'], fingerprint):
+            state, generation, config = ownership.enter_context(application.sandbox(name, body['instance']))
+            validate_config(config, name)
+            check_recovery(state)
+            saved = application.store.get('reviews', body['review'])
+            if (not saved or saved.get('kind') != 'lifecycle' or saved['root'] != application.store.identity
+                    or saved['name'] != name or saved['instance'] != generation
+                    or saved['session'] != manager_jobs.session_identity(session)):
+                raise ValueError('This lifecycle review belongs to another session or sandbox instance. Review the current sandbox again.')
+            plan = saved['plan']
+            if body['confirmation'] != (name if plan['action'] == 'delete' else ''):
+                raise ValueError(f'Type the exact sandbox name {name!r} to confirm deletion of its private data. No deletion was started.')
+            settings_plan.check(state, saved['revision'])
+            check_editor(state, plan)
+            if containers(config) != plan['containers']:
+                raise ValueError('The sandbox containers changed after review. Review their current identities and state again; no operation was started.')
+            fd = ownership.enter_context(claim(application.store, body['review']))
+        job, created = manager_jobs.admit(application.store, body['review'], body['invocation'], fingerprint, saved)
+        if created:
+            launch(application.store, job, fd)
+        return public(application.store, application.store.get('jobs', job['id']))
 
 
 def observe(store, job):

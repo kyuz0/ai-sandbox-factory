@@ -198,11 +198,14 @@ def apply(application, name, body, session):
         if recorded.get('kind') != 'models' or recorded.get('root') != application.store.identity:
             raise ValueError('This invocation belongs to another operation or Factory root. Open its original job; no model operation was repeated.')
         return manager_lifecycle.public(application.store, recorded)
-    with application.sandbox(name, body['instance']), manager_lifecycle.claim(application.store, body['review']) as fd:
-        saved = application.store.get('reviews', body['review'])
-        if not saved or saved.get('kind') != 'models' or saved['root'] != application.store.identity or saved['name'] != name or saved['session'] != manager_jobs.session_identity(session):
-            raise ValueError('This model review belongs to another session or sandbox. Review its saved choice again.')
-        check_review(application, saved)
+    with ExitStack() as ownership:
+        with manager_jobs.review_validation(application.store, body['review'], body['invocation'], fingerprint):
+            ownership.enter_context(application.sandbox(name, body['instance']))
+            fd = ownership.enter_context(manager_lifecycle.claim(application.store, body['review']))
+            saved = application.store.get('reviews', body['review'])
+            if not saved or saved.get('kind') != 'models' or saved['root'] != application.store.identity or saved['name'] != name or saved['session'] != manager_jobs.session_identity(session):
+                raise ValueError('This model review belongs to another session or sandbox. Review its saved choice again.')
+            check_review(application, saved)
         job, created = manager_jobs.admit(application.store, saved['id'], body['invocation'], fingerprint, saved)
         if created:
             manager_lifecycle.launch(application.store, job, fd)

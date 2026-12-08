@@ -143,6 +143,20 @@ class HTTP:
                             raise ValueError('Discard requires the exact saved draft revision.')
                         await asyncio.to_thread(self.application.store.discard_draft, parts[2], body['revision'])
                         value = {'discarded': True}
+                    elif len(parts) in (4, 5) and parts[:2] == ['api', 'sandboxes'] and parts[3] == 'connections':
+                        name = parts[2]
+                        if request.method == 'GET' and len(parts) == 4:
+                            value = await asyncio.to_thread(self.application.connection_metadata, name)
+                        elif request.method == 'POST' and len(parts) == 5 and parts[4] == 'keys':
+                            value = await asyncio.to_thread(self.application.connection_keys, name, body)
+                        elif request.method == 'POST' and len(parts) == 5 and parts[4] == 'draft':
+                            value = await asyncio.to_thread(self.application.connection_draft, name, body)
+                        elif request.method == 'POST' and len(parts) == 5 and parts[4] == 'review':
+                            value = await asyncio.to_thread(self.application.connection_review, name, body, session)
+                        elif request.method == 'POST' and len(parts) == 5 and parts[4] == 'apply':
+                            value = await asyncio.to_thread(self.application.connection_apply, name, body, session)
+                        else:
+                            raise ValueError('Choose the listed connection form, saved-key choices, review or Apply operation.')
                     elif len(parts) in (4, 5) and parts[:2] == ['api', 'sandboxes'] and parts[3] == 'models':
                         name = parts[2]
                         if request.method == 'GET' and len(parts) == 4:
@@ -192,7 +206,9 @@ class HTTP:
                 detail = f'Factory operation exited with status {error.returncode}: {error.stderr or error.stdout or error}'
             else:
                 detail = str(error)
-            response = JSONResponse({'error': detail}, status_code=409 if isinstance(error, ValueError) else 503)
+            from .manager_jobs import ReviewRefused
+            response = JSONResponse({'error': detail, **({'admission': 'not-admitted'} if isinstance(error, ReviewRefused) else {})},
+                                    status_code=409 if isinstance(error, ValueError) else 503)
         response.headers.update({'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
                                  'Cross-Origin-Opener-Policy': 'same-origin',
                                  'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY',

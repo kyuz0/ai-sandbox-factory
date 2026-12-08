@@ -1,6 +1,7 @@
 """Explicit public projections and settings workflows for the local manager."""
 from contextlib import contextmanager
 import json
+import secrets
 import time
 
 from . import manager_jobs, operation_locks, operations, primary_workspace, settings_batch, settings_catalog, settings_controls, settings_jobs, settings_plan
@@ -23,6 +24,9 @@ class Application:
     def __init__(self, root, *, service=None):
         self.store = Store(root)
         self.service = service or operations.Service(self.store.root)
+        # Never persisted or inherited by workers. An unadmitted credential
+        # review must be repeated after this controller is restarted.
+        self._credential_review_key = secrets.token_bytes(32)
 
     def close(self):
         self.service.close()
@@ -242,6 +246,26 @@ class Application:
     def model_apply(self, name, body, session):
         from . import manager_models
         return manager_models.apply(self, name, body, session)
+
+    def connection_metadata(self, name):
+        from . import manager_connections
+        return manager_connections.metadata(self, name)
+
+    def connection_keys(self, name, body):
+        from . import manager_connections
+        return manager_connections.key_choices(self, name, body)
+
+    def connection_draft(self, name, body):
+        from . import manager_connections
+        return manager_connections.save_draft(self, name, body)
+
+    def connection_review(self, name, body, session):
+        from . import manager_connections
+        return manager_connections.preview(self, name, body, session)
+
+    def connection_apply(self, name, body, session):
+        from . import manager_connections
+        return manager_connections.apply(self, name, body, session)
 
     def creation_template(self, body):
         from . import manager_creation

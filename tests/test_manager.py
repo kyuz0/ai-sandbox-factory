@@ -329,6 +329,74 @@ class ManagerHTTP(ManagerFixture, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.app.draft(body['id'])['sections'][0]['values'], body['values'])
         self.assertEqual(self.app.settings('example')['drafts'], [])
 
+    async def test_connection_refusal_distinguishes_validation_from_admission_uncertainty(self):
+        from ai_sandbox_factory import manager_connections, manager_lifecycle
+        base = '/api/sandboxes/example/connections'
+        self.assertEqual((await self.client.get(base)).status_code, 403)
+        _, headers = await self.pair_browser()
+        metadata = await self.client.get(base, headers=headers)
+        self.assertEqual(metadata.status_code, 200, metadata.text)
+        generation = metadata.json()['instance']
+        draft = await self.client.post(base + '/draft', json={'id': secrets.token_hex(16), 'instance': generation,
+            'revision': 0, 'values': {'provider': 'huggingface'}}, headers=headers)
+        self.assertEqual(draft.status_code, 200, draft.text)
+        with patch.object(manager_connections, 'companion_running', return_value=False), \
+                patch.object(manager_lifecycle, 'launch', side_effect=AssertionError('Refused review must not launch')):
+            review = await self.client.post(base + '/review', json={'instance': generation, 'draft': draft.json()['id'],
+                'revision': 1, 'action': 'save', 'credentials': {'key': 'synthetic-secret'}}, headers=headers)
+            self.assertEqual(review.status_code, 200, review.text)
+            body = {'review': review.json()['id'], 'instance': generation, 'invocation': secrets.token_hex(16),
+                    'credentials': {'key': 'changed-secret'}, 'confirmation': ''}
+            refused = await self.client.post(base + '/apply', json=body, headers=headers)
+            self.assertEqual(refused.status_code, 409, refused.text)
+            self.assertEqual(refused.json()['admission'], 'not-admitted')
+            self.assertIn('password input changed', refused.json()['error'])
+            self.assertNotIn('changed-secret', refused.text)
+            with patch.object(manager_jobs, 'admit', side_effect=ValueError('Synthetic admission recording refusal')):
+                uncertain = await self.client.post(base + '/apply', json={**body, 'credentials': {'key': 'synthetic-secret'}}, headers=headers)
+            self.assertEqual(uncertain.status_code, 409, uncertain.text)
+            self.assertNotIn('admission', uncertain.json())
+            self.assertIn('Synthetic admission recording refusal', uncertain.text)
+        self.assertEqual(self.app.store.list('jobs'), [])
+
+    async def test_busy_duplicate_cannot_claim_no_admission_before_other_caller_admits(self):
+        from ai_sandbox_factory import manager_connections, manager_lifecycle
+        base = '/api/sandboxes/example/connections'
+        _, headers = await self.pair_browser()
+        generation = (await self.client.get(base, headers=headers)).json()['instance']
+        draft = await self.client.post(base + '/draft', json={'id': secrets.token_hex(16), 'instance': generation,
+            'revision': 0, 'values': {'provider': 'huggingface'}}, headers=headers)
+        with patch.object(manager_connections, 'companion_running', return_value=False):
+            review = await self.client.post(base + '/review', json={'instance': generation, 'draft': draft.json()['id'],
+                'revision': 1, 'action': 'save', 'credentials': {'key': 'synthetic-secret'}}, headers=headers)
+        self.assertEqual(review.status_code, 200, review.text)
+        key, invocation = review.json()['id'], secrets.token_hex(16)
+        body = {'review': key, 'instance': generation, 'invocation': invocation, 'confirmation': ''}
+        fingerprint = manager_jobs.digest({'name': 'example', **body})
+        saved = self.app.store.get('reviews', key)
+        entered, release = threading.Event(), threading.Event()
+        def original_caller():
+            with operation_locks.sandbox('example', 'hold the original admission for'), manager_lifecycle.claim(self.app.store, key):
+                entered.set()
+                release.wait()
+                return manager_jobs.admit(self.app.store, key, invocation, fingerprint, saved)[0]
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            original = executor.submit(original_caller)
+            try:
+                self.assertTrue(entered.wait(5), 'Original caller did not acquire ownership before its admission gate')
+                blocked = await self.client.post(base + '/apply', json={**body, 'credentials': {'key': 'synthetic-secret'}}, headers=headers)
+                self.assertEqual(blocked.status_code, 409, blocked.text)
+                self.assertNotIn('admission', blocked.json())
+                self.assertEqual(self.app.store.list('jobs'), [])
+            finally:
+                release.set()
+                admitted = original.result(5)
+        with patch.object(manager_lifecycle, 'launch', side_effect=AssertionError('A retry must not redispatch the original admission')):
+            recovered = await self.client.post(base + '/apply', json=body, headers=headers)
+        self.assertEqual(recovered.status_code, 200, recovered.text)
+        self.assertEqual(recovered.json()['id'], admitted['id'])
+        self.assertEqual(self.app.job(admitted['id'])['status'], 'uncertain')
+
     async def test_http_settings_actual_combined_review_and_revisioned_discard(self):
         _, headers = await self.pair_browser()
         response = await self.client.get('/api/sandboxes/example/settings', headers=headers)

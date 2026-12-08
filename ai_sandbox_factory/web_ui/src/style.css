@@ -481,6 +481,14 @@
 :where(.models-detail > .form-section) {
 	margin-top: 32px;
 }
+:where(.connections-detail .form-section) {
+	margin-top: 32px;
+}
+:where(.connection-fields) {
+	border: 0;
+	padding: 0;
+	min-width: 0;
+}
 :where(.model-choices) {
 	display: grid;
 	margin-top: 24px;

@@ -14,6 +14,28 @@ EXECUTION_FIELDS = ('operation', 'packages', 'destination', 'profile_revision', 
                     'profile', 'groups', 'sections', 'clear_keys', 'changes')
 
 
+class ReviewRefused(ValueError):
+    """Validation returned before any attempt to admit this invocation."""
+
+
+@contextmanager
+def review_validation(store, review, invocation, fingerprint):
+    """Call only after retry lookup, and leave before durable admission."""
+    try:
+        yield
+    except operation_locks.LockBusy:
+        # A parallel caller may already own this review before admitting it.
+        raise
+    except ValueError as error:
+        try:
+            previous = existing(store, review, invocation, fingerprint)
+        except (ValueError, OSError) as checking:
+            raise ValueError(f'{error} The original admission could not be ruled out: {checking}. Check Jobs before reviewing another action.') from None
+        if previous:
+            raise ValueError(f'{error} This invocation already has a saved job; check that result before reviewing another action.') from None
+        raise ReviewRefused(str(error)) from None
+
+
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()).hexdigest()
 
@@ -168,7 +190,7 @@ def observe(store, key):
     if job.get('kind') == 'request':
         from . import manager_requests
         return manager_requests.observe(store, job)
-    if job.get('kind') in ('lifecycle', 'creation', 'models'):
+    if job.get('kind') in ('lifecycle', 'creation', 'models', 'connection'):
         from . import manager_lifecycle
         return manager_lifecycle.observe(store, job)
     if job['status'] in TERMINAL:

@@ -54,6 +54,57 @@ def model_engine():
         os._exit(0)
 
 
+def connection():
+    from ai_sandbox_factory import inference, manager_connections, sandbox
+    from ai_sandbox_factory.sandbox_options import write_json
+    root = Path(sys.argv[2])
+    store = manager_store.Store(root)
+    job = store.get('jobs', sys.argv[3])
+    state = root / job['name']
+    (state / 'inference').mkdir(mode=0o700, exist_ok=True)
+    actual_run = subprocess.run
+    def engine(command, **kwargs):
+        if command[:3] != ['podman', 'exec', '-i']:
+            raise ValueError('The fixture permits only its exact credential engine RPC.')
+        descriptors = kwargs.get('pass_fds', ())
+        if len(descriptors) != 2 or operation_locks._HANDOFF in kwargs.get('env', {}):
+            raise ValueError('The credential engine did not retain both host locks without Factory authority.')
+        return actual_run([sys.executable, str(Path(__file__).resolve()), 'connection-engine', str(root),
+                           *map(str, descriptors)], **kwargs)
+    def save(service, name, value):
+        config = service.config(name)
+        inference.credentials(config, state, {'id': value['provider'], 'credentials': {'key': value['key']}})
+        config['hosted_connections'] = {value['provider']: {}}
+        write_json(state / 'config.json', config)
+    def status(service, name):
+        return {'configured': ['openrouter'] if (root / 'credential-effect').exists() else [], 'assignments': {}}
+    with patch.object(operation_locks, 'private_runtime_dir', return_value=root / 'locks'), \
+            patch.object(manager_connections, 'companion_running', return_value=False), \
+            patch.object(operations.Service, 'hosted_save', autospec=True, side_effect=save), \
+            patch.object(operations.Service, 'provider_key_status', autospec=True, side_effect=status), \
+            patch.object(sandbox, 'inspect', return_value={'State': {'Running': True}}), \
+            patch.object(inference.subprocess, 'run', side_effect=engine):
+        sys.argv = [sys.argv[0], *sys.argv[2:]]
+        manager_connections.main()
+
+
+def connection_engine():
+    root = Path(sys.argv[2])
+    request = json.load(sys.stdin)
+    assert request['id'] == 'openrouter' and request['credentials']['key']
+    assert operation_locks._HANDOFF not in os.environ and operation_locks._inherited is None
+    for fd in sys.argv[3:]:
+        os.fstat(int(fd))
+    (root / 'credential-entered').touch()
+    with (root / 'credential-release.fifo').open('rb', buffering=0) as gate:
+        assert gate.read(1) == b'1'
+    (root / 'credential-effect').touch()
+    try:
+        print(json.dumps({'configured': ['openrouter']}), flush=True)
+    except BrokenPipeError:
+        os._exit(0)
+
+
 def main():
     root, key, _ = sys.argv[1:]
     root = Path(root)
@@ -80,7 +131,11 @@ def main():
 
 
 if __name__ == '__main__':
-    if sys.argv[1] == 'models':
+    if sys.argv[1] == 'connection':
+        connection()
+    elif sys.argv[1] == 'connection-engine':
+        connection_engine()
+    elif sys.argv[1] == 'models':
         models()
     elif sys.argv[1] == 'model-engine':
         model_engine()

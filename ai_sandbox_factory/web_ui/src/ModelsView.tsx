@@ -1,6 +1,6 @@
 import { ArrowLeft, LoaderCircle, Search } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
-import { api, newID } from "./api";
+import { APIError, api, newID } from "./api";
 import { DraftQueue } from "./draftQueue";
 import { DiscardDialog } from "./SettingsView";
 import type { Draft, Job, Values } from "./types";
@@ -51,11 +51,13 @@ export function ModelsView({
 	guard,
 	onBack,
 	onJob,
+	onConnections,
 }: {
 	name: string;
 	guard: RefObject<(() => Promise<void>) | null>;
 	onBack: () => void;
 	onJob: (job: Job) => void;
+	onConnections?: () => void;
 }) {
 	const base = `/api/sandboxes/${encodeURIComponent(name)}/models`;
 	const [data, setData] = useState<Metadata | null>(null);
@@ -269,6 +271,10 @@ export function ModelsView({
 			admissionPending.current = false;
 			if (live.current) onJob(job);
 		} catch (reason) {
+			if (reason instanceof APIError && reason.admission === "not-admitted") {
+				admissionPending.current = false;
+				if (live.current) setSubmitted(false);
+			}
 			if (live.current)
 				setError(
 					`${reason} Check Jobs or retry this exact submission. Nothing is repeated automatically.`,
@@ -437,6 +443,11 @@ export function ModelsView({
 					) : null}
 					<section className="form-section">
 						<h2>Connection</h2>
+						{onConnections ? (
+							<button type="button" disabled={busy} onClick={onConnections}>
+								Manage connections
+							</button>
+						) : null}
 						<div className="field">
 							<label htmlFor="model-source">Model source</label>
 							<select

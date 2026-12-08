@@ -1,6 +1,6 @@
 import { ArrowLeft, LoaderCircle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { api, newID } from "./api";
+import { APIError, api, newID } from "./api";
 import type { Job } from "./types";
 import { useFooterSpace } from "./useFooterSpace";
 
@@ -71,6 +71,12 @@ export function LifecycleView({
 			);
 			if (live.current) onJob(job);
 		} catch (reason) {
+			if (
+				live.current &&
+				reason instanceof APIError &&
+				reason.admission === "not-admitted"
+			)
+				setUnconfirmed(false);
 			if (live.current)
 				setError(
 					`${reason instanceof Error ? reason.message : String(reason)} Check Jobs or retry this exact submission; the operation is not repeated automatically.`,
