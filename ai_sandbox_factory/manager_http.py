@@ -39,6 +39,7 @@ class HTTP:
         self.pairs = {}
         self.inventory_guard = asyncio.Lock()
         self.inventory_task = None
+        self.speech_tasks = set()
 
     def pair(self):
         now = time.monotonic()
@@ -84,6 +85,21 @@ class HTTP:
             task = self.inventory_task
         return await asyncio.shield(task)
 
+    async def speech_catalogue(self, body):
+        # Changing a source may leave its previous public metadata read in
+        # flight. Keep those reads owned through disconnect and bound their
+        # concurrent host work without blocking a newer source behind one URL.
+        if len(self.speech_tasks) >= 4:
+            raise ValueError('Four speech discovery requests are still running. Wait for one to finish, or enter the speech model ID directly; your saved settings are kept.')
+        task = asyncio.create_task(asyncio.to_thread(self.application.speech_models, body))
+        self.speech_tasks.add(task)
+        def completed(done):
+            self.speech_tasks.discard(done)
+            if not done.cancelled():
+                done.exception()
+        task.add_done_callback(completed)
+        return await asyncio.shield(task)
+
     async def route(self, request: Request):
         response = None
         try:
@@ -114,6 +130,8 @@ class HTTP:
                     parts = path.strip('/').split('/')
                     if request.method == 'GET' and path == '/api/inventory':
                         value = await self.inventory()
+                    elif request.method == 'POST' and path == '/api/voice/catalogue':
+                        value = await self.speech_catalogue(body)
                     elif request.method == 'GET' and path == '/api/creation':
                         value = await asyncio.to_thread(self.application.creation_metadata)
                     elif request.method == 'POST' and path == '/api/creation/template':
@@ -223,5 +241,7 @@ class HTTP:
             finally:
                 if self.inventory_task:
                     await asyncio.gather(self.inventory_task, return_exceptions=True)
+                if self.speech_tasks:
+                    await asyncio.gather(*self.speech_tasks, return_exceptions=True)
                 await asyncio.to_thread(self.application.close)
         return Starlette(routes=[Route('/{path:path}', self.route, methods=['GET', 'POST'])], lifespan=lifespan)

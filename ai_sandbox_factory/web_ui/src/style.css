@@ -537,6 +537,11 @@
 :where(.field) {
 	margin: 20px 0;
 }
+:where(.speech-discovery) {
+	margin: 0 0 28px;
+	padding: 0 0 20px;
+	border-bottom: 1px solid #50565c;
+}
 :where(.field > label) {
 	display: block;
 	font-weight: 600;

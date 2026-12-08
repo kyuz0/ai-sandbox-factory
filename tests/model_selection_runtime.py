@@ -113,11 +113,11 @@ def check(engine, image):
             fs.mkdirSync(dir, {recursive:true});
             const definition = JSON.parse(process.argv[1]);
             fs.writeFileSync(path.join(dir, 'models.json'), JSON.stringify({providers: {
-                'synthetic-provider': definition, azure:definition, 'amazon-bedrock':definition}}));
+                'synthetic-provider': definition, azure:definition, 'amazon-bedrock':definition, openrouter:definition}}));
             fs.writeFileSync(path.join(dir, 'models.json.local-lab-state.json'), JSON.stringify({version:1, entries: {
                 'synthetic-provider': {endpoint:'http://local-model.internal:18080', generated:definition}}}));
             fs.writeFileSync(path.join(dir, 'settings.json'), '{}');
-            fs.writeFileSync(path.join(dir, 'auth.json'), JSON.stringify({azure:{type:'api_key', key:'factory-inference'}}));
+            fs.writeFileSync(path.join(dir, 'auth.json'), JSON.stringify({azure:{type:'api_key', key:'factory-inference'}, openrouter:{type:'api_key', key:'factory-inference'}}));
             fs.mkdirSync('/workspace/.pi', {recursive:true});
             fs.writeFileSync('/workspace/.pi/settings.json', JSON.stringify({defaultProvider:'project-provider', defaultModel:'project-pinned'}));
         """
@@ -149,6 +149,50 @@ def check(engine, image):
             """)
             assert result.returncode == 0, result.stderr
             return result.stdout
+        # An isolated loopback HTTP fixture exercises the installed Pi inference
+        # adapter and shipped helper, without an external provider or paid call.
+        server = run('exec', '-d', name, 'node', '-e', """
+            const fs=require('node:fs'), http=require('node:http');
+            http.createServer(async(req,res)=>{
+                let body='';for await(const chunk of req)body+=chunk;
+                fs.writeFileSync('/tmp/model-test-request.json',body);
+                fs.appendFileSync('/tmp/model-test-requests.jsonl',body+'\\n');
+                if(fs.existsSync('/tmp/model-test-reject')){
+                    res.writeHead(429,{'content-type':'application/json'});
+                    res.end(JSON.stringify({error:{message:'synthetic rate limit fixture-request429',type:'rate_limit'}}));return;
+                }
+                res.writeHead(200,{'content-type':'text/event-stream'});
+                res.end('data: '+JSON.stringify({id:'synthetic-test',object:'chat.completion.chunk',
+                    choices:[{index:0,delta:{role:'assistant',content:'OK'},finish_reason:'stop'}]})+'\\n\\ndata: [DONE]\\n\\n');
+            }).listen(19431,'127.0.0.1',()=>fs.writeFileSync('/tmp/model-test-ready','ready'));
+        """)
+        assert server.returncode == 0, server.stderr
+        deadline = time.monotonic() + 20
+        while True:
+            ready = run('exec', name, 'test', '-f', '/tmp/model-test-ready')
+            if ready.returncode == 0:
+                break
+            if time.monotonic() >= deadline:
+                raise AssertionError('Synthetic model HTTP fixture did not become ready')
+            time.sleep(.02)
+        before_test = protected_files()
+        test = {'action': 'test', 'provider': 'openrouter', 'model': model['id']}
+        assert request(test) == {'ok': True}
+        observed = run('exec', name, 'cat', '/tmp/model-test-request.json')
+        assert observed.returncode == 0, observed.stderr
+        sent = json.loads(observed.stdout)
+        assert sent['messages'] == [{'role': 'user', 'content': 'Reply with OK.'}], sent
+        assert sent.get('max_tokens', sent.get('max_completion_tokens')) == 64, sent
+        assert protected_files() == before_test, 'Testing changed provider authentication or model definitions'
+        assert request({'action': 'current-selection'}) == selection, 'Testing selected a default model'
+        rejected = run('exec', name, 'touch', '/tmp/model-test-reject')
+        assert rejected.returncode == 0, rejected.stderr
+        request(test, failure='synthetic rate limit fixture-request429')
+        requests = run('exec', name, 'cat', '/tmp/model-test-requests.jsonl')
+        assert requests.returncode == 0, requests.stderr
+        synthetic_calls = len(requests.stdout.splitlines())
+        assert protected_files() == before_test, 'Rejected test changed provider settings'
+        assert request({'action': 'current-selection'}) == selection
         retained = protected_files()
         request({'action':'select', 'provider':'azure', 'model':model['id'], 'deployment':'synthetic-deployment',
                  'expectedSelection':empty}, failure='default chat model changed after review')
@@ -191,7 +235,10 @@ def check(engine, image):
                 'current global default', 'permitted reviewed selection',
                 'stale selection preserves current default', 'Azure/Bedrock guard precedes credential/model writes',
                 'Azure deployment and Bedrock profile selections through actual owner',
-                'malformed review refused', 'corrupt user settings preserved', 'project override preserved'], 'network': 'none', 'inference_calls': 0}
+                'explicit model test prompt and token limit through installed Pi', 'provider test rejection diagnostic',
+                'model test preserves defaults, authentication and model definitions',
+                'malformed review refused', 'corrupt user settings preserved', 'project override preserved'],
+                'network': 'none', 'external_inference_calls': 0, 'synthetic_http_requests': synthetic_calls}
     finally:
         removed = run('rm', '-f', name)
         if removed.returncode:

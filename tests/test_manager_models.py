@@ -291,6 +291,82 @@ class Models(unittest.TestCase):
             result = self.execute(body)
         self.assertEqual(result['status'], 'succeeded', result.get('error'))
 
+    def test_explicit_hosted_test_preserves_default_and_draft_and_never_replays(self):
+        values = {**self.values, 'source': 'hosted:openrouter', 'provider': 'openrouter'}
+        model = {**self.model, 'provider': 'openrouter'}
+        with patch.object(operations.Service, 'hosted_request', autospec=True, return_value={'models': [model]}), \
+                patch.object(operations.Service, 'hosted_test', autospec=True, return_value={'ok': True}) as owner, \
+                patch.object(operations.Service, 'hosted_select', autospec=True, side_effect=AssertionError('A test cannot select a model')):
+            draft, review, body = self.reviewed(values, action='test')
+            owner.assert_not_called()
+            self.assertEqual(review['action'], 'test')
+            self.assertIn('provider may charge', ' '.join(review['notes']))
+            self.assertIn('45-second', ' '.join(review['notes']))
+            self.assertFalse(any('No inference request is sent' in note for note in review['notes']))
+            result = self.execute(body)
+            self.assertEqual(result['status'], 'succeeded', result.get('error'))
+            owner.assert_called_once_with(unittest.mock.ANY, 'example', 'openrouter', model['id'], deployment='', profile_id='')
+            self.assertEqual(self.current, {'provider': 'previous-provider', 'model': 'previous-model'})
+            self.assertEqual(self.app.draft(draft['id'])['sections'][0]['values'], values)
+            shutil.rmtree(self.state)
+            self.assertEqual(self.app.model_apply('example', body, 'repaired browser session')['id'], result['id'])
+            self.assertEqual(owner.call_count, 1)
+
+    def test_hosted_test_error_and_unconfirmed_reply_keep_uncertain_receipt(self):
+        values = {**self.values, 'source': 'hosted:openrouter', 'provider': 'openrouter'}
+        with patch.object(operations.Service, 'hosted_request', autospec=True, return_value={'models': [{**self.model, 'provider': 'openrouter'}]}), \
+                patch.object(operations.Service, 'hosted_test', autospec=True) as owner:
+            for failure in (ValueError('synthetic provider HTTP429 request-id=fixture-429 rate limit'), None):
+                with self.subTest(failure=type(failure).__name__):
+                    owner.side_effect = failure
+                    owner.return_value = {'ok': False}
+                    _, _, body = self.reviewed(values, action='test')
+                    result = self.execute(body)
+                    self.assertEqual(result['status'], 'uncertain')
+                    self.assertIn('HTTP429' if failure else 'did not confirm', result['error'])
+                    count = owner.call_count
+                    self.assertEqual(self.app.model_apply('example', body, 'session')['status'], 'uncertain')
+                    self.assertEqual(owner.call_count, count)
+                    self.assertEqual(self.current['model'], 'previous-model')
+
+    def test_test_action_rejects_local_and_approval_sources_and_stale_metadata(self):
+        for values in (self.values, {**self.values, 'source': 'approval'}):
+            with self.subTest(source=values['source']), self.assertRaisesRegex(ValueError, 'applies to a configured hosted connection'):
+                self.reviewed(values, action='test')
+        self.config['model_providers'] = [{'name': 'fixture-plugin', 'manifest': {'inference': {
+            'origin': 'https://models.example.invalid', 'auth': {'type': 'bearer'},
+            'operations': [{'method': 'GET', 'path': '/models'}]}}}]
+        write_json(self.state / 'config.json', self.config)
+        with self.assertRaisesRegex(ValueError, 'applies to a configured hosted connection'):
+            self.reviewed({**self.values, 'source': 'plugin:fixture-plugin', 'provider': 'fixture-plugin'}, action='test')
+        values = {**self.values, 'source': 'hosted:openrouter', 'provider': 'openrouter'}
+        with patch.object(operations.Service, 'hosted_request', autospec=True, return_value={'models': [{**self.model, 'provider': 'openrouter'}]}) as catalogue, \
+                patch.object(operations.Service, 'hosted_test', autospec=True) as owner:
+            _, _, body = self.reviewed(values, action='test')
+            catalogue.return_value = {'models': []}
+            with self.assertRaisesRegex(manager_jobs.ReviewRefused, 'no longer in this source'):
+                self.app.model_apply('example', body, 'session')
+            owner.assert_not_called()
+        self.assertEqual(self.calls, [])
+
+    def test_hosted_test_uses_reviewed_azure_deployment_and_bedrock_profile(self):
+        with patch.object(operations.Service, 'hosted_request', autospec=True) as catalogue, \
+                patch.object(operations.Service, 'hosted_test', autospec=True, return_value={'ok': True}) as owner:
+            for provider, connection, deployment, profile in (
+                    ('azure', {'endpoint': 'https://fixture.openai.azure.com/openai/v1'}, 'fixture-deployment', ''),
+                    ('amazon-bedrock', {'region': 'eu-west-1', 'method': 'bearer'}, '', 'fixture-profile')):
+                with self.subTest(provider=provider):
+                    self.config['hosted_connections'][provider] = connection
+                    write_json(self.state / 'config.json', self.config)
+                    catalogue.return_value = {'models': [{**self.model, 'provider': provider}]}
+                    _, _, body = self.reviewed({**self.values, 'source': 'hosted:' + provider, 'provider': provider,
+                        'deployment': deployment, 'profile_id': profile}, action='test')
+                    result = self.execute(body)
+                    self.assertEqual(result['status'], 'succeeded', result.get('error'))
+                    self.assertEqual(owner.call_args.args[1:], ('example', provider, self.model['id']))
+                    self.assertEqual(owner.call_args.kwargs, {'deployment': deployment, 'profile_id': profile})
+                    self.assertEqual(self.current['model'], 'previous-model')
+
     def test_non_current_reviewer_selection_reaches_saved_configuration(self):
         def save(service, name, model, log):
             config = service.config(name)

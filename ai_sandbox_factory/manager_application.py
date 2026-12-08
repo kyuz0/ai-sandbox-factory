@@ -231,6 +231,21 @@ class Application:
         from . import manager_models
         return manager_models.metadata(self, name)
 
+    def speech_models(self, body):
+        from . import voice_input
+        if (not isinstance(body, dict) or set(body) != {'source', 'port', 'url'}
+                or any(not isinstance(value, str) for value in body.values())):
+            raise ValueError('Find speech models using only the selected speech service, local port and API base URL. Credentials and inference flags are not accepted.')
+        # Discovery is the existing public metadata operation, and works before
+        # a sandbox exists. Never accept hidden endpoint text for another source.
+        if body['source'] != 'custom' and body['url'] or body['source'] != 'local' and body['port']:
+            raise ValueError('Speech discovery uses only the displayed service’s port or endpoint. Clear unrelated routing values before finding models.')
+        try:
+            return {'models': voice_input.catalogue(body['source'], port=body['port'], url=body['url'])}
+        except (ValueError, OSError) as error:
+            from .manager_lifecycle import diagnostic
+            raise ValueError(diagnostic(str(error))) from None
+
     def model_catalogue(self, name, body):
         from . import manager_models
         return manager_models.catalogue(self, name, body)

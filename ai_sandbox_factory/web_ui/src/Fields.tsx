@@ -1,6 +1,7 @@
 import { ChevronDown } from "lucide-react";
-import { useId, useState } from "react";
+import { Fragment, useId, useState } from "react";
 import { editable, selectedMembers } from "./forms";
+import { SpeechModels } from "./SpeechModels";
 import type { Control, Field, Value, Values } from "./types";
 
 function MultiField({
@@ -216,13 +217,20 @@ export function ControlFields({
 	);
 	const fields = (items: Field[]) =>
 		items.map((field) => (
-			<FieldInput
-				key={field.key}
-				field={field}
-				value={values[field.key]}
-				values={values}
-				onChange={(value) => onChange(control.id, field.key, value)}
-			/>
+			<Fragment key={field.key}>
+				<FieldInput
+					field={field}
+					value={values[field.key]}
+					values={values}
+					onChange={(value) => onChange(control.id, field.key, value)}
+				/>
+				{field.key === "voice_input_model" && values.voice_input ? (
+					<SpeechModels
+						values={values}
+						onSelect={(id) => onChange(control.id, field.key, id)}
+					/>
+				) : null}
+			</Fragment>
 		));
 	if (control.id === "search-add")
 		return (

@@ -113,10 +113,24 @@ again. A repeated Apply returns the original job instead of repeating its effect
 An interrupted operation whose effects cannot be confirmed remains uncertain
 in Jobs, with its diagnostic and saved draft intact.
 
+For a hosted model, **Review model test** shows the exact provider, model and any
+Azure deployment or Bedrock profile. **Send test request** runs the existing short
+test with “Reply with OK.”, a requested 64-token output limit and a 45-second
+response deadline. The provider may charge, and its client may retry transient
+errors. Factory records the outcome in Jobs; retrying a lost submission reply
+returns that same job. It does not select the tested model or consume your draft.
+
+Under **Settings → Model Providers → Voice input**, enable voice input and choose
+the speech service. **Find speech models** reads its public metadata without
+sending audio or credentials. Choose an advertised model or enter its ID directly.
+Discovery errors and changes to the service keep the entered model ID; old results
+cannot replace a newer service’s list. The model choice joins the ordinary saved
+settings draft and combined review before Apply.
+
 Hosted connection and credential controls are described below. Plugin/local
-server key management, forgetting workstation keys, speech model discovery and
-inference tests still use the terminal manager. Catalogue and selection controls
-do not send saved provider credentials to the browser or make inference calls.
+server key management and forgetting workstation keys still use the terminal
+manager. Catalogue, discovery and selection controls do not send saved provider
+credentials to the browser or make inference calls.
 
 ## Hosted model connections
 

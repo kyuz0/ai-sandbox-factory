@@ -329,6 +329,114 @@ class ManagerHTTP(ManagerFixture, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.app.draft(body['id'])['sections'][0]['values'], body['values'])
         self.assertEqual(self.app.settings('example')['drafts'], [])
 
+    async def test_speech_discovery_requires_pairing_and_only_reads_explicit_metadata(self):
+        from ai_sandbox_factory import voice_input
+        url = '/api/voice/catalogue'
+        body = {'source': 'local', 'port': '8081', 'url': ''}
+        with patch.object(voice_input, 'catalogue', autospec=True, return_value=['synthetic-asr']) as owner:
+            self.assertEqual((await self.client.post(url, json=body, headers=self.headers)).status_code, 403)
+            owner.assert_not_called()
+            _, headers = await self.pair_browser()
+            found = await self.client.post(url, json=body, headers=headers)
+            self.assertEqual(found.status_code, 200, found.text)
+            self.assertEqual(found.json(), {'models': ['synthetic-asr']})
+            owner.assert_called_once_with('local', port='8081', url='')
+            for extra in ({'key': 'synthetic-secret'}, {'url': 'https://unrelated.invalid/v1'}, {'port': 8081}):
+                with self.subTest(extra=extra):
+                    refused = await self.client.post(url, json={**body, **extra}, headers=headers)
+                    self.assertEqual(refused.status_code, 409, refused.text)
+            self.assertEqual(owner.call_count, 1)
+        with patch.object(voice_input, '_get', autospec=True) as transport:
+            for invalid in ({**body, 'port': '70000'}, {**body, 'source': 'unknown'},
+                            {'source': 'custom', 'port': '8081', 'url': 'https://speech.invalid/v1'},
+                            {'source': 'custom', 'port': '', 'url': 'https://user:secret@example.invalid/v1'}):
+                refused = await self.client.post(url, json=invalid, headers=headers)
+                self.assertEqual(refused.status_code, 409, refused.text)
+            transport.assert_not_called()
+        with patch.object(voice_input, 'catalogue', autospec=True, side_effect=ValueError('Speech discovery HTTP503 fixture-request-503: synthetic upstream unavailable; Authorization: Bearer synthetic-leaked-token')):
+            failed = await self.client.post(url, json=body, headers=headers)
+            self.assertEqual(failed.status_code, 409)
+            self.assertIn('HTTP503 fixture-request-503', failed.json()['error'])
+            self.assertNotIn('synthetic-leaked-token', failed.json()['error'])
+        self.assertEqual(self.app.store.list('drafts'), [])
+        self.assertEqual(self.app.store.list('reviews'), [])
+        self.assertEqual(self.app.store.list('jobs'), [])
+
+    async def test_speech_discovery_bounds_inflight_reads_and_owns_them_after_disconnect(self):
+        _, headers = await self.pair_browser()
+        entered = [threading.Event() for _ in range(4)]
+        release = threading.Event()
+        def read(body):
+            entered[int(body['port']) - 8080].set()
+            if not release.wait(10):
+                raise AssertionError('Speech discovery gates were not released')
+            return {'models': ['synthetic-speech-model']}
+        with patch.object(self.app, 'speech_models', side_effect=read) as owner:
+            tasks = [asyncio.create_task(self.client.post('/api/voice/catalogue', headers=headers,
+                json={'source': 'local', 'port': str(port), 'url': ''})) for port in range(8080, 8084)]
+            try:
+                for event in entered:
+                    self.assertTrue(await asyncio.to_thread(event.wait, 5), 'Discovery did not reach its gate')
+                tasks[0].cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await tasks[0]
+                self.assertEqual(len(self.http.speech_tasks), 4)
+                refused = await self.client.post('/api/voice/catalogue', headers=headers,
+                    json={'source': 'local', 'port': '8085', 'url': ''})
+                self.assertEqual(refused.status_code, 409)
+                self.assertIn('Four speech discovery requests', refused.json()['error'])
+                self.assertEqual(owner.call_count, 4)
+            finally:
+                release.set()
+                responses = await asyncio.gather(*tasks[1:])
+                await asyncio.gather(*self.http.speech_tasks)
+            self.assertTrue(all(reply.status_code == 200 for reply in responses))
+            self.assertEqual(len(self.http.speech_tasks), 0)
+
+    async def test_speech_shutdown_waits_for_disconnected_metadata_owner(self):
+        entered, release = threading.Event(), threading.Event()
+        ordering = []
+        def read(body):
+            entered.set()
+            if not release.wait(10):
+                raise AssertionError('Speech shutdown gate was not released')
+            ordering.append('read-done')
+            return {'models': ['synthetic-speech-model']}
+        asgi = self.http.app()
+        lifespan = asgi.router.lifespan_context(asgi)
+        await lifespan.__aenter__()
+        shutdown_entered = asyncio.Event()
+        async def shutdown():
+            shutdown_entered.set()
+            await lifespan.__aexit__(None, None, None)
+        original_close = self.app.close
+        def close_application():
+            ordering.append('close')
+            original_close()
+        with patch.object(self.app, 'speech_models', side_effect=read), patch.object(self.app, 'close', side_effect=close_application) as close:
+            caller = asyncio.create_task(self.http.speech_catalogue({'source': 'local', 'port': '8081', 'url': ''}))
+            closing = None
+            try:
+                self.assertTrue(await asyncio.to_thread(entered.wait, 5), 'Speech owner did not reach its shutdown gate')
+                caller.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await caller
+                closing = asyncio.create_task(shutdown())
+                await shutdown_entered.wait()
+                close.assert_not_called()
+                self.assertFalse(closing.done(), 'Controller shutdown abandoned its in-flight speech owner')
+                self.assertEqual(len(self.http.speech_tasks), 1)
+            finally:
+                release.set()
+                if closing:
+                    await closing
+                else:
+                    await lifespan.__aexit__(None, None, None)
+                await asyncio.gather(caller, return_exceptions=True)
+            close.assert_called_once_with()
+            self.assertEqual(ordering, ['read-done', 'close'])
+            self.assertEqual(len(self.http.speech_tasks), 0)
+
     async def test_connection_refusal_distinguishes_validation_from_admission_uncertainty(self):
         from ai_sandbox_factory import manager_connections, manager_lifecycle
         base = '/api/sandboxes/example/connections'

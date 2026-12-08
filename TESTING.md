@@ -61,6 +61,23 @@ checks the actual engine process's lifecycle descriptor through worker death,
 output after pipe closure, completion and container descriptor exclusion. It also
 checks installed Pi's default selection, stale reviews, Azure deployments,
 Bedrock profiles and preservation of unreadable settings and project overrides.
+It also tests the shipped model helper against a loopback HTTP fixture inside
+the network-isolated container: the short test prompt, output limit, successful
+reply, provider rejection diagnostic and unchanged model/authentication files.
+Its report counts synthetic HTTP requests separately from external inference.
+
+The explicit model test and speech-discovery forms have a built-browser check:
+
+```sh
+.venv/bin/python tests/browser_manager_model_test.py --output /tmp/factory-web-model-actions
+```
+
+It uses synthetic model owners with the real authenticated API, saved drafts,
+reviews and job admission. It forces a lost Apply reply and verifies one test
+operation across retry. Speech discovery independently delays an old response,
+returns an upstream error and completes after the voice controls are removed.
+The current model input and saved draft remain intact. No provider account or
+external inference request is used.
 
 Hosted connection forms and credential handoff have separate synthetic checks:
 

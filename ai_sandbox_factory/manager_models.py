@@ -10,7 +10,8 @@ from .sandbox_options import options
 
 CHOICE_FIELDS = frozenset(('source', 'provider', 'model', 'deployment', 'profile_id'))
 MODEL_FIELDS = ('id', 'provider', 'name', 'api', 'contextWindow', 'maxTokens', 'reasoning', 'input')
-ACTIONS = {'select': 'Select default chat model', 'approval': 'Select approval model', 'refresh': 'Refresh model catalogue'}
+ACTIONS = {'select': 'Select default chat model', 'approval': 'Select approval model',
+           'refresh': 'Refresh model catalogue', 'test': 'Test hosted model'}
 
 
 def sources(config):
@@ -108,6 +109,8 @@ def save_draft(application, name, body):
 def validate_choice(application, name, config, values, action):
     values = safe_values(values)
     source = source_choice(config, values.get('source'))
+    if action == 'test' and source['kind'] != 'hosted':
+        raise ValueError('The hosted-model test applies to a configured hosted connection. Choose one of this sandbox’s hosted providers; no inference request was sent.')
     if action == 'refresh':
         if source['kind'] == 'approval' or any(values.get(key) for key in CHOICE_FIELDS - {'source'}):
             raise ValueError('Refresh the selected chat-model source without a model selection or provider-specific changes.')
@@ -134,7 +137,7 @@ def validate_choice(application, name, config, values, action):
 def preview(application, name, body, session):
     if (set(body) != {'instance', 'draft', 'revision', 'action'} or not isinstance(body['action'], str)
             or body['action'] not in ACTIONS or type(body['revision']) is not int or body['revision'] < 1):
-        raise ValueError('Review a saved model choice for select, approval or refresh; extra operation flags are not accepted.')
+        raise ValueError('Review a saved model choice for select, approval, refresh or an explicit hosted-model test; extra operation flags are not accepted.')
     identifier(body['instance'])
     with application.sandbox(name, body['instance']) as (state, instance, config):
         manager_lifecycle.check_recovery(state)
@@ -153,19 +156,24 @@ def preview(application, name, body, session):
         plan = {'action': body['action'], 'source': source, 'values': values, 'model': model,
                 'expected_selection': expected, 'title': ACTIONS[body['action']],
                 'completion': 'The model choice was saved. Existing chats keep their current model; project overrides remain in effect.' if body['action'] == 'select' else
-                'The approval model was saved.' if body['action'] == 'approval' else 'The selected model catalogue was refreshed.'}
+                'The approval model was saved.' if body['action'] == 'approval' else
+                'The hosted model responded to the test. Your default model and saved drafts were kept.' if body['action'] == 'test' else 'The selected model catalogue was refreshed.'}
         saved = {'id': key, 'kind': 'models', 'root': application.store.identity, 'name': name,
                  'instance': instance, 'revision': settings_plan.revision(state), 'plan': plan,
                  'session': manager_jobs.session_identity(session), 'operation_digest': manager_jobs.digest(plan),
                  'created': time.time()}
         application.store.put('reviews', key, saved)
-        before = (expected['provider'] + '/' + expected['model']).strip('/') if expected else options(config.get('options'))['approval_model'] if body['action'] == 'approval' else 'Saved catalogue'
+        before = (expected['provider'] + '/' + expected['model']).strip('/') if expected else options(config.get('options'))['approval_model'] if body['action'] == 'approval' else 'No test request sent' if body['action'] == 'test' else 'Saved catalogue'
         after = ((values.get('provider', '') + '/' + values.get('model', '')).strip('/') if model else 'Fetch current catalogue')
-        return {'id': key, 'instance': instance, 'name': name, 'title': plan['title'], 'source': source['label'],
+        return {'id': key, 'instance': instance, 'name': name, 'title': plan['title'], 'action': plan['action'], 'source': source['label'],
                 'before': before or 'Not selected', 'after': after, 'model': model,
                 'deployment': values.get('deployment', ''), 'profile_id': values.get('profile_id', ''),
-                'notes': ['No inference request is sent.', 'The existing sandbox and your saved drafts are kept.',
-                          'The chat default applies to new conversations unless the project overrides it.']}
+                'notes': (['Tests this hosted model with “Reply with OK.”, requesting at most 64 output tokens and a 45-second response deadline.',
+                           'The provider may charge for this request. Your chats, default model and saved drafts are kept.',
+                           'The provider client may retry transient errors. Factory keeps an uncertain job and does not submit another test automatically.']
+                          if plan['action'] == 'test' else
+                          ['No inference request is sent.', 'The existing sandbox and your saved drafts are kept.',
+                           'The chat default applies to new conversations unless the project overrides it.'])}
 
 
 def check_review(application, saved, job=None):
@@ -245,6 +253,12 @@ def execute(root, key, fd):
                 elif plan['action'] == 'approval':
                     service.save_approval_model(job['name'], 'current' if values['model'] == 'current' else values['provider'] + '/' + values['model'],
                                                 lambda line: print(manager_lifecycle.diagnostic(line), flush=True))
+                elif plan['action'] == 'test':
+                    result = service.hosted_test(job['name'], values['provider'], values['model'],
+                                                 deployment=values.get('deployment', ''), profile_id=values.get('profile_id', ''))
+                    if not isinstance(result, dict) or result.get('ok') is not True:
+                        detail = manager_lifecycle.diagnostic(str(result.get('error'))) if isinstance(result, dict) and result.get('error') else 'The helper returned no successful-response confirmation.'
+                        raise ValueError('The hosted model owner did not confirm a successful response: ' + detail + ' Check this provider’s connection before sending another test; the request may have reached it.')
                 elif source['kind'] == 'local':
                     service.local_select(job['name'], values['provider'], values['model'], expected_selection=plan['expected_selection'])
                 elif source['kind'] == 'plugin':
@@ -269,7 +283,10 @@ def execute(root, key, fd):
             except Exception as error:
                 uncertain = started and not refresh_warning and not (isinstance(error, hosted_models.ModelSelectionRejected) and not owner_returned)
                 steps[0]['status'] = 'completed' if confirmed else 'uncertain' if uncertain else 'failed'
-                message = manager_lifecycle.diagnostic(f'{phase}: {error}' + (' The model operation started; inspect its saved result before retrying. Nothing is repeated automatically.' if uncertain else ' No model selection was applied.'))
+                suffix = (' The provider may have received this test request. Its outcome is recorded as uncertain in Jobs; nothing is repeated automatically.'
+                          if uncertain and saved['plan']['action'] == 'test' else
+                          ' The model operation started; inspect its saved result before retrying. Nothing is repeated automatically.' if uncertain else ' No model operation was applied.')
+                message = manager_lifecycle.diagnostic(f'{phase}: {error}' + suffix)
                 try:
                     manager_jobs.publish(store, key, {'status': 'uncertain' if uncertain else 'failed', 'steps': steps, 'error': message})
                 except Exception as recording:

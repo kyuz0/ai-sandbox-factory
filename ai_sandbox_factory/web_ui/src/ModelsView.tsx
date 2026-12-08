@@ -31,6 +31,7 @@ interface Review {
 	id: string;
 	instance: string;
 	title: string;
+	action: "select" | "approval" | "refresh" | "test";
 	source: string;
 	before: string;
 	after: string;
@@ -231,7 +232,7 @@ export function ModelsView({
 			if (live.current) setBusy(false);
 		}
 	}
-	async function preview(action: "select" | "approval" | "refresh") {
+	async function preview(action: "select" | "approval" | "refresh" | "test") {
 		setBusy(true);
 		setError("");
 		try {
@@ -373,18 +374,20 @@ export function ModelsView({
 			{review ? (
 				<>
 					<section className="form-section">
-						<h2>Model choice</h2>
+						<h2>
+							{review.action === "test" ? "Test request" : "Model choice"}
+						</h2>
 						<dl className="creation-summary">
 							<div>
 								<dt>Source</dt>
 								<dd>{review.source}</dd>
 							</div>
 							<div>
-								<dt>Current</dt>
+								<dt>{review.action === "test" ? "Status" : "Current"}</dt>
 								<dd>{review.before}</dd>
 							</div>
 							<div>
-								<dt>Proposed</dt>
+								<dt>{review.action === "test" ? "Model" : "Proposed"}</dt>
 								<dd>{review.after}</dd>
 							</div>
 							{review.deployment ? (
@@ -402,7 +405,11 @@ export function ModelsView({
 						</dl>
 					</section>
 					<section className="form-section">
-						<h2>What this changes</h2>
+						<h2>
+							{review.action === "test"
+								? "Before you send"
+								: "What this changes"}
+						</h2>
 						{review.notes.map((note) => (
 							<p key={note}>{note}</p>
 						))}
@@ -471,8 +478,9 @@ export function ModelsView({
 						</div>
 						{!data?.sources.length ? (
 							<p className="quiet">
-								No chat-model connection is configured. Hosted connection setup
-								is still in the terminal manager during local development.
+								No chat-model connection is configured. Use Manage connections
+								to add a hosted provider, or configure a local server in
+								Settings.
 							</p>
 						) : null}
 					</section>
@@ -661,6 +669,15 @@ export function ModelsView({
 						Review catalogue refresh
 					</button>
 				) : null}
+				{!review && source?.kind === "hosted" ? (
+					<button
+						type="button"
+						disabled={busy || !!saveError || !choice}
+						onClick={() => void preview("test")}
+					>
+						Review model test
+					</button>
+				) : null}
 				<button
 					type="button"
 					className="primary"
@@ -673,7 +690,9 @@ export function ModelsView({
 					{review
 						? submitted
 							? "Retry same submission"
-							: "Apply model operation"
+							: review.action === "test"
+								? "Send test request"
+								: "Apply model operation"
 						: "Review model choice"}
 				</button>
 			</footer>
