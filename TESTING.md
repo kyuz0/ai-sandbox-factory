@@ -124,6 +124,8 @@ permission errors, broken links and symlink loops. Forced replacement before and
 after opening the directory verifies enumeration stays on its checked descriptor.
 The browser preserves drafts through cancellation, errors and typed-path changes;
 old successes and failures are checked after body consumption and rendering.
+An initial response is released between selecting the path and pasting text;
+the editable value and exact submitted path must remain the user's input.
 It also checks pagination reset, blocked outside links and narrow modal geometry.
 
 Additional host-folder grants use the shared row descriptors and native mount

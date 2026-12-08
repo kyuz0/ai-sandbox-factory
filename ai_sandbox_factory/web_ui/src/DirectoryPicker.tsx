@@ -51,7 +51,8 @@ export function DirectoryPicker({
 			});
 			if (!mounted.current || request !== owner.current) return;
 			setListing(result);
-			setPath(result.path);
+			// The path belongs to the editor. An asynchronous canonical path
+			// must not replace a selection between select-all and paste.
 		} catch (reason) {
 			if (mounted.current && request === owner.current)
 				setError(String(reason));
@@ -103,6 +104,7 @@ export function DirectoryPicker({
 					<input
 						id={`${id}-path`}
 						value={path}
+						placeholder={listing?.path}
 						onChange={(event) => {
 							owner.current += 1;
 							setPath(event.target.value);

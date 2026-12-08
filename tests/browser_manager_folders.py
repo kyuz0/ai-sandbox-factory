@@ -51,8 +51,13 @@ def check(output):
             'workspace': str(workspace), 'profile': 'base', 'config': config, 'dev': 'missing', 'settings_request': {}}]))
         entered, released = threading.Event(), threading.Event()
         failed_entered, failed_release = threading.Event(), threading.Event()
+        initial_entered, initial_release = threading.Event(), threading.Event()
         original = manager_folders.listing
         def gated(state, body):
+            if body.get('path') == '' and not body.get('within') and not initial_entered.is_set():
+                initial_entered.set()
+                if not initial_release.wait(30):
+                    raise AssertionError('Initial directory listing was not released')
             if body.get('path') == str(workspace / 'slow-success'):
                 entered.set()
                 if not released.wait(30):
@@ -116,7 +121,23 @@ def check(output):
                             page.get_by_role('button', name='Go', exact=True).click()
                         return pending.value
                     browse.click()
-                    assert go(str(workspace)).status == 200
+                    editor = page.get_by_label('Folder path', exact=True)
+                    # Finish the initial lookup between selection and paste.
+                    # Canonicalizing the editable value here used to collapse
+                    # the selection and prepend the home path to pasted input.
+                    editor.focus()
+                    editor.press('ControlOrMeta+A')
+                    assert initial_entered.wait(5), 'Initial folder lookup did not start'
+                    with page.expect_response(lambda response: response.url.endswith('/api/folders/list') and response.request.post_data_json.get('path') == ''):
+                        initial_release.set()
+                    page.wait_for_function('() => window.__folderReads[""] === 1')
+                    expect(editor).to_have_value('')
+                    expect(editor).to_have_attribute('placeholder', str(Path.home().resolve()))
+                    page.keyboard.insert_text(str(workspace))
+                    expect(editor).to_have_value(str(workspace))
+                    with page.expect_response(lambda response: response.url.endswith('/api/folders/list') and response.request.post_data_json.get('path') == str(workspace)) as pasted:
+                        page.get_by_role('button', name='Go', exact=True).click()
+                    assert pasted.value.status == 200, pasted.value.text()
                     expect(page.get_by_role('list', name='Folders')).not_to_contain_text('private.env')
                     expect(page.get_by_role('button', name='.hidden', exact=True)).to_have_count(0)
                     page.get_by_label('Show hidden folders', exact=True).check()
@@ -264,7 +285,7 @@ def check(output):
                         failed_release.set()
                     page.wait_for_function('path => window.__folderReads[path] === 1', arg=str(workspace / 'slow-error'))
                     expect(page.get_by_role('dialog').get_by_role('alert')).to_have_count(0)
-                    expect(page.get_by_label('Folder path', exact=True)).to_have_value(str(workspace / 'chosen'))
+                    expect(page.get_by_label('Folder path', exact=True)).to_have_value('chosen')
                     page.set_viewport_size({'width': 390, 'height': 844})
                     select = page.get_by_role('button', name='Use this folder', exact=True)
                     expect(select).to_be_visible()
@@ -279,6 +300,7 @@ def check(output):
                     result = {'status': 'passed', 'flows': ['New workspace picker and durable draft', 'cancel and focus restoration',
                         'empty folder rows autosave', 'row focus and identity survive edits and preceding removal', 'extra-folder picker reaches durable creation draft',
                         'legacy saved grant defaults stay visible until explicit removal',
+                        'initial response preserves path selection and pasted text',
                         'failed review retains incomplete row', 'native mount summary includes canonical path and access mode',
                         'hidden directories and pagination reset', 'workspace-scoped relative selection and blocked outside link', 'actual native combined preview',
                         'missing path preserved and retry', 'old success after newer listing', 'typing invalidates pending read', 'old failure after modal replacement',
@@ -292,6 +314,7 @@ def check(output):
         finally:
             released.set()
             failed_release.set()
+            initial_release.set()
             server.should_exit = True
             thread.join(35)
             listener.close()
