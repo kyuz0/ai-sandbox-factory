@@ -177,6 +177,92 @@ class Library(unittest.TestCase):
                     alias.symlink_to(first, target_is_directory=True)
             self.assertIn(key, prompt_library.entries())
 
+    def test_package_native_actions_refuse_a_retargeted_reviewed_library(self):
+        first, second, alias = (self.root / name for name in ('first-library', 'second-library', 'library-alias'))
+        first.mkdir()
+        second.mkdir()
+        alias.symlink_to(first, target_is_directory=True)
+        with patch.dict(os.environ, SANDBOX_REGISTRY_DIR=str(alias)):
+            registry.add('provider', 'demo', str(self.sources['provider']))
+            registry.write_registry(second, registry.read_registry(first))
+            before = (first / 'registry.json').read_bytes()
+            row = next(row for row in self.app.library()['packages'] if row['kind'] == 'provider' and row['name'] == 'demo')
+            for action in ('add', 'update', 'remove'):
+                with self.subTest(action=action):
+                    values = (self.values(name='another') if action == 'add' else
+                              row['values'] if action == 'update' else row['remove_values'])
+                    _, body = self.review(values)
+                    owner = getattr(registry, action)
+                    def retarget(*args, **kwargs):
+                        self.assertEqual(kwargs['expected_root'], str(first.resolve()))
+                        alias.unlink()
+                        alias.symlink_to(second, target_is_directory=True)
+                        return owner(*args, **kwargs)
+                    with patch.object(registry, action, side_effect=retarget), patch.object(manager_lifecycle, 'launch', side_effect=self.inline):
+                        result = self.app.library_apply(body, self.session)
+                    self.assertEqual(result['status'], 'failed', result)
+                    self.assertIn('Library directory changed', result['error'])
+                    self.assertEqual((first / 'registry.json').read_bytes(), before)
+                    self.assertEqual((second / 'registry.json').read_bytes(), before)
+                    alias.unlink()
+                    alias.symlink_to(first, target_is_directory=True)
+
+    def test_package_postcommit_sync_failure_is_uncertain_without_replay(self):
+        registry.add('provider', 'demo', str(self.sources['provider']))
+        for action in ('add', 'update', 'remove'):
+            with self.subTest(action=action):
+                if action == 'update':
+                    (self.sources['provider'] / 'adapter.mjs').write_text('New provider package bytes.')
+                row = next(row for row in self.app.library()['packages'] if row['kind'] == 'provider' and row['name'] == 'demo')
+                values = self.values(name='another') if action == 'add' else row['values'] if action == 'update' else row['remove_values']
+                _, body = self.review(values)
+                sync, writes = os.fsync, []
+                base = registry.root().resolve()
+                registered = registry.read_registry(base)
+                inode = base.stat()
+                def fail_after_commit(fd):
+                    info = os.fstat(fd)
+                    if (info.st_dev,info.st_ino) == (inode.st_dev,inode.st_ino) and registry.read_registry(base) != registered:
+                        writes.append(True)
+                        raise OSError('Synthetic post-registration directory sync failure')
+                    return sync(fd)
+                with patch.object(os, 'fsync', side_effect=fail_after_commit), patch.object(manager_lifecycle, 'launch', side_effect=self.inline):
+                    result = self.app.library_apply(body, self.session)
+                self.assertTrue(writes)
+                self.assertEqual(result['status'], 'uncertain', result)
+                self.assertIn('post-registration directory sync failure', result['error'])
+                self.assertEqual(result['steps'][0]['status'], 'uncertain')
+                with patch.object(manager_lifecycle, 'launch', side_effect=AssertionError('Replayed an uncertain package mutation')):
+                    self.assertEqual(self.app.library_apply(body, self.session)['id'], result['id'])
+                current = registry.read_registry(base)['provider']
+                if action == 'remove':
+                    self.assertNotIn('demo', current)
+                else:
+                    self.assertTrue(Path(current[values['name']]['path']).is_dir())
+
+    def test_postcommit_uncertainty_does_not_depend_on_rereading_the_same_library(self):
+        base = registry.root().resolve()
+        base.mkdir()
+        second = self.root / 'different-library'
+        second.mkdir()
+        registry.write_registry(second, {})
+        _, body = self.review(self.values())
+        inode, sync = base.stat(), os.fsync
+        def switch_after_replacement(fd):
+            info = os.fstat(fd)
+            if (info.st_dev,info.st_ino) == (inode.st_dev,inode.st_ino) and registry.read_registry(base).get('provider',{}).get('demo'):
+                os.environ['SANDBOX_REGISTRY_DIR'] = str(second)
+                raise OSError('Synthetic post-replacement sync failure with changed Library')
+            return sync(fd)
+        with patch.object(os, 'fsync', side_effect=switch_after_replacement), patch.object(manager_lifecycle, 'launch', side_effect=self.inline):
+            result = self.app.library_apply(body, self.session)
+        self.assertEqual(result['status'], 'uncertain', result)
+        self.assertIn('registration was replaced', result['error'])
+        self.assertIn('demo', registry.read_registry(base)['provider'])
+        self.assertEqual(registry.read_registry(second), {})
+        with patch.object(manager_lifecycle, 'launch', side_effect=AssertionError('Replayed an uncertain write against a new Library')):
+            self.assertEqual(self.app.library_apply(body, self.session)['id'], result['id'])
+
     def test_prompt_directory_sync_failure_keeps_committed_instructions_and_uncertain_job(self):
         with registry.locked() as base:
             inode = base.stat().st_ino
@@ -184,7 +270,7 @@ class Library(unittest.TestCase):
         sync = os.fsync
         def fail_directory(fd):
             info = os.fstat(fd)
-            if stat.S_ISDIR(info.st_mode) and info.st_ino == inode:
+            if stat.S_ISDIR(info.st_mode) and info.st_ino == inode and (registry.root() / prompt_library.LIBRARY_FILE).is_file():
                 raise OSError('Synthetic prompt directory sync failure')
             return sync(fd)
         with patch.object(os, 'fsync', side_effect=fail_directory), patch.object(manager_lifecycle, 'launch', side_effect=self.inline):

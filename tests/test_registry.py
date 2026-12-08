@@ -1,5 +1,6 @@
 import json
 import os
+import stat
 from pathlib import Path
 import subprocess
 import sys
@@ -29,6 +30,180 @@ class RegistryTests(unittest.TestCase):
         return subprocess.run(
             ["git", "-C", str(self.source), *args], check=True, capture_output=True, text=True
         ).stdout.strip()
+
+    def test_alias_retarget_after_lock_keeps_all_mutations_in_the_chosen_library(self):
+        for action in ('add', 'update', 'remove'):
+            with self.subTest(action=action):
+                first, second, alias = (self.root / (action + suffix) for suffix in ('-first','-second','-alias'))
+                first.mkdir()
+                second.mkdir()
+                alias.symlink_to(first, target_is_directory=True)
+                with patch.dict(os.environ, SANDBOX_REGISTRY_DIR=str(alias)):
+                    if action != 'add':
+                        registry.add('profile', 'sample', str(self.source))
+                    old = registry.read_registry(first)
+                    registry.write_registry(second, {'kept': 'Do not change the other Library.'})
+                    (self.source / 'profile.md').write_text('New source for ' + action)
+                    read = registry.read_registry
+                    def retarget(base):
+                        value = read(base)
+                        if alias.resolve() == first:
+                            alias.unlink()
+                            alias.symlink_to(second, target_is_directory=True)
+                        return value
+                    with patch.object(registry, 'read_registry', side_effect=retarget):
+                        if action == 'add':
+                            registry.add('profile', 'sample', str(self.source))
+                        else:
+                            getattr(registry, action)('profile', 'sample')
+                    current = read(first)
+                    self.assertNotEqual(current, old)
+                    self.assertEqual(read(second), {'kept':'Do not change the other Library.'})
+                    if action != 'remove':
+                        self.assertTrue(Path(current['profile']['sample']['path']).is_relative_to(first))
+
+    def test_registration_follows_file_tree_and_directory_syncs(self):
+        nested = self.source / 'nested'
+        nested.mkdir()
+        (nested / 'empty').mkdir()
+        (nested / 'file.txt').write_text('Persist nested package content.')
+        seen, sync, publish = set(), os.fsync, registry.write_registry
+        def observed(fd):
+            info = os.fstat(fd)
+            seen.add((info.st_dev,info.st_ino))
+            return sync(fd)
+        def check(base, data):
+            path = Path(data['profile']['sample']['path'])
+            for member in [*path.rglob('*'), path, path.parent, base]:
+                info = member.stat()
+                self.assertIn((info.st_dev,info.st_ino), seen, f'Unsynced package member before registration: {member}')
+            return publish(base, data)
+        with patch.object(os, 'fsync', side_effect=observed), patch.object(registry, 'write_registry', side_effect=check):
+            row = registry.add('profile', 'sample', str(self.source))
+        self.assertEqual(Path(row['path'], 'nested/file.txt').read_text(), 'Persist nested package content.')
+
+    def test_tree_sync_failure_keeps_previous_registration_and_all_saved_snapshots(self):
+        previous = registry.add('profile', 'sample', str(self.source))
+        before = registry.read_registry(registry.root())
+        (self.source / 'profile.md').write_text('New package content.')
+        sync = os.fsync
+        def fail_file(fd):
+            if stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError('Synthetic immutable package file sync failure')
+            return sync(fd)
+        with patch.object(os, 'fsync', side_effect=fail_file), self.assertRaisesRegex(OSError, 'package file sync failure'):
+            registry.update('profile', 'sample')
+        self.assertEqual(registry.read_registry(registry.root()), before)
+        self.assertEqual(Path(previous['path'], 'profile.md').read_text(), 'Use the sample tools.')
+        self.assertFalse(any(registry.root().glob('.install-*')))
+
+    def test_registry_short_write_keeps_previous_json_and_reused_snapshot_is_synced(self):
+        previous = registry.add('profile', 'sample', str(self.source))
+        before = (registry.root() / 'registry.json').read_bytes()
+        with patch.object(registry.json, 'dump', side_effect=OSError('Synthetic registry short write')):
+            with self.assertRaisesRegex(OSError, 'registry short write'):
+                registry.remove('profile', 'sample')
+        self.assertEqual((registry.root() / 'registry.json').read_bytes(), before)
+        self.assertFalse(any(registry.root().glob('.registry.json-*')))
+        tree = registry._sync_tree
+        with patch.object(registry, '_sync_tree', wraps=tree) as synced:
+            repeated = registry.update('profile', 'sample')
+        self.assertEqual(repeated['path'], previous['path'])
+        synced.assert_called_once_with(Path(previous['path']))
+
+    def test_corrupt_existing_snapshot_is_preserved_and_fresh_import_is_verified(self):
+        previous = registry.add('profile', 'sample', str(self.source))
+        target = Path(previous['path']) / 'profile.md'
+        target.write_text('Keep damaged saved bytes for inspection.')
+        fresh = registry.add('profile', 'another', str(self.source))
+        self.assertEqual(target.read_text(), 'Keep damaged saved bytes for inspection.')
+        self.assertNotEqual(fresh['path'], previous['path'])
+        self.assertEqual(registry.resolve('profile','another').joinpath('profile.md').read_text(), 'Use the sample tools.')
+
+    def test_executable_modes_and_empty_directories_get_separate_immutable_snapshots(self):
+        previous = registry.add('profile', 'sample', str(self.source))
+        old_mode = Path(previous['path'], 'Dockerfile').stat().st_mode & 0o777
+        (self.source / 'Dockerfile').chmod(old_mode | 0o111)
+        updated = registry.update('profile', 'sample')
+        self.assertEqual(previous['digest'], updated['digest'])
+        self.assertNotEqual(previous['path'], updated['path'])
+        self.assertEqual(Path(previous['path'], 'Dockerfile').stat().st_mode & 0o777, old_mode)
+        self.assertEqual(Path(updated['path'], 'Dockerfile').stat().st_mode & 0o111, 0o111)
+        (self.source / 'empty-new-directory').mkdir()
+        layout = registry.update('profile', 'sample')
+        self.assertEqual(layout['digest'], updated['digest'])
+        self.assertNotEqual(layout['path'], updated['path'])
+        self.assertTrue(Path(layout['path'], 'empty-new-directory').is_dir())
+        self.assertFalse(Path(updated['path'], 'empty-new-directory').exists())
+        self.assertFalse(Path(previous['path'], 'empty-new-directory').exists())
+        Path(layout['path'], 'Dockerfile').chmod(old_mode)
+        with self.assertRaisesRegex(ValueError, 'modified'):
+            registry.resolve('profile', 'sample')
+
+    def test_new_library_ancestors_are_persisted_before_mutation(self):
+        base = self.root / 'new-parent/new-child/library'
+        synced, sync = set(), os.fsync
+        def observed(fd):
+            info = os.fstat(fd)
+            synced.add((info.st_dev,info.st_ino))
+            return sync(fd)
+        with patch.dict(os.environ, SANDBOX_REGISTRY_DIR=str(base)), patch.object(os, 'fsync', side_effect=observed):
+            with registry.locked():
+                for path in (base, base.parent, base.parent.parent, self.root):
+                    info = path.stat()
+                    self.assertIn((info.st_dev,info.st_ino),synced)
+
+    def test_failed_ancestor_sync_is_retried_when_created_directories_still_exist(self):
+        base = self.root / 'new-parent/new-child/library'
+        sync, failed = registry._sync_directory, []
+        def interrupted(path):
+            if path == base.parent:
+                failed.append(path)
+                raise OSError('Synthetic initial ancestor sync failure')
+            return sync(path)
+        with patch.dict(os.environ, SANDBOX_REGISTRY_DIR=str(base)):
+            with patch.object(registry, '_sync_directory', side_effect=interrupted):
+                with self.assertRaisesRegex(OSError, 'ancestor sync failure'):
+                    registry.add('profile','sample',str(self.source))
+            self.assertTrue(base.is_dir())
+            self.assertFalse((base / 'registry.json').exists())
+            with patch.object(registry, '_sync_directory', wraps=sync) as repeated:
+                registry.add('profile','sample',str(self.source))
+            self.assertIn(base.parent, [call.args[0] for call in repeated.call_args_list])
+            self.assertIn('sample',registry.installed('profile'))
+            self.assertTrue(failed)
+
+    def test_invalid_existing_variant_is_kept_and_never_replaced(self):
+        previous = registry.add('profile','sample',str(self.source))
+        file = self.source / 'Dockerfile'
+        file.chmod(file.stat().st_mode | 0o100)
+        variant = Path(previous['path']).with_name(previous['digest'] + '-' + sandbox.build_context_digest(self.source))
+        variant.symlink_to(self.root / 'missing-target', target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, 'must be a regular directory'):
+            registry.update('profile','sample')
+        self.assertTrue(variant.is_symlink())
+        self.assertEqual(registry.installed('profile')['sample'],previous)
+        variant.unlink()
+        variant.write_text('Keep this existing file.')
+        with self.assertRaisesRegex(ValueError, 'must be a regular directory'):
+            registry.update('profile','sample')
+        self.assertEqual(variant.read_text(),'Keep this existing file.')
+        self.assertEqual(registry.installed('profile')['sample'],previous)
+
+    def test_existing_library_below_searchable_unreadable_ancestor_remains_usable(self):
+        ancestor = self.root / 'searchable-only'
+        base = ancestor / 'user-home/packages'
+        base.mkdir(parents=True)
+        ancestor.chmod(0o100)
+        try:
+            self.assertFalse(os.access(ancestor, os.R_OK | os.W_OK))
+            with patch.dict(os.environ, SANDBOX_REGISTRY_DIR=str(base)):
+                row = registry.add('profile','sample',str(self.source))
+                self.assertEqual(registry.resolve('profile','sample'),Path(row['path']))
+                registry.remove('profile','sample')
+                self.assertEqual(registry.installed('profile'),{})
+        finally:
+            ancestor.chmod(0o700)
 
     def commit(self):
         self.git("add", ".")

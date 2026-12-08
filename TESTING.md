@@ -193,8 +193,12 @@ These checks install, update and unregister profiles and providers while keeping
 host sources, applied snapshots and saved drafts. They force registration changes,
 local source replacement, a lost Apply reply, worker death and obsolete metadata
 responses. Reviewed plain-folder copies reject file, directory and root symlink
-replacement after validation. The browser exercises failed review and known
-admission refusal, exact retry, explicit removal confirmation and the fixed action
+replacement after validation. Package tests bind mutations to the reviewed Library
+directory, retain old snapshots through permission and directory-layout changes,
+and check durable publication before registration. They force short writes,
+post-replacement sync failures and interrupted initialization retries, including
+an existing Library beneath a searchable but unreadable ancestor. The browser
+exercises failed review and known admission refusal, exact retry, explicit removal confirmation and the fixed action
 footer at 390 pixels. No remote Git source, container or model request is used.
 Prompt add-ons also exercise private multiline draft recovery, literal text in
 the complete before/after review, exact-name removal and preservation of assigned

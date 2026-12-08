@@ -269,18 +269,18 @@ def execute(root, key, fd):
                     prompt_library.save(values['name'], values['text'], values['key'] or None, expected=saved['revision'], expected_root=plan['registry_dir'])
             elif values['action'] == 'add':
                 registry.add(values['kind'], values['name'], values['source'], values['ref'] or None,
-                             subdir=values['subdir'] or '.', expected=saved['revision'], expected_source=plan['local_source'])
+                             subdir=values['subdir'] or '.', expected=saved['revision'], expected_source=plan['local_source'], expected_root=plan['registry_dir'])
             elif values['action'] == 'update':
-                registry.update(values['kind'], values['name'], expected=saved['revision'], expected_source=plan['local_source'])
+                registry.update(values['kind'], values['name'], expected=saved['revision'], expected_source=plan['local_source'], expected_root=plan['registry_dir'])
             else:
-                registry.remove(values['kind'], values['name'], expected=saved['revision'])
+                registry.remove(values['kind'], values['name'], expected=saved['revision'], expected_root=plan['registry_dir'])
             returned = True
             steps[0]['status'] = 'completed'
             manager_jobs.publish(store, key, {'status': 'succeeded', 'steps': steps})
             return True
         except BaseException as error:
-            uncertain = returned
-            if started and not returned and not isinstance(error, (registry.RegistryChanged, prompt_library.InvalidPrompt)):
+            uncertain = returned or isinstance(error, registry.RegistryUncertain)
+            if started and not returned and not uncertain and not isinstance(error, (registry.RegistryChanged, prompt_library.InvalidPrompt)):
                 try:
                     uncertain = record_revision(saved['plan']['values']) != saved['revision']
                     # A new add-on receives its ID inside the native save. An interrupted
