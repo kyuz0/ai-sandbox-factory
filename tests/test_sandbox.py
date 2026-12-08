@@ -269,6 +269,47 @@ class CreationInterruptTests(LifecycleTestCase):
         engine = patch.object(sandbox.host_platform, "check_engine", return_value=None)
         engine.start(); self.addCleanup(engine.stop)
 
+    def test_reviewed_environment_retarget_is_rejected_before_native_snapshot_allocation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)
+            workspace=root/'project'
+            workspace.mkdir()
+            env=root/'selected.env'
+            other=root/'other.env'
+            other.write_text('SYNTHETIC_OTHER=not-selected\n')
+            env.symlink_to(other)
+            state=root/'state'/'retarget-fixture'
+            args=sandbox.argparse.Namespace(profile='base',workspace=str(workspace),pi_config=None,
+                allowlist=None,allow_domain=[],env_file=str(env),engine='docker',name=state.name,
+                memory='4g',reviewed_folders=True)
+            with patch.object(sandbox,'choose_engine',return_value='docker'), \
+                 patch.object(sandbox.os,'getuid',return_value=1000), \
+                 patch.object(sandbox.os,'getgid',return_value=1000), \
+                 patch.object(sandbox,'snapshot_profile') as snapshot:
+                with self.assertRaisesRegex(ValueError,'changed its target'):
+                    sandbox.create(args,state)
+            snapshot.assert_not_called()
+            self.assertFalse(state.exists())
+            self.assertEqual(other.read_text(),'SYNTHETIC_OTHER=not-selected\n')
+            # Retain the filename actually checked if a trusted host edits its
+            # directory immediately after validation; do not resolve it twice.
+            env.unlink()
+            env.write_text('SYNTHETIC_ORIGINAL=selected\n')
+            validate=sandbox.validate_env
+            def replace_after_validation(path,**kwargs):
+                checked=validate(path,**kwargs)
+                if path == str(env):
+                    env.unlink()
+                    env.symlink_to(other)
+                return checked
+            with patch.object(sandbox,'choose_engine',return_value='docker'), \
+                 patch.object(sandbox.os,'getuid',return_value=1000), \
+                 patch.object(sandbox.os,'getgid',return_value=1000), \
+                 patch.object(sandbox,'snapshot_profile',return_value=sandbox.load_profile('base')), \
+                 patch.object(sandbox,'validate_env',side_effect=replace_after_validation):
+                sandbox.create(args,state)
+            self.assertEqual(json.loads((state/'config.json').read_text())['env_file'],str(env))
+
     def test_interrupt_during_either_source_fetch_cleans_state_and_allows_retry(self):
         profile = sandbox.load_profile('base')
         for interrupt_at in (1, 2):

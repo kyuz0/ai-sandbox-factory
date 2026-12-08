@@ -15,8 +15,8 @@ from .sandbox_options import SANDBOX_NAME, SANDBOX_NAME_ERROR, options
 NAMESPACE = '@creation'
 TEXT_FIELDS = frozenset(('name', 'workspace', 'profile', 'primary_agent', 'primary_auth', 'network',
                         'memory', 'engine', 'image_source', 'editor', 'local_model_ports', 'working_directory',
-                        'source', 'source_instance', 'source_revision', *prompt_controls.FIELDS))
-BOOL_FIELDS = frozenset(('browser',))
+                        'source', 'source_instance', 'source_revision', 'env_file', 'pi_config', *prompt_controls.FIELDS))
+BOOL_FIELDS = frozenset(('browser','allow_uploads'))
 REVIEW_OPTIONS = {
     'approval-settings': {'approval_model': 'Reviewer model'},
     'network-settings': {'codex_web_search': 'Codex Web Search', 'claude_web_search': 'Claude Web Search', 'agy_web_search': 'Antigravity Web Search'},
@@ -45,6 +45,7 @@ def project(draft):
     return {key: str(draft.get(key) or '') for key in TEXT_FIELDS - {'source', 'source_instance', 'source_revision'}} | {
         'editor': draft.get('editor', {}).get('mode', 'browser'),
         'browser': options(draft.get('options'))['browser'],
+        'allow_uploads':draft.get('editor',{}).get('allow_uploads',False),
         'extra_folders': folders.draft_rows(draft.get('extra_folders', [])),
         'working_directory': draft.get('working_directory') or '.',
         **prompt_controls.defaults(draft.get('system_prompt')),
@@ -117,7 +118,7 @@ def compile_draft(application, values):
             draft['_reuse_state_revision'] = values['source_revision']
     else:
         initial = {key: item for key, item in values.items()
-            if key in cli_lifecycle.REQUEST_FIELDS and key not in ('memory', 'editor', 'local_model_ports')}
+            if key in cli_lifecycle.REQUEST_FIELDS and key not in ('memory', 'editor', 'local_model_ports','env_file','pi_config')}
         if ports := values.get('local_model_ports'):
             initial.update(local_model_ports=ports,
                 allowlist='\n'.join(f'local-model.internal:{port}' for port in sandbox.local_model_ports(ports)))
@@ -128,6 +129,16 @@ def compile_draft(application, values):
             draft[key] = values[key]
     draft.update(name=name, memory=values.get('memory') or None, local_model_ports=values.get('local_model_ports') or None,
                  open_editor=False, editor=editor_settings.copy_choice({**draft.get('editor', {}), 'mode': values.get('editor', 'browser')}))
+    draft['editor']['allow_uploads'] = values.get('allow_uploads', draft['editor']['allow_uploads'])
+    if 'env_file' in values:
+        from . import settings_controls
+        prepared = settings_controls.prepare_environment({'env_file':''}, application.store.root / name, {'env_file':values['env_file']})
+        draft['env_file'] = prepared['changes'].get('env_file','')
+    if 'pi_config' in values and primary_workspace.agent(draft) == 'pi':
+        try:
+            draft['pi_config'] = str(sandbox.directory(values['pi_config'])) if values['pi_config'] else ''
+        except (OSError,ValueError) as error:
+            raise ValueError(f'Cannot use Pi settings folder {values["pi_config"]!r}: {error}. Choose an existing readable folder or leave it empty for a fresh private home.') from error
     if 'working_directory' in values:
         draft['working_directory'] = values['working_directory'] or '.'
     if 'extra_folders' in values:
@@ -186,7 +197,8 @@ def review_groups(draft, profile):
         ('Additional folders', '\n'.join(f'{row["name"]}: {row["source"]} ({"read-only" if row.get("read_only", True) else "read and write"})' for row in draft.get('extra_folders', [])) or 'None')])
     add(settings_catalog.CATEGORIES['resources'].label, [('Container profile', profile['name']), ('Profile revision', profile['digest']),
         ('Profile services', ', '.join(profile.get('services', {})) or 'None'), ('Memory limit', draft.get('memory') or 'No explicit limit'),
-        ('Container engine', draft['engine']), ('Image setup', draft['image_source']), ('Environment file', draft.get('env_file') or 'None')])
+        ('Container engine', draft['engine']), ('Image setup', draft['image_source']), ('Environment file', draft.get('env_file') or 'None'),
+        *([('Pi settings folder used to seed the private home',draft['pi_config'])] if draft.get('pi_config') else [])])
     from . import network_groups, web_access
     search = selected['web_access']
     add(settings_catalog.CATEGORIES['network-settings'].label, [('Network', settings_catalog.network_mode_label(draft['network'])),

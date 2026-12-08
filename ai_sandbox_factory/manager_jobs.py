@@ -11,7 +11,7 @@ from .manager_store import Store, atomic_json, identifier, sandbox_instance
 
 TERMINAL = frozenset(('succeeded', 'failed', 'uncertain', 'cancelled'))
 EXECUTION_FIELDS = ('operation', 'packages', 'destination', 'profile_revision', 'skill_import',
-                    'profile', 'groups', 'sections', 'clear_keys', 'prompt', 'changes')
+                    'profile', 'groups', 'sections', 'clear_keys', 'prompt', 'editor', 'changes')
 
 
 class ReviewRefused(ValueError):

@@ -14,10 +14,12 @@ const stringArray = (value: Value): value is string[] =>
 	Array.isArray(value) && value.every((item) => typeof item === "string");
 
 export const editable = (field: Field): boolean =>
-	["checkbox", "text", "textarea", "select", "multi"].includes(field.type) ||
-	(field.type === "rows" &&
-		field.key === "extra_folders" &&
-		field.row_kind === "folders");
+	!field.secret &&
+	!field.private &&
+	(["checkbox", "text", "textarea", "select", "multi"].includes(field.type) ||
+		(field.type === "rows" &&
+			field.key === "extra_folders" &&
+			field.row_kind === "folders"));
 export function flatten(controls: Control[]): Control[] {
 	return controls.flatMap((control) => [
 		control,

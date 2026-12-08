@@ -95,6 +95,64 @@ class Creation(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'changed or was removed'):
                 self.reviewed(value)
 
+    def test_creation_environment_seed_folder_and_uploads_are_reviewed_without_contents(self):
+        seed=Path(self.enterContext(tempfile.TemporaryDirectory(prefix='factory-pi-seed-')))
+        (seed/'settings.json').write_text('{}')
+        (seed/'models.json').write_text('{"providers":{}}')
+        (seed/'private-preference.txt').write_text('Do not show seed-folder contents.')
+        env=self.workspace/'service.env'
+        env.write_text('SERVICE_TOKEN=synthetic-private-service-value\n')
+        value={**self.values,'env_file':str(env),'pi_config':str(seed),'allow_uploads':True}
+        saved,review,_=self.reviewed(value)
+        draft=self.app.store.get('reviews',review['id'])['plan']['draft']
+        self.assertEqual(draft['env_file'],str(env))
+        self.assertEqual(draft['pi_config'],str(seed))
+        self.assertTrue(draft['editor']['allow_uploads'])
+        self.assertEqual(self.app.draft(saved['id'])['sections'][0]['values'],value)
+        self.assertNotIn('synthetic-private-service-value',json.dumps(review))
+        self.assertNotIn('Do not show seed-folder contents.',json.dumps(review))
+        labels=[group['label'] for group in review['groups']]
+        self.assertEqual(len(labels),len(set(labels)))
+        _,foreign,_=self.reviewed({**value,'primary_agent':'codex','pi_config':'/unavailable/inactive-Pi-buffer'})
+        self.assertFalse(self.app.store.get('reviews',foreign['id'])['plan']['draft'].get('pi_config'))
+
+    def test_retargeted_reviewed_environment_refuses_before_creation_resource_probe(self):
+        env=self.workspace/'selected.env'
+        env.write_text('SYNTHETIC_ENV=original\n')
+        _,review,body=self.reviewed({**self.values,'env_file':str(env)})
+        other=self.workspace/'other.env'
+        other.write_text('SYNTHETIC_ENV=other\n')
+        env.unlink()
+        env.symlink_to(other)
+        with patch.object(operations.Service,'check_creation') as probe, \
+             patch.object(manager_lifecycle,'launch') as launch:
+            with self.assertRaisesRegex(ValueError,'changed its target'):
+                self.app.creation_apply(body,'session')
+        probe.assert_not_called()
+        launch.assert_not_called()
+        self.assertEqual(self.app.store.list('jobs'),[])
+        self.assertEqual(self.app.store.get('reviews',review['id'])['plan']['draft']['env_file'],str(env))
+
+    def test_creation_missing_seed_models_is_rejected_during_review_and_draft_is_kept(self):
+        seed=Path(self.enterContext(tempfile.TemporaryDirectory(prefix='factory-pi-seed-')))
+        values={**self.values,'primary_agent':'pi','network':'allowlist','pi_config':str(seed)}
+        saved=self.app.creation_draft({'id':secrets.token_hex(16),'revision':0,'values':values})
+        with self.assertRaisesRegex(ValueError,'Missing .*models.json'):
+            self.app.creation_review({'draft':saved['id'],'revision':saved['revision']},'session')
+        self.assertEqual(self.app.draft(saved['id'])['sections'][0]['values'],values)
+        self.assertEqual(self.app.store.list('jobs'),[])
+
+    def test_copy_never_inherits_private_environment_or_seed_paths(self):
+        from ai_sandbox_factory import editor_settings
+        config={**self.config,'profile':sandbox.load_profile('base'),'workspace':str(self.workspace),
+                'env_file':'/private/source.env','pi_config':'/private/pi-home'}
+        write_json(self.state/'config.json',config)
+        editor_settings.save(self.state,{'allow_uploads':True})
+        template=self.app.creation_template({'source':'example'})['values']
+        self.assertEqual(template['env_file'],'')
+        self.assertEqual(template['pi_config'],'')
+        self.assertTrue(template['allow_uploads'])
+
     def test_creation_custom_prompt_validation_is_deferred_and_saved_choice_needs_a_source(self):
         value = {**self.values, 'prompt_choice': 'custom', 'prompt_name': '', 'prompt_text': 'Keep this incomplete draft.'}
         draft = self.app.creation_draft({'id': secrets.token_hex(16), 'revision': 0, 'values': value})

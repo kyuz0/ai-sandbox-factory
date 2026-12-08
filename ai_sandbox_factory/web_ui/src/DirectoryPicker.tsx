@@ -1,4 +1,4 @@
-import { ArrowUp, Folder } from "lucide-react";
+import { ArrowUp, File, Folder } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { api } from "./api";
 
@@ -6,21 +6,30 @@ interface Listing {
 	path: string;
 	value: string;
 	parent: string | null;
-	entries: { name: string; path: string; outside?: boolean }[];
+	entries: {
+		name: string;
+		path: string;
+		outside?: boolean;
+		kind?: string;
+		reason?: string;
+	}[];
 	page: number;
 	next_page: number | null;
 	total: number;
 	warnings?: string[];
+	file?: string | null;
 }
 
 export function DirectoryPicker({
 	initial,
 	within,
+	mode = "directory",
 	onSelect,
 	onCancel,
 }: {
 	initial: string;
 	within?: string;
+	mode?: "directory" | "file";
 	onSelect: (value: string) => void;
 	onCancel: () => void;
 }) {
@@ -48,6 +57,7 @@ export function DirectoryPicker({
 				within: within || "",
 				show_hidden: showHidden,
 				page,
+				...(mode === "file" ? { mode } : {}),
 			});
 			if (!mounted.current || request !== owner.current) return;
 			setListing(result);
@@ -87,9 +97,13 @@ export function DirectoryPicker({
 				onCancel();
 			}}
 		>
-			<h2 id={`${id}-title`}>Choose a folder</h2>
+			<h2 id={`${id}-title`}>
+				{mode === "file" ? "Choose a file" : "Choose a folder"}
+			</h2>
 			<p className="field-help">
-				Folders on the computer running Factory.
+				{mode === "file"
+					? "Select a regular file on the computer running Factory. File contents are not shown."
+					: "Folders on the computer running Factory."}
 				{within ? " Choose the workspace root or a subfolder." : ""}
 			</p>
 			<form
@@ -99,7 +113,9 @@ export function DirectoryPicker({
 					void load(path, hidden);
 				}}
 			>
-				<label htmlFor={`${id}-path`}>Folder path</label>
+				<label htmlFor={`${id}-path`}>
+					{mode === "file" ? "File or folder path" : "Folder path"}
+				</label>
 				<div className="directory-path-actions">
 					<input
 						id={`${id}-path`}
@@ -136,7 +152,9 @@ export function DirectoryPicker({
 							void load(path, event.target.checked);
 						}}
 					/>
-					Show hidden folders
+					{mode === "file"
+						? "Show hidden files and folders"
+						: "Show hidden folders"}
 				</label>
 			</div>
 			<div ref={list} className="directory-list" aria-busy={busy}>
@@ -145,10 +163,14 @@ export function DirectoryPicker({
 						{error}
 					</p>
 				) : null}
-				{busy ? <p role="status">Reading folders…</p> : null}
+				{busy ? (
+					<p role="status">
+						{mode === "file" ? "Reading file names…" : "Reading folders…"}
+					</p>
+				) : null}
 				{listing ? (
 					<>
-						<ul aria-label="Folders">
+						<ul aria-label={mode === "file" ? "Files and folders" : "Folders"}>
 							{listing.entries.map((entry) => (
 								<li key={entry.path}>
 									<button
@@ -156,16 +178,28 @@ export function DirectoryPicker({
 										disabled={entry.outside}
 										onClick={() => void load(entry.path, hidden)}
 									>
-										<Folder size={18} />
+										{entry.kind === "file" ? (
+											<File size={18} />
+										) : (
+											<Folder size={18} />
+										)}
 										<span>
 											{entry.name}
-											{entry.outside ? " · Outside workspace" : ""}
+											{entry.outside
+												? ` · ${entry.reason || "Outside workspace"}`
+												: ""}
 										</span>
 									</button>
 								</li>
 							))}
 						</ul>
-						{!listing.entries.length ? <p>No folders on this page.</p> : null}
+						{!listing.entries.length ? (
+							<p>
+								{mode === "file"
+									? "No files or folders on this page."
+									: "No folders on this page."}
+							</p>
+						) : null}
 						{listing.warnings?.length ? (
 							<div className="notice">
 								<p>Some entries could not be checked:</p>
@@ -188,7 +222,8 @@ export function DirectoryPicker({
 									Previous page
 								</button>
 								<span>
-									Page {listing.page + 1} · {listing.total} folders
+									Page {listing.page + 1} · {listing.total}{" "}
+									{mode === "file" ? "entries" : "folders"}
 								</span>
 								<button
 									type="button"
@@ -208,10 +243,19 @@ export function DirectoryPicker({
 			<div className="directory-selection">
 				{listing ? (
 					<p>
-						Selected folder: <code>{listing.value}</code>
+						{mode === "file" ? "Selected file:" : "Selected folder:"}{" "}
+						<code>
+							{mode === "file"
+								? listing.file || "Choose a file above"
+								: listing.value}
+						</code>
 					</p>
 				) : (
-					<p>Open a folder before selecting it.</p>
+					<p>
+						{mode === "file"
+							? "Open a folder and choose a file."
+							: "Open a folder before selecting it."}
+					</p>
 				)}
 				<div className="modal-actions">
 					<button type="button" onClick={onCancel}>
@@ -220,10 +264,13 @@ export function DirectoryPicker({
 					<button
 						type="button"
 						className="primary"
-						disabled={!listing || busy}
-						onClick={() => listing && onSelect(listing.value)}
+						disabled={!listing || busy || (mode === "file" && !listing.file)}
+						onClick={() =>
+							listing &&
+							onSelect(mode === "file" ? listing.file || "" : listing.value)
+						}
 					>
-						Use this folder
+						{mode === "file" ? "Use this file" : "Use this folder"}
 					</button>
 				</div>
 			</div>

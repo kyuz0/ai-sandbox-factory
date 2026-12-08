@@ -147,6 +147,10 @@ def execution(plan):
     """The exact executable input covered by a request review and receipt."""
     changes = plan.get('changes', {})
     forbidden = {'prompt', 'prompt_choice', 'prompt_name', 'prompt_text', 'system_prompt'}
+    if ({'editor','editor_private','editor_password'} & plan.keys()
+            or isinstance(changes, dict) and {'editor','editor_private','editor_password'} & changes.keys()
+            or any(row == 'editor' or isinstance(row, dict) and row.get('id') == 'editor' for row in plan.get('steps', []))):
+        raise ValueError('Settings requests cannot change editor connections or passwords. Use manual Factory settings for those choices.')
     if (forbidden & plan.keys() or isinstance(changes, dict) and forbidden & changes.keys()
             or any(row == 'prompt' or isinstance(row, dict) and row.get('id') == 'prompt' for row in plan.get('steps', []))):
         raise ValueError('Settings requests cannot change prompt add-ons. Use manual Factory settings for those instructions.')

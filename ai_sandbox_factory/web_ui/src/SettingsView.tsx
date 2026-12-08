@@ -4,6 +4,7 @@ import { api, newID } from "./api";
 import { DraftQueue } from "./draftQueue";
 import { ControlFields } from "./Fields";
 import { changedCategories, changedForms, display } from "./forms";
+import { LeavePasswords } from "./LeavePasswords";
 import type {
 	Draft,
 	Job,
@@ -44,6 +45,7 @@ export function DiscardDialog({
 	onDiscard,
 	error,
 	kind = "settings",
+	hasPrivatePassword = false,
 }: {
 	name: string;
 	busy: boolean;
@@ -51,6 +53,7 @@ export function DiscardDialog({
 	onDiscard: () => void;
 	error: string;
 	kind?: "settings" | "creation" | "model" | "connection" | "library";
+	hasPrivatePassword?: boolean;
 }) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	useEffect(() => {
@@ -77,6 +80,9 @@ export function DiscardDialog({
 			<p>
 				This removes the {kind} draft for {name}. Other drafts and saved sandbox
 				settings are kept.
+				{hasPrivatePassword
+					? " This also clears the new editor password from this form."
+					: ""}
 			</p>
 			{error ? (
 				<p role="alert" className="error">
@@ -132,6 +138,15 @@ export function SettingsView({
 	const [busy, setBusy] = useState(false);
 	const [discard, setDiscard] = useState(false);
 	const [discardError, setDiscardError] = useState("");
+	const [password, setPassword] = useState("");
+	const privatePassword = useRef("");
+	const submitted = useRef(false);
+	const [leaving, setLeaving] = useState(false);
+	const leave = useRef<{
+		promise: Promise<void>;
+		resolve: () => void;
+		reject: () => void;
+	} | null>(null);
 	const footer = useFooterSpace();
 	const [savedDrafts, setSavedDrafts] = useState(data.drafts);
 	const mounted = useRef(true);
@@ -167,12 +182,31 @@ export function SettingsView({
 	);
 	const active = data.categories.find((category) => category.id === area);
 	const controls = data.controls.filter((control) => control.category === area);
-	guard.current = () => writer.flush();
+	guard.current = async () => {
+		await writer.flush();
+		if (!submitted.current && privatePassword.current) {
+			if (!leave.current) {
+				let resolve!: () => void, reject!: () => void;
+				const promise = new Promise<void>((yes, no) => {
+					resolve = yes;
+					reject = () =>
+						no(new Error("Your editor password remains in this form."));
+				});
+				leave.current = { promise, resolve, reject };
+				setLeaving(true);
+			}
+			await leave.current.promise;
+		}
+	};
 
 	useEffect(() => {
 		mounted.current = true;
 		function protectPending(event: BeforeUnloadEvent) {
-			if (writer.pending || writer.failure) {
+			if (
+				writer.pending ||
+				writer.failure ||
+				(!submitted.current && privatePassword.current)
+			) {
 				event.preventDefault();
 				event.returnValue = "";
 			}
@@ -186,6 +220,12 @@ export function SettingsView({
 	}, [writer]);
 
 	function change(section: string, key: string, value: Value) {
+		if (section === "editor" && key === "password") {
+			privatePassword.current = String(value);
+			setPassword(String(value));
+			editVersion.current += 1;
+			return;
+		}
 		const next = {
 			...editSnapshot.current,
 			[section]: { ...editSnapshot.current[section], [key]: value },
@@ -194,6 +234,30 @@ export function SettingsView({
 		editVersion.current += 1;
 		setEdits(next);
 		writer.queue(changedForms(data.controls, next));
+	}
+	function editorPrivate() {
+		const control = data.controls.find((control) => control.id === "editor");
+		const values = {
+			...Object.fromEntries(
+				(control?.fields || []).map((field) => [field.key, field.value]),
+			),
+			...editSnapshot.current.editor,
+		};
+		return values.mode === "browser" &&
+			values.password_action === "set" &&
+			privatePassword.current
+			? { password: privatePassword.current }
+			: {};
+	}
+	function finishLeave(confirmed: boolean) {
+		const current = leave.current;
+		leave.current = null;
+		setLeaving(false);
+		if (confirmed) {
+			privatePassword.current = "";
+			setPassword("");
+			current?.resolve();
+		} else current?.reject();
 	}
 
 	async function recover(id: string) {
@@ -230,7 +294,13 @@ export function SettingsView({
 			const sections = changedForms(data.controls, editSnapshot.current);
 			const next = await api<Review>(
 				`/api/sandboxes/${encodeURIComponent(data.name)}/preview`,
-				{ instance: data.instance, sections },
+				{
+					instance: data.instance,
+					sections,
+					...(Object.keys(editorPrivate()).length
+						? { editor_private: editorPrivate() }
+						: {}),
+				},
 			);
 			if (!mounted.current || owner !== action.current) return;
 			if (version !== editVersion.current) {
@@ -255,21 +325,34 @@ export function SettingsView({
 		if (invocation.current?.review !== review.id)
 			invocation.current = { review: review.id, id: newID() };
 		const submission = invocation.current;
+		let attempted = false;
 		setSubmitting(true);
 		try {
+			if (privatePassword.current && !Object.keys(editorPrivate()).length) {
+				await guard.current?.();
+			}
+			attempted = true;
 			const job = await api<Job>(
 				`/api/sandboxes/${encodeURIComponent(data.name)}/apply`,
 				{
 					review: submission.review,
 					invocation: submission.id,
 					instance: data.instance,
+					...(Object.keys(editorPrivate()).length
+						? { editor_private: editorPrivate() }
+						: {}),
 				},
 			);
-			if (mounted.current && owner === action.current) onJob(job);
+			if (mounted.current && owner === action.current) {
+				submitted.current = true;
+				privatePassword.current = "";
+				setPassword("");
+				onJob(job);
+			}
 		} catch (reason) {
 			if (mounted.current && owner === action.current)
 				setError(
-					`${reason instanceof Error ? reason.message : String(reason)} Your draft is kept. Retrying this submission checks the same invocation; it does not start another copy. You can also check Jobs.`,
+					`${reason instanceof Error ? reason.message : String(reason)} Your draft is kept.${attempted ? " Retrying this submission checks the same invocation; it does not start another copy. You can also check Jobs." : ""}`,
 				);
 		} finally {
 			if (mounted.current && owner === action.current) setSubmitting(false);
@@ -293,6 +376,8 @@ export function SettingsView({
 			writer.adopt({ id: newID(), revision: 0 });
 			editSnapshot.current = {};
 			setEdits({});
+			privatePassword.current = "";
+			setPassword("");
 			setDiscard(false);
 		} catch (reason) {
 			if (mounted.current && owner === action.current)
@@ -318,7 +403,7 @@ export function SettingsView({
 			<h1>{review ? "Review changes" : "Sandbox settings"}</h1>
 			<p className="subtitle">
 				{review
-					? `${changes} changes across ${categories.size} areas will be reviewed together.`
+					? `${changes} ${changes === 1 ? "change" : "changes"} across ${categories.size} ${categories.size === 1 ? "area" : "areas"} will be reviewed together.`
 					: "Changes stay in your draft until you review and apply them."}
 			</p>
 			{error ? (
@@ -431,7 +516,7 @@ export function SettingsView({
 								<ControlFields
 									key={control.id}
 									control={control}
-									edits={edits}
+									edits={{ ...edits, editor: { ...edits.editor, password } }}
 									onChange={change}
 								/>
 							))
@@ -472,7 +557,7 @@ export function SettingsView({
 						<div className="draft-summary">
 							<strong>
 								{changes
-									? `${changes} changes across ${categories.size} areas`
+									? `${changes} ${changes === 1 ? "change" : "changes"} across ${categories.size} ${categories.size === 1 ? "area" : "areas"}`
 									: "No changes"}
 							</strong>
 							<span role="status">
@@ -515,11 +600,19 @@ export function SettingsView({
 			</footer>
 			{discard ? (
 				<DiscardDialog
+					hasPrivatePassword={Boolean(password)}
 					name={data.name}
 					error={discardError}
 					busy={busy}
 					onCancel={() => setDiscard(false)}
 					onDiscard={discardDraft}
+				/>
+			) : null}
+			{leaving ? (
+				<LeavePasswords
+					description="Your editor password will be cleared from this form. Your saved settings draft is kept, and you can reenter the password later."
+					onKeep={() => finishLeave(false)}
+					onLeave={() => finishLeave(true)}
 				/>
 			) : null}
 		</div>

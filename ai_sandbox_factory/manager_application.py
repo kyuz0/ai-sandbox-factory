@@ -1,6 +1,7 @@
 """Explicit public projections and settings workflows for the local manager."""
 from contextlib import contextmanager
 import json
+import hmac
 import secrets
 import time
 
@@ -15,7 +16,7 @@ SECTION_CATEGORY = {
     'approvals': 'approval-settings', 'features': 'agent-tools', 'browser': 'agent-tools',
     'models': 'models', 'provider-plugins': 'models', 'resources': 'resources', 'directory': 'folders', 'skills': 'skills',
     'packages': 'resources', 'profile': 'resources', 'connectors': 'connectors',
-    'prompt': 'system-prompt',
+    'prompt': 'system-prompt', 'editor':'editor-settings', 'environment':'resources',
 }
 PUBLIC_REVIEW = ('id', 'title', 'operation', 'notes', 'runtime_effect', 'summary', 'packages',
                  'groups', 'review_groups', 'sections', 'information')
@@ -92,7 +93,7 @@ class Application:
 
     def settings(self, name):
         with self.sandbox(name) as (state, generation, config):
-            controls = settings_controls.describe(config, state)
+            controls = settings_controls.describe_host(config, state)
             def annotate(rows, inherited=None):
                 for row in rows:
                     row['category'] = inherited or SECTION_CATEGORY.get(row['id'], 'connectors' if row['id'].startswith('connector:') else 'network-settings')
@@ -112,7 +113,7 @@ class Application:
             for row in rows:
                 yield row
                 yield from descendants(row.get('children', []))
-        described = {row['id']: row for row in descendants(settings_controls.describe(config, state))}
+        described = {row['id']: row for row in descendants(settings_controls.describe_host(config, state))}
         result, seen = [], set()
         for row in sections:
             key, values = row['section'], row['values']
@@ -177,14 +178,19 @@ class Application:
         return value
 
     def preview(self, name, body, session):
-        if set(body) != {'instance', 'sections'}:
+        if not {'instance','sections'} <= body.keys() or body.keys() - {'instance','sections','editor_private'}:
             raise ValueError('Review requires the sandbox instance and all changed sections.')
+        from . import editor_controls, manager_connections
+        private = editor_controls.private(body.get('editor_private'))
         identifier(body['instance'])
         with self.sandbox(name, body['instance']) as (state, generation, config):
             sections = self.safe_sections(config, state, body['sections'])
             if not sections:
                 raise ValueError('Change at least one setting before reviewing it.')
-            plan = settings_batch.prepare_forms(self.service, name, sections)
+            plan = settings_batch.prepare_forms(self.service, name, sections, **({'editor_private':private} if private else {}))
+            prepared_private = plan.pop('editor_private', {})
+            if private and 'editor' not in plan:
+                raise ValueError('An editor password requires a reviewed editor change. The other draft fields were kept.')
             if plan.get('web_keys'):
                 raise ValueError('Credential changes require the dedicated credential form; they cannot enter a saved settings review.')
             record = {'id': plan['id'], 'root': self.store.identity, 'name': name,
@@ -192,16 +198,20 @@ class Application:
                       'session': manager_jobs.session_identity(session),
                       'operation_digest': manager_jobs.digest(manager_jobs.executable(plan)),
                       'created': time.time()}
+            if prepared_private:
+                record['editor_commitment'] = manager_connections.commitment(
+                    manager_connections.verifier(self, plan['id']), record['operation_digest'], prepared_private)
             self.store.put('reviews', plan['id'], record)
             return {key: plan[key] for key in PUBLIC_REVIEW if key in plan}
 
     def apply(self, name, body, session):
-        if set(body) != {'review', 'invocation', 'instance'}:
+        public_fields = {'review','invocation','instance'}
+        if not public_fields <= body.keys() or body.keys() - (public_fields | {'editor_private'}):
             raise ValueError('Apply requires the exact review, invocation and sandbox instance IDs.')
-        for value in body.values():
-            identifier(value)
+        for field in public_fields:
+            identifier(body[field])
         review, invocation = body['review'], body['invocation']
-        fingerprint = manager_jobs.digest({'name': name, **body})
+        fingerprint = manager_jobs.digest({'name': name, **{field:body[field] for field in public_fields}})
         prior = manager_jobs.existing(self.store, review, invocation, fingerprint)
         if prior:
             return prior
@@ -215,12 +225,23 @@ class Application:
                 settings_plan.check(state, saved['revision'])
                 if (state / 'profile-preparation').exists():
                     raise ValueError('Finish the interrupted profile replacement before applying these settings, then review them again.')
-                settings_batch.preview(self.service, name, saved['plan'])
+                from . import editor_controls, manager_connections
+                private = editor_controls.private(body.get('editor_private'))
+                envelope = dict(private)
+                if saved.get('editor_commitment') is not None:
+                    verifier = manager_connections.verifier(self, review)
+                    if not hmac.compare_digest(manager_connections.commitment(verifier, saved['operation_digest'], private), saved['editor_commitment']):
+                        raise ValueError('The editor password changed or Factory restarted after review. Reenter the password and review again; your nonsecret draft was kept.')
+                    envelope['verifier'] = verifier.hex()
+                elif private:
+                    raise ValueError('This review does not set an editor password. Review its password action again; no change was started.')
+                settings_batch.preview(self.service, name, {**saved['plan'], 'editor_private':private})
                 job, created = manager_jobs.admit(self.store, review, invocation, fingerprint, saved)
                 if not created:
                     return manager_jobs.public(job)
                 try:
-                    settings_jobs.start_job(state, saved['plan'], lock_fd=slot, identifier=review, manager_job=review)
+                    settings_jobs.start_job(state, saved['plan'], lock_fd=slot, identifier=review, manager_job=review,
+                                            **({'editor_private':envelope} if envelope else {}))
                 except Exception as error:
                     manager_jobs.dispatch_error(self.store, review, error)
                 return manager_jobs.public(self.store.get('jobs', review))

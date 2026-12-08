@@ -171,6 +171,38 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
                        and app.screen.is_mounted and not app.screen._render_owner)
         return app.screen
 
+    async def test_editor_password_group_and_environment_form_preserve_tui_draft_at_80_columns(self):
+        from ai_sandbox_factory.tui_widgets import WrappingCollapsible
+        app=WorkspaceApp(self.root)
+        async with app.run_test(size=(80,24)) as pilot:
+            screen=await self.ready(app,pilot)
+            await screen.show_section('editor')
+            fold=screen.query_one('#settings-group-browser-connection',WrappingCollapsible)
+            self.assertTrue(fold.collapsed)
+            fold.collapsed=False
+            field=lambda key: next(row for row in screen.fields if row.descriptor['key']==key)
+            field('password_action').query_one(Select).value='set'
+            await pilot.pause()
+            private=field('password').query_one(Input)
+            self.assertTrue(private.password)
+            private.value='synthetic private editor password'
+            await pilot.pause()
+            await screen.show_section('environment')
+            environment=screen.fields[0].query_one(Input)
+            environment.value='/synthetic/selected.env'
+            await pilot.pause()
+            await screen.show_section('editor')
+            await pilot.pause()
+            self.assertFalse(screen.query_one('#settings-group-browser-connection',WrappingCollapsible).collapsed)
+            self.assertEqual(field('password').query_one(Input).value,'synthetic private editor password')
+            forms={row['section']:row['values'] for row in screen.model.forms()}
+            self.assertEqual(forms['environment']['env_file'],'/synthetic/selected.env')
+            self.assertEqual(forms['editor']['password_action'],'set')
+            self.assertEqual(forms['editor']['password'],'synthetic private editor password')
+            review=screen.query_one('#settings-review',Button)
+            self.assertFalse(review.disabled)
+            self.assertTrue(review.region.overlaps(screen.region))
+
     async def test_background_refresh_cannot_replace_new_navigation_or_its_draft(self):
         for fail in (False, True):
             with self.subTest(fail=fail):

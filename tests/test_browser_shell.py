@@ -68,6 +68,24 @@ class ShellFixture(unittest.IsolatedAsyncioTestCase):
 
 
 class ShellCase(ShellFixture):
+    async def test_host_only_settings_are_rejected_in_single_and_grouped_toolbar_previews(self):
+        original=(self.state/'config.json').read_bytes()
+        with patch.object(operations.Service,'preview_settings') as preview:
+            for section in ('editor','environment'):
+                form={'section':section,'values':{}}
+                for body in (form,{'sections':[{'section':'resources','values':{'memory':'8g'}},form]}):
+                    with self.subTest(body=body):
+                        code,_,reply=await self.request('/preview',body)
+                        self.assertEqual(code,400,reply)
+                        self.assertIn('host Factory manager',json.loads(reply)['error'])
+                        self.assertNotIsInstance(self.shell.plan,dict)
+            preview.assert_not_called()
+        self.assertEqual((self.state/'config.json').read_bytes(),original)
+        # Retain a real public toolbar preparation alongside each refusal.
+        code,_,reply=await self.request('/preview',{'section':'resources','values':{'memory':'8g'}})
+        self.assertEqual(code,200,reply)
+        self.assertIn('memory',self.shell.plan['changes'])
+
     async def test_speech_discovery_is_authenticated_finite_and_keeps_provider_errors(self):
         from ai_sandbox_factory import voice_input
         body = {'source': 'local', 'port': '8081', 'url': ''}

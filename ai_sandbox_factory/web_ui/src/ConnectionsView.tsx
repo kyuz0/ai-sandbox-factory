@@ -2,6 +2,7 @@ import { ArrowLeft } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { APIError, api, newID } from "./api";
 import { DraftQueue } from "./draftQueue";
+import { LeavePasswords } from "./LeavePasswords";
 import { DiscardDialog } from "./SettingsView";
 import type { Draft, Job, Values } from "./types";
 import { useFooterSpace } from "./useFooterSpace";
@@ -1142,49 +1143,4 @@ function Routing({ values }: { values: Record<string, string> | null }) {
 				: value}
 		</p>
 	));
-}
-
-function LeavePasswords({
-	onKeep,
-	onLeave,
-}: {
-	onKeep: () => void;
-	onLeave: () => void;
-}) {
-	const dialog = useRef<HTMLDialogElement>(null);
-	useEffect(() => {
-		const current = dialog.current,
-			previous = document.activeElement;
-		current?.showModal();
-		return () => {
-			current?.close();
-			if (previous instanceof HTMLElement && previous.isConnected)
-				previous.focus();
-		};
-	}, []);
-	return (
-		<dialog
-			ref={dialog}
-			className="modal"
-			aria-labelledby="leave-passwords-title"
-			onCancel={(event) => {
-				event.preventDefault();
-				onKeep();
-			}}
-		>
-			<h2 id="leave-passwords-title">Leave entered credentials behind?</h2>
-			<p>
-				Your API key or AWS password fields will be cleared from this form. Your
-				saved connection draft is kept, and you can reenter credentials later.
-			</p>
-			<div className="modal-actions">
-				<button type="button" onClick={onKeep}>
-					Keep editing
-				</button>
-				<button type="button" onClick={onLeave}>
-					Leave without passwords
-				</button>
-			</div>
-		</dialog>
-	);
 }

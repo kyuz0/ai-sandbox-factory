@@ -91,7 +91,7 @@ def claim_slot(state):
         yield lock.fileno()
 
 
-def start_job(state, plan, *, lock_fd=None, identifier=None, request_binding=None, manager_job=None):
+def start_job(state, plan, *, lock_fd=None, identifier=None, request_binding=None, manager_job=None, editor_private=None):
     path = directory(state)
     with ExitStack() as scope:
         scope.enter_context(operation_locks.sandbox(Path(state).name, 'start the settings update for'))
@@ -103,7 +103,7 @@ def start_job(state, plan, *, lock_fd=None, identifier=None, request_binding=Non
         if plan.get('operation', 'update') in ('update', 'batch'):
             write_json(path / 'changes.json', plan.get('changes', {}))
         request = {key:plan[key] for key in ('operation','packages','destination','profile_revision','skill_import',
-                                             'profile','groups','sections','clear_keys','prompt') if key in plan}
+                                             'profile','groups','sections','clear_keys','prompt','editor') if key in plan}
         if request_binding and manager_job:
             raise ValueError('A settings job cannot use both model-request and web-review authority.')
         if manager_job:
@@ -143,7 +143,8 @@ def start_job(state, plan, *, lock_fd=None, identifier=None, request_binding=Non
                     raise
                 handoff = True
                 try:
-                    process.stdin.write(json.dumps({'keys':plan.get('web_keys', {}),'remove':plan.get('clear_keys',[])}))
+                    process.stdin.write(json.dumps({'keys':plan.get('web_keys', {}),'remove':plan.get('clear_keys',[]),
+                                                    'editor_private':plan.get('editor_private',{}) if editor_private is None else editor_private}))
                 finally:
                     process.stdin.close()
         except Exception as error:
@@ -224,8 +225,13 @@ def apply_search(state, argv, keys, revision, lock_fd, changes, clear_keys=()):
         return subprocess.CompletedProcess([],0,stdout=redact(result.stdout),stderr=redact(result.stderr))
 
 
-def run_job(state, revision, lock_fd, keys=None, clear_keys=(), *, manager_job=None):
+def run_job(state, revision, lock_fd, keys=None, clear_keys=(), *, manager_job=None, editor_private=None):
     keys = keys or {}
+    editor_private = {} if editor_private is None else editor_private
+    redactions = [value for value in (*keys.values(), *(editor_private.values() if isinstance(editor_private, dict) else ())) if isinstance(value,str) and value]
+    from . import cli_support
+    for value in redactions:
+        cli_support.remember_secret(value)
     path = directory(state)
     with os.fdopen(lock_fd, 'a+'), ExitStack() as scope:
         job = json.loads((path / 'job.json').read_text())
@@ -234,6 +240,8 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=(), *, manager_job=N
         binding = None
         manager_owned = bool(manager_job)
         try:
+            if not isinstance(editor_private, dict):
+                raise ValueError('The editor worker credential handoff must be a JSON object. No changes were started.')
             # The CLI also inherits the receipt lock: killing this runner cannot
             # falsely report completion while its lifecycle child still runs.
             request = json.loads((path / 'request.json').read_text())
@@ -253,6 +261,8 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=(), *, manager_job=N
                     raise ValueError('The web worker authority does not match its admitted job. Review the current settings before retrying.')
                 manager_jobs.verify(state, manager_job, {**request, 'changes': changes}, revision)
             if binding or job.get('request_id') or request.get('settings_request'):
+                if editor_private:
+                    raise ValueError('Settings-request authority cannot carry editor credentials. No changes were started.')
                 operation = request.get('operation', 'update')
                 allowed = {'operation', 'settings_request'} | ({'packages'} if operation == 'install-system-packages' else
                     {'packages', 'groups', 'sections', 'clear_keys'} if operation == 'batch' else set())
@@ -289,7 +299,7 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=(), *, manager_job=N
             if request.get('operation') == 'batch':
                 executable = host_platform.python_command('ai_sandbox_factory.settings_batch',
                     str(state), revision, job['id'], str(lock_fd), *([manager_job] if manager_job else []))
-                result = subprocess.run(executable, input=json.dumps({'plan': {**request, 'changes': changes}, 'keys': keys}),
+                result = subprocess.run(executable, input=json.dumps({'plan': {**request, 'changes': changes}, 'keys': keys, 'editor_private':editor_private}),
                                         text=True, **child)
                 receipt = settings_batch.read_result(state, job['id'])
                 if receipt:
@@ -301,7 +311,7 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=(), *, manager_job=N
                           subprocess.run(command(state, *argv), **child))
             if keys or clear_keys:
                 diagnostic = getattr(result,'stderr','') or getattr(result,'stdout','') or ''
-                for secret in keys.values():
+                for secret in redactions:
                     if secret:
                         diagnostic = diagnostic.replace(secret, '[redacted]')
                 if diagnostic:
@@ -317,7 +327,7 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=(), *, manager_job=N
                     job['error'] = f'{job.get("title", "Settings change")} failed (exit {result.returncode}). ' + detail
         except Exception as error:
             detail = str(error)
-            for secret in keys.values():
+            for secret in redactions:
                 if secret:
                     detail = detail.replace(secret,'[redacted]')
             job.update(status='failed', error=f'Could not run {job.get("title", "the settings change")}: {detail}. See {path / "job.log"}.')

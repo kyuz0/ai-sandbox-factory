@@ -24,8 +24,10 @@ export interface Field {
 	help?: string;
 	depends?: string;
 	group?: string;
-	browse?: { within?: string };
+	browse?: { within?: string; mode?: "file" };
 	row_kind?: string;
+	secret?: boolean;
+	private?: boolean;
 	visible_when?: Record<string, string>;
 }
 export interface Control {

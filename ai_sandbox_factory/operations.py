@@ -459,7 +459,7 @@ class Service:
             if 'model_providers' not in changes:
                 model_providers.validate_network(candidate, rules)
         if 'env_file' in changes:
-            sandbox.validate_env(changes['env_file'])
+            sandbox.validate_env(changes['env_file'], state_root=self.state)
         if 'working_directory' in changes:
             folders.working_directory(candidate['workspace'], candidate['working_directory'])
         if {'extra_folders', 'expected_extra_folders'} & changes.keys():
@@ -554,10 +554,14 @@ class Service:
                 **({'completion':completion} if completion else {}),
                 'validation': 'Settings format checked. Builds, credentials and live prerequisites are checked when applying.'}
 
-    def save_editor(self, name, changes, log=lambda _: None):
+    def save_editor(self, name, changes, log=lambda _: None, *, expected=None):
         from . import browser_editor, browser_shell
         with self.changing(name, 'save editor settings for'):
             state = self.state / name
+            if expected is not None:
+                from . import editor_controls
+                if editor_controls.revision(state) != expected:
+                    raise ValueError('Editor settings changed after review. Review their current values before applying; the editor was not stopped.')
             previous = editor_settings.load(state)
             value = editor_settings.validate({**previous, **changes})
             editor_settings.tls_context(value)
@@ -578,7 +582,8 @@ class Service:
                 effect = 'The browser editor stopped. ' if running else ''
                 effect += ('The previous editor settings were kept. ' if kept else
                            'Editor settings may have changed; check them before reopening. ')
-                raise ValueError(effect + str(error)) from error
+                failure = editor_settings.EditorSaveUncertain if isinstance(error, editor_settings.EditorSaveUncertain) else ValueError
+                raise failure(effect + str(error)) from error
             return {'changed': True, 'editor_stopped': bool(running)}
 
     def assign_prompt(self, name, value, *, expected=prompt_library._UNREVIEWED):

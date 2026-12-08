@@ -343,11 +343,20 @@ def validate_models(config, rules, strict=True):
             print(f'Provider {name}: {target[0]}:{target[1]} remains blocked by the network policy.')
 
 
-def validate_env(path):
+def validate_env(path, *, state_root=None, canonical=False):
     # Never source the file in a shell. Limit it to credentials and provider options.
     if not path:
         return
-    for line in Path(path).read_text().splitlines():
+    selected = host_platform.resolve_path(path, strict=True)
+    if not selected.is_file():
+        raise ValueError(f'Environment file {str(path)!r} must be a regular readable file. Select a file, or clear the environment setting.')
+    if state_root is not None:
+        private = Path(state_root).resolve()
+        if selected == private or private in selected.parents:
+            raise ValueError(f'Environment file {str(path)!r} resolves into Factory private state. Select a file outside {str(private)!r}.')
+    if canonical and selected != host_platform.local_path(path).absolute():
+        raise ValueError(f'Environment file {str(path)!r} changed its target to {str(selected)!r}. Select the intended file again and review before applying.')
+    for line in selected.read_text().splitlines():
         if not line.strip() or line.lstrip().startswith('#'):
             continue
         key, sep, _ = line.partition('=')
@@ -361,6 +370,7 @@ def validate_env(path):
                 or key.startswith('PI_KNOWLEDGE_') or key == 'SANDBOX_KNOWLEDGE_ROOTS'
                 or any(x in key for x in ('PROXY', 'PI_CODING_AGENT_DIR'))):
             raise ValueError(f'{key} is controlled by the sandbox, not the credentials file')
+    return str(selected)
 
 
 def choose_engine(requested, quiet=False):
@@ -994,7 +1004,7 @@ def _up(config, state, *, prepare_sign_in=True, workspace_only=False):
                 # Podman otherwise imports the workstation's proxy variables into the workspace.
                 args += ['--http-proxy=false', '--userns=keep-id:uid=1000,gid=1000']
             if config.get('env_file'):
-                validate_env(config['env_file'])
+                validate_env(config['env_file'], state_root=Path(state).parent)
                 args += ['--env-file', config['env_file']]
             runtime_env = RUNTIME_ENV if restricted else {**LOOPBACK_ENV, 'NODE_USE_ENV_PROXY': '1'}
             if config.get('local_model_ports'):
@@ -1335,8 +1345,7 @@ def _create(args, state):
     rules = parse_rules(policy_text)
     if shared and mode == 'allowlist':
         validate_models(shared, rules, strict=False)
-    env_file = str(host_platform.resolve_path(args.env_file, strict=True)) if args.env_file else None
-    validate_env(env_file)
+    env_file = validate_env(args.env_file, state_root=state.parent, canonical=getattr(args,'reviewed_folders',False))
     creation_token = getattr(args, 'creation_token', None)
     if creation_token:
         from .creation import reserved
@@ -1939,7 +1948,7 @@ def prepare_settings(config, state, changes):
     updated['memory'] = memory_limit(updated.get('memory'))
     if type(updated.get('subagents', False)) is not bool:
         raise ValueError('subagents must be a boolean')
-    validate_env(updated.get('env_file'))
+    validate_env(updated.get('env_file'), state_root=Path(state).parent)
     old_text = (state / 'allowlist.txt').read_text()
     text = changes.get('allowlist', old_text)
     from . import voice_input

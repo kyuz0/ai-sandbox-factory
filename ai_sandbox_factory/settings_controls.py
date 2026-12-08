@@ -159,9 +159,40 @@ def describe(config, state):
     return controls
 
 
+def describe_host(config, state):
+    """Host-only preferences never enter the embedded sandbox toolbar."""
+    from . import editor_controls
+    return [*describe(config,state),
+            {'id':'environment','label':'Environment file','fields':[
+                {'key':'env_file','label':'Environment file on this computer','type':'text','value':config.get('env_file') or '', 'browse':{'mode':'file'},
+                 'help':'Optional file of literal UPPERCASE_NAME=value entries. Values are read on container start and are not shown in review. Leave empty to disconnect the file.'}]},
+            editor_controls.describe(config,state)]
+
+
+def prepare_environment(config, state, values):
+    from . import host_platform, sandbox
+    if not isinstance(values,dict) or values.keys() - {'env_file'} or not isinstance(values.get('env_file',''),str):
+        raise ValueError('Environment settings accept only the selected file path. Enter its path; file contents are never included in this form.')
+    raw = values.get('env_file',config.get('env_file') or '')
+    try:
+        selected = str(host_platform.resolve_path(raw,strict=True)) if raw else ''
+        if selected and (Path(selected) == Path(state).parent.resolve() or Path(state).parent.resolve() in Path(selected).parents):
+            raise ValueError('Factory private state cannot be exposed as an environment file')
+        sandbox.validate_env(selected)
+    except (OSError,ValueError) as error:
+        raise ValueError(f'Cannot use environment file {raw!r}: {error}. Select a readable file of literal UPPERCASE_NAME=value entries, or leave the path empty.') from error
+    previous = config.get('env_file') or ''
+    return {'operation':'update','title':'Environment file',
+            'changes':{'env_file':selected} if selected != previous else {},
+            'summary':[{'label':'Environment file','type':'text','before':previous,'after':selected}] if selected != previous else []}
+
+
 def prepare(config, state, section, values):
     """Translate one form into existing CLI inputs, rejecting hidden/unknown keys."""
     from . import browser_features
+    if section == 'editor':
+        from . import editor_controls
+        return editor_controls.prepare(config, state, values)
     if section == 'prompt':
         from . import prompt_controls
         return prompt_controls.prepare(state, values)

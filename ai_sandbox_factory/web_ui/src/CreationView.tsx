@@ -348,6 +348,26 @@ export function CreationView({
 							["Tested prebuilt images", "prebuilt"],
 							["Build locally", "local"],
 						]),
+						{
+							...text(
+								"env_file",
+								"Environment file on this computer",
+								"Optional literal UPPERCASE_NAME=value entries. Values are not shown in review or copied from another sandbox.",
+							),
+							browse: { mode: "file" },
+						} as Field,
+						...(values.primary_agent === "pi"
+							? [
+									{
+										...text(
+											"pi_config",
+											"Pi settings folder on this computer",
+											"Optional folder used to seed a new private Pi home. Leave empty for a fresh home; copying a sandbox does not reuse this path.",
+										),
+										browse: {},
+									},
+								]
+							: []),
 					],
 				},
 				{
@@ -366,6 +386,13 @@ export function CreationView({
 							["Browser editor", "browser"],
 							["Terminal", "pi"],
 						]),
+						{
+							key: "allow_uploads",
+							label: "Allow file uploads",
+							type: "checkbox",
+							value: values.allow_uploads ?? false,
+							visible_when: { editor: "browser" },
+						} as Field,
 						{
 							key: "browser",
 							label: "Browser tools",

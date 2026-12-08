@@ -39,6 +39,50 @@ const controls: Control[] = [
 ];
 
 describe("combined draft contract", () => {
+	it("keeps private inputs out of acknowledged drafts while retaining their public action", () => {
+		const editor: Control = {
+			id: "editor",
+			label: "Editor",
+			category: "editor-settings",
+			settings_revision: "shown-editor",
+			fields: [
+				{
+					key: "password_action",
+					label: "Password",
+					type: "select",
+					value: "keep",
+				},
+				{
+					key: "password",
+					label: "New password",
+					type: "password",
+					secret: true,
+					value: "",
+				},
+				{
+					key: "private_text",
+					label: "Private text",
+					type: "text",
+					private: true,
+					value: "",
+				},
+			],
+		};
+		expect(
+			changedForms([editor], {
+				editor: {
+					password_action: "set",
+					password: "synthetic-secret",
+					private_text: "private-value",
+				},
+			}),
+		).toEqual([
+			{
+				section: "editor",
+				values: { password_action: "set", settings_revision: "shown-editor" },
+			},
+		]);
+	});
 	it("retains folder changes and removals while ignoring object key order", () => {
 		const original = {
 			source: "/synthetic/reference",

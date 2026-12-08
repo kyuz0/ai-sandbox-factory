@@ -298,7 +298,7 @@ class SettingsWorkspace(Screen):
         if self.model is None:
             try:
                 config = await asyncio.to_thread(self.app.service.config, self.sandbox_name)
-                descriptors = await asyncio.to_thread(settings_controls.describe, config, self.app.state_root / self.sandbox_name)
+                descriptors = await asyncio.to_thread(settings_controls.describe_host, config, self.app.state_root / self.sandbox_name)
             except (OSError, ValueError) as error:
                 if live_ui_owner(self):
                     self.query_one('#settings-message', Feedback).update(str(error))
@@ -310,7 +310,7 @@ class SettingsWorkspace(Screen):
         else:
             try:
                 config = await asyncio.to_thread(self.app.service.config, self.sandbox_name)
-                descriptors = await asyncio.to_thread(settings_controls.describe, config, state)
+                descriptors = await asyncio.to_thread(settings_controls.describe_host, config, state)
             except (OSError, ValueError) as error:
                 if live_ui_owner(self):
                     self.query_one('#settings-message', Feedback).update(str(error))
@@ -440,8 +440,8 @@ class SettingsWorkspace(Screen):
             label = ('Find skills' if row['action'] == 'discover-skills' else
                      'Add profile changes to review' if identifier == 'profile' else 'Add to review')
             children.append(Button(label, id='settings-section-action'))
-        if identifier in ('models', 'resources', 'approvals', 'connector:ssh'):
-            label = {'resources':'Environment file…', 'approvals':'Reviewer model…',
+        if identifier in ('models', 'approvals', 'connector:ssh'):
+            label = {'approvals':'Reviewer model…',
                      'models':'Manage provider connections…',
                      'connector:ssh':'SSH key and repository token setup…'}[identifier]
             if identifier != 'approvals' or 'features' in self.model.base:
@@ -479,7 +479,7 @@ class SettingsWorkspace(Screen):
         section_revision = self._section_revision
         try:
             config = await asyncio.to_thread(self.app.service.config, self.sandbox_name)
-            descriptors = await asyncio.to_thread(settings_controls.describe, config, self.app.state_root / self.sandbox_name)
+            descriptors = await asyncio.to_thread(settings_controls.describe_host, config, self.app.state_root / self.sandbox_name)
             if (not live_ui_owner(self) or self._section_revision != section_revision
                     or self._render_owner is not None):
                 return
@@ -545,7 +545,7 @@ class SettingsWorkspace(Screen):
                         result = interrupted_result(job['id'], result)
                 if result['status'] != 'running':
                     config = app.service.config(self.sandbox_name)
-                    descriptors = settings_controls.describe(config, state)
+                    descriptors = settings_controls.describe_host(config, state)
                     def deliver():
                         views = [view for view in app.screen_stack if isinstance(view, SettingsWorkspace)
                                  and view.model is model and live_ui_owner(view)]
@@ -584,7 +584,7 @@ class SettingsWorkspace(Screen):
                     return
                 if result and result['status'] != 'running':
                     config = await asyncio.to_thread(self.app.service.config, self.sandbox_name)
-                    descriptors = await asyncio.to_thread(settings_controls.describe, config, state)
+                    descriptors = await asyncio.to_thread(settings_controls.describe_host, config, state)
                     if not live_ui_owner(self):
                         return
                     self.capture()

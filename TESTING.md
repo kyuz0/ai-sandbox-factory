@@ -48,6 +48,24 @@ stale prompt reviews, partial completion, publication and restoration failures,
 and uncertain receipts without replay. The process regressions separately force
 cancellation, supervisor death, cleanup failure and late terminal publication.
 
+Editor, environment and file-selection checks use the same settings compiler:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_editor_controls test_editor_settings test_browser_shell test_manager_creation test_manager_folders test_settings_workspace_ui test_settings_batch
+.venv/bin/python tests/browser_manager_editor.py --output /tmp/factory-web-editor-check
+```
+
+The editor browser check uses disposable saved state and real detached workers,
+without starting containers or calling external services. It verifies private
+password handoff, Argon2 persistence, exact retry after a lost Apply reply, retained
+input during navigation and delayed review, explicit discard, metadata-only file
+selection, and desktop/narrow layouts. Owner checks force stale reviews, forged
+private handoffs, rollback and persistence errors, and paired-toolbar refusals
+alongside permitted changes. The New/Copy browser check also verifies environment
+and Pi seed initialization in actual containers, fresh copied homes without those
+paths, and combined environment, prompt, approval and editor Apply. Run changed
+harnesses on the minimum and latest supported Python versions.
+
 Model catalogue and selection checks use synthetic metadata, without inference
 requests or account credentials:
 

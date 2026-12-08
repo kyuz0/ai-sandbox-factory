@@ -60,6 +60,7 @@ def compose(config, state, sections):
     instructions = []
     single_completion = None
     prompt = None
+    editor, editor_private = None, {}
     additive = {'library_skills': [], 'remove_skills': []}
     skill_replacements = []
     for section, prepared in sections:
@@ -77,6 +78,13 @@ def compose(config, state, sections):
                 steps.append('configuration')
             if operation == 'profile-fork':
                 summary = [{'label': 'Editable profile folder', 'before': '', 'after': prepared['destination'], 'type': 'text'}]
+        elif operation == 'save-editor':
+            if prepared.get('editor') is not None:
+                if editor is not None:
+                    raise ValueError('A combined review can save only one final editor choice. Review Editor settings again.')
+                editor = copy.deepcopy(prepared['editor'])
+                editor_private = copy.deepcopy(prepared.get('editor_private', {}))
+                steps.append('editor')
         elif operation == 'assign-prompt':
             if prepared.get('prompt') is not None:
                 if prompt is not None:
@@ -212,6 +220,7 @@ def compose(config, state, sections):
             **({'skill_replacements': sorted(set(skill_replacements))} if skill_replacements else {}),
             **({'profile': profile} if profile else {}),
             **({'prompt': prompt} if prompt is not None else {}),
+            **({'editor': editor, 'editor_private': editor_private} if editor is not None else {}),
             'instructions': instructions,
             'completion': single_completion if len(groups) == 1 and single_completion else 'All reviewed settings changes applied.'}
 
@@ -244,7 +253,7 @@ def prepare_profile(service, config, state, values):
                                               'replaced_services', 'retained_volumes', 'shared_with')}}
 
 
-def prepare_forms(service, name, forms, *, discovery=None):
+def prepare_forms(service, name, forms, *, discovery=None, editor_private=None):
     """Compile one global review from the Web UI or TUI's preserved form drafts."""
     import secrets
     from . import browser_features, operation_locks, settings_controls
@@ -263,6 +272,11 @@ def prepare_forms(service, name, forms, *, discovery=None):
             key = row['section']
             if key == 'profile':
                 value = prepare_profile(service, config, state, row['values'])
+            elif key == 'editor':
+                from . import editor_controls
+                value = editor_controls.prepare(config, state, row['values'], editor_private)
+            elif key == 'environment':
+                value = settings_controls.prepare_environment(config, state, row['values'])
             elif key.startswith('skills-candidates:'):
                 value = browser_features.prepare_import(config, discovery, row)
             else:
@@ -307,6 +321,8 @@ def configuration(config, state, changes):
     from . import connector_settings, operations, sandbox
     state = Path(state)
     selected = copy.deepcopy(changes)
+    if 'env_file' in selected:
+        sandbox.validate_env(selected['env_file'], state_root=state.parent, canonical=True)
     allowed = sandbox.EDITABLE_SETTINGS | _GUARDS | {'connector_ids', 'connector_operations'}
     if len(selected) == 1:
         allowed |= {'approval_model', 'native_approval', *primary_workspace.WEB_SEARCH_OPTIONS.values()}
@@ -346,6 +362,12 @@ def preview(service, name, plan):
     if plan.get('skill_replacements'):
         notes.append('Replaces the installed versions of: ' + ', '.join(plan['skill_replacements']) + '.')
     effect = reviewed['runtime_effect'] if reviewed_changes else 'none'
+    if 'editor' in plan:
+        from . import editor_controls
+        editor_controls.candidate(state, plan['editor'], plan.get('editor_private'))
+        notes.append('Saves host-side editor preferences. If the browser editor is open, applying closes it and interrupts its active reply. Saved conversations and project files are kept; Open uses the selected client.')
+        if effect == 'none':
+            effect = 'editor'
     if 'prompt' in plan:
         from . import prompt_library
         selected = plan['prompt']
@@ -450,7 +472,7 @@ def read_result(state, identifier):
         value = json.loads(path.read_text())
         if (not isinstance(value, dict) or value.get('id') != identifier
                 or value.get('status') not in ('running', 'succeeded', 'failed', 'uncertain') or not isinstance(value.get('steps'), list)
-                or any(not isinstance(row, dict) or row.get('id') not in ('clear-keys', 'configuration', 'prompt', 'save-keys', 'packages')
+                or any(not isinstance(row, dict) or row.get('id') not in ('clear-keys', 'configuration', 'prompt', 'editor', 'save-keys', 'packages')
                        or not isinstance(row.get('label'), str)
                        or row.get('status') not in ('pending', 'running', 'completed', 'failed', 'restored', 'uncertain') for row in value['steps'])):
             raise ValueError('the result must identify this job and contain recognized execution steps and outcomes')
@@ -462,24 +484,36 @@ def read_result(state, identifier):
                          'Review current settings and the job diagnostic before retrying; its effects must not be replayed automatically.') from error
 
 
-def execute(state, plan, revision, identifier, lock_fd, keys=None, *, manager_job=None):
+def execute(state, plan, revision, identifier, lock_fd, keys=None, *, manager_job=None, editor_private=None):
     if manager_job:
         from . import manager_jobs
         if keys or plan.get('manager_job') != manager_job or identifier != manager_job:
             raise ValueError('The web settings execution does not match its independently admitted worker identity.')
         with manager_jobs.execution(state, manager_job, plan, revision) as (publish, binding):
-            return _execute(state, plan, revision, identifier, lock_fd, keys, publish=publish, manager_binding=binding)
+            try:
+                return _execute(state, plan, revision, identifier, lock_fd, keys, publish=publish, manager_binding=binding, editor_private=editor_private)
+            except Exception as error:
+                detail = str(error)
+                for secret in editor_private.values() if isinstance(editor_private, dict) else ():
+                    if isinstance(secret,str) and secret:
+                        detail = detail.replace(secret,'[redacted]')
+                if detail != str(error):
+                    raise ValueError(detail) from None
+                raise
     if plan.get('manager_job'):
         raise ValueError('A web settings plan requires its independently admitted worker identity.')
-    return _execute(state, plan, revision, identifier, lock_fd, keys)
+    return _execute(state, plan, revision, identifier, lock_fd, keys, editor_private=editor_private)
 
 
-def _execute(state, plan, revision, identifier, lock_fd, keys=None, *, publish=None, manager_binding=None):
+def _execute(state, plan, revision, identifier, lock_fd, keys=None, *, publish=None, manager_binding=None, editor_private=None):
     """Run ordered, journaled effects once; never replay an uncertain install."""
     from . import browser_features, operation_locks, operations, runtime_context, sandbox, settings_jobs
     from .request_access import _write as write_json
     state = Path(state)
     keys = keys or {}
+    editor_private = {} if editor_private is None else editor_private
+    if not isinstance(editor_private, dict):
+        raise ValueError('The editor worker credential handoff must be a JSON object. No changes were started.')
     service = operations.Service(state.parent)
     file = receipt_path(state, identifier)
     stages = ([('clear-keys', 'Remove keys for changed providers')] if plan.get('clear_keys') else [])
@@ -487,6 +521,8 @@ def _execute(state, plan, revision, identifier, lock_fd, keys=None, *, publish=N
         stages.append(('configuration', 'Apply settings'))
     if 'prompt' in plan:
         stages.append(('prompt', 'Save prompt add-on'))
+    if 'editor' in plan:
+        stages.append(('editor', 'Save editor settings'))
     if keys:
         stages.append(('save-keys', 'Save Web Search keys'))
     if plan.get('packages'):
@@ -495,7 +531,7 @@ def _execute(state, plan, revision, identifier, lock_fd, keys=None, *, publish=N
                'steps': [{'id': key, 'label': label, 'status': 'pending'} for key, label in stages]}
     if manager_binding:
         receipt['manager'] = manager_binding
-    redactions = [value for value in keys.values() if value]
+    redactions = [value for value in (*keys.values(), *editor_private.values()) if isinstance(value, str) and value]
 
     def redact(value):
         for secret in redactions:
@@ -531,12 +567,17 @@ def _execute(state, plan, revision, identifier, lock_fd, keys=None, *, publish=N
     with operation_locks.sandbox(state.name, 'apply the reviewed settings to'):
         child.update(operation_locks.factory_child(state.name))
         child['pass_fds'] = tuple(dict.fromkeys((*child.get('pass_fds', ()), lock_fd)))
+        from . import editor_controls
+        editor_value = (editor_controls.verify_private(state, plan, editor_private, plan.get('manager_job'))
+                        if 'editor' in plan or editor_private else None)
+        if editor_value and editor_value['password_hash']:
+            redactions.append(editor_value['password_hash'])
         sandbox.recover_profile(service.config(state.name), state)
         settings_plan.check(state, revision)
         if plan.get('settings_request'):
             from . import settings_requests
-            if keys:
-                raise ValueError('Settings requests cannot supply Web Search credentials.')
+            if keys or editor_private:
+                raise ValueError('Settings requests cannot supply private credentials.')
             executable = settings_requests.execution(plan)
             settings_requests.verify_worker(state, plan['settings_request'], executable, revision)
             receipt.update(binding=plan['settings_request'], revision=revision,
@@ -544,7 +585,8 @@ def _execute(state, plan, revision, identifier, lock_fd, keys=None, *, publish=N
         # Recheck the whole review before clearing a key, importing a skill or
         # changing a live configuration. A package install requires a running
         # workspace even when another section would recreate it.
-        preview(service, state.name, {**plan, 'web_keys': keys})
+        preview(service, state.name, {**plan, 'web_keys': keys, 'editor_private':editor_controls.private(
+            {key:value for key,value in editor_private.items() if key == 'password'})})
         if file.exists():
             raise ValueError(f'Settings job {identifier} already has an execution receipt. Review its result before starting a new job.')
         original = service.config(state.name)
@@ -597,6 +639,8 @@ def _execute(state, plan, revision, identifier, lock_fd, keys=None, *, publish=N
                         apply_configuration(service.config(state.name), state, plan)
                 elif current['id'] == 'prompt':
                     service.assign_prompt(state.name, plan['prompt']['value'], expected=plan['prompt']['expected'])
+                elif current['id'] == 'editor':
+                    service.save_editor(state.name, editor_value, expected=plan['editor']['expected'])
                 else:
                     system_packages.install(service.config(state.name), plan['packages'], None, pass_fds=child['pass_fds'])
                 current['status'] = 'completed'
@@ -604,8 +648,8 @@ def _execute(state, plan, revision, identifier, lock_fd, keys=None, *, publish=N
             receipt['status'] = 'succeeded'
             save_receipt()
         except BaseException as error:
-            from . import prompt_library
-            uncertain = isinstance(error, prompt_library.AssignmentUncertain)
+            from . import editor_settings, prompt_library
+            uncertain = isinstance(error, (prompt_library.AssignmentUncertain, editor_settings.EditorSaveUncertain))
             activity_failure = current is not None and current['id'] == 'prompt' and isinstance(error, operations.PromptActivityError)
             if activity_failure:
                 current['status'] = 'completed'
@@ -656,11 +700,11 @@ def main():
     value = json.load(sys.stdin)
     try:
         execute(Path(state), value['plan'], revision, identifier, int(lock_fd), value.get('keys', {}),
-                **({'manager_job': extra[0]} if extra else {}))
+                **({'manager_job': extra[0]} if extra else {}), editor_private=value.get('editor_private',{}))
     except Exception as error:
         diagnostic = str(error)
-        for key in (value.get('keys') or {}).values():
-            if key:
+        for key in (item for field in ('keys','editor_private') if isinstance(value.get(field), dict) for item in value[field].values()):
+            if isinstance(key,str) and key:
                 diagnostic = diagnostic.replace(key, '[redacted]')
         print(diagnostic, file=sys.stderr, flush=True)
         return 1

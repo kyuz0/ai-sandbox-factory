@@ -308,7 +308,7 @@ def validate_draft(draft, state_root=None):
     folders.validate_config(draft, state_root, saved=bool(draft.get('_reviewed_folders')))
     if primary_workspace.agent(draft) != 'pi':
         primary_workspace.validate_mounts(draft, state_root)
-    sandbox.validate_env(draft.get('env_file'))
+    sandbox.validate_env(draft.get('env_file'), state_root=state_root, canonical=bool(draft.get('_reviewed_folders')))
     from . import repositories
     repositories.settings(draft.get('repositories'))
     if draft.get('ssh'):
@@ -318,6 +318,8 @@ def validate_draft(draft, state_root=None):
     if draft.get('aws_access'):
         aws_access.settings(draft['aws_access'])
     rules = sandbox.parse_rules(draft.get('allowlist', ''))
+    if shared and draft.get('network') == 'allowlist':
+        sandbox.validate_models(shared, rules, strict=False)
     sandbox.configure_local_gateway(dict(draft), draft.get('local_model_ports'), rules)
     staged = draft.get('_frozen_inputs', {}).get('profile')
     profile = staged if staged and draft['profile'] == staged['path'] else sandbox.load_profile(draft['profile'])

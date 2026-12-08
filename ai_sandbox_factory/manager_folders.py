@@ -23,10 +23,13 @@ def _open_directory(path):
 
 
 def listing(state_root, body):
-    if not isinstance(body, dict) or body.keys() - {'path', 'within', 'show_hidden', 'page'}:
+    if not isinstance(body, dict) or body.keys() - {'path', 'within', 'show_hidden', 'page','mode'}:
         raise ValueError('Folder browsing accepts a path, optional workspace root, hidden-folder choice and page number.')
     value, within = body.get('path', ''), body.get('within', '')
     hidden, page = body.get('show_hidden', False), body.get('page', 0)
+    mode = body.get('mode','directory')
+    if mode not in ('directory','file'):
+        raise ValueError('Choose directory browsing or regular-file selection. File contents are never returned.')
     if (not isinstance(value, str) or not isinstance(within, str)
             or any(ord(char) < 32 or ord(char) == 127 for char in value + within)):
         raise ValueError('Browse an ordinary host folder path without control characters. Enter the path again.')
@@ -51,6 +54,9 @@ def listing(state_root, body):
         private = Path(state_root).resolve()
         if path == private or private in path.parents:
             raise ValueError(f'Folder {str(path)!r} is Factory private state. Choose a project or data folder outside {str(private)!r}.')
+        selected = path if mode == 'file' and path.is_file() else None
+        if selected:
+            path = path.parent
         if not path.is_dir():
             raise ValueError(f'Cannot browse {str(path)!r}: it is not a directory. Enter a folder path.')
         descriptor = _open_directory(path)
@@ -63,24 +69,30 @@ def listing(state_root, body):
                         continue
                     try:
                         if entry.is_dir():
-                            children.append(entry.name)
+                            children.append((entry.name,'directory'))
+                        elif mode == 'file' and entry.is_file():
+                            children.append((entry.name,'file'))
                     except OSError as error:
                         warnings.append(f'Cannot check {entry.name!r}: {error}. Check its link target or permissions.')
-                children.sort(key=lambda name: (name.casefold(), name))
+                children.sort(key=lambda row: (row[1] == 'file',row[0].casefold(),row[0]))
         finally:
             os.close(descriptor)
         start = page * PAGE_SIZE
         rows = []
-        for name in children[start:start + PAGE_SIZE]:
+        for name,kind in children[start:start + PAGE_SIZE]:
             try:
-                outside = bool(boundary and not (path / name).resolve().is_relative_to(boundary))
+                resolved = (path / name).resolve()
+                outside = bool(boundary and not resolved.is_relative_to(boundary))
+                restricted = mode == 'file' and (resolved == private or private in resolved.parents)
             except (OSError, RuntimeError) as error:
                 warnings.append(f'Cannot check folder {name!r}: {error}. Refresh after correcting its link target or permissions.')
                 continue
-            rows.append({'name': name, 'path': str(path / name), 'outside': outside})
+            rows.append({'name': name, 'path': str(path / name), 'outside': outside or restricted,
+                         **({'kind':kind, 'reason':'Factory private state' if restricted else ''} if mode == 'file' else {})})
         return {'path': str(path), 'value': path.relative_to(boundary).as_posix() if boundary else str(path),
                 'parent': str(path.parent) if path.parent != path and path != boundary else None,
                 'entries': rows, 'page': page, 'next_page': page + 1 if start + PAGE_SIZE < len(children) else None,
-                'total': len(children), 'warnings': warnings}
+                'total': len(children), 'warnings': warnings,
+                **({'file':(selected.relative_to(boundary).as_posix() if boundary else str(selected)) if selected else None} if mode == 'file' else {})}
     except (OSError, RuntimeError) as error:
         raise ValueError(f'Cannot browse folder {requested!r}: {error}. Check that it exists and is readable on the computer running Factory, or enter another path.') from error

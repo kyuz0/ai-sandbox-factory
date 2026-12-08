@@ -43,7 +43,11 @@ manager does not create example sandboxes or seed fictitious running containers.
 ## Create and copy
 
 Choose **New sandbox**, enter an existing workspace folder, and choose the coding
-agent, profile, resources, networking and editor. Choose a Library prompt add-on,
+agent, profile, resources, networking and editor. Resources also accepts an optional
+environment file and, for Pi, a settings folder used to seed its private home.
+The Pi folder needs a valid `models.json` for restricted networking. These host paths
+are left empty when copying a sandbox; file-upload permission is retained.
+Choose a Library prompt add-on,
 write custom instructions, or keep the agent’s usual prompt. Pi can connect to the listed
 host-local model ports. After creation, use **Model connections** to configure
 a hosted provider. Other dedicated connection forms still use the terminal manager.
@@ -120,6 +124,40 @@ keep the in-memory edits, pause autosaving and offer retry or a separate new dra
 Credential fields are excluded from drafts. Dedicated setup forms that are not
 implemented in the browser direct you to the terminal manager. Profile review is
 also unavailable because that workflow can recover an interrupted replacement.
+
+## Editor and environment
+
+Under **Settings → Editor**, choose the browser editor or the agent’s terminal
+client. **Allow file uploads** controls browser uploads. Expand **Browser connection**
+for the listen address, port, password and HTTPS files. Leave address and port empty
+for an automatic local connection. A custom listen address requires a password;
+a non-local interface also requires a certificate and an unencrypted private key.
+
+New passwords stay in the current form and are excluded from saved drafts,
+reviews and job records. Navigation asks before clearing one. A recovered draft
+that selects **Set a new password** requires the password again. Applying saves
+only a salted password hash in the sandbox’s private host preferences. Explicitly
+discarding that draft also asks before clearing the new password.
+
+An editor change joins the global review and runs after configuration changes.
+If the browser editor is open, Apply closes it and interrupts its active reply.
+Project files and saved conversations are kept. Choose **Open** afterward to use
+the selected client and connection. An editor-only change does not replace or
+start sandbox containers. Jobs distinguishes a confirmed save, a failed save with
+restored preferences, and uncertain persistence; it never repeats uncertain work.
+
+Under **Settings → Resources & environment**, select a file of literal
+`UPPERCASE_NAME=value` entries or clear its path to disconnect it. The review
+shows the selected path without its contents. Applying a changed environment file
+uses the normal sandbox replacement, preserving the project and private home.
+The file is read again when the container starts. A changed target after review
+requires another review; Factory private state cannot be selected as an environment
+file. Keep managed provider credentials in **Model connections**.
+
+**Browse file…** opens a metadata-only picker for environment and HTTPS files.
+Choose a regular file and select **Use this file**; Cancel keeps the previous field.
+These host-only preferences are available in the web manager and terminal manager,
+and are excluded from the embedded sandbox toolbar.
 
 ## Model catalogues and choices
 

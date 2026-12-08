@@ -1,5 +1,6 @@
 """Host directory metadata and workspace-scoped selection through native forms."""
 from pathlib import Path
+import os
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -32,6 +33,38 @@ class FolderMetadata(unittest.TestCase):
         self.assertNotIn('synthetic-private-value', str(result))
         hidden = self.browse(path=str(self.workspace), show_hidden=True)
         self.assertEqual([row['name'] for row in hidden['entries']], ['.hidden', 'alpha', 'Beta'])
+
+    def test_file_picker_returns_regular_metadata_without_opening_contents(self):
+        hidden=self.workspace/'.env'
+        hidden.write_text('SYNTHETIC_TOKEN=never return this value\n')
+        os.mkfifo(self.workspace/'special-pipe')
+        opened,original=[],os.open
+        def directory_only(path,flags,*args,**kwargs):
+            opened.append(flags)
+            self.assertTrue(flags & os.O_DIRECTORY,'File selection opened file contents')
+            return original(path,flags,*args,**kwargs)
+        with patch.object(manager_folders.os,'open',side_effect=directory_only):
+            result=self.browse(path=str(self.workspace),mode='file',show_hidden=True)
+            selected=self.browse(path=str(hidden),mode='file')
+        self.assertTrue(opened)
+        self.assertIn('secret.env',[row['name'] for row in result['entries']])
+        self.assertNotIn('special-pipe',[row['name'] for row in result['entries']])
+        self.assertNotIn('never return this value',str(result)+str(selected))
+        self.assertNotIn('synthetic-private-value',str(result)+str(selected))
+        self.assertEqual(selected['file'],str(hidden))
+        self.assertEqual(selected['path'],str(self.workspace))
+
+    def test_file_picker_blocks_factory_state_even_through_a_symlink(self):
+        file=self.state/'private.env'
+        file.write_text('SYNTHETIC_PRIVATE=kept on host\n')
+        (self.workspace/'linked.env').symlink_to(file)
+        result=self.browse(path=str(self.workspace),mode='file')
+        linked=next(row for row in result['entries'] if row['name']=='linked.env')
+        self.assertTrue(linked['outside'])
+        self.assertEqual(linked['reason'],'Factory private state')
+        for path in (file,self.workspace/'linked.env'):
+            with self.subTest(path=path),self.assertRaisesRegex(ValueError,'Factory private state'):
+                self.browse(path=str(path),mode='file')
 
     def test_workspace_root_relative_selection_and_symlink_escape(self):
         scope = {'within': str(self.workspace)}

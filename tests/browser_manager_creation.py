@@ -14,7 +14,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from playwright.sync_api import expect, sync_playwright
-from ai_sandbox_factory import manager, manager_application, prompt_library, sandbox
+from ai_sandbox_factory import manager, manager_application, prompt_library, sandbox, editor_settings
 
 
 def check_prompt_request(config, expected, excluded, output):
@@ -86,6 +86,14 @@ def check(output):
         selected_prompt = prompt_library.entries()[key]
         choice = 'library:' + key + ':' + prompt_library.revision(selected_prompt)
         custom_prompt = {'name':'Retained draft', 'text':'Keep this custom first line.\nKeep this custom second line.'}
+        seed = root / 'pi-seed'
+        seed.mkdir()
+        (seed / 'AGENTS.md').write_text('Synthetic selected seed instructions.')
+        (seed / 'models.json').write_text('{"providers":{}}')
+        env = root / 'service.env'
+        env.write_text('FACTORY_EDITOR_FIXTURE=initial-value\n')
+        env_next = root / 'next-service.env'
+        env_next.write_text('FACTORY_EDITOR_FIXTURE=reviewed-value\n')
         state_root = root / 'state'
         first, second = root / 'project', root / 'copy-project'
         first.mkdir()
@@ -122,6 +130,9 @@ def check(output):
                     page.get_by_label('Image setup', exact=True).select_option('prebuilt')
                     page.get_by_label('Network mode', exact=True).select_option('allowlist')
                     page.get_by_label('Editor', exact=True).select_option('browser')
+                    page.get_by_label('Allow file uploads', exact=True).check()
+                    page.get_by_label('Environment file on this computer', exact=True).fill(str(env))
+                    page.get_by_label('Pi settings folder on this computer', exact=True).fill(str(seed))
                     page.get_by_label('Browser tools', exact=True).uncheck()
                     page.get_by_label('Host-local model ports', exact=True).fill('')
                     page.get_by_label('Prompt add-on', exact=True).select_option('custom')
@@ -173,6 +184,9 @@ def check(output):
                     assert prompt_library.selection(state_root / names[0]) == selected_prompt
                     model_calls = check_prompt_request(config, selected_prompt['text'], custom_prompt['text'], output)
                     dev = sandbox.names(config)[0]
+                    assert subprocess.check_output(['podman','exec',dev,'printenv','FACTORY_EDITOR_FIXTURE'],text=True).strip() == 'initial-value'
+                    assert 'Synthetic selected seed instructions.' in subprocess.check_output(['podman','exec',dev,'cat','/home/node/.pi/agent/AGENTS.md'],text=True)
+                    assert editor_settings.load(state_root/names[0])['allow_uploads']
                     subprocess.run(['podman', 'exec', dev, 'sh', '-c', 'printf synthetic > /home/node/.copy-sentinel'], check=True)
                     page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Sandboxes', exact=True).click()
                     row = page.get_by_role('row').filter(has=page.get_by_text(names[0], exact=True))
@@ -181,6 +195,9 @@ def check(output):
                     expect(page.get_by_label('Sandbox name', exact=True)).to_have_value('')
                     expect(page.get_by_label('Workspace folder', exact=True)).to_have_value('')
                     expect(page.get_by_label('Prompt add-on', exact=True)).to_have_value('saved:' + prompt_library.revision(selected_prompt))
+                    expect(page.get_by_label('Environment file on this computer',exact=True)).to_have_value('')
+                    expect(page.get_by_label('Pi settings folder on this computer',exact=True)).to_have_value('')
+                    expect(page.get_by_label('Allow file uploads',exact=True)).to_be_checked()
                     page.get_by_label('Sandbox name', exact=True).fill(names[1])
                     page.get_by_label('Workspace folder', exact=True).fill(str(second))
                     page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Jobs', exact=True).click()
@@ -195,6 +212,12 @@ def check(output):
                     copied = json.loads((state_root / names[1] / 'config.json').read_text())
                     subprocess.run(['podman', 'exec', sandbox.names(copied)[0], 'test', '!', '-e', '/home/node/.copy-sentinel'], check=True)
                     assert copied['workspace'] == str(second)
+                    assert not copied.get('env_file')
+                    copy_dev=sandbox.names(copied)[0]
+                    assert subprocess.run([copied['engine'],'exec',copy_dev,'printenv','FACTORY_EDITOR_FIXTURE'],capture_output=True).returncode == 1
+                    assert 'Synthetic selected seed instructions.' not in subprocess.check_output([copied['engine'],'exec',copy_dev,'cat','/home/node/.pi/agent/AGENTS.md'],text=True)
+                    assert copied.get('pi_config') != str(seed)
+                    assert editor_settings.load(state_root/names[1])['allow_uploads']
                     assert copied['profile']['digest'] == config['profile']['digest']
                     assert prompt_library.selection(state_root / names[1]) == selected_prompt
                     # Save prompt and approval settings together through the actual
@@ -244,9 +267,19 @@ def check(output):
                     page.get_by_role('navigation', name='Settings areas').get_by_role('button', name='Approvals & sandbox', exact=False).click()
                     approval = page.get_by_label('Approval mode', exact=True)
                     approval.select_option('manual')
+                    areas=page.get_by_role('navigation',name='Settings areas')
+                    areas.get_by_role('button',name='Resources & environment',exact=False).click()
+                    page.get_by_label('Environment file on this computer',exact=True).fill(str(env_next))
+                    areas.get_by_role('button',name='Editor',exact=False).click()
+                    page.get_by_label('Allow file uploads',exact=True).uncheck()
                     receipt = apply_settings()
-                    assert [(step['id'],step['status']) for step in receipt['steps']] == [('configuration','completed'),('prompt','completed')]
+                    assert [(step['id'],step['status']) for step in receipt['steps']] == [('configuration','completed'),('prompt','completed'),('editor','completed')]
                     assert prompt_library.selection(state_root / names[0]) == custom_prompt
+                    assert subprocess.check_output(['podman','exec',dev,'printenv','FACTORY_EDITOR_FIXTURE'],text=True).strip() == 'reviewed-value'
+                    assert not editor_settings.load(state_root/names[0])['allow_uploads']
+                    assert json.loads((state_root/names[0]/'config.json').read_text())['options']['approval'] == 'manual'
+                    assert 'Synthetic selected seed instructions.' in subprocess.check_output(['podman','exec',dev,'cat','/home/node/.pi/agent/AGENTS.md'],text=True)
+                    assert env.read_text() == 'FACTORY_EDITOR_FIXTURE=initial-value\n'
                     model_calls += check_prompt_request(config, custom_prompt['text'], selected_prompt['text'], output)
                     command('down', names[0])
                     container_id = sandbox.inspect(config, dev)['Id']
@@ -315,11 +348,16 @@ def check(output):
                         'grouped review and back', 'narrow review', 'real creation and container readiness',
                         'copy applied profile to fresh workspace', 'separate private home', 'durable jobs and drafts',
                         'prompt selection and custom buffer recovery', 'copied prompt snapshot',
-                        'combined prompt and approval Apply', 'installed Pi selected prompt with unselected drafts excluded',
+                        'environment and Pi seed initialization', 'Copy excludes environment and seed paths',
+                        'combined environment/prompt/approval/editor Apply', 'installed Pi selected prompt with unselected drafts excluded',
                         'stopped prompt-only clear without replacement preserves Library and copied sandbox',
                         'explicit draft discard preserves other drafts', 'immediate cancellation acknowledgement with paused status feed'],
                         'jobs': [job['id'] for job in jobs], 'synthetic_model_calls': model_calls,
                         'external_model_calls': 0, 'console_errors': errors}, indent=2) + '\n')
+                except BaseException:
+                    page.screenshot(path=str(output/'failure.png'),full_page=True)
+                    (output/'failure.txt').write_text(page.locator('body').inner_text())
+                    raise
                 finally:
                     browser.close()
         finally:

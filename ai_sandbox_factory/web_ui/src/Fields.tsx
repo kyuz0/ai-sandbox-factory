@@ -2,7 +2,7 @@ import { ChevronDown } from "lucide-react";
 import { Fragment, type ReactNode, useId, useState } from "react";
 import { DirectoryPicker } from "./DirectoryPicker";
 import { FolderGrants } from "./FolderGrants";
-import { editable, folderRows, selectedMembers } from "./forms";
+import { editable, equal, folderRows, selectedMembers } from "./forms";
 import { SpeechModels } from "./SpeechModels";
 import type { Control, Field, Value, Values } from "./types";
 
@@ -126,7 +126,7 @@ function FieldInput({
 		)
 	)
 		return null;
-	if (!editable(field))
+	if (!editable(field) && !(field.type === "password" && field.secret))
 		return (
 			<p className="field-help">
 				{field.label}: configure credentials in the terminal manager.
@@ -204,7 +204,10 @@ function FieldInput({
 					) : (
 						<input
 							id={id}
-							type="text"
+							type={field.type === "password" ? "password" : "text"}
+							autoComplete={
+								field.type === "password" ? "new-password" : undefined
+							}
 							value={String(value)}
 							disabled={disabled}
 							onChange={(event) => onChange(event.target.value)}
@@ -221,16 +224,18 @@ function FieldInput({
 				<button
 					type="button"
 					className="text-button"
+					aria-label={`Browse for ${field.label}`}
 					disabled={disabled}
 					onClick={() => setBrowsing(true)}
 				>
-					Browse {field.label.toLowerCase()}…
+					Browse {field.browse.mode === "file" ? "file" : "folder"}…
 				</button>
 			) : null}
 			{browsing ? (
 				<DirectoryPicker
 					initial={String(value)}
 					within={field.browse?.within}
+					mode={field.browse?.mode}
 					onCancel={() => setBrowsing(false)}
 					onSelect={(selected) => {
 						onChange(selected);
@@ -245,11 +250,13 @@ function FieldInput({
 function FieldGroup({
 	group,
 	children,
+	changed = false,
 }: {
+	changed?: boolean;
 	group: NonNullable<Control["groups"]>[number];
 	children: ReactNode;
 }) {
-	const [open, setOpen] = useState(group.collapsed === false);
+	const [open, setOpen] = useState(group.collapsed === false || changed);
 	return (
 		<details
 			className="expand-group"
@@ -367,7 +374,15 @@ export function ControlFields({
 					{(control.groups || [])
 						.filter((group) => grouped.has(group.id))
 						.map((group) => (
-							<FieldGroup group={group} key={group.id}>
+							<FieldGroup
+								group={group}
+								key={group.id}
+								changed={control.fields.some(
+									(field) =>
+										field.group === group.id &&
+										!equal(values[field.key], field.value),
+								)}
+							>
 								{fields(
 									control.fields.filter((field) => field.group === group.id),
 								)}

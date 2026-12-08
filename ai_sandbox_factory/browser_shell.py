@@ -31,7 +31,8 @@ ASSETS = Path(__file__).with_name('browser_assets')
 def code_revision():
     digest = hashlib.sha256()
     request_sources = [Path(__file__).with_name(name) for name in
-                       ('settings_jobs.py', 'settings_requests.py', 'request_access.py', 'request_feed.py', 'system_packages.py', 'voice_input.py')]
+                       ('settings_jobs.py', 'settings_batch.py', 'editor_controls.py', 'editor_settings.py',
+                        'settings_requests.py', 'request_access.py', 'request_feed.py', 'system_packages.py', 'voice_input.py')]
     request_sources.append(Path(__file__).parent / 'containers/dev/shared/request_contract.py')
     request_sources.append(Path(__file__).parent / 'containers/dev/shared/debian_packages.py')
     for path in [*sorted(ASSETS.iterdir()), Path(__file__), Path(browser_features.__file__), Path(settings_controls.__file__), *request_sources]:
@@ -249,6 +250,9 @@ class Shell:
 
     def prepare_preview(self, body):
         import tempfile
+        forms = body.get('sections', [body])
+        if any(row.get('section') in ('editor','environment') for row in forms):
+            raise ValueError('Editor connections and host environment files must be changed in the host Factory manager. The sandbox toolbar cannot read or change those settings.')
         # Translating a partial form and reviewing its merged options is one
         # operation. The CLI inherits this lock; unrelated callers cannot edit
         # the saved options between translation and revision capture.
@@ -258,6 +262,9 @@ class Shell:
                 from . import settings_batch
                 return settings_batch.prepare_forms(operations.Service(self.state.parent), self.state.name,
                                                     body['sections'], discovery=self.skill_discovery)
+            if body['section'] == 'prompt':
+                from . import settings_batch
+                return settings_batch.prepare_forms(operations.Service(self.state.parent), self.state.name, [body])
             if body['section'] == 'profile':
                 return self.prepare_profile(config, body['values'])
             if body['section'].startswith('skills-candidates:'):
@@ -649,7 +656,9 @@ def main():
     if action == 'apply':
         raw = sys.stdin.read()
         payload = json.loads(raw) if raw.strip() else {}
-        settle = run_job(state, value, int(lock_fd), payload.get('keys',payload), payload.get('remove',[]), **({'manager_job': extra[0]} if extra else {}))
+        settle = run_job(state, value, int(lock_fd), payload.get('keys',payload), payload.get('remove',[]),
+                         **({'manager_job': extra[0]} if extra else {}),
+                         **({'editor_private':payload['editor_private']} if 'editor_private' in payload else {}))
         if isinstance(settle, dict):
             # Re-exec closes the inherited CLOEXEC lifecycle descriptor. A
             # surviving gated child can finish before this same worker verifies

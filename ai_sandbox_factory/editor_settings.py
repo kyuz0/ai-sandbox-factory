@@ -4,13 +4,18 @@ import ssl
 from argon2 import PasswordHasher
 import ipaddress
 import json
+import os
 from pathlib import Path
 
-from .sandbox_options import write_json
+from .request_access import _write as write_json
 from . import host_platform, activity
 
 MODES = {'browser': 'Browser editor', 'pi': 'Pi CLI'}
 DEFAULTS = {'mode': 'browser', 'address': '', 'port': 0, 'password_hash': '', 'certificate': '', 'private_key': '', 'allow_uploads': False}
+
+
+class EditorSaveUncertain(OSError):
+    """The editor preferences may have changed without confirmed persistence."""
 
 
 def modes(agent='pi'):
@@ -109,7 +114,16 @@ def save(state, value, *, record_edit=True):
     previous = load(state)
     path = Path(state) / 'editor.json'
     existed = path.exists()
-    write_json(path, value)
+    try:
+        write_json(path, value)
+    except OSError as error:
+        try:
+            unchanged = load(state) == previous and path.exists() == existed
+        except (OSError,ValueError):
+            unchanged = False
+        if not unchanged:
+            raise EditorSaveUncertain(f'Cannot persist editor settings at {path}: {error}. The saved preferences may have changed; inspect them before explicitly retrying.') from error
+        raise
     try:
         if record_edit and previous != value and (Path(state) / 'config.json').exists():
             activity.record(state, 'edited')
@@ -119,8 +133,13 @@ def save(state, value, *, record_edit=True):
                 write_json(path, previous)
             else:
                 path.unlink()
+                descriptor = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(descriptor)
+                finally:
+                    os.close(descriptor)
         except OSError as rollback:
-            raise ValueError(f'Editor settings could not be recorded: {error}. Restoring the previous settings also failed: {rollback}. Check Editor settings before reopening.') from error
+            raise EditorSaveUncertain(f'Editor settings could not be recorded: {error}. Restoring the previous settings also failed: {rollback}. Check Editor settings before reopening; their active value is uncertain.') from error
         raise
     return value
 
@@ -130,9 +149,14 @@ def copy_choice(value):
     return {**DEFAULTS, 'mode': value['mode'], 'allow_uploads': value['allow_uploads']}
 
 
-def password_hash(password):
+def validate_password(password):
     if password and len(password) < 12:
         raise ValueError('Use at least 12 characters, or Generate a password')
+    return password
+
+
+def password_hash(password):
+    validate_password(password)
     return PasswordHasher().hash(password) if password else ''
 
 
