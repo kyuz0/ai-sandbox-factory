@@ -1,0 +1,115 @@
+import { Check, Info, LoaderCircle, RefreshCw } from "lucide-react";
+import { useEffect, useState } from "react";
+import { api } from "./api";
+import type { Job } from "./types";
+
+export function JobsView() {
+	const [jobs, setJobs] = useState<Job[]>([]);
+	const [error, setError] = useState("");
+	const [loading, setLoading] = useState(true);
+	const [revision, setRevision] = useState(0);
+	useEffect(() => {
+		if (revision > 0) setLoading(true);
+		let active = true;
+		let timer: ReturnType<typeof setTimeout>;
+		async function load() {
+			try {
+				const result = await api<{ jobs: Job[] }>("/api/jobs");
+				if (!active) return;
+				setJobs(result.jobs);
+				setError("");
+			} catch (reason) {
+				if (active)
+					setError(reason instanceof Error ? reason.message : String(reason));
+			} finally {
+				if (active) {
+					setLoading(false);
+					timer = setTimeout(load, 2000);
+				}
+			}
+		}
+		void load();
+		return () => {
+			active = false;
+			clearTimeout(timer);
+		};
+	}, [revision]);
+	return (
+		<section className="jobs-list" aria-label="Saved jobs">
+			<p className="quiet">
+				Jobs continue when you close the browser. Completed results stay on this
+				computer.
+			</p>
+			<button type="button" onClick={() => setRevision((value) => value + 1)}>
+				<RefreshCw size={20} /> Refresh jobs
+			</button>
+			{error ? (
+				<p role="alert" className="error">
+					{error}
+				</p>
+			) : null}
+			{loading ? (
+				<p role="status">
+					<LoaderCircle className="spin" size={22} /> Reading jobs…
+				</p>
+			) : null}
+			{!loading && !jobs.length ? (
+				<div className="empty-section">
+					<Check size={28} />
+					<h2>No web jobs yet</h2>
+					<p>
+						New web operations and their results will appear here. Work started
+						in other terminals stays with its owner.
+					</p>
+				</div>
+			) : null}
+			{jobs.map((job) => (
+				<article className="form-section" key={job.id} data-job-id={job.id}>
+					<h2>{job.title}</h2>
+					<p>
+						{job.name} · <strong>{job.status}</strong> ·{" "}
+						{new Date(job.created * 1000).toLocaleString()}
+					</p>
+					{job.status === "succeeded" ? (
+						<p>{job.completion || "All reviewed changes completed."}</p>
+					) : null}
+					{job.status === "admitted" || job.status === "running" ? (
+						<p role="status">
+							<LoaderCircle className="spin" size={18} />{" "}
+							{job.status === "admitted"
+								? "Starting the admitted worker…"
+								: "The settings worker is applying this review…"}
+						</p>
+					) : null}
+					{job.error ? (
+						<p className="error">
+							<Info size={20} />
+							{job.error}
+						</p>
+					) : null}
+					{job.dispatch_warning ? (
+						<p className="notice">{job.dispatch_warning}</p>
+					) : null}
+					{job.recording_error ? (
+						<p className="notice">{job.recording_error}</p>
+					) : null}
+					{job.steps?.length ? (
+						<ol className="job-steps">
+							{job.steps.map((step) => (
+								<li key={step.id}>
+									<strong>{step.label}</strong>
+									<span>{step.status}</span>
+									{step.error ? <p className="error">{step.error}</p> : null}
+								</li>
+							))}
+						</ol>
+					) : null}
+					<details className="explanation">
+						<summary>Job reference</summary>
+						<code>{job.id}</code>
+					</details>
+				</article>
+			))}
+		</section>
+	);
+}

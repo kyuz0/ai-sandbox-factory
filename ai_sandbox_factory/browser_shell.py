@@ -642,12 +642,14 @@ async def serve(state, ready):
 
 
 def main():
-    action, state, value, lock_fd = sys.argv[1:]
+    action, state, value, lock_fd, *extra = sys.argv[1:]
+    if extra and (action != "apply" or len(extra) != 1):
+        raise ValueError("Unexpected browser worker arguments; no operation was started.")
     state = Path(state)
     if action == 'apply':
         raw = sys.stdin.read()
         payload = json.loads(raw) if raw.strip() else {}
-        settle = run_job(state, value, int(lock_fd), payload.get('keys',payload), payload.get('remove',[]))
+        settle = run_job(state, value, int(lock_fd), payload.get('keys',payload), payload.get('remove',[]), **({'manager_job': extra[0]} if extra else {}))
         if isinstance(settle, dict):
             # Re-exec closes the inherited CLOEXEC lifecycle descriptor. A
             # surviving gated child can finish before this same worker verifies

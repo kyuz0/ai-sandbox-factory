@@ -2,7 +2,6 @@ import {
 	Bell,
 	BookOpen,
 	Boxes,
-	Check,
 	Ellipsis,
 	Info,
 	ListTodo,
@@ -15,6 +14,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, pair, signOut } from "./api";
+import { JobsView } from "./JobsView";
 import { SettingsView } from "./SettingsView";
 import type { Inventory, Sandbox, SettingsData } from "./types";
 
@@ -226,6 +226,13 @@ export function App() {
 				) : null}
 				{selected ? (
 					<SettingsView
+						onJob={() => {
+							guard.current = null;
+							selectionRequest.current += 1;
+							setSelected(null);
+							setPage("jobs");
+							void refresh();
+						}}
 						key={`${selected.name}-${selected.instance}`}
 						data={selected}
 						guard={guard}
@@ -384,34 +391,7 @@ export function App() {
 						) : page === "requests" ? (
 							requestList
 						) : page === "jobs" ? (
-							<section className="form-section">
-								{inventory?.jobs.length ? (
-									inventory.jobs.map((job) => (
-										<div className="job-row" key={job.id}>
-											<ListTodo size={24} />
-											<div>
-												<strong>{job.title}</strong>
-												<p>
-													{job.name} · {job.status}
-												</p>
-												{job.error ? (
-													<p className="error">{job.error}</p>
-												) : null}
-											</div>
-										</div>
-									))
-								) : (
-									<div className="empty-section">
-										<Check size={28} />
-										<h2>No web jobs yet</h2>
-										<p>
-											Operations started in other terminals are not presented as
-											completed web jobs. Existing terminal job output stays
-											with its owner.
-										</p>
-									</div>
-								)}
-							</section>
+							<JobsView />
 						) : page === "library" ? (
 							<section className="empty-section">
 								<BookOpen size={30} />

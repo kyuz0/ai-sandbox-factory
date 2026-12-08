@@ -6,6 +6,7 @@ import { ControlFields } from "./Fields";
 import { changedCategories, changedForms, display } from "./forms";
 import type {
 	Draft,
+	Job,
 	Review,
 	ReviewGroup,
 	SettingsData,
@@ -99,10 +100,12 @@ function DiscardDialog({
 export function SettingsView({
 	data,
 	onBack,
+	onJob,
 	guard,
 }: {
 	data: SettingsData;
 	onBack: () => void;
+	onJob: (job: Job) => void;
 	guard: RefObject<(() => Promise<void>) | null>;
 }) {
 	const [area, setArea] = useState("network-settings");
@@ -117,6 +120,8 @@ export function SettingsView({
 	const [saveError, setSaveError] = useState("");
 	const [review, setReview] = useState<Review | null>(null);
 	const [reviewing, setReviewing] = useState(false);
+	const invocation = useRef<{ review: string; id: string } | null>(null);
+	const [submitting, setSubmitting] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [discard, setDiscard] = useState(false);
 	const [discardError, setDiscardError] = useState("");
@@ -248,6 +253,33 @@ export function SettingsView({
 		}
 	}
 
+	async function applyReview() {
+		if (!review || submitting) return;
+		const owner = ++action.current;
+		if (invocation.current?.review !== review.id)
+			invocation.current = { review: review.id, id: newID() };
+		const submission = invocation.current;
+		setSubmitting(true);
+		try {
+			const job = await api<Job>(
+				`/api/sandboxes/${encodeURIComponent(data.name)}/apply`,
+				{
+					review: submission.review,
+					invocation: submission.id,
+					instance: data.instance,
+				},
+			);
+			if (mounted.current && owner === action.current) onJob(job);
+		} catch (reason) {
+			if (mounted.current && owner === action.current)
+				setError(
+					`${reason instanceof Error ? reason.message : String(reason)} Your draft is kept. Retrying this submission checks the same invocation; it does not start another copy. You can also check Jobs.`,
+				);
+		} finally {
+			if (mounted.current && owner === action.current) setSubmitting(false);
+		}
+	}
+
 	async function discardDraft() {
 		setDiscardError("");
 		const owner = ++action.current;
@@ -281,6 +313,7 @@ export function SettingsView({
 			<button
 				type="button"
 				className="breadcrumb"
+				disabled={submitting}
 				onClick={review ? () => setReview(null) : onBack}
 			>
 				<ArrowLeft size={20} /> Sandboxes / {data.name}
@@ -335,7 +368,9 @@ export function SettingsView({
 							</details>
 						) : null}
 						<p className="notice">
-							Apply is not enabled in this prototype yet. Your draft is kept.
+							Applying starts one background job for this entire review. Your
+							saved draft is kept, and Jobs records confirmed results if the
+							browser disconnects.
 						</p>
 					</aside>
 				</div>
@@ -400,17 +435,21 @@ export function SettingsView({
 			<footer ref={footer} className="draft-footer">
 				{review ? (
 					<>
-						<button type="button" onClick={() => setReview(null)}>
+						<button
+							type="button"
+							disabled={submitting}
+							onClick={() => setReview(null)}
+						>
 							Back to editing
 						</button>
 						<span>Your draft is kept.</span>
 						<button
 							type="button"
 							className="primary"
-							disabled
-							title="Apply is not enabled until worker recovery checks pass"
+							disabled={submitting}
+							onClick={applyReview}
 						>
-							Apply all changes
+							{submitting ? "Submitting…" : "Apply all changes"}
 						</button>
 					</>
 				) : (

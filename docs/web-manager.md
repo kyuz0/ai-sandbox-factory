@@ -2,9 +2,9 @@
 
 The native browser manager uses Factory’s saved sandboxes and shared settings
 forms. It runs on an automatically selected IPv4 loopback port. This prototype
-supports inventory, filtering, settings drafts and a combined review; it cannot
-apply changes, approve model requests, create or start sandboxes yet. Those actions
-remain available in the terminal manager. Starting the web manager does not start
+supports inventory, filtering, settings drafts, combined review and background
+settings Apply with saved job results. It cannot approve model requests, create or
+start sandboxes yet. Those actions remain available in the terminal manager. Starting the web manager does not start
 or stop any sandbox.
 
 ## Open and stop
@@ -43,8 +43,12 @@ manager does not create example sandboxes or seed fictitious running containers.
 Open a sandbox’s **Settings**, edit any supported areas, then choose **Review all
 changes**. Switching areas keeps the draft. The review groups current and proposed
 values across every changed area, using the same compiler as terminal settings.
-**Back to editing** keeps the edits. **Apply all changes** is deliberately disabled
-in this prototype.
+**Back to editing** keeps the edits. **Apply all changes** starts one background
+settings job and opens Jobs. Closing the browser or stopping the web controller
+does not cancel that admitted job. Its result and confirmed steps remain under
+the state root’s private `.manager/jobs`, including after the sandbox is deleted.
+An interrupted job with unconfirmed effects is marked uncertain; Factory does
+not automatically repeat it.
 
 Drafts are saved in private host storage under the selected state root’s
 `.manager/drafts`. Reopen Settings and expand **Saved drafts** to resume one.

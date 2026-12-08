@@ -49,6 +49,29 @@ def atomic_json(path, value):
         Path(temporary).unlink(missing_ok=True)
 
 
+def sandbox_instance(state, *, create=False):
+    path = Path(state) / '.manager-instance'
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd) as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise ValueError(f'Sandbox instance marker {path} must be a private regular file owned by your user. Correct it before reopening settings.')
+            raw = stream.read(100)
+            try:
+                return identifier(json.loads(raw))
+            except json.JSONDecodeError:
+                return identifier(raw)
+    except FileNotFoundError:
+        if not create:
+            raise ValueError(f'Sandbox instance marker {path} is missing. No reviewed operation was started; reopen its settings.') from None
+    except OSError as error:
+        raise ValueError(f'Cannot read sandbox instance marker {path}: {error}. Correct the saved state before applying settings.') from error
+    value = secrets.token_hex(16)
+    atomic_json(path, value)
+    return value
+
+
 class Store:
     def __init__(self, root):
         self.root = Path(root).resolve()
@@ -66,12 +89,21 @@ class Store:
     @contextmanager
     def locked(self):
         with self._guard:
-            fd = os.open(self.path / 'records.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-            with os.fdopen(fd, 'a+') as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
+            if getattr(self, '_lock_depth', 0):
+                self._lock_depth += 1
                 try:
                     yield
                 finally:
+                    self._lock_depth -= 1
+                return
+            fd = os.open(self.path / 'records.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, 'a+') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                self._lock_depth = 1
+                try:
+                    yield
+                finally:
+                    self._lock_depth = 0
                     fcntl.flock(lock, fcntl.LOCK_UN)
 
     def read(self, relative):

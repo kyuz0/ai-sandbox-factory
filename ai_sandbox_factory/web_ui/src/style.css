@@ -928,3 +928,29 @@
 		min-width: 0;
 	}
 }
+
+:where(.jobs-list > button) {
+	margin-bottom: 32px;
+}
+:where(.jobs-list > article) {
+	padding: 24px;
+	margin-bottom: 24px;
+	background: #25292e;
+	border: 1px solid #50565c;
+	border-radius: 8px;
+}
+:where(.job-steps) {
+	list-style: none;
+	padding: 0;
+	margin: 28px 0;
+}
+:where(.job-steps > li) {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 16px 32px;
+	padding: 16px 0;
+	border-bottom: 1px solid #50565c;
+}
+:where(.job-steps > li > p) {
+	grid-column: 1 / -1;
+}

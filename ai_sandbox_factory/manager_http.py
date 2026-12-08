@@ -22,7 +22,7 @@ ASSETS = Path(__file__).with_name('manager_assets')
 
 def build_identity():
     digest = hashlib.sha256()
-    paths = [*sorted(ASSETS.rglob('*')), *sorted(Path(__file__).parent.glob('manager*.py'))]
+    paths = [*sorted(ASSETS.rglob('*')), *sorted(Path(__file__).parent.glob('*.py'))]
     for path in paths:
         if path.is_file():
             digest.update(path.name.encode() + b'\0' + path.read_bytes())
@@ -116,6 +116,8 @@ class HTTP:
                         value = await self.inventory()
                     elif request.method == 'GET' and path == '/api/jobs':
                         value = {'jobs': await asyncio.to_thread(self.application.jobs)}
+                    elif request.method == 'GET' and len(parts) == 3 and parts[:2] == ['api', 'jobs']:
+                        value = await asyncio.to_thread(self.application.job, parts[2])
                     elif request.method == 'GET' and len(parts) == 3 and parts[:2] == ['api', 'drafts']:
                         value = await asyncio.to_thread(self.application.draft, parts[2])
                     elif request.method == 'POST' and len(parts) == 4 and parts[:2] == ['api', 'drafts'] and parts[3] == 'discard':
@@ -129,6 +131,8 @@ class HTTP:
                             value = await asyncio.to_thread(self.application.settings, name)
                         elif request.method == 'POST' and action == 'draft':
                             value = await asyncio.to_thread(self.application.save_draft, name, body)
+                        elif request.method == 'POST' and action == 'apply':
+                            value = await asyncio.to_thread(self.application.apply, name, body, session)
                         elif request.method == 'POST' and action == 'preview':
                             value = await asyncio.to_thread(self.application.preview, name, body, session)
                         else:

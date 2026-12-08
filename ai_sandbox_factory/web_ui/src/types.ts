@@ -65,6 +65,10 @@ export interface Job {
 	status: string;
 	error?: string;
 	created: number;
+	completion?: string;
+	recording_error?: string;
+	dispatch_warning?: string;
+	steps?: { id: string; label: string; status: string; error?: string }[];
 }
 export interface Inventory {
 	sandboxes: Sandbox[];

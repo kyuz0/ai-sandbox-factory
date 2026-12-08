@@ -1,12 +1,10 @@
 """Explicit public projections and settings workflows for the local manager."""
 from contextlib import contextmanager
 import json
-import os
-import secrets
-import stat
+import time
 
-from . import operation_locks, operations, primary_workspace, settings_batch, settings_catalog, settings_controls, settings_plan
-from .manager_store import Store, atomic_json, identifier
+from . import manager_jobs, operation_locks, operations, primary_workspace, settings_batch, settings_catalog, settings_controls, settings_jobs, settings_plan
+from .manager_store import Store, identifier, sandbox_instance
 from .sandbox_options import SANDBOX_NAME
 
 # Section ownership follows the existing terminal categories. Unsupported forms
@@ -38,23 +36,7 @@ class Application:
         return state
 
     def instance(self, state):
-        path = state / '.manager-instance'
-        try:
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            with os.fdopen(fd) as stream:
-                info = os.fstat(stream.fileno())
-                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-                    raise ValueError(f'Sandbox instance marker {path} must be a private regular file owned by your user. Correct it before reopening settings.')
-                raw = stream.read(100)
-                try:
-                    return identifier(json.loads(raw))
-                except json.JSONDecodeError:
-                    return identifier(raw)
-        except FileNotFoundError:
-            pass
-        value = secrets.token_hex(16)
-        atomic_json(path, value)
-        return value
+        return sandbox_instance(state, create=True)
 
     @contextmanager
     def sandbox(self, name, expected=None):
@@ -80,8 +62,8 @@ class Application:
                            'request': {key: request[key] for key in
                                        ('id', 'state', 'attention', 'label', 'summary', 'status_label') if key in request}})
         return {'sandboxes': result, 'root': self.store.identity, 'jobs': self.jobs(),
-                'capabilities': {'settings': True, 'apply': False, 'lifecycle': False},
-                'preview': 'Local prototype: live inventory, saved drafts and combined review. Apply and lifecycle actions are not enabled yet.'}
+                'capabilities': {'settings': True, 'apply': True, 'lifecycle': False},
+                'preview': 'Local development build: reviewed settings run as durable jobs. Lifecycle actions are not enabled yet.'}
 
     def settings(self, name):
         with self.sandbox(name) as (state, generation, config):
@@ -159,10 +141,49 @@ class Application:
             if not sections:
                 raise ValueError('Change at least one setting before reviewing it.')
             plan = settings_batch.prepare_forms(self.service, name, sections)
-            # Apply is unavailable in this prototype: neither an executable
-            # plan nor a live HTTP credential needs persistent storage.
+            if plan.get('web_keys'):
+                raise ValueError('Credential changes require the dedicated credential form; they cannot enter a saved settings review.')
+            record = {'id': plan['id'], 'root': self.store.identity, 'name': name,
+                      'instance': generation, 'revision': plan['revision'], 'plan': plan,
+                      'session': manager_jobs.session_identity(session),
+                      'operation_digest': manager_jobs.digest(manager_jobs.executable(plan)),
+                      'created': time.time()}
+            self.store.put('reviews', plan['id'], record)
             return {key: plan[key] for key in PUBLIC_REVIEW if key in plan}
 
+    def apply(self, name, body, session):
+        if set(body) != {'review', 'invocation', 'instance'}:
+            raise ValueError('Apply requires the exact review, invocation and sandbox instance IDs.')
+        for value in body.values():
+            identifier(value)
+        review, invocation = body['review'], body['invocation']
+        fingerprint = manager_jobs.digest({'name': name, **body})
+        prior = manager_jobs.existing(self.store, review, invocation, fingerprint)
+        if prior:
+            return prior
+        with self.sandbox(name, body['instance']) as (state, generation, config):
+            with settings_jobs.claim_slot(state) as slot:
+                saved = self.store.get('reviews', review)
+                if (not saved or saved['root'] != self.store.identity or saved['name'] != name
+                        or saved['instance'] != generation
+                        or saved['session'] != manager_jobs.session_identity(session)):
+                    raise ValueError('This settings review belongs to another browser session, root or sandbox instance. Review all changes again; your draft is kept.')
+                settings_plan.check(state, saved['revision'])
+                if (state / 'profile-preparation').exists():
+                    raise ValueError('Finish the interrupted profile replacement before applying these settings, then review them again.')
+                settings_batch.preview(self.service, name, saved['plan'])
+                job, created = manager_jobs.admit(self.store, review, invocation, fingerprint, saved)
+                if not created:
+                    return manager_jobs.public(job)
+                try:
+                    settings_jobs.start_job(state, saved['plan'], lock_fd=slot, identifier=review, manager_job=review)
+                except Exception as error:
+                    manager_jobs.dispatch_error(self.store, review, error)
+                return manager_jobs.public(self.store.get('jobs', review))
+
+    def job(self, key):
+        identifier(key)
+        return manager_jobs.observe(self.store, key)
+
     def jobs(self):
-        return [{key: row[key] for key in ('id', 'name', 'title', 'status', 'created', 'error', 'steps') if key in row}
-                for row in self.store.list('jobs')]
+        return [manager_jobs.observe(self.store, row['id']) for row in self.store.list('jobs')]

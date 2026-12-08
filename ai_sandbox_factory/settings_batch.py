@@ -414,7 +414,19 @@ def read_result(state, identifier):
                          'Review current settings and the job diagnostic before retrying; its effects must not be replayed automatically.') from error
 
 
-def execute(state, plan, revision, identifier, lock_fd, keys=None):
+def execute(state, plan, revision, identifier, lock_fd, keys=None, *, manager_job=None):
+    if manager_job:
+        from . import manager_jobs
+        if keys or plan.get('manager_job') != manager_job or identifier != manager_job:
+            raise ValueError('The web settings execution does not match its independently admitted worker identity.')
+        with manager_jobs.execution(state, manager_job, plan, revision) as (publish, binding):
+            return _execute(state, plan, revision, identifier, lock_fd, keys, publish=publish, manager_binding=binding)
+    if plan.get('manager_job'):
+        raise ValueError('A web settings plan requires its independently admitted worker identity.')
+    return _execute(state, plan, revision, identifier, lock_fd, keys)
+
+
+def _execute(state, plan, revision, identifier, lock_fd, keys=None, *, publish=None, manager_binding=None):
     """Run ordered, journaled effects once; never replay an uncertain install."""
     from . import browser_features, operation_locks, operations, runtime_context, sandbox, settings_jobs
     from .request_access import _write as write_json
@@ -431,6 +443,8 @@ def execute(state, plan, revision, identifier, lock_fd, keys=None):
         stages.append(('packages', 'Install system packages'))
     receipt = {'id': identifier, 'status': 'running',
                'steps': [{'id': key, 'label': label, 'status': 'pending'} for key, label in stages]}
+    if manager_binding:
+        receipt['manager'] = manager_binding
     redactions = [value for value in keys.values() if value]
 
     def redact(value):
@@ -439,6 +453,21 @@ def execute(state, plan, revision, identifier, lock_fd, keys=None):
         return value
 
     child = {}
+
+    def save_receipt():
+        try:
+            write_json(file, receipt)
+        except BaseException as error:
+            if publish:
+                # Preserve confirmed effects in independent host storage even
+                # when the sandbox-local receipt cannot be written. Completion
+                # still belongs to the owner after rollback/cleanup has finished.
+                publish({**receipt, 'status': 'running', 'recording_error':
+                         f'Cannot save the sandbox receipt at {file}: {redact(str(error))}. The root job retains its confirmed steps.'})
+            raise
+        else:
+            if publish:
+                publish(receipt)
 
     def save_keys(values, providers):
         expected = {name: providers[name]['endpoint'] for name in values}
@@ -493,12 +522,12 @@ def execute(state, plan, revision, identifier, lock_fd, keys=None):
             except ValueError as error:
                 raise ValueError(f'Cannot preserve Web Search keys: {error}. No settings were applied.') from None
             redactions.extend(value for value in old_keys.values() if value)
-        write_json(file, receipt)
+        save_receipt()
         current = None
         try:
             for current in receipt['steps']:
                 current['status'] = 'running'
-                write_json(file, receipt)
+                save_receipt()
                 if current['id'] == 'clear-keys':
                     save_keys({name: '' for name in plan['clear_keys']}, original_search['providers'])
                 elif current['id'] == 'save-keys':
@@ -519,9 +548,9 @@ def execute(state, plan, revision, identifier, lock_fd, keys=None):
                 else:
                     system_packages.install(service.config(state.name), plan['packages'], None, pass_fds=child['pass_fds'])
                 current['status'] = 'completed'
-                write_json(file, receipt)
+                save_receipt()
             receipt['status'] = 'succeeded'
-            write_json(file, receipt)
+            save_receipt()
         except BaseException as error:
             receipt.update(status='failed', error=redact(str(error)))
             confirmed = current is not None and current['status'] == 'completed'
@@ -545,10 +574,10 @@ def execute(state, plan, revision, identifier, lock_fd, keys=None):
                         receipt['steps'][0]['status'] = 'restored'
                     except Exception as recovery:
                         current['error'] += '\n' + redact(str(recovery))
-                        write_json(file, receipt)
+                        save_receipt()
                         raise ValueError(current['error']) from error
             try:
-                write_json(file, receipt)
+                save_receipt()
             except OSError as recording:
                 detail = receipt.get('recording_error', redact(str(error)))
                 raise ValueError(f'{detail} The execution receipt at {file} could not be saved: '
@@ -563,10 +592,13 @@ def execute(state, plan, revision, identifier, lock_fd, keys=None):
 
 def main():
     import sys
-    state, revision, identifier, lock_fd = sys.argv[1:]
+    state, revision, identifier, lock_fd, *extra = sys.argv[1:]
+    if len(extra) > 1:
+        raise ValueError("Unexpected settings worker arguments; no operation was started.")
     value = json.load(sys.stdin)
     try:
-        execute(Path(state), value['plan'], revision, identifier, int(lock_fd), value.get('keys', {}))
+        execute(Path(state), value['plan'], revision, identifier, int(lock_fd), value.get('keys', {}),
+                **({'manager_job': extra[0]} if extra else {}))
     except Exception as error:
         diagnostic = str(error)
         for key in (value.get('keys') or {}).values():

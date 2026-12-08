@@ -2720,3 +2720,22 @@ The fixture saves screenshots at desktop and narrow widths and reports console
 errors. It explicitly discards only its own draft after testing failure recovery. Use `--browser firefox --smoke` for the focused pairing, inventory, settings and
 narrow-layout smoke. Lifecycle and Apply are not
 part of this prototype’s supported workflows. See [web manager usage](docs/web-manager.md).
+
+`tests/test_manager_jobs.py` forces admission/retry and receipt-publication races.
+Its child-process helper uses the real detached settings workers while substituting
+only the final synthetic mutation. It kills a waiting supervisor and, separately,
+the batch child between local and root terminal writes. Confirmed steps and exact
+bound completion proofs must survive. It also tests rejected mixed request/web
+authority alongside normal request settlement.
+
+For an unmocked browser-to-worker preference update and result recovery:
+
+```sh
+.venv/bin/python tests/browser_manager_apply.py --output /tmp/factory-manager-apply-check
+```
+
+This creates a fresh saved Codex configuration, changes its next-launch approval
+preference through the real browser and worker, restarts/re-pairs the controller,
+and verifies the root result after deleting only the fixture’s sandbox state.
+It starts no containers and uses no credentials or model calls. This test does
+not establish container replacement or agent-request delivery coverage.

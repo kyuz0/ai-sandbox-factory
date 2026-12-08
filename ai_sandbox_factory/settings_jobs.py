@@ -87,7 +87,7 @@ def claim_slot(state):
         yield lock.fileno()
 
 
-def start_job(state, plan, *, lock_fd=None, identifier=None, request_binding=None):
+def start_job(state, plan, *, lock_fd=None, identifier=None, request_binding=None, manager_job=None):
     path = directory(state)
     with ExitStack() as scope:
         scope.enter_context(operation_locks.sandbox(Path(state).name, 'start the settings update for'))
@@ -100,6 +100,11 @@ def start_job(state, plan, *, lock_fd=None, identifier=None, request_binding=Non
             write_json(path / 'changes.json', plan.get('changes', {}))
         request = {key:plan[key] for key in ('operation','packages','destination','profile_revision','skill_import',
                                              'profile','groups','sections','clear_keys') if key in plan}
+        if request_binding and manager_job:
+            raise ValueError('A settings job cannot use both model-request and web-review authority.')
+        if manager_job:
+            from .manager_store import identifier as valid_identifier
+            request['manager_job'] = valid_identifier(manager_job)
         if request_binding:
             request['settings_request'] = request_binding
         write_json(path / 'request.json', request)
@@ -115,7 +120,7 @@ def start_job(state, plan, *, lock_fd=None, identifier=None, request_binding=Non
                 child = operation_locks.factory_child(Path(state).name)
                 child['pass_fds'] = tuple(dict.fromkeys((*child.get('pass_fds', ()), lock_fd)))
                 process = subprocess.Popen(host_platform.python_command('ai_sandbox_factory.browser_shell',
-                    'apply', str(state), plan['revision'], str(lock_fd)),
+                    'apply', str(state), plan['revision'], str(lock_fd), *([manager_job] if manager_job else [])),
                     stdin=subprocess.PIPE, text=True, stdout=log, stderr=log, start_new_session=True,
                     **child)
                 host_platform.reap_background(process)
@@ -197,7 +202,7 @@ def apply_search(state, argv, keys, revision, lock_fd, changes, clear_keys=()):
         return subprocess.CompletedProcess([],0,stdout=redact(result.stdout),stderr=redact(result.stderr))
 
 
-def run_job(state, revision, lock_fd, keys=None, clear_keys=()):
+def run_job(state, revision, lock_fd, keys=None, clear_keys=(), *, manager_job=None):
     keys = keys or {}
     path = directory(state)
     with os.fdopen(lock_fd, 'a+'), ExitStack() as scope:
@@ -205,10 +210,12 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=()):
         request = {}
         from . import settings_requests
         binding = None
+        manager_owned = bool(manager_job)
         try:
             # The CLI also inherits the receipt lock: killing this runner cannot
             # falsely report completion while its lifecycle child still runs.
             request = json.loads((path / 'request.json').read_text())
+            manager_owned = manager_owned or bool(request.get('manager_job'))
             try:
                 binding = settings_requests.worker_binding(state, job)
             except (OSError, ValueError) as error:
@@ -216,6 +223,13 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=()):
                     raise ValueError(f'Cannot verify the approved settings-request receipt: {error}. Review the request again') from error
             changes_file = path / 'changes.json'
             changes = json.loads(changes_file.read_text()) if request.get('operation', 'update') in ('update', 'batch') and changes_file.exists() else None
+            if manager_job or request.get('manager_job'):
+                from . import manager_jobs
+                if (not manager_job or request.get('manager_job') != manager_job or job['id'] != manager_job
+                        or binding or job.get('request_id') or request.get('settings_request') or keys
+                        or list(clear_keys) != request.get('clear_keys', [])):
+                    raise ValueError('The web worker authority does not match its admitted job. Review the current settings before retrying.')
+                manager_jobs.verify(state, manager_job, {**request, 'changes': changes}, revision)
             if binding or job.get('request_id') or request.get('settings_request'):
                 operation = request.get('operation', 'update')
                 allowed = {'operation', 'settings_request'} | ({'packages'} if operation == 'install-system-packages' else
@@ -252,7 +266,7 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=()):
             child['pass_fds'] = tuple(dict.fromkeys((*child.get('pass_fds',()),lock_fd)))
             if request.get('operation') == 'batch':
                 executable = host_platform.python_command('ai_sandbox_factory.settings_batch',
-                    str(state), revision, job['id'], str(lock_fd))
+                    str(state), revision, job['id'], str(lock_fd), *([manager_job] if manager_job else []))
                 result = subprocess.run(executable, input=json.dumps({'plan': {**request, 'changes': changes}, 'keys': keys}),
                                         text=True, **child)
                 receipt = settings_batch.read_result(state, job['id'])
@@ -285,7 +299,15 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=()):
         if job['status'] == 'failed':
             job['output'] = diagnostic_output(state)
         write_json(path / 'job.json', job)
-        if binding:
+        if manager_job:
+            from . import manager_jobs
+            store = manager_jobs.Store(Path(state).parent)
+            manager_jobs.adopt_terminal(store, manager_job, state)
+            # A child that progressed or finalized wins over an older parent.
+            manager_jobs.publish(store, manager_job, {**job, 'status': 'failed',
+                'error': job.get('error', 'The worker returned without starting the admitted settings execution. Review current settings before retrying.')},
+                expected=('admitted',))
+        if binding and not manager_owned:
             settings_requests.completed(state, binding, job)
             return binding
 

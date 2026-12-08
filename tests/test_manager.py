@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import httpx
 
-from ai_sandbox_factory import manager, manager_application, manager_http, manager_store, operations, settings_batch
+from ai_sandbox_factory import manager, manager_application, manager_http, manager_jobs, manager_store, operations, settings_batch
 from ai_sandbox_factory.sandbox_options import write_json
 
 
@@ -103,7 +103,7 @@ class ManagerTests(ManagerFixture, unittest.TestCase):
             self.app.settings('broken')
         self.assertFalse((broken / '.manager-instance').exists())
 
-    def test_preview_uses_actual_compiler_without_persisting_credentials_or_plan(self):
+    def test_preview_uses_actual_compiler_and_persists_only_private_review_authority(self):
         generation = self.generation()
         forms = [{'section': 'resources', 'values': {'memory': '8g'}},
                  {'section': 'features', 'values': {'goals': not self.config['options'].get('goals', True)}}]
@@ -113,7 +113,10 @@ class ManagerTests(ManagerFixture, unittest.TestCase):
             reviewed = self.app.preview('example', {'instance': generation, 'sections': forms}, 'synthetic-private-bearer')
         self.assertEqual(len(reviewed['groups']), 2)
         self.assertNotIn('synthetic-private-bearer', json.dumps(reviewed))
-        self.assertEqual(self.app.store.list('reviews'), [])
+        saved = self.app.store.list('reviews')
+        self.assertEqual(len(saved), 1)
+        self.assertNotIn('synthetic-private-bearer', json.dumps(saved))
+        self.assertEqual(saved[0]['operation_digest'], manager_jobs.digest(manager_jobs.executable(saved[0]['plan'])))
 
     def test_revision_metadata_survives_draft_but_stale_owner_review_rejects_it(self):
         settings = self.app.settings('example')

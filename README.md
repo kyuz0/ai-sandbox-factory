@@ -40,8 +40,8 @@ to the new folders. Project files and saved chats are kept. The old command
 continues to forward to the new application. [Migration details](docs/usage.md#upgrade-from-pi-sandbox-factory)
 
 A local native browser manager is also available as an [experimental prototype](docs/web-manager.md).
-It supports inventory and recoverable settings drafts with combined review; use
-the terminal manager to apply changes or manage sandbox lifecycle.
+It supports inventory, recoverable settings drafts, combined review and background
+settings Apply. Use the terminal manager for sandbox lifecycle and specialized setup.
 
 ## Create a sandbox
 
