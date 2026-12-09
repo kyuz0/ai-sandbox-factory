@@ -397,6 +397,20 @@
 :where(.error svg) {
 	flex: 0 0 auto;
 }
+:where(.navigation-notice) {
+	display: block;
+	overflow-wrap: anywhere;
+}
+:where(.notice-actions) {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 12px;
+	margin-top: 14px;
+}
+:where(.notice-actions button) {
+	margin-left: 0;
+}
 :where(.breadcrumb) {
 	border: 0;
 	padding: 0;

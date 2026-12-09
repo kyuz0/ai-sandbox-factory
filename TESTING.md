@@ -2981,6 +2981,19 @@ errors. It explicitly discards only its own draft after testing failure recovery
 narrow-layout smoke. This draft fixture does not exercise Apply or lifecycle.
 See [web manager usage](docs/web-manager.md) for current capabilities.
 
+The navigation regression starts its own controller and uses the built assets:
+
+```sh
+.venv/bin/python tests/browser_manager_navigation.py --output /tmp/factory-web-navigation
+```
+
+It holds a draft save while navigating, rejects that save, retries it and recovers
+the acknowledged draft. It also delivers a settings reply after navigation and
+checks that a failed settings read offers a working retry without replacing the
+current view. Run it on the minimum and latest supported Python, including from
+another directory with a shadow package on `PYTHONPATH`. It starts no containers
+and checks the narrow error layout and browser console.
+
 Document-search configuration has focused shared-owner and rendered checks:
 
 ```sh

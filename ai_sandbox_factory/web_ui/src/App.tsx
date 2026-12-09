@@ -25,6 +25,15 @@ import { SettingsView } from "./SettingsView";
 import type { Inventory, Sandbox, SettingsData } from "./types";
 
 type Page = "sandboxes" | "library" | "jobs" | "app-settings" | "requests";
+type View =
+	| { kind: "page"; page: Page }
+	| { kind: "request"; name: string; id: string }
+	| { kind: "settings"; data: SettingsData }
+	| { kind: "creation"; source: string }
+	| { kind: "models"; name: string }
+	| { kind: "connections"; name: string; mode: "hosted" | "keys" }
+	| { kind: "lifecycle"; name: string; action: LifecycleAction };
+
 const navigation = [
 	{ id: "sandboxes", label: "Sandboxes", icon: Boxes },
 	{ id: "library", label: "Library", icon: BookOpen },
@@ -35,22 +44,20 @@ const running = (row: Sandbox) => row.status === "running";
 
 export function App() {
 	const [inventory, setInventory] = useState<Inventory | null>(null);
-	const [page, setPage] = useState<Page>("sandboxes");
-	const [activeRequest, setActiveRequest] = useState<{
-		name: string;
-		id: string;
-	} | null>(null);
-	const [selected, setSelected] = useState<SettingsData | null>(null);
-	const [creation, setCreation] = useState<{ source: string } | null>(null);
-	const [modelsName, setModelsName] = useState<string | null>(null);
-	const [connectionsName, setConnectionsName] = useState<string | null>(null);
-	const [connectionsMode, setConnectionsMode] = useState<"hosted" | "keys">(
-		"hosted",
-	);
-	const [lifecycle, setLifecycle] = useState<{
-		name: string;
-		action: LifecycleAction;
-	} | null>(null);
+	const [view, setView] = useState<View>({ kind: "page", page: "sandboxes" });
+	const page: Page =
+		view.kind === "page"
+			? view.page
+			: view.kind === "request"
+				? "requests"
+				: "sandboxes";
+	const activeRequest = view.kind === "request" ? view : null;
+	const selected = view.kind === "settings" ? view.data : null;
+	const creation = view.kind === "creation" ? view : null;
+	const modelsName = view.kind === "models" ? view.name : null;
+	const connectionsName = view.kind === "connections" ? view.name : null;
+	const connectionsMode = view.kind === "connections" ? view.mode : "hosted";
+	const lifecycle = view.kind === "lifecycle" ? view : null;
 	const [query, setQuery] = useState("");
 	const [filter, setFilter] = useState("all");
 	const [error, setError] = useState("");
@@ -59,6 +66,7 @@ export function App() {
 	const guard = useRef<(() => Promise<void>) | null>(null);
 	const request = useRef(0);
 	const selectionRequest = useRef(0);
+	const failedSelection = useRef<(() => Promise<View>) | null>(null);
 
 	const refresh = useCallback(async () => {
 		const identity = ++request.current;
@@ -92,6 +100,7 @@ export function App() {
 		return () => {
 			active = false;
 			request.current += 1;
+			selectionRequest.current += 1;
 		};
 	}, [refresh]);
 
@@ -102,110 +111,67 @@ export function App() {
 		return () => clearInterval(timer);
 	}, [connected, refresh]);
 
-	async function navigate(next: Page) {
+	async function transition(next: View | (() => Promise<View>)) {
 		const owner = ++selectionRequest.current;
+		let phase = typeof next === "function" ? "load" : "guard";
+		failedSelection.current = null;
+		setNote("");
 		try {
+			const target = typeof next === "function" ? await next() : next;
+			if (owner !== selectionRequest.current) return;
+			phase = "guard";
 			if (guard.current) await guard.current();
 			if (owner !== selectionRequest.current) return;
 			guard.current = null;
-			setSelected(null);
-			setCreation(null);
-			setModelsName(null);
-			setConnectionsName(null);
-			setActiveRequest(null);
-			setLifecycle(null);
-			setPage(next);
+			setView(target);
 			setNote("");
 		} catch (reason) {
-			if (owner === selectionRequest.current)
+			if (owner !== selectionRequest.current) return;
+			const message = reason instanceof Error ? reason.message : String(reason);
+			if (phase === "load" && typeof next === "function") {
+				failedSelection.current = next;
+				setNote(`Could not open that view. ${message}`);
+			} else {
 				setNote(
-					`Navigation paused to keep your edits. Use Retry saving or Save as new draft in the current form. ${reason instanceof Error ? reason.message : String(reason)}`,
+					`Navigation paused to keep your edits. Use Retry saving or Save as new draft in the current form. ${message}`,
 				);
-		}
-	}
-
-	async function openCreation(source = "") {
-		const owner = ++selectionRequest.current;
-		try {
-			if (guard.current) await guard.current();
-			if (owner !== selectionRequest.current) return;
-			guard.current = null;
-			setSelected(null);
-			setModelsName(null);
-			setConnectionsName(null);
-			setLifecycle(null);
-			setActiveRequest(null);
-			setCreation({ source });
-			setPage("sandboxes");
-			setNote("");
-		} catch (reason) {
-			if (owner === selectionRequest.current)
-				setNote(
-					`Keep your current edits by retrying their save before opening another form. ${reason}`,
-				);
-		}
-	}
-
-	async function openModels(name: string) {
-		const owner = ++selectionRequest.current;
-		try {
-			if (guard.current) await guard.current();
-			if (owner !== selectionRequest.current) return;
-			guard.current = null;
-			setSelected(null);
-			setCreation(null);
-			setLifecycle(null);
-			setActiveRequest(null);
-			setModelsName(name);
-			setConnectionsName(null);
-			setPage("sandboxes");
-			setNote("");
-		} catch (reason) {
-			if (owner === selectionRequest.current)
-				setNote(`Save your current draft before opening Models. ${reason}`);
-		}
-	}
-
-	async function openConnections(
-		name: string,
-		mode: "hosted" | "keys" = "hosted",
-	) {
-		const owner = ++selectionRequest.current;
-		try {
-			if (guard.current) await guard.current();
-			if (owner !== selectionRequest.current) return;
-			guard.current = null;
-			setSelected(null);
-			setCreation(null);
-			setModelsName(null);
-			setLifecycle(null);
-			setActiveRequest(null);
-			setConnectionsName(name);
-			setConnectionsMode(mode);
-			setPage("sandboxes");
-			setNote("");
-		} catch (reason) {
-			if (owner === selectionRequest.current)
-				setNote(
-					`Keep your current form before opening model connections. ${reason}`,
-				);
-		}
-	}
-
-	async function openSettings(row: Sandbox) {
-		const identity = ++selectionRequest.current;
-		try {
-			const settings = await api<SettingsData>(
-				`/api/sandboxes/${encodeURIComponent(row.name)}/settings`,
-			);
-			if (identity === selectionRequest.current) {
-				setSelected(settings);
-				setNote("");
 			}
-		} catch (reason) {
-			if (identity === selectionRequest.current)
-				setError(reason instanceof Error ? reason.message : String(reason));
 		}
+	}
+
+	function navigate(page: Page) {
+		return transition({ kind: "page", page });
+	}
+	function openCreation(source = "") {
+		return transition({ kind: "creation", source });
+	}
+	function openModels(name: string) {
+		return transition({ kind: "models", name });
+	}
+	function openConnections(name: string, mode: "hosted" | "keys" = "hosted") {
+		return transition({ kind: "connections", name, mode });
+	}
+	function openSettings(row: Sandbox) {
+		return transition(async () => ({
+			kind: "settings",
+			data: await api<SettingsData>(
+				`/api/sandboxes/${encodeURIComponent(row.name)}/settings`,
+			),
+		}));
+	}
+	function openLifecycle(value: { name: string; action: LifecycleAction }) {
+		return transition({ kind: "lifecycle", ...value });
+	}
+	function openRequest(value: { name: string; id: string }) {
+		return transition({ kind: "request", ...value });
+	}
+	function showJob() {
+		selectionRequest.current += 1;
+		guard.current = null;
+		failedSelection.current = null;
+		setNote("");
+		setView({ kind: "page", page: "jobs" });
+		void refresh();
 	}
 
 	const requests =
@@ -236,8 +202,7 @@ export function App() {
 							className="text-button"
 							onClick={() => {
 								if (row.request.id) {
-									setActiveRequest({ name: row.name, id: row.request.id });
-									setPage("requests");
+									void openRequest({ name: row.name, id: row.request.id });
 								}
 							}}
 						>
@@ -292,11 +257,7 @@ export function App() {
 							<span className="request-count">{requests.length}</span>
 						) : null}
 					</button>
-					{page === "sandboxes" &&
-					!selected &&
-					!creation &&
-					!modelsName &&
-					!connectionsName ? (
+					{view.kind === "page" && view.page === "sandboxes" ? (
 						<button
 							type="button"
 							className="primary"
@@ -318,15 +279,31 @@ export function App() {
 					</div>
 				) : null}
 				{note ? (
-					<div className="notice" role="status">
-						{note}
-						<button
-							type="button"
-							className="text-button"
-							onClick={() => setNote("")}
-						>
-							Dismiss
-						</button>
+					<div className="notice navigation-notice" role="status">
+						<span>{note}</span>
+						<div className="notice-actions">
+							{failedSelection.current ? (
+								<button
+									type="button"
+									onClick={() => {
+										const retry = failedSelection.current;
+										if (retry) void transition(retry);
+									}}
+								>
+									Retry opening
+								</button>
+							) : null}
+							<button
+								type="button"
+								className="text-button"
+								onClick={() => {
+									failedSelection.current = null;
+									setNote("");
+								}}
+							>
+								Dismiss
+							</button>
+						</div>
 					</div>
 				) : null}
 				{connectionsName ? (
@@ -342,13 +319,7 @@ export function App() {
 						}
 						guard={guard}
 						onBack={() => void navigate("sandboxes")}
-						onJob={() => {
-							guard.current = null;
-							selectionRequest.current += 1;
-							setConnectionsName(null);
-							setPage("jobs");
-							void refresh();
-						}}
+						onJob={showJob}
 					/>
 				) : modelsName ? (
 					<ModelsView
@@ -357,13 +328,7 @@ export function App() {
 						guard={guard}
 						onConnections={() => void openConnections(modelsName)}
 						onBack={() => void navigate("sandboxes")}
-						onJob={() => {
-							guard.current = null;
-							selectionRequest.current += 1;
-							setModelsName(null);
-							setPage("jobs");
-							void refresh();
-						}}
+						onJob={showJob}
 					/>
 				) : creation ? (
 					<CreationView
@@ -371,35 +336,19 @@ export function App() {
 						source={creation.source}
 						guard={guard}
 						onBack={() => void navigate("sandboxes")}
-						onJob={() => {
-							guard.current = null;
-							selectionRequest.current += 1;
-							setCreation(null);
-							setPage("jobs");
-							void refresh();
-						}}
+						onJob={showJob}
 					/>
 				) : lifecycle ? (
 					<LifecycleView
 						key={`${lifecycle.name}-${lifecycle.action}`}
 						name={lifecycle.name}
 						action={lifecycle.action}
-						onBack={() => setLifecycle(null)}
-						onJob={() => {
-							setLifecycle(null);
-							setPage("jobs");
-							void refresh();
-						}}
+						onBack={() => void navigate("sandboxes")}
+						onJob={showJob}
 					/>
 				) : selected ? (
 					<SettingsView
-						onJob={() => {
-							guard.current = null;
-							selectionRequest.current += 1;
-							setSelected(null);
-							setPage("jobs");
-							void refresh();
-						}}
+						onJob={showJob}
 						key={`${selected.name}-${selected.instance}`}
 						data={selected}
 						onModels={() => void openModels(selected.name)}
@@ -514,7 +463,7 @@ export function App() {
 															<button
 																type="button"
 																onClick={() =>
-																	setLifecycle({
+																	void openLifecycle({
 																		name: row.name,
 																		action: "open",
 																	})
@@ -525,7 +474,7 @@ export function App() {
 															<button
 																type="button"
 																onClick={() =>
-																	setLifecycle({
+																	void openLifecycle({
 																		name: row.name,
 																		action: running(row) ? "stop" : "start",
 																	})
@@ -582,7 +531,7 @@ export function App() {
 																<button
 																	type="button"
 																	onClick={() =>
-																		setLifecycle({
+																		void openLifecycle({
 																			name: row.name,
 																			action: "delete",
 																		})
@@ -620,12 +569,8 @@ export function App() {
 									key={`${activeRequest.name}-${activeRequest.id}`}
 									name={activeRequest.name}
 									requestId={activeRequest.id}
-									onBack={() => setActiveRequest(null)}
-									onJob={() => {
-										setActiveRequest(null);
-										setPage("jobs");
-										void refresh();
-									}}
+									onBack={() => void navigate("requests")}
+									onJob={showJob}
 									onSettings={() => {
 										const row = inventory?.sandboxes.find(
 											(row) => row.name === activeRequest.name,
@@ -639,20 +584,14 @@ export function App() {
 						) : page === "jobs" ? (
 							<JobsView
 								onRequest={(name, id) => {
-									setActiveRequest({ name, id });
-									setPage("requests");
+									void openRequest({ name, id });
 								}}
 							/>
 						) : page === "library" ? (
 							<LibraryView
 								guard={guard}
 								onJobs={() => void navigate("jobs")}
-								onJob={() => {
-									guard.current = null;
-									selectionRequest.current += 1;
-									setPage("jobs");
-									void refresh();
-								}}
+								onJob={showJob}
 							/>
 						) : (
 							<section className="form-section">
