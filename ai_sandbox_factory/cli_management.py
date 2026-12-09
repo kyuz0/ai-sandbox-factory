@@ -245,17 +245,11 @@ def inspect_sandbox(args):
 
 
 def logs(args):
+    from . import container_logs
     manager = service(args)
     config = manager.config(args.name)
     name = args.container or sandbox.names(config)[0]
-    if sandbox.inspect(config, name) is None:
-        raise ValueError(f'Container {name!r} does not exist for {args.name}. Run list --json to inspect its containers.')
-    command = [config['engine'], 'logs']
-    if args.tail is not None:
-        command += ['--tail', str(args.tail)]
-    if args.follow:
-        command += ['--follow']
-    result = subprocess.run([*command, name])
+    result = subprocess.run(container_logs.command(config, name, tail=args.tail, follow=args.follow))
     if result.returncode:
         raise ValueError(f'{config["engine"]} logs {name} exited with status {result.returncode}.')
 

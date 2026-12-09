@@ -16,6 +16,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, pair, signOut } from "./api";
 import { ConnectionsView } from "./ConnectionsView";
 import { CreationView } from "./CreationView";
+import { DiagnosticsView } from "./DiagnosticsView";
 import { JobsView } from "./JobsView";
 import { LibraryView } from "./LibraryView";
 import { type LifecycleAction, LifecycleView } from "./LifecycleView";
@@ -30,6 +31,7 @@ type View =
 	| { kind: "request"; name: string; id: string }
 	| { kind: "settings"; data: SettingsData }
 	| { kind: "creation"; source: string }
+	| { kind: "diagnostics"; name: string }
 	| { kind: "models"; name: string }
 	| { kind: "connections"; name: string; mode: "hosted" | "keys" }
 	| { kind: "lifecycle"; name: string; action: LifecycleAction };
@@ -227,6 +229,8 @@ export function App() {
 						<button
 							type="button"
 							key={item.id}
+							aria-label={item.label}
+							title={item.label}
 							className={page === item.id ? "selected" : ""}
 							aria-current={page === item.id ? "page" : undefined}
 							onClick={() => navigate(item.id)}
@@ -306,7 +310,14 @@ export function App() {
 						</div>
 					</div>
 				) : null}
-				{connectionsName ? (
+				{view.kind === "diagnostics" ? (
+					<DiagnosticsView
+						key={view.name}
+						name={view.name}
+						onBack={() => void navigate("sandboxes")}
+						onRequest={(id) => void openRequest({ name: view.name, id })}
+					/>
+				) : connectionsName ? (
 					<ConnectionsView
 						key={`${connectionsMode}:${connectionsName}`}
 						name={connectionsName}
@@ -494,6 +505,17 @@ export function App() {
 																>
 																	<Ellipsis size={23} />
 																</summary>
+																<button
+																	type="button"
+																	onClick={() =>
+																		void transition({
+																			kind: "diagnostics",
+																			name: row.name,
+																		})
+																	}
+																>
+																	Troubleshooting
+																</button>
 																<button
 																	type="button"
 																	onClick={() => void openCreation(row.name)}

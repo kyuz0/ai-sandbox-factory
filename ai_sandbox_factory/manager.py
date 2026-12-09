@@ -126,7 +126,15 @@ async def serve(root, port, ready_fd, lock_fd):
     listener.listen(128)
     selected = listener.getsockname()[1]
     http = HTTP(root, f'http://127.0.0.1:{selected}')
-    server = uvicorn.Server(uvicorn.Config(http.app(), log_level='warning', access_log=False))
+    loop = asyncio.get_running_loop()
+    class ManagerServer(uvicorn.Server):
+        def handle_exit(self, sig, frame):
+            # Uvicorn installs a synchronous signal handler. Schedule read
+            # cancellation between event-loop turns so admission cannot be
+            # interrupted between its stopping check and task registration.
+            loop.call_soon_threadsafe(http.stop_reads)
+            super().handle_exit(sig, frame)
+    server = ManagerServer(uvicorn.Config(http.app(), log_level='warning', access_log=False))
     path = host_platform.control_path(http.application.store.root / '.manager')
     path.unlink(missing_ok=True)
 
@@ -138,6 +146,7 @@ async def serve(root, port, ready_fd, lock_fd):
             elif action == 'status':
                 value = {'root': http.application.store.identity, 'build': http.build, 'port': selected}
             elif action == 'stop':
+                http.stop_reads()
                 server.should_exit = True
                 value = {'stopping': True}
             else:

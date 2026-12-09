@@ -21,7 +21,11 @@ try {
 	session = null;
 }
 
-export async function api<T>(path: string, body?: object): Promise<T> {
+export async function api<T>(
+	path: string,
+	body?: object,
+	signal?: AbortSignal,
+): Promise<T> {
 	const response = await fetch(path, {
 		method: body === undefined ? "GET" : "POST",
 		headers: {
@@ -35,6 +39,7 @@ export async function api<T>(path: string, body?: object): Promise<T> {
 		},
 		...(body === undefined ? {} : { body: JSON.stringify(body) }),
 		cache: "no-store",
+		...(signal ? { signal } : {}),
 	});
 	const text = await response.text();
 	let result: unknown;

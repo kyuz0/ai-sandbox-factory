@@ -1,5 +1,6 @@
 """Authenticated loopback HTTP adapter for the native Factory manager."""
 from contextlib import asynccontextmanager
+from contextlib import suppress
 import asyncio
 import hashlib
 import hmac
@@ -8,6 +9,7 @@ from pathlib import Path
 import secrets
 import subprocess
 import time
+import weakref
 from urllib.parse import urlsplit
 
 from starlette.applications import Starlette
@@ -40,6 +42,10 @@ class HTTP:
         self.inventory_guard = asyncio.Lock()
         self.inventory_task = None
         self.catalogue_tasks = set()
+        self.diagnostic_tasks = set()
+        self.log_tasks = set()
+        self.log_guards = weakref.WeakValueDictionary()
+        self.stopping_reads = False
 
     def pair(self):
         now = time.monotonic()
@@ -87,6 +93,61 @@ class HTTP:
 
     async def speech_catalogue(self, body):
         return await self.metadata_catalogue(self.application.speech_models, body)
+
+    async def diagnostic_read(self, loader, *args):
+        task = asyncio.create_task(asyncio.to_thread(loader, *args))
+        self.diagnostic_tasks.add(task)
+        def completed(done):
+            self.diagnostic_tasks.discard(done)
+            if not done.cancelled():
+                done.exception()
+        task.add_done_callback(completed)
+        return await asyncio.shield(task)
+
+    async def container_logs(self, request, name, body):
+        if self.stopping_reads:
+            raise ValueError('The manager is stopping. Reopen it before reading container logs.')
+        guard = self.log_guards.setdefault(name, asyncio.Lock())
+        async def read():
+            async with guard:
+                return await self.application.container_logs(name, body)
+        task = asyncio.create_task(read())
+        self.log_tasks.add(task)
+        def completed(done):
+            self.log_tasks.discard(done)
+            if not done.cancelled():
+                done.exception()
+        task.add_done_callback(completed)
+        async def disconnected():
+            while True:
+                if (await request.receive())['type'] == 'http.disconnect':
+                    return
+        watcher = asyncio.create_task(disconnected())
+        try:
+            done, _ = await asyncio.wait((task, watcher), return_when=asyncio.FIRST_COMPLETED)
+            if watcher in done:
+                return {'cancelled': True}
+            return task.result()
+        except asyncio.CancelledError:
+            if self.stopping_reads:
+                raise ValueError('The manager stopped this log read. Reopen the manager before reading logs again.') from None
+            raise
+        finally:
+            if not task.done():
+                task.cancel()
+            watcher.cancel()
+            with suppress(asyncio.CancelledError):
+                await watcher
+            while not task.done():
+                try:
+                    await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    continue
+
+    def stop_reads(self):
+        self.stopping_reads = True
+        for task in tuple(self.log_tasks):
+            task.cancel()
 
     async def metadata_catalogue(self, loader, *args):
         # Changing a source may leave its previous public metadata read in
@@ -222,7 +283,11 @@ class HTTP:
                         value = await asyncio.to_thread(self.application.request_status, parts[2], parts[4])
                     elif len(parts) == 4 and parts[:2] == ['api', 'sandboxes']:
                         name, action = parts[2:]
-                        if request.method == 'POST' and action == 'embedding-catalogue':
+                        if request.method == 'GET' and action == 'diagnostics':
+                            value = await self.diagnostic_read(self.application.diagnostics, name)
+                        elif request.method == 'POST' and action == 'logs':
+                            value = await self.container_logs(request, name, body)
+                        elif request.method == 'POST' and action == 'embedding-catalogue':
                             value = await self.metadata_catalogue(self.application.embedding_catalogue, name, body)
                         elif request.method == 'GET' and action == 'settings':
                             value = await asyncio.to_thread(self.application.settings, name)
@@ -272,9 +337,14 @@ class HTTP:
             try:
                 yield
             finally:
+                self.stop_reads()
                 if self.inventory_task:
                     await asyncio.gather(self.inventory_task, return_exceptions=True)
                 if self.catalogue_tasks:
                     await asyncio.gather(*self.catalogue_tasks, return_exceptions=True)
+                if self.diagnostic_tasks:
+                    await asyncio.gather(*self.diagnostic_tasks, return_exceptions=True)
+                if self.log_tasks:
+                    await asyncio.gather(*self.log_tasks, return_exceptions=True)
                 await asyncio.to_thread(self.application.close)
         return Starlette(routes=[Route('/{path:path}', self.route, methods=['GET', 'POST'])], lifespan=lifespan)

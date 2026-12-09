@@ -39,6 +39,14 @@ class Application:
         from . import manager_folders
         return manager_folders.listing(self.store.root, body)
 
+    def diagnostics(self, name):
+        from . import manager_diagnostics
+        return manager_diagnostics.metadata(self, name)
+
+    async def container_logs(self, name, body):
+        from . import manager_diagnostics
+        return await manager_diagnostics.logs(self, name, body)
+
     def library(self):
         from . import manager_library
         return manager_library.metadata(self)

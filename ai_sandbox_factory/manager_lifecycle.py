@@ -16,6 +16,7 @@ from . import browser_editor, browser_shell, cli_support, editor_settings, host_
 from .manager_store import Store, identifier, sandbox_instance
 
 ACTIONS = {'start': 'Start sandbox', 'stop': 'Stop sandbox', 'delete': 'Delete sandbox', 'open': 'Open editor'}
+DIAGNOSTIC_BYTES = 65536
 
 
 def digest(plan):
@@ -65,8 +66,8 @@ def public(store, job):
                 if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
                     raise ValueError(f'The lifecycle diagnostic {path} is not a private regular file. Correct its ownership and permissions.')
                 size = log.seek(0, 2)
-                log.seek(max(0, size - 65536))
-                value['output'] = ('[Earlier worker output omitted]\n' if size > 65536 else '') + diagnostic(log.read().decode(errors='replace'))
+                log.seek(max(0, size - DIAGNOSTIC_BYTES))
+                value['output'] = ('[Earlier worker output omitted]\n' if size > DIAGNOSTIC_BYTES else '') + diagnostic(log.read().decode(errors='replace'))
         except FileNotFoundError:
             pass
         except (OSError, ValueError) as error:

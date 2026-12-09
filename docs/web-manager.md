@@ -6,8 +6,30 @@ supports inventory, filtering, settings drafts, combined review and background
 settings Apply with saved job results, model-request review and decisions,
 New and Copy, model catalogue and selection controls, and reviewed Start, Stop,
 Open and Delete actions.
+Troubleshooting shows container roles and status, recent logs, profile details
+and guides, and current alerts.
 Starting the web manager does not start
 or stop any sandbox.
+
+## Troubleshooting
+
+Choose a sandbox’s **More actions → Troubleshooting**. **Containers** shows each
+container’s purpose and state. **Logs** reads the selected container when you
+choose **Read logs**; change **Recent log lines** to request a different amount.
+Switching away from Logs cancels a pending read and keeps sandbox processes running.
+**Refresh details** updates the available containers and alerts.
+
+The browser keeps the newest 64 KiB of log output and omits a cut leading line.
+It labels omitted output and reports an unsuccessful engine exit with its diagnostic.
+For complete output or continuous updates, use the native command:
+
+```sh
+ai-sandbox-factory logs SANDBOX --container CONTAINER --follow
+```
+
+**Profile** shows the applied profile’s recorded information and optional guide.
+**Alerts** shows native Factory notices and links an active settings request to
+its review.
 
 ## Open and stop
 

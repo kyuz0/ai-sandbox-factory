@@ -2994,6 +2994,23 @@ current view. Run it on the minimum and latest supported Python, including from
 another directory with a shadow package on `PYTHONPATH`. It starts no containers
 and checks the narrow error layout and browser console.
 
+Native troubleshooting has focused owner and packaged-browser checks:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_diagnostics test_manager
+.venv/bin/python tests/browser_manager_diagnostics.py --image "$FACTORY_TEST_IMAGE" --output /tmp/factory-web-diagnostics
+```
+
+Run the changed harnesses on the minimum and latest supported Python. The browser
+fixture requires an already installed image with `/bin/sh`; it creates and removes
+two labelled containers without building a sandbox or calling a model. It exercises
+the native log helper, stderr, same-name container replacement, stale replies,
+keyboard tabs, narrow navigation and removed-container retry. A private engine
+wrapper then gates only log reads while the real manager stops through its control
+socket and SIGTERM. Both paths must reap the reader. The owner checks force
+cancellation during process creation, lookup and reading, queued disconnect,
+repeated cancellation during cleanup, output-window boundaries and redaction.
+
 Document-search configuration has focused shared-owner and rendered checks:
 
 ```sh

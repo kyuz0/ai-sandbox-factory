@@ -411,6 +411,75 @@
 :where(.notice-actions button) {
 	margin-left: 0;
 }
+:where(.diagnostic-tabs) {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px;
+	margin: 24px 0;
+}
+:where(.diagnostics-view h1) {
+	font-size: clamp(24px, 5vw, 40px);
+}
+:where(.diagnostic-tabs [aria-selected="true"]) {
+	border-color: var(--brand-gold);
+}
+:where(.diagnostic-cards) {
+	display: grid;
+	gap: 24px;
+}
+:where(.diagnostic-card) {
+	border: var(--brand-border);
+	border-radius: 8px;
+	padding: 24px;
+}
+:where(.diagnostic-card-heading) {
+	display: flex;
+	justify-content: space-between;
+	align-items: baseline;
+	flex-wrap: wrap;
+	gap: 12px;
+}
+:where(.diagnostic-name, .diagnostic-facts dd) {
+	overflow-wrap: anywhere;
+}
+:where(.diagnostic-log-controls) {
+	display: grid;
+	gap: 24px;
+	margin: 24px 0 32px;
+	max-width: 720px;
+}
+.diagnostic-log-controls :where(.field) {
+	margin: 0;
+}
+:where(.diagnostic-log-controls > button) {
+	justify-self: start;
+}
+:where(.diagnostic-log-result pre) {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	padding: 20px;
+	border: var(--brand-border);
+	border-radius: 8px;
+}
+:where(.diagnostic-facts) {
+	display: grid;
+	gap: 24px;
+	margin: 32px 0;
+}
+:where(.diagnostic-facts dt) {
+	font-weight: 600;
+}
+:where(.diagnostic-facts dd) {
+	margin: 8px 0 0;
+}
+:where(.diagnostic-guide) {
+	margin-top: 40px;
+}
+:where(.diagnostic-guide-text) {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	line-height: 1.7;
+}
 :where(.breadcrumb) {
 	border: 0;
 	padding: 0;
