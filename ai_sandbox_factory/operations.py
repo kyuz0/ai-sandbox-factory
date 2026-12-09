@@ -48,35 +48,48 @@ def defaults_path():
 
 
 def search_keys_path():
-    return defaults_path().with_name('web-access-keys.json')
+    return defaults_path().resolve().with_name('web-access-keys.json')
 
 
-def save_defaults_with_search(defaults, value, keys):
-    path = search_keys_path()
-    previous = json.loads(path.read_text()) if path.exists() and not path.is_symlink() else None
-    defaults['options'] = options(defaults.get('options'))
-    defaults['options']['web_access'] = web_access.save_keys(path, value, keys)
-    try:
-        write_json(defaults_path(), defaults)
-    except OSError:
-        if previous is None:
-            path.unlink(missing_ok=True)
-        else:
-            write_json(path, previous)
-        raise
-    return defaults
+def default_search_snapshot(value):
+    from . import creation_defaults
+    return creation_defaults.search_snapshot(value)
 
 
-def save_web_defaults(value, keys):
-    return save_defaults_with_search(load_defaults(), value, keys)
+def default_search_keys(value):
+    return default_search_snapshot(value)['keys']
+
+
+def defaults_snapshot():
+    from . import creation_defaults
+    return creation_defaults.snapshot()
+
+
+def save_defaults(changes, *, expected=None):
+    from . import creation_defaults
+    return creation_defaults.save(changes, expected=expected)
+
+
+def save_defaults_with_search(defaults, value, keys, *, expected=None):
+    from . import creation_defaults
+    return creation_defaults.save(defaults, expected=expected, web=value, keys=keys)
+
+
+def save_web_defaults(value, keys, *, expected=None, with_receipt=False):
+    from . import creation_defaults
+    return creation_defaults.save(None, web=value, keys=keys, expected=expected, with_receipt=with_receipt)
 
 
 def load_defaults():
-    path = defaults_path()
-    if not path.exists():
-        return {**DEFAULT_SETTINGS, 'options': options()}
+    from . import creation_defaults
+    return creation_defaults.values()
+
+
+def _decode_defaults(raw, path):
+    if raw is None:
+        return {**copy.deepcopy(DEFAULT_SETTINGS), 'options': options()}
     try:
-        value = json.loads(path.read_text())
+        value = json.loads(raw)
         if not isinstance(value, dict) or set(value) - DEFAULT_SETTINGS.keys():
             raise ValueError('Invalid cockpit defaults file')
         return validate_defaults({**DEFAULT_SETTINGS, **value})

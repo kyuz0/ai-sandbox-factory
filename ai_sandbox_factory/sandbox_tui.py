@@ -108,7 +108,7 @@ def settings_client(config, state):
 
 from .operations import (
     Service, DEFAULT_SETTINGS, profile_titles, installed_profile_title, SandboxAlert, sandbox_alerts,
-    safe_text, defaults_path, search_keys_path, save_defaults_with_search, save_web_defaults,
+    safe_text, defaults_path, defaults_snapshot, default_search_snapshot, search_keys_path, save_defaults_with_search, save_web_defaults,
     load_defaults, preset, copy_draft, shares_editable_profile, has_web_search_keys, copy_for_agent,
 )
 
@@ -578,9 +578,18 @@ class WebAccessForm(Vertical):
     async def on_mount(self):
         if getattr(self.screen, 'setting', None) not in (None, 'network-settings'):
             return
+        supplied = getattr(self.screen, 'search_keys', None)
+        editing = getattr(self.screen, 'editing', False)
+        self._default_search_error = None
+        try:
+            saved_defaults = defaults_snapshot() if editing or supplied is not None else default_search_snapshot(self.value)
+            self._default_search_receipt = saved_defaults['receipt']
+        except (OSError, ValueError) as error:
+            self._default_search_error = str(error)
+            saved_defaults = {'keys': {}}
+            self._default_search_receipt = None
         if not getattr(self.screen, 'editing', False):
-            supplied = getattr(self.screen, 'search_keys', None)
-            self.keys = dict(supplied) if supplied is not None else web_access.saved_keys(search_keys_path(), self.value)
+            self.keys = dict(supplied) if supplied is not None else saved_defaults['keys']
             for name, row in self.providers.items():
                 row['has_key'] = bool(self.keys.get(name))
         await self.refresh_providers()
@@ -588,6 +597,8 @@ class WebAccessForm(Vertical):
             return
         self.query_one('#web-copy', Button).disabled = not self.copy_sources()
         self.query_one('#web-defaults-setting').display = not self.defaults_mode
+        if self._default_search_error:
+            self.query_one('#web-config-error', Feedback).update(self._default_search_error)
         if getattr(self.screen, 'editing', False) and hasattr(self.app.service, 'search_status'):
             self.refresh_key_status(self.screen.draft['name'])
 
@@ -650,9 +661,17 @@ class WebAccessForm(Vertical):
             return
         if button == 'web-save-defaults':
             event.stop()
+            if self.defaults_mode or not active_ui_owner(self) or not live_event_control(self, event.button):
+                return
             try:
+                if self._default_search_error:
+                    raise ValueError(self._default_search_error)
                 value, keys = await self.defaults_selection()
-                self.app.defaults = save_web_defaults(value, keys)
+                if not active_ui_owner(self) or not live_event_control(self, event.button):
+                    return
+                saved = save_web_defaults(value, keys, expected=self._default_search_receipt, with_receipt=True)
+                self.app.defaults = saved['values']
+                self._default_search_receipt = saved['receipt']
                 if live_ui_owner(self) and self.screen.is_active:
                     self.notify(f'{WEB_SEARCH_LABEL} defaults saved, including API keys.')
             except (OSError, ValueError) as error:
@@ -2989,9 +3008,10 @@ class SettingsForm(Screen):
     BINDINGS = [Binding('escape', 'back', 'Back'), Binding('escape', 'cancel_edit', 'Cancel')]
 
     def __init__(self, draft, editing=False, defaults=False, search_keys=None, section=None, setting=None,
-                 on_create=None, imported=None, owns_import=False):
+                 on_create=None, imported=None, owns_import=False, defaults_receipt=None):
         super().__init__(classes='settings-review' if not editing and not defaults else None)
         self.draft, self.editing, self.defaults_mode = draft, editing, defaults
+        self._defaults_receipt = defaults_receipt
         self.on_create = on_create
         self.imported = imported
         self.owns_import = owns_import
@@ -4142,7 +4162,7 @@ class SettingsForm(Screen):
             elif action == 'explain-browser-vault' and active_ui_owner(self):
                 self.app.push_screen(BrowserVaultHelp())
             elif action == 'apply':
-                if event.button.disabled or self.app.screen is not self:
+                if event.button.disabled or not active_ui_owner(self) or not live_event_control(self, event.button):
                     return
                 for feedback in self.query('#form-error, #network-error, #web-config-error'):
                     feedback.update('')
@@ -4159,7 +4179,9 @@ class SettingsForm(Screen):
                     saved['profile'] = self.query_one('#default-profile', Select).value
                     saved['workspace_parent'] = self.query_one('#workspace-parent', Input).value.strip()
                     search, keys = await self.query_one(WebAccessForm).defaults_selection()
-                    self.app.defaults = save_defaults_with_search(saved, search, keys)
+                    if not active_ui_owner(self) or not live_event_control(self, event.button):
+                        return
+                    self.app.defaults = save_defaults_with_search(saved, search, keys, expected=self._defaults_receipt)
                     self.app.pop_screen()
                     self.app.check_dependencies()
                     self.notify('Defaults saved for future sandboxes.')
@@ -4178,6 +4200,8 @@ class SettingsForm(Screen):
                 else:
                     self.review_creation(draft, key)
         except (OSError, ValueError) as error:
+            if not active_ui_owner(self):
+                return
             if any(message.display for message in self.query('SkillSelection Feedback')):
                 self.query_one('#skill-library-section', Collapsible).collapsed = False
             for message in self.query('#skill-selection-error'):
@@ -5684,7 +5708,10 @@ class Cockpit(App):
             self.action_new()
             return
         if action == 'defaults':
-            self.push_screen(SettingsForm(preset(self.defaults['profile'], self.defaults), defaults=True))
+            snapshot = defaults_snapshot()
+            self.defaults = snapshot['values']
+            self.push_screen(SettingsForm(preset(self.defaults['profile'], self.defaults), defaults=True,
+                                          defaults_receipt=snapshot['receipt']))
             return
         record = record or self.selected()
         if not record:

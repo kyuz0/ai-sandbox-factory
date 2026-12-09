@@ -87,7 +87,7 @@ def in_use(name):
 
 
 @contextmanager
-def _lock(key, *, busy, wait=False, cancelled=None):
+def _lock(key, *, busy, wait=False, cancelled=None, quiet=False):
     # Keep a stable inode outside state directories that Delete can remove.
     path = _path(key)
     with os.fdopen(os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), 'rb') as file:
@@ -96,7 +96,8 @@ def _lock(key, *, busy, wait=False, cancelled=None):
         except BlockingIOError:
             if not wait:
                 raise LockBusy(busy) from None
-            print(busy, flush=True)
+            if not quiet:
+                print(busy, flush=True)
             if cancelled is None:
                 fcntl.flock(file, fcntl.LOCK_EX)
             else:
@@ -162,6 +163,13 @@ def image_artifact(engine, reference, cancelled=None):
 
 def proxy_image(engine):
     return _lock(f'proxy-image:{engine}', busy='Waiting for the shared network gateway image…', wait=True)
+
+
+def defaults(path, *, wait=False):
+    # Canonical config leaves in one directory share its private search keys.
+    return _lock('workstation-defaults:' + str(path.parent),
+                 busy='Workstation defaults are being saved by another Factory operation. Retry after it finishes.',
+                 wait=wait, quiet=True)
 
 
 @contextmanager

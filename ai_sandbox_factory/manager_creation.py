@@ -379,7 +379,7 @@ def search_keys(draft):
     from . import web_access
     if draft.get('reuse_from') or primary_workspace.agent(draft) != 'pi':
         return {}
-    return private_keys(web_access.saved_keys(operations.search_keys_path(), draft['options']['web_access']))
+    return private_keys(operations.default_search_keys(draft['options']['web_access']))
 
 
 def private_keys(value):

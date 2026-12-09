@@ -479,7 +479,7 @@ def start_creation(args, draft, secret_values=None):
         settings_transfer.check_start(draft, archive['path'])
     validate_draft(draft, manager.state)
     if getattr(args, 'use_defaults', False) and primary_workspace.agent(draft) == 'pi':
-        defaults_keys = web_access.saved_keys(operations.search_keys_path(), draft['options']['web_access'])
+        defaults_keys = operations.default_search_keys(draft['options']['web_access'])
         keys = {**defaults_keys, **(keys or {})}
     if primary_workspace.agent(draft) == 'pi':
         for provider, row in draft['options']['web_access']['providers'].items():

@@ -117,6 +117,8 @@ def skills(args):
 def defaults(args):
     value = operations.load_defaults()
     if args.action == 'set':
+        saved = operations.defaults_snapshot()
+        value = saved['values']
         if args.settings_file == '-' and args.secrets_stdin:
             raise ValueError('Use a settings file when reading keys from stdin; stdin cannot contain both inputs.')
         changes = read_json(args.settings_file)
@@ -138,13 +140,10 @@ def defaults(args):
             unknown = set(keys) - value['options']['web_access']['providers'].keys()
             if unknown:
                 raise ValueError('Search keys have no configured provider: ' + ', '.join(sorted(unknown)))
-            existing = web_access.saved_keys(operations.search_keys_path(), value['options']['web_access'])
-            value = operations.save_defaults_with_search(value, value['options']['web_access'], {**existing, **keys})
+            existing = operations.default_search_keys(value['options']['web_access'])
+            value = operations.save_defaults_with_search(value, value['options']['web_access'], {**existing, **keys}, expected=saved['receipt'])
         else:
-            keys = web_access.saved_keys(operations.search_keys_path(), value['options']['web_access'])
-            for provider, row in value['options']['web_access']['providers'].items():
-                row['has_key'] = bool(keys.get(provider))
-            write_json(operations.defaults_path(), value)
+            value = operations.save_defaults(changes, expected=saved['receipt'])
     emit(args, value)
 
 

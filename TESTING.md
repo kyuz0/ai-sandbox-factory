@@ -25,6 +25,18 @@ mkdir -p "$TMPDIR"
 .venv/bin/python -m unittest discover -s tests -p 'test_*.py'
 ```
 
+Workstation defaults and reusable Web Search keys share one save owner:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_creation_defaults test_defaults_alias_ownership test_web_access test_cli_contracts test_cli_management test_manager_creation test_tui.WebAccessUITests
+```
+
+Run these checks on minimum and latest supported Python. They force process
+death before and after commit, interrupted recovery, a concurrent reader and
+distinct configuration aliases sharing keys. They also verify stale-form
+rejection, private recovery files, preserved external edits and drafts, and
+delivery after a terminal form is covered or dismissed.
+
 The local web manager uses its existing shared owners for settings and lifecycle.
 
 Shared browser layout and one-click Open regressions use disposable local state:

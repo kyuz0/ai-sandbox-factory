@@ -184,7 +184,7 @@ def validate_key(name, key):
     return key.strip()
 
 
-def save_keys(path, value, keys):
+def save_keys(path, value, keys, *, write=None):
     from .sandbox_options import write_json
     value = settings(value)
     stored = {}
@@ -200,5 +200,5 @@ def save_keys(path, value, keys):
     path = Path(path)
     if path.is_symlink():
         raise ValueError('Saved search keys must be a regular file')
-    write_json(path, stored)
+    (write or write_json)(path, stored)
     return value
