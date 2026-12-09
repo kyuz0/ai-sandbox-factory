@@ -1,3 +1,4 @@
+import { ChevronDown } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { newID } from "./api";
 import type { Field, RowColumn, RowScalar, SettingsRow } from "./types";
@@ -109,8 +110,11 @@ function Entry({
 			{columns.filter((column) => !column.advanced).map(input)}
 			{advanced.length ? (
 				<details className="expand-group">
-					<summary>Advanced options</summary>
-					{advanced.map(input)}
+					<summary>
+						<ChevronDown size={18} />
+						Advanced options
+					</summary>
+					<div className="accordion-body">{advanced.map(input)}</div>
 				</details>
 			) : null}
 			<button

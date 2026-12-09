@@ -132,6 +132,10 @@ walls of equal-height cards. Growing collections need search, result counts and
 bounded paging. Keep descriptions, source URLs, local paths and revision details
 available through an accessible Details dialog or expansion. Filtering, paging
 and closing details must preserve drafts, selections and pending operations.
+Settings accordions use distinct bordered panel surfaces, padded contents and a
+neutral grey header background with a gold side accent so their titles and boundaries remain clear in both
+collapsed and expanded states. Retain compact type, visible focus and summaries;
+do not return to bare separator lines between ungrouped fields.
 For every changed browser component, exercise its real entry point with realistic
 long content, multiple records, desktop/tablet/narrow widths, keyboard operation
 and the affected loading/error states. Check current rectangles for containment,

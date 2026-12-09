@@ -1,6 +1,14 @@
 """Rendered layout checks shared by native manager browser fixtures."""
 
 
+def settle_disclosures(page):
+    """Finish real header transitions before measuring or capturing a disclosure."""
+    page.locator('details > summary').evaluate_all('''async elements => {
+        await Promise.allSettled(elements.flatMap(element =>
+            element.getAnimations({subtree:true}).map(animation => animation.finished)));
+    }''')
+
+
 def assert_action_groups(page):
     """Actions must fit their semantic surface and remain separate hit targets."""
     groups = page.locator('.library-package .group-actions, .collection-row-actions, .draft-footer, .action-menu, .opening-status')

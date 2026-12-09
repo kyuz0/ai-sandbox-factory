@@ -1538,8 +1538,8 @@
 	max-width: 1040px;
 }
 :where(.creation-detail > fieldset > .form-section) {
-	margin-top: 24px;
-	padding-top: 24px;
+	margin-top: 16px;
+	padding-top: 0;
 }
 :where(.creation-detail > fieldset > .form-section:first-child) {
 	margin-top: 0;
@@ -1582,15 +1582,35 @@
 	}
 }
 
-:where(.creation-group > summary) {
+:where(.creation-group, .expand-group) {
+	margin-block: 16px 0;
+	padding: 0;
+	border: var(--brand-border);
+	border-radius: 6px;
+	background: #25292e;
+	min-width: 0;
+}
+:where(.creation-group > summary, .expand-group > summary) {
 	display: flex;
 	align-items: center;
 	gap: 12px;
-	padding: 8px 0;
+	padding: 12px 16px;
+	border-left: 3px solid var(--brand-gold);
+	border-radius: 5px;
+	background: #30363c;
+	color: var(--brand-text);
+	font-weight: 600;
 	cursor: pointer;
 	list-style: none;
 }
-:where(.creation-group > summary::-webkit-details-marker) {
+:where(.creation-group[open] > summary, .expand-group[open] > summary) {
+	border-radius: 5px 5px 0 0;
+	border-bottom: var(--brand-border);
+}
+:where(
+	.creation-group > summary::-webkit-details-marker,
+	.expand-group > summary::-webkit-details-marker
+) {
 	display: none;
 }
 :where(.creation-group > summary)::before {
@@ -1606,6 +1626,7 @@
 :where(.creation-group > summary h2) {
 	font-size: 17px;
 	margin: 0;
+	color: inherit;
 }
 :where(.creation-group > summary > span) {
 	font-size: 13px;
@@ -1617,7 +1638,14 @@
 	white-space: nowrap;
 }
 :where(.creation-group > .control-fields) {
-	margin-top: 16px;
+	margin-top: 0;
+	padding: 18px;
+}
+:where(.accordion-body) {
+	padding: 16px;
+}
+:where(.accordion-body > .field:last-child) {
+	margin-bottom: 0;
 }
 @media (min-width: 781px) {
 	:where(.page-heading h1) {

@@ -320,7 +320,7 @@ function FieldGroup({
 				<ChevronDown size={18} />
 				{group.label}
 			</summary>
-			{children}
+			<div className="accordion-body">{children}</div>
 		</details>
 	);
 }

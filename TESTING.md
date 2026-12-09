@@ -42,6 +42,8 @@ actual HTTP admission and editor-link validation with simulated prepared-editor
 effects. They force lost replies, replacement documents, cached-page restoration,
 reload and manager closure; accepted jobs and exact retry receipts remain recoverable.
 The layout fixture also exercises manual keyboard tabs, attached content panels,
+distinct accordion header/body surfaces, nested Advanced options and retained
+edits after keyboard collapse and expansion,
 61-item skill pagination, metadata search, full details and focus restoration
 after refresh/removal, visible item errors and the native application update
 notice. Update detection is synthetic; it makes no external release request.

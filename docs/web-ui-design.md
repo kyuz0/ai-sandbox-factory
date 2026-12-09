@@ -29,7 +29,9 @@ actions completed directly and consequential changes reviewed explicitly.
   one row and stack them at narrow widths. Long descriptions and paths wrap.
 - Keep optional setup in named accordions with current-value summaries. Leave
   essential setup visible. Collapsing must preserve edits. Render each section
-  title once.
+  title once. Use a distinct dark panel body, neutral grey header background and
+  gold side accent, with a border and internal padding to keep controls grouped.
+  Preserve the same header identity when collapsed and expanded.
 - Put secondary row actions in a bounded popover that does not change table
   geometry. Support keyboard opening, arrows, Home/End, Escape and outside
   dismissal. Keep its focus ring visible and restore focus on dismissal.

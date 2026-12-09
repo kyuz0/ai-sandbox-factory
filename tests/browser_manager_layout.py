@@ -17,7 +17,7 @@ import uvicorn
 from playwright.sync_api import expect, sync_playwright
 from ai_sandbox_factory import manager_http, prompt_library, registry, sandbox, settings_plan, web_access
 from ai_sandbox_factory.sandbox_options import write_json
-from manager_geometry import assert_action_groups, assert_page_width
+from manager_geometry import assert_action_groups, assert_page_width, settle_disclosures
 from test_manager import ManagerFixture
 
 
@@ -138,6 +138,10 @@ def check(output):
                         agent = page.get_by_label('Coding agent', exact=True)
                         expect(name).to_be_visible()
                         expect(agent).to_be_visible()
+                        panel = page.locator('details.creation-group').filter(has=name)
+                        header = panel.locator(':scope > summary')
+                        colors = panel.evaluate('element => ({panel:getComputedStyle(element).backgroundColor, header:getComputedStyle(element.querySelector(":scope > summary")).backgroundColor, page:getComputedStyle(document.body).backgroundColor})')
+                        assert colors['panel'] != colors['page'] and colors['header'] != colors['panel'] and colors['header'] != 'rgba(0, 0, 0, 0)', 'Accordion header and body do not establish separate colored surfaces'
                         page.set_viewport_size({'width': 1920, 'height': 1080})
                         name_box, agent_box = name.bounding_box(), agent.bounding_box()
                         assert name_box and agent_box and name_box['width'] > 0 and agent_box['width'] > 0
@@ -156,8 +160,26 @@ def check(output):
                         group.locator(':scope > summary').click()
                         expect(name).not_to_be_visible()
                         expect(group.locator(':scope > summary')).to_contain_text('retained-layout-draft')
-                        group.locator(':scope > summary').click()
+                        group.locator(':scope > summary').focus()
+                        group.locator(':scope > summary').press('Enter')
                         expect(name).to_have_value('retained-layout-draft')
+                        page.get_by_role('heading', name='Copy sandbox settings', exact=True).click()
+                        for width in (1536, 1024, 390):
+                            page.set_viewport_size({'width': width, 'height': 1024 if width > 390 else 844})
+                            settle_disclosures(page)
+                            group.scroll_into_view_if_needed()
+                            outer, inner = group.bounding_box(), name.bounding_box()
+                            assert outer and inner and outer['x'] < inner['x'] and inner['x'] + inner['width'] < outer['x'] + outer['width'], 'Accordion controls escaped their padded panel'
+                            assert_page_width(page)
+                            page.screenshot(path=str(output / f'accordion-panels-{width}.png'))
+                        page.set_viewport_size({'width': 1536, 'height': 1024})
+                        folders = page.locator('details.creation-group').filter(has=page.get_by_role('heading', name='Folders', exact=True))
+                        folders.locator(':scope > summary').click()
+                        expect(folders).not_to_have_attribute('open', '')
+                        settle_disclosures(page)
+                        page.get_by_role('heading', name='Copy sandbox settings', exact=True).scroll_into_view_if_needed()
+                        page.screenshot(path=str(output / 'accordion-grouping-desktop.png'))
+                        page.set_viewport_size({'width': 390, 'height': 844})
                         editor_group = page.locator('details.creation-group').filter(has=page.get_by_role('heading', name='Editor & browser', exact=True))
                         editor_group.locator(':scope > summary').click()
                         page.get_by_role('switch', name='Browser tools', exact=True).set_checked(True)
@@ -318,6 +340,30 @@ def check(output):
                         assert candidate['searxng']['endpoint'] == 'https://search.example.test'
                         assert candidate['exa']['has_key'], 'Adding a provider overwrote an existing provider'
                         assert 'searxng' not in json.loads((fixture.state / 'config.json').read_text())['options']['web_access']['providers'], 'Review applied settings without the user'
+                        navigation.get_by_role('button', name='Sandboxes', exact=True).click()
+                        row.get_by_role('button', name='Settings', exact=True).click()
+                        areas.get_by_role('button', name='Connectors', exact=False).click()
+                        page.get_by_role('button', name='Add repository', exact=True).click()
+                        repository = page.get_by_role('group', name='Repository 1', exact=True)
+                        advanced = repository.locator('details.expand-group')
+                        advanced_header = advanced.locator(':scope > summary')
+                        expect(advanced_header.locator('svg')).to_be_visible()
+                        advanced_header.click()
+                        prefix = repository.get_by_label('Branch prefix for agent instructions', exact=True)
+                        expect(prefix).to_be_visible()
+                        prefix.fill('demo/')
+                        advanced_header.click()
+                        expect(prefix).not_to_be_visible()
+                        advanced_header.focus()
+                        advanced_header.press('Enter')
+                        expect(prefix).to_have_value('demo/')
+                        for width in (1536, 390):
+                            page.set_viewport_size({'width': width, 'height': 1024 if width > 390 else 844})
+                            settle_disclosures(page)
+                            advanced_header.scroll_into_view_if_needed()
+                            assert_page_width(page)
+                            assert_action_groups(page)
+                            page.screenshot(path=str(output / f'advanced-panel-{width}.png'))
                         expect(navigation.get_by_role('button', name='Browser access', exact=True)).to_have_count(0)
                         assert not errors, errors
                         report.write_text(json.dumps({'status': 'passed', 'browser': 'Chromium; Browser plugin not available',
