@@ -266,6 +266,17 @@ def public_endpoint(value, label):
                          'Keep credentials in the separate key controls; replace the endpoint or disable the plugin. Your current text stays in this tab.')
 
 
+def validate_public_settings(name, manifest, settings):
+    """Check the receiving adapter's declared public fields before review storage."""
+    specs = manifest.get('settings', {})
+    if (not isinstance(settings, dict) or settings.keys() - specs.keys()
+            or any(not isinstance(value, str) or specs[key]['type'] == 'secret' for key, value in settings.items())):
+        raise ValueError(f'Provider plugin {name!r} contains undeclared or private settings. Use its separate credential controls, or disable the plugin before reviewing.')
+    for key, spec in specs.items():
+        if spec.get('network'):
+            public_endpoint(settings.get(key, spec.get('default', '')), name + ': ' + spec.get('label', key))
+
+
 def check_expected(config, changes, *, prepared=None):
     """Keep reviewed package identities through admission and native staging."""
     if 'expected_model_providers' not in changes:
@@ -305,12 +316,7 @@ def network_changes(config, state, changes):
     rows = [{'name': name, 'manifest': saved[name]['manifest'] if name in saved else source(config, name)[1], 'settings': settings}
             for name, settings in values.items() if name != 'local']
     for row in rows:
-        specs = row['manifest'].get('settings', {})
-        if row['settings'].keys() - specs.keys() or any(not isinstance(value, str) or specs[key]['type'] == 'secret' for key, value in row['settings'].items()):
-            raise ValueError(f'Provider plugin {row["name"]!r} contains undeclared or private settings. Use its separate credential controls, or disable the plugin before reviewing.')
-        for key, spec in row['manifest'].get('settings', {}).items():
-            if spec.get('network'):
-                public_endpoint(row['settings'].get(key, spec.get('default', '')), row['name'] + ': ' + spec.get('label', key))
+        validate_public_settings(row['name'], row['manifest'], row['settings'])
     if changes.get('network', config.get('network', 'allowlist')) != 'allowlist':
         return changes
     text = changes.get('allowlist', (Path(state) / 'allowlist.txt').read_text())

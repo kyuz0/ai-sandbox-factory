@@ -131,8 +131,8 @@ def preview(application, name, body, session):
 def launch(store, job, lock_fd, *, private_input=None):
     process, handoff = None, False
     try:
-        if private_input is not None and (job.get('kind') != 'connection' or not isinstance(private_input, str)):
-            raise ValueError('Private connection input can be sent only to its designated credential worker.')
+        if private_input is not None and (job.get('kind') not in ('connection', 'creation') or not isinstance(private_input, str)):
+            raise ValueError('Private input can be sent only to its designated credential or creation worker.')
         child = {} if job.get('kind') == 'library' else operation_locks.factory_child(job['name'])
         child['pass_fds'] = tuple(dict.fromkeys((*child.get('pass_fds', ()), lock_fd)))
         path = store.path / 'jobs' / f'{job["id"]}.log'

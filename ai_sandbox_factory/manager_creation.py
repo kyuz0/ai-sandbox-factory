@@ -1,6 +1,8 @@
 """Native creation drafts and jobs using Factory's reservation/cleanup supervisor."""
 from contextlib import ExitStack
 import copy
+import hmac
+import json
 import secrets
 import sys
 import threading
@@ -117,13 +119,21 @@ def compile_draft(application, values):
             draft['_reuse_instance'] = instance
             draft['_reuse_state_revision'] = values['source_revision']
     else:
+        defaults = operations.load_defaults()
         initial = {key: item for key, item in values.items()
             if key in cli_lifecycle.REQUEST_FIELDS and key not in ('memory', 'editor', 'local_model_ports','env_file','pi_config')}
-        if ports := values.get('local_model_ports'):
-            initial.update(local_model_ports=ports,
-                allowlist='\n'.join(f'local-model.internal:{port}' for port in sandbox.local_model_ports(ports)))
+        # These displayed fields are normalized below. Suppress inherited paths
+        # and generated rules before the CLI compiler validates its first draft.
+        initial.update(env_file='', pi_config='', local_model_ports=values.get('local_model_ports') or None,
+                       allowlist='')
+        if primary_workspace.agent(initial) == 'pi':
+            from . import voice_input
+            ports = sandbox.local_model_ports(values['local_model_ports']) if values.get('local_model_ports') else []
+            if speech_port := voice_input.port({'options': defaults['options']}):
+                ports = list(dict.fromkeys([*ports, speech_port]))
+            initial['allowlist'] = '\n'.join(f'local-model.internal:{port}' for port in ports) if initial.get('network', defaults['network']) != 'unrestricted' else ''
         draft = cli_lifecycle.complete_draft(initial,
-            SimpleNamespace(name=name, start=True, open=False, use_defaults=False, secrets_stdin=False))
+            SimpleNamespace(name=name, start=True, open=False, use_defaults=True, secrets_stdin=False), defaults=defaults)
     for key in ('workspace', 'profile', 'primary_agent', 'primary_auth', 'network', 'engine', 'image_source'):
         if key in values:
             draft[key] = values[key]
@@ -146,15 +156,29 @@ def compile_draft(application, values):
             private_paths=[draft.get('pi_config')])
     draft['_reviewed_folders'] = True
     if 'prompt_choice' in values:
-        current = draft.get('system_prompt') if source else operations.load_defaults().get('system_prompt')
+        current = draft.get('system_prompt') if source else defaults.get('system_prompt')
         draft['system_prompt'] = prompt_controls.resolve({key: values[key] for key in prompt_controls.FIELDS if key in values}, current)
     draft['options'] = options(draft.get('options'))
     draft['options']['browser'] = values.get('browser', draft['options']['browser'])
     if draft['network'] == 'unrestricted':
         draft['allowlist'] = ''
     providers = draft.get('model_providers') or {}
+    previous_providers = providers if isinstance(providers, list) else []
     if isinstance(providers, list):
         providers = {row['name']: row.get('settings', {}) for row in providers}
+    if not draft.get('local_model_ports'):
+        providers = {key: value for key, value in providers.items() if key != 'local'}
+    from . import model_providers
+    provider_rows = []
+    for provider_name, value in providers.items():
+        if not isinstance(provider_name, str) or not registry.NAME.fullmatch(provider_name):
+            raise ValueError('A saved model provider has an invalid package name. Correct workstation defaults before creating this sandbox.')
+        _, manifest, _ = model_providers.source({'model_providers': previous_providers}, provider_name)
+        model_providers.validate_public_settings(provider_name, manifest, value)
+        provider_rows.append({'name': provider_name, 'manifest': manifest, 'settings': value})
+    if draft.get('skill_repo'):
+        from . import manager_library
+        manager_library.safe_values({'source': draft['skill_repo']})
     draft['model_providers'] = providers
     if draft.get('local_model_ports') and primary_workspace.agent(draft) == 'pi':
         draft['model_providers'] = {**providers, 'local': {}}
@@ -162,6 +186,12 @@ def compile_draft(application, values):
         for port in sandbox.local_model_ports(draft['local_model_ports']):
             if ('local-model.internal', port) not in rules:
                 rules.append(('local-model.internal', port))
+        draft['allowlist'] = '\n'.join(f'{host}:{port}' for host, port in rules)
+    if draft['network'] == 'allowlist':
+        rules = sandbox.parse_rules(draft.get('allowlist', ''))
+        for rule in sandbox.parse_rules('\n'.join(model_providers.required_rules(provider_rows))):
+            if rule not in rules:
+                rules.append(rule)
         draft['allowlist'] = '\n'.join(f'{host}:{port}' for host, port in rules)
     profile = sandbox.load_profile(draft['profile'])
     draft['profile'] = profile['path']
@@ -217,6 +247,7 @@ def review_groups(draft, profile):
         ('Provider plugins', ', '.join(providers if isinstance(providers, dict) else (row['name'] for row in providers)) or 'None'),
         ('Voice input', 'On' if selected['voice_input'] else 'Off'), ('Speech model', selected['voice_input_model'] or 'Not selected')])
     add(settings_catalog.CATEGORIES['skills'].label, [('Additional skills', ', '.join(draft.get('library_skills', []) + [row['name'] for row in draft.get('extra_skills', [])]) or 'None'),
+        ('Skill source', draft.get('skill_repo') or 'None'), ('Skill subfolder', draft.get('skill_path') or 'Repository root'),
         ('Disabled skills', ', '.join(selected['disabled_skills']) or 'None')])
     add(settings_catalog.CATEGORIES['connectors'].label, [('HTTPS connectors', '\n'.join(name + ': ' + ', '.join(draft.get('connector_operations', {}).get(name, ['All assigned operations'])) for name in draft.get('connector_ids', [])) or 'None'),
         ('Git repositories', '\n'.join(f'{row["url"]}: {row["mode"]}' for row in draft.get('repositories', [])) or 'None'),
@@ -248,6 +279,10 @@ def preview(application, body, session):
         raise ValueError('Review the exact saved creation draft and revision.')
     row = draft_record(application, body['draft'], body['revision'])
     draft, profile = compile_draft(application, row['sections'][0]['values'])
+    keys = search_keys(draft)
+    search = draft['options']['web_access']
+    for provider, value in search['providers'].items():
+        value['has_key'] = bool(keys.get(provider))
     conflicts = application.service.check_creation(draft)
     conflicts.require_available()
     draft['engine'] = conflicts.engine
@@ -258,6 +293,10 @@ def preview(application, body, session):
         'instance': secrets.token_hex(16), 'session': manager_jobs.session_identity(session),
         'revision': manager_jobs.digest(draft), 'operation_digest': manager_jobs.digest(plan),
         'draft_id': row['id'], 'draft_revision': row['revision'], 'plan': plan, 'created': time.time()}
+    if keys:
+        from . import manager_connections
+        saved['credential_commitment'] = manager_connections.commitment(
+            manager_connections.verifier(application, key), saved['operation_digest'], keys)
     application.store.put('reviews', key, saved)
     return {'id': key, 'name': draft['name'], 'groups': review_groups(draft, profile),
         'notes': ['The selected workspace is kept. This sandbox gets its own private home and saved conversations.',
@@ -290,6 +329,7 @@ def apply(application, body, session):
     if prior:
         return manager_lifecycle.public(application.store, application.store.get('jobs', prior['id']))
     with ExitStack() as ownership:
+        envelope = None
         with manager_jobs.review_validation(application.store, body['review'], body['invocation'], fingerprint):
             saved = application.store.get('reviews', body['review'])
             if (not saved or saved.get('kind') != 'creation' or saved['root'] != application.store.identity
@@ -297,13 +337,25 @@ def apply(application, body, session):
                 raise ValueError('This creation review belongs to another session or Factory root. Review the saved draft again.')
             ownership.enter_context(operation_locks.sandbox(saved['name'], 'create'))
             fd = ownership.enter_context(manager_lifecycle.claim(application.store, saved['id']))
+            if saved.get('credential_commitment'):
+                from . import manager_connections
+                keys = search_keys(saved['plan']['draft'])
+                verifier = manager_connections.verifier(application, saved['id'])
+                if not hmac.compare_digest(manager_connections.commitment(verifier, saved['operation_digest'], keys), saved['credential_commitment']):
+                    raise ValueError('The saved Web Search keys changed or Factory restarted after review. Your creation draft is kept; review it again before creating the sandbox.')
+                envelope = json.dumps({'run': True, 'keys': keys, 'verifier': verifier.hex()})
+                if len(envelope.encode()) > manager_connections.INPUT_LIMIT:
+                    raise ValueError('The private creation input exceeds the supported control-message size. No sandbox was created.')
             check_inputs(application, saved)
         with application.store.locked():
             with manager_jobs.review_validation(application.store, body['review'], body['invocation'], fingerprint):
                 draft_record(application, saved['draft_id'], saved['draft_revision'])
             job, created = manager_jobs.admit(application.store, saved['id'], body['invocation'], fingerprint, saved)
         if created:
-            manager_lifecycle.launch(application.store, job, fd)
+            if envelope is None:
+                manager_lifecycle.launch(application.store, job, fd)
+            else:
+                manager_lifecycle.launch(application.store, job, fd, private_input=envelope)
         return manager_lifecycle.public(application.store, application.store.get('jobs', job['id']))
 
 
@@ -318,7 +370,53 @@ def cancel(application, key):
         return manager_lifecycle.public(application.store, job)
 
 
-def execute(root, key, fd):
+def search_keys(draft):
+    """New uses endpoint-matched workstation keys; Copy never falls back to them."""
+    from . import web_access
+    if draft.get('reuse_from') or primary_workspace.agent(draft) != 'pi':
+        return {}
+    return private_keys(web_access.saved_keys(operations.search_keys_path(), draft['options']['web_access']))
+
+
+def private_keys(value):
+    from . import web_access
+    if not isinstance(value, dict) or set(value) - web_access.SERVICES.keys():
+        raise ValueError('Private creation input accepts only configured Web Search providers.')
+    result = {}
+    for provider, secret in value.items():
+        result[provider] = web_access.validate_key(provider, secret)
+        if not result[provider]:
+            raise ValueError('A selected search key is empty. Review the saved connection again.')
+    return result
+
+
+def execute(root, key, fd, envelope=None):
+    from contextvars import copy_context
+    def run():
+        try:
+            return _execute(root, key, fd, envelope)
+        except (creation.Cancelled, creation.StopFailed) as error:
+            raise type(error)(manager_lifecycle.diagnostic(str(error))) from None
+        except Exception as error:
+            raise ValueError(manager_lifecycle.diagnostic(str(error))) from None
+    return copy_context().run(run)
+
+
+def _execute(root, key, fd, envelope):
+    from . import cli_support, manager_connections
+    keys, verifier = {}, None
+    if envelope is not None:
+        if not isinstance(envelope, dict) or set(envelope) != {'run', 'keys', 'verifier'} or envelope['run'] is not True:
+            raise ValueError('Creation did not receive its exact private startup input. No sandbox was created.')
+        keys = private_keys(envelope['keys'])
+        for secret in keys.values():
+            cli_support.remember_secret(secret)
+        try:
+            verifier = bytes.fromhex(envelope['verifier'])
+            if len(verifier) != 32:
+                raise ValueError()
+        except (TypeError, ValueError):
+            raise ValueError('Creation did not receive a valid private review verifier. No sandbox was created.') from None
     from .manager_application import Application
     application = Application(root)
     store = application.store
@@ -361,6 +459,11 @@ def execute(root, key, fd):
             if (not saved or saved.get('kind') != 'creation' or job['status'] != 'admitted'
                     or any(saved[field] != job[field] for field in ('name', 'instance', 'revision', 'operation_digest'))):
                 raise ValueError('The creation admission changed. No sandbox was created; review the current draft.')
+            if saved.get('credential_commitment'):
+                if verifier is None or not hmac.compare_digest(manager_connections.commitment(verifier, saved['operation_digest'], keys), saved['credential_commitment']):
+                    raise ValueError('The private creation input differs from its reviewed search connections. No sandbox was created.')
+            elif envelope is not None:
+                raise ValueError('This creation review did not authorize a private search-key handoff. No sandbox was created.')
             check_inputs(application, saved)
             draft = saved['plan']['draft']
             if job.get('cancel_requested'):
@@ -370,7 +473,7 @@ def execute(root, key, fd):
             if not job.get('cancel_requested'):
                 watcher = threading.Thread(target=watch_cancel, name='factory-web-create-cancel')
                 watcher.start()
-            application.service.create(draft, None, lambda line: print(manager_lifecycle.diagnostic(line), flush=True), cancellation=controller)
+            application.service.create(draft, keys or None, lambda line: print(manager_lifecycle.diagnostic(line), flush=True), cancellation=controller)
             confirmed = True
             done.set()
             if watcher:
@@ -412,9 +515,16 @@ def execute(root, key, fd):
 def main():
     try:
         root, key, fd = sys.argv[1:]
-        if sys.stdin.read() != 'run\n':
-            raise ValueError('Creation did not receive its trusted startup handoff. No sandbox was created.')
-        execute(root, key, int(fd))
+        from .manager_connections import INPUT_LIMIT
+        raw = sys.stdin.buffer.read(INPUT_LIMIT + 1)
+        if len(raw) > INPUT_LIMIT:
+            raise ValueError('The private creation startup input is too large. No sandbox was created.')
+        envelope = None
+        if raw != b'run\n':
+            envelope = json.loads(raw)
+            if not isinstance(envelope, dict):
+                raise ValueError('Creation did not receive its trusted startup object. No sandbox was created.')
+        execute(root, key, int(fd), envelope)
     except Exception as error:
         print(manager_lifecycle.diagnostic(str(error)), file=sys.stderr, flush=True)
         raise SystemExit(1) from None

@@ -14,7 +14,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from playwright.sync_api import expect, sync_playwright
-from ai_sandbox_factory import manager, manager_application, prompt_library, sandbox, editor_settings
+from ai_sandbox_factory import manager, manager_application, prompt_library, sandbox, editor_settings, operations
+from ai_sandbox_factory.sandbox_options import write_json
 
 
 def check_prompt_request(config, expected, excluded, output):
@@ -82,6 +83,12 @@ def check(output):
     with tempfile.TemporaryDirectory(prefix='factory-browser-creation-') as temporary, ExitStack() as cleanup:
         root = Path(temporary)
         cleanup.enter_context(patch.dict(os.environ, {'SANDBOX_REGISTRY_DIR': str(root / 'library')}))
+        cleanup.enter_context(patch.dict(os.environ, {'XDG_CONFIG_HOME': str(root / 'host-config')}))
+        defaults = operations.load_defaults()
+        defaults['options']['scheduling'] = False
+        search = {'enabled': False, 'mode': 'openai', 'providers': {
+            'openai': {'endpoint': 'https://search.fixture.test/v1', 'has_key': True}}}
+        operations.save_defaults_with_search(defaults, search, {'openai': 'synthetic-browser-search-credential'})
         key = prompt_library.save('Research fixture', 'Use original sources.\nInclude publication dates.')
         selected_prompt = prompt_library.entries()[key]
         choice = 'library:' + key + ':' + prompt_library.revision(selected_prompt)
@@ -181,6 +188,14 @@ def check(output):
                         return job
                     jobs = [submit()]
                     config = json.loads((state_root / names[0] / 'config.json').read_text())
+                    assert config['options']['scheduling'] is False, 'New omitted the saved workstation choice'
+                    service = operations.Service(state_root)
+                    try:
+                        assert service.search_status(names[0]) == {'openai': True}, 'New did not install its selected saved search key'
+                    finally:
+                        service.close()
+                    defaults['options']['scheduling'] = True
+                    write_json(operations.defaults_path(), defaults)
                     assert prompt_library.selection(state_root / names[0]) == selected_prompt
                     model_calls = check_prompt_request(config, selected_prompt['text'], custom_prompt['text'], output)
                     dev = sandbox.names(config)[0]
@@ -210,6 +225,12 @@ def check(output):
                     expect(page.get_by_role('heading', name='Review new sandbox', exact=True)).to_be_visible()
                     jobs.append(submit())
                     copied = json.loads((state_root / names[1] / 'config.json').read_text())
+                    assert copied['options']['scheduling'] is False, 'Copy replaced source settings with workstation defaults'
+                    service = operations.Service(state_root)
+                    try:
+                        assert service.search_status(names[1]) == {'openai': False}, 'Copy inherited a workstation search key'
+                    finally:
+                        service.close()
                     subprocess.run(['podman', 'exec', sandbox.names(copied)[0], 'test', '!', '-e', '/home/node/.copy-sentinel'], check=True)
                     assert copied['workspace'] == str(second)
                     assert not copied.get('env_file')
@@ -367,6 +388,9 @@ def check(output):
                     command('delete', name)
             assert (first / 'user.txt').read_text() == 'Keep source project.'
             assert (second / 'user.txt').read_text() == 'Keep copy project.'
+            for path in (state_root / '.manager').rglob('*'):
+                if path.is_file():
+                    assert b'synthetic-browser-search-credential' not in path.read_bytes(), 'A manager record exposed the private search key'
 
 
 if __name__ == '__main__':

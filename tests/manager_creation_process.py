@@ -35,6 +35,10 @@ def leaf():
     value = json.load(sys.stdin)
     root = Path(value['state'])
     draft = value['draft']
+    if value.get('key'):
+        if value['key'] != {'openai': 'synthetic-search-credential'}:
+            raise ValueError('The search-key fixture received different private input.')
+        (root / 'search-key-received').touch()
     state = root / draft['name']
     with patch.object(operation_locks, 'private_runtime_dir', return_value=root / 'locks'), \
             operation_locks.sandbox(draft['name'], 'finish synthetic creation for'):

@@ -151,7 +151,7 @@ def secrets(args, value=None):
     return value
 
 
-def complete_draft(value, args, *, staged_inputs=None):
+def complete_draft(value, args, *, staged_inputs=None, defaults=None):
     if not isinstance(value, dict) or set(value) - REQUEST_FIELDS:
         invalid = sorted(set(value) - REQUEST_FIELDS) if isinstance(value, dict) else ['not an object']
         raise ValueError(f'Unknown creation fields: {", ".join(invalid)}. Use the documented CLI creation fields.')
@@ -173,7 +173,8 @@ def complete_draft(value, args, *, staged_inputs=None):
         raise ValueError('Creation field profile must be an installed profile name or folder path.')
     if 'credential_refs' in value and any(not isinstance(ref, str) for ref in value['credential_refs'].values()):
         raise ValueError('credential_refs must map provider IDs to saved key reference strings.')
-    baseline = operations.load_defaults() if getattr(args, 'use_defaults', False) else copy.deepcopy(operations.DEFAULT_SETTINGS)
+    baseline = (copy.deepcopy(defaults) if defaults is not None else
+                operations.load_defaults() if getattr(args, 'use_defaults', False) else copy.deepcopy(operations.DEFAULT_SETTINGS))
     if not getattr(args, 'use_defaults', False):
         baseline.update(memory=None, primary_agent='pi', primary_auth=primary_workspace.DEFAULT_AUTH,
                         library_skills=[], open_editor=False, editor={**editor_settings.DEFAULTS})

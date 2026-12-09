@@ -12,7 +12,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from ai_sandbox_factory import creation, host_platform, manager_creation, manager_lifecycle, manager_store, operation_locks, operations, prompt_controls, prompt_library, sandbox
+from ai_sandbox_factory import creation, host_platform, manager_creation, manager_lifecycle, manager_store, operation_locks, operations, prompt_controls, prompt_library, registry, sandbox, web_access
 from ai_sandbox_factory.manager_store import sandbox_instance
 from ai_sandbox_factory.sandbox_options import write_json
 import test_manager as fixture
@@ -21,6 +21,7 @@ import test_manager as fixture
 class Creation(unittest.TestCase):
     def setUp(self):
         fixture.ManagerFixture.setUp(self)
+        self.enterContext(patch.dict(os.environ, {'XDG_CONFIG_HOME': str(self.root / 'host-config')}))
         self.controller_type = creation.Creation
         temporary = tempfile.TemporaryDirectory(prefix='factory-manager-project-')
         self.addCleanup(temporary.cleanup)
@@ -69,6 +70,194 @@ class Creation(unittest.TestCase):
             self.app.creation_apply(body, 'other')
         launched.assert_not_called()
         self.assertEqual(self.app.draft(saved['id'])['revision'], 1)
+
+    def test_new_inherits_workstation_choices_and_worker_keeps_the_reviewed_snapshot(self):
+        defaults = operations.load_defaults()
+        defaults['options'].update(approval='manual', scheduling=False)
+        write_json(operations.defaults_path(), defaults)
+        _, review, body = self.reviewed()
+        draft = self.app.store.get('reviews', review['id'])['plan']['draft']
+        self.assertEqual(draft['options']['approval'], 'manual')
+        self.assertFalse(draft['options']['scheduling'])
+        self.assertIn('manual', json.dumps(review))
+        defaults['options']['approval'] = 'automatic'
+        write_json(operations.defaults_path(), defaults)
+
+        def leaf(service, candidate, key, token, log):
+            self.assertEqual(candidate['options']['approval'], 'manual')
+            self.assertFalse(candidate['options']['scheduling'])
+            self.leaf(service, candidate, key, token, log)
+
+        result = self.run_worker(body, leaf)
+        self.assertEqual(result['status'], 'succeeded', result.get('error'))
+
+    def test_copy_uses_source_choices_instead_of_workstation_defaults(self):
+        defaults = operations.load_defaults()
+        defaults['options']['approval'] = 'manual'
+        write_json(operations.defaults_path(), defaults)
+        config = {**self.config, 'profile': sandbox.load_profile('base'),
+                  'workspace': str(self.workspace), 'options': {'approval': 'automatic'}}
+        write_json(self.state / 'config.json', config)
+        values = self.app.creation_template({'source': 'example'})['values']
+        values.update(name='copied', workspace=str(self.workspace))
+        _, review, _ = self.reviewed(values)
+        self.assertEqual(self.app.store.get('reviews', review['id'])['plan']['draft']['options']['approval'], 'automatic')
+
+    def test_new_can_clear_default_paths_and_local_models_before_validation(self):
+        defaults = operations.load_defaults()
+        defaults.update(local_model_ports='18080', model_providers={'local': {}},
+                        env_file=str(self.root / 'removed.env'), pi_config=str(self.root / 'removed-seed'))
+        write_json(operations.defaults_path(), defaults)
+        for network in ('allowlist', 'unrestricted'):
+            with self.subTest(network=network):
+                _, review, _ = self.reviewed({**self.values, 'network': network, 'env_file': '', 'pi_config': ''})
+                draft = self.app.store.get('reviews', review['id'])['plan']['draft']
+                self.assertFalse(draft['env_file'])
+                self.assertFalse(draft['pi_config'])
+                self.assertFalse(draft['local_model_ports'])
+                self.assertNotIn('local', draft['model_providers'])
+                self.assertNotIn('local-model.internal', draft['allowlist'])
+
+    def test_native_agent_new_omits_pi_only_workstation_choices(self):
+        defaults = operations.load_defaults()
+        defaults.update(subagents=True, local_model_ports='18080', model_providers={'local': {}})
+        write_json(operations.defaults_path(), defaults)
+        _, review, _ = self.reviewed({**self.values, 'primary_agent': 'codex'})
+        draft = self.app.store.get('reviews', review['id'])['plan']['draft']
+        self.assertFalse(draft['subagents'])
+        self.assertFalse(draft['model_providers'])
+        self.assertFalse(draft['local_model_ports'])
+
+    def search_defaults(self):
+        defaults = operations.load_defaults()
+        search = {'enabled': False, 'mode': 'openai', 'providers': {
+            'openai': {'endpoint': 'https://search.fixture.test/v1', 'has_key': True}}}
+        operations.save_defaults_with_search(defaults, search, {'openai': 'synthetic-search-credential'})
+        return search
+
+    def test_search_key_rotation_requires_review_before_admission_and_keeps_draft(self):
+        search = self.search_defaults()
+        saved, review, body = self.reviewed()
+        web_access.save_keys(operations.search_keys_path(), search, {'openai': 'synthetic-rotated-credential'})
+        with patch.object(manager_lifecycle, 'launch') as launch, self.assertRaisesRegex(ValueError, 'keys changed'):
+            self.app.creation_apply(body, 'session')
+        launch.assert_not_called()
+        self.assertEqual(self.app.store.list('jobs'), [])
+        self.assertEqual(self.app.draft(saved['id'])['revision'], 1)
+        self.assertFalse((self.root / self.values['name']).exists())
+
+    def test_search_key_endpoint_mismatch_clears_readiness_without_private_handoff(self):
+        self.search_defaults()
+        write_json(operations.search_keys_path(), {'openai': {'endpoint': 'https://other.fixture.test/v1', 'key': 'synthetic-search-credential'}})
+        _, review, _ = self.reviewed()
+        saved = self.app.store.get('reviews', review['id'])
+        self.assertFalse(saved['plan']['draft']['options']['web_access']['providers']['openai']['has_key'])
+        self.assertNotIn('credential_commitment', saved)
+
+    def test_private_search_key_reaches_creation_and_stays_out_of_manager_records(self):
+        self.search_defaults()
+        _, review, body = self.reviewed()
+        private = self.app.store.get('reviews', review['id'])
+        self.assertTrue(private['plan']['draft']['options']['web_access']['providers']['openai']['has_key'])
+
+        def leaf(service, candidate, key, token, log):
+            self.assertEqual(key, {'openai': 'synthetic-search-credential'})
+            self.leaf(service, candidate, key, token, log)
+
+        result = self.run_worker(body, leaf)
+        self.assertEqual(result['status'], 'succeeded', result.get('error'))
+        for path in self.app.store.path.rglob('*'):
+            if path.is_file():
+                self.assertNotIn(b'synthetic-search-credential', path.read_bytes(), str(path))
+        with patch.object(manager_lifecycle, 'launch', side_effect=AssertionError('Repeated creation')):
+            self.app._credential_review_key = b'x' * 32
+            self.assertEqual(self.app.creation_apply(body, 'session')['status'], 'succeeded')
+
+    def test_copy_and_native_agent_do_not_read_workstation_search_keys(self):
+        self.search_defaults()
+        config = {**self.config, 'profile': sandbox.load_profile('base'), 'workspace': str(self.workspace)}
+        write_json(self.state / 'config.json', config)
+        values = self.app.creation_template({'source': 'example'})['values']
+        values.update(name='copied', workspace=str(self.workspace))
+        with patch.object(web_access, 'saved_keys', side_effect=AssertionError('Read workstation keys outside Pi New')):
+            for candidate in (values, {**self.values, 'primary_agent': 'codex'}):
+                self.reviewed(candidate)
+
+    def test_new_keeps_the_independent_local_speech_gateway_rule(self):
+        defaults = operations.load_defaults()
+        defaults['options'].update(voice_input=True, voice_input_source='local',
+                                   voice_input_port='8021', voice_input_model='synthetic-speech')
+        write_json(operations.defaults_path(), defaults)
+        for ports in ('', '18080'):
+            with self.subTest(chat_ports=ports):
+                _, review, _ = self.reviewed({**self.values, 'local_model_ports': ports})
+                draft = self.app.store.get('reviews', review['id'])['plan']['draft']
+                rules = sandbox.parse_rules(draft['allowlist'])
+                self.assertIn(('local-model.internal', 8021), rules)
+                if ports:
+                    self.assertIn(('local-model.internal', 18080), rules)
+
+    def test_new_and_copy_keep_a_selected_local_provider_with_its_chat_port(self):
+        from ai_sandbox_factory import model_providers
+        defaults = operations.load_defaults()
+        defaults.update(local_model_ports='18080', model_providers={'local': {}})
+        write_json(operations.defaults_path(), defaults)
+        _, review, _ = self.reviewed({**self.values, 'local_model_ports': '18080'})
+        draft = self.app.store.get('reviews', review['id'])['plan']['draft']
+        self.assertIn('local', draft['model_providers'])
+        config = {**self.config, 'profile': sandbox.load_profile('base'), 'workspace': str(self.workspace),
+                  'local_model_ports': '18080', 'model_providers': model_providers.prepare({'local': {}}, self.state)}
+        write_json(self.state / 'config.json', config)
+        (self.state / 'allowlist.txt').write_text('local-model.internal:18080\n')
+        values = self.app.creation_template({'source': 'example'})['values']
+        values.update(name='copied', workspace=str(self.workspace))
+        _, review, _ = self.reviewed(values)
+        draft = self.app.store.get('reviews', review['id'])['plan']['draft']
+        self.assertIn('local', draft['model_providers'])
+        self.assertIn(('local-model.internal', 18080), sandbox.parse_rules(draft['allowlist']))
+
+    def test_private_defaults_are_rejected_before_review_storage_without_echo(self):
+        with patch.dict(os.environ, {'SANDBOX_REGISTRY_DIR': str(self.root / 'library')}):
+            source = self.root / 'provider-source'
+            source.mkdir()
+            (source / 'adapter.mjs').write_text('export default () => ({models: []});\n')
+            write_json(source / 'provider.json', {'name': 'fixture', 'entry': 'adapter.mjs', 'settings': {
+                'key': {'type': 'secret'}, 'endpoint': {'type': 'text', 'network': True}}})
+            registry.add('provider', 'fixture', str(source))
+            baseline = operations.load_defaults()
+            for inherited in ({'model_providers': {'fixture': {'key': 'synthetic-private-value'}}},
+                              {'model_providers': {'fixture': {'endpoint': 'https://user:synthetic-private-value@fixture.test'}}},
+                              {'skill_repo': 'https://user:synthetic-private-value@fixture.test/repo'}):
+                defaults = json.loads(json.dumps(baseline))
+                defaults.update(inherited)
+                write_json(operations.defaults_path(), defaults)
+                with self.subTest(field=next(iter(inherited))), self.assertRaises(ValueError) as raised:
+                    self.reviewed()
+                self.assertNotIn('synthetic-private-value', str(raised.exception))
+                self.assertEqual(self.app.store.list('reviews'), [])
+                for path in self.app.store.path.rglob('*.json'):
+                    self.assertNotIn(b'synthetic-private-value', path.read_bytes(), str(path))
+            permitted = json.loads(json.dumps(baseline))
+            permitted['model_providers'] = {'fixture': {'endpoint': 'https://models.fixture.test/v1'}}
+            write_json(operations.defaults_path(), permitted)
+            _, review, _ = self.reviewed()
+            draft = self.app.store.get('reviews', review['id'])['plan']['draft']
+            self.assertIn(('models.fixture.test', 443), sandbox.parse_rules(draft['allowlist']))
+            self.assertIn('models.fixture.test:443', json.dumps(review))
+
+    def test_private_search_keys_obey_the_actual_search_receiver_validation(self):
+        for secret in ('synthetic\tkey', '\x1fsynthetic', 'synthetic\x7f'):
+            with self.subTest(control=repr(secret)), self.assertRaisesRegex(ValueError, 'without control characters'):
+                manager_creation.private_keys({'openai': secret})
+
+    def test_non_object_startup_input_is_rejected_before_creating_state(self):
+        for raw in (b'null', b'[]', b'true'):
+            state = self.root / 'invalid-startup'
+            result = subprocess.run([sys.executable, '-m', 'ai_sandbox_factory.manager_creation',
+                str(state), secrets.token_hex(16), '0'], input=raw, capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(b'trusted startup object', result.stderr)
+            self.assertFalse(state.exists())
 
     def test_local_model_ports_compile_the_required_provider_and_reviewed_destinations(self):
         saved, review, body = self.reviewed({**self.values, 'local_model_ports': '18080,18081'})
@@ -242,12 +431,12 @@ class Creation(unittest.TestCase):
         self.assertEqual((self.workspace / 'user.txt').read_text(), 'Keep this work.')
 
     def run_worker(self, body, leaf, *, cancel=False):
-        def launch(store, job, fd):
+        def launch(store, job, fd, *, private_input=None):
             if cancel:
                 self.app.cancel_creation(job['id'])
             with patch.object(self.controller_type, '_worker', side_effect=leaf):
                 try:
-                    manager_creation.execute(store.root, job['id'], os.dup(fd))
+                    manager_creation.execute(store.root, job['id'], os.dup(fd), json.loads(private_input) if private_input else None)
                 except (ValueError, OSError, creation.Cancelled, creation.StopFailed):
                     pass
         with patch.object(manager_lifecycle, 'launch', side_effect=launch):
@@ -449,6 +638,8 @@ class Creation(unittest.TestCase):
         self.assertEqual(sandbox_instance(self.root / self.values['name']), self.app.store.get('jobs', review['id'])['instance'])
 
     def detached(self, mode):
+        if mode == 'keys':
+            self.search_defaults()
         saved, review, body = self.reviewed()
         os.mkfifo(self.root / 'release.fifo')
         helper = Path(__file__).with_name('manager_creation_process.py').resolve()
@@ -493,6 +684,8 @@ class Creation(unittest.TestCase):
                 expected = 'uncertain' if mode == 'kill' else 'succeeded'
                 wait_for(lambda: self.app.job(job['id'])['status'] == expected, 'Creation did not publish the expected terminal result')
                 self.assertTrue((self.root / 'leaf-completed').exists())
+                if mode == 'keys':
+                    self.assertTrue((self.root / 'search-key-received').exists())
                 if mode == 'kill':
                     self.assertIn('exact partial creation', self.app.job(job['id'])['error'])
                 else:
@@ -514,6 +707,9 @@ class Creation(unittest.TestCase):
 
     def test_real_detached_creation_worker_and_owned_child_publish_success(self):
         self.detached('success')
+
+    def test_real_detached_search_keys_pass_through_both_owned_stdin_handoffs(self):
+        self.detached('keys')
 
     def test_real_detached_creation_cancellation_stops_child_and_cleans_owned_resources(self):
         self.detached('cancel')

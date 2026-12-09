@@ -45,6 +45,8 @@ manager does not create example sandboxes or seed fictitious running containers.
 Choose **New sandbox**, enter an existing workspace folder, and choose the coding
 agent, profile, resources, networking and editor. Resources also accepts an optional
 environment file and, for Pi, a settings folder used to seed its private home.
+New starts from your saved workstation defaults. The review includes retained
+choices, including independent local speech settings and skill sources.
 The Pi folder needs a valid `models.json` for restricted networking. These host paths
 are left empty when copying a sandbox; file-upload permission is retained.
 Choose a Library prompt add-on,
@@ -57,6 +59,10 @@ a hosted provider. Other dedicated connection forms still use the terminal manag
 **Saved creation drafts** resumes an acknowledged draft. **Back to editing**
 keeps it. **Discard draft…** asks before removing that exact draft. Creation
 and settings drafts remain separate.
+
+For a new Pi sandbox, selected saved Web Search keys are reused only for matching
+providers and endpoints. They travel privately to the creation worker. If a selected
+key changes after review, review the retained draft again before creating it.
 
 **More actions → Copy settings** starts from the source’s applied package
 snapshots. Choose a new name and workspace. The review includes retained choices;
