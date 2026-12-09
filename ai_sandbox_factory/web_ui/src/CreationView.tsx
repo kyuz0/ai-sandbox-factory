@@ -3,6 +3,7 @@ import { type RefObject, useEffect, useRef, useState } from "react";
 import { APIError, api, newID } from "./api";
 import { DraftQueue } from "./draftQueue";
 import { ControlFields } from "./Fields";
+import { groupSummary } from "./forms";
 import { DiscardDialog } from "./SettingsView";
 import type { Control, Draft, Field, Job, Values } from "./types";
 import { useFooterSpace } from "./useFooterSpace";
@@ -50,6 +51,10 @@ export function CreationView({
 	const [submitted, setSubmitted] = useState(false);
 	const admissionPending = useRef(false);
 	const [discard, setDiscard] = useState(false);
+	const [expanded, setExpanded] = useState<Record<string, boolean>>({
+		Sandbox: true,
+		Folders: true,
+	});
 	const invocation = useRef(newID());
 	const live = useRef(true);
 	const footer = useFooterSpace();
@@ -503,9 +508,25 @@ export function CreationView({
 					) : null}
 					<fieldset disabled={busy || !metadata}>
 						{groups.map((group) => (
-							<section className="form-section" key={group.label}>
-								<h2>{group.label}</h2>
+							<details
+								className="form-section creation-group"
+								key={group.label}
+								open={expanded[group.label] ?? false}
+								onToggle={(event) => {
+									const open = event.currentTarget.open;
+									setExpanded((current) =>
+										current[group.label] === open
+											? current
+											: { ...current, [group.label]: open },
+									);
+								}}
+							>
+								<summary>
+									<h2>{group.label}</h2>
+									<span>{groupSummary(group.fields, values)}</span>
+								</summary>
 								<ControlFields
+									showHeading={false}
 									control={{
 										id: group.label,
 										category: "creation",
@@ -517,7 +538,7 @@ export function CreationView({
 									edits={{ [group.label]: values }}
 									onChange={(_section, key, value) => change(key, value)}
 								/>
-							</section>
+							</details>
 						))}
 					</fieldset>
 				</>

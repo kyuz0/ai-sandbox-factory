@@ -4,12 +4,19 @@ The native browser manager uses Factory’s saved sandboxes and shared settings
 forms. It runs on an automatically selected IPv4 loopback port. This prototype
 supports inventory, filtering, settings drafts, combined review and background
 settings Apply with saved job results, model-request review and decisions,
-New and Copy, model catalogue and selection controls, and reviewed Start, Stop,
-Open and Delete actions.
+New and Copy, model catalogue and selection controls, reviewed Start, Stop and
+Delete actions, and one-click Open.
 Troubleshooting shows container roles and status, recent logs, profile details
 and guides, and current alerts.
 Starting the web manager does not start
 or stop any sandbox.
+
+Choose **Open** beside a sandbox to start its saved browser editor if needed and
+open it in a new tab. Allow popups for Factory. Progress appears on the button;
+errors offer a retry and a link to Jobs. A retry recovers the same accepted job.
+After a confirmed terminal result, **New Open attempt** explicitly prepares the
+editor again. Closing or navigating the manager keeps accepted jobs in Jobs.
+**Browser access** disconnects the current browser without stopping sandboxes.
 
 ## Troubleshooting
 
@@ -69,6 +76,8 @@ agent, profile, resources, networking and editor. Resources also accepts an opti
 environment file and, for Pi, a settings folder used to seed its private home.
 New starts from your saved workstation defaults. The review includes retained
 choices, including independent local speech settings and skill sources.
+Named sections show their current choices and expand to edit. Collapsing a
+section keeps its draft.
 The Pi folder needs a valid `models.json` for restricted networking. These host paths
 are left empty when copying a sandbox; file-upload permission is retained.
 Choose a Library prompt add-on,

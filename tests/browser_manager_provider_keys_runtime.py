@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from manager_geometry import expand_creation_sections
 from ai_sandbox_factory import inference, manager, manager_application, operation_locks, operations, registry, sandbox
 from ai_sandbox_factory.sandbox_options import write_json
 from local_model_keys import model_server
@@ -78,6 +79,7 @@ def check(output):
             try:
                 page.goto(url)
                 page.get_by_role('button', name='New sandbox', exact=True).click()
+                expand_creation_sections(page)
                 for label, value in (('Sandbox name', name),
                                      ('Memory limit', '4g'), ('Host-local model ports', '')):
                     page.get_by_label(label, exact=True).fill(value)
@@ -174,7 +176,7 @@ def check(output):
                     page.get_by_role('button', name='Sandboxes', exact=True).click()
                     row = page.get_by_role('row').filter(has=page.get_by_text(name, exact=True))
                     row.get_by_label('More actions for ' + name).click()
-                    row.get_by_role('button', name='Provider keys', exact=True).click()
+                    page.get_by_role('menuitem', name='Provider keys', exact=True).click()
                     expect(page.get_by_role('heading', name='Provider keys', exact=True)).to_be_visible()
                 open_keys()
                 provider = 'local-' + str(server.server_port)
@@ -234,7 +236,7 @@ def check(output):
                 page.get_by_role('button', name='Sandboxes', exact=True).click()
                 row = page.get_by_role('row').filter(has=page.get_by_text(name, exact=True))
                 row.get_by_label(f'More actions for {name}').click()
-                row.get_by_role('button', name='Models', exact=True).click()
+                page.get_by_role('menuitem', name='Models', exact=True).click()
                 page.get_by_label('Model source', exact=True).select_option('plugin:fixture-plugin')
                 expect(page.get_by_role('heading', name='Custom adapter setup', exact=True)).to_be_visible()
                 expect(page.get_by_role('button', name='Review catalogue refresh', exact=True)).to_have_count(0)

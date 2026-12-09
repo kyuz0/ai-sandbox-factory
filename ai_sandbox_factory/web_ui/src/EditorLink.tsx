@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import {
+	closeEditorTab,
+	ownsEditorTab,
+	releaseEditorTab,
+	reserveEditorTab,
+} from "./editorTab";
 
 export function EditorLink({ job }: { job: string }) {
 	const [busy, setBusy] = useState(false);
@@ -13,8 +19,14 @@ export function EditorLink({ job }: { job: string }) {
 	}, []);
 	async function open() {
 		if (busy) return;
-		const tab = window.open("about:blank", "_blank");
-		if (!tab) {
+		let owner: ReturnType<typeof reserveEditorTab>;
+		try {
+			owner = reserveEditorTab();
+		} catch (reason) {
+			setError(String(reason));
+			return;
+		}
+		if (!owner) {
 			setError(
 				"The browser blocked the editor tab. Allow new tabs for Factory, then choose Open editor again.",
 			);
@@ -23,21 +35,22 @@ export function EditorLink({ job }: { job: string }) {
 		setBusy(true);
 		setError("");
 		try {
-			tab.opener = null;
 			const result = await api<{ url: string }>(
 				`/api/jobs/${encodeURIComponent(job)}/editor-link`,
 				{},
+				owner.controller.signal,
 			);
-			if (tab.closed)
+			if (owner.controller.signal.aborted || !ownsEditorTab(owner))
 				throw new Error(
 					"The editor tab was closed while its link was being prepared. Choose Open editor again when you are ready.",
 				);
-			tab.location.replace(result.url);
+			owner.tab.location.replace(result.url);
 		} catch (reason) {
-			tab.close();
+			closeEditorTab(owner);
 			if (live.current)
 				setError(reason instanceof Error ? reason.message : String(reason));
 		} finally {
+			releaseEditorTab(owner);
 			if (live.current) setBusy(false);
 		}
 	}

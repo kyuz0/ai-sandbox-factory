@@ -77,7 +77,7 @@ def check(image, output):
                         navigation = page.get_by_role('navigation', name='Main navigation')
                         row = page.get_by_role('row').filter(has=page.get_by_text(name, exact=True))
                         row.get_by_label(f'More actions for {name}', exact=True).click()
-                        row.get_by_role('button', name='Troubleshooting', exact=True).click()
+                        page.get_by_role('menuitem', name='Troubleshooting', exact=True).click()
                         expect(page.get_by_role('heading', name='Troubleshooting', exact=True)).to_be_visible()
                         panel = page.get_by_role('tabpanel')
                         expect(panel.get_by_role('heading', name='Main agent sandbox', exact=True)).to_be_visible()

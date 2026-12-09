@@ -14,6 +14,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from playwright.sync_api import expect, sync_playwright
+from manager_geometry import expand_creation_sections
 from ai_sandbox_factory import manager, manager_application, prompt_library, sandbox, editor_settings, operations
 from ai_sandbox_factory.sandbox_options import write_json
 
@@ -128,6 +129,7 @@ def check(output):
                     page.on('pageerror', lambda error: errors.append(str(error)))
                     page.goto(url)
                     page.get_by_role('button', name='New sandbox', exact=True).click()
+                    expand_creation_sections(page)
                     page.get_by_label('Sandbox name', exact=True).fill(names[0])
                     page.get_by_label('Workspace folder', exact=True).fill(str(first))
                     page.get_by_label('Coding agent', exact=True).select_option('pi')
@@ -150,8 +152,10 @@ def check(output):
                     page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Jobs', exact=True).click()
                     page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Sandboxes', exact=True).click()
                     page.get_by_role('button', name='New sandbox', exact=True).click()
+                    expand_creation_sections(page)
                     page.get_by_text('Saved creation drafts', exact=True).click()
                     page.get_by_role('button', name='Resume ' + names[0], exact=True).click()
+                    expand_creation_sections(page)
                     expect(page.get_by_label('Workspace folder', exact=True)).to_have_value(str(first))
                     expect(page.get_by_label('Prompt add-on', exact=True)).to_have_value(choice)
                     page.get_by_label('Prompt add-on', exact=True).select_option('custom')
@@ -206,7 +210,8 @@ def check(output):
                     page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Sandboxes', exact=True).click()
                     row = page.get_by_role('row').filter(has=page.get_by_text(names[0], exact=True))
                     row.get_by_label('More actions for ' + names[0]).click()
-                    row.get_by_role('button', name='Copy settings', exact=True).click()
+                    page.get_by_role('menuitem', name='Copy settings', exact=True).click()
+                    expand_creation_sections(page)
                     expect(page.get_by_label('Sandbox name', exact=True)).to_have_value('')
                     expect(page.get_by_label('Workspace folder', exact=True)).to_have_value('')
                     expect(page.get_by_label('Prompt add-on', exact=True)).to_have_value('saved:' + prompt_library.revision(selected_prompt))
@@ -218,8 +223,10 @@ def check(output):
                     page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Jobs', exact=True).click()
                     page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Sandboxes', exact=True).click()
                     page.get_by_role('button', name='New sandbox', exact=True).click()
+                    expand_creation_sections(page)
                     page.get_by_text('Saved creation drafts', exact=True).click()
                     page.get_by_role('button', name='Resume ' + names[1], exact=True).click()
+                    expand_creation_sections(page)
                     expect(page.get_by_label('Container profile', exact=True)).to_have_value(config['profile']['path'])
                     page.get_by_role('button', name='Review sandbox', exact=True).click()
                     expect(page.get_by_role('heading', name='Review new sandbox', exact=True)).to_be_visible()
@@ -318,6 +325,7 @@ def check(output):
                     assert prompt_library.entries()[key] == selected_prompt
                     page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Sandboxes', exact=True).click()
                     page.get_by_role('button', name='New sandbox', exact=True).click()
+                    expand_creation_sections(page)
                     page.get_by_label('Sandbox name', exact=True).fill('disposable-draft')
                     page.get_by_role('button', name='Discard draft…', exact=True).click()
                     dialog = page.get_by_role('dialog')

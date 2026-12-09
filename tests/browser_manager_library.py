@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from manager_geometry import assert_action_groups, assert_page_width
 from ai_sandbox_factory import manager, manager_application, prompt_library, registry, sandbox
 from ai_sandbox_factory.sandbox_options import write_json
 
@@ -82,7 +83,7 @@ def check(output):
                     expect(page.get_by_role('button', name='Refresh Library', exact=True)).to_be_enabled()
                 def submit(label):
                     with page.expect_response(lambda response: response.url.endswith('/api/library/apply')) as response:
-                        page.get_by_role('button', name=label, exact=True).click()
+                        page.locator('.library-detail > footer').get_by_role('button', name=label, exact=True).click()
                     assert response.value.status == 200, response.value.text()
                     accepted = response.value.json()
                     card = page.locator(f'[data-job-id="{accepted["id"]}"]')
@@ -128,6 +129,8 @@ def check(output):
                     expect(control).to_be_in_viewport()
                     rectangle = control.bounding_box()
                     assert rectangle and rectangle['width'] > 0 and rectangle['height'] > 0 and rectangle['y'] >= 0 and rectangle['y'] + rectangle['height'] <= 844
+                assert_action_groups(page)
+                assert_page_width(page)
                 last_field = page.get_by_label('Package subdirectory', exact=True)
                 last_field.scroll_into_view_if_needed()
                 rectangle, actions = last_field.bounding_box(), footer.bounding_box()
@@ -150,7 +153,8 @@ def check(output):
                         route.continue_()
                 page.route('**/api/library/apply', lose_reply)
                 page.get_by_role('button', name='Install package', exact=True).click()
-                expect(page.get_by_role('button', name='Retry exact submission', exact=True)).to_be_visible()
+                expect(page.get_by_role('alert')).to_contain_text('Failed to fetch')
+                expect(page.locator('.library-detail > footer').get_by_role('button', name='Retry exact submission', exact=True)).to_be_visible()
                 result = submit('Retry exact submission')
                 assert attempts[0] == attempts[1]
                 assert accepted[0]['id'] == result['id']
@@ -160,6 +164,7 @@ def check(output):
                 old_adapter = (Path(applied['path']) / 'adapter.mjs').read_text()
                 adapter.write_text('export async function run(){return {state:"ready",message:"second"}}\n')
                 library('provider')
+                assert_action_groups(page)
                 page.screenshot(path=str(output / 'packages-desktop.png'))
                 page.get_by_role('button', name='Fetch update for browser-provider', exact=True).click()
                 page.get_by_role('button', name='Review package action', exact=True).click()

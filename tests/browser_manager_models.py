@@ -13,6 +13,7 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from playwright.sync_api import expect, sync_playwright
+from manager_geometry import expand_creation_sections
 from ai_sandbox_factory import manager, manager_application, operations, sandbox
 
 
@@ -77,6 +78,7 @@ def check(output):
                     expect(page).to_have_title('AI Sandbox Factory')
                     milestone('Creating a disposable local-model sandbox through the browser')
                     page.get_by_role('button', name='New sandbox', exact=True).click()
+                    expand_creation_sections(page)
                     for label, value in (('Sandbox name', name), ('Workspace folder', str(workspace)),
                                          ('Memory limit', '4g'), ('Host-local model ports', str(server.server_port))):
                         page.get_by_label(label, exact=True).fill(value)
@@ -111,7 +113,7 @@ def check(output):
                         page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Sandboxes', exact=True).click()
                         row = page.get_by_role('row').filter(has=page.get_by_text(name, exact=True))
                         row.get_by_label('More actions for ' + name).click()
-                        row.get_by_role('button', name='Models', exact=True).click()
+                        page.get_by_role('menuitem', name='Models', exact=True).click()
                         expect(page.get_by_role('heading', name='Models', exact=True)).to_be_visible()
                     pending, seen = {}, set()
                     pattern = '**/models/catalogue'

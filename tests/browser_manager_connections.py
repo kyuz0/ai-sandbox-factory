@@ -14,6 +14,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from manager_geometry import expand_creation_sections
 from ai_sandbox_factory import manager, manager_application, model_providers, operations, sandbox
 from ai_sandbox_factory.sandbox_options import write_json
 
@@ -58,6 +59,7 @@ def check(output, key):
                     page.goto(url)
                     expect(page).to_have_title('AI Sandbox Factory')
                     page.get_by_role('button', name='New sandbox', exact=True).click()
+                    expand_creation_sections(page)
                     for label, value in (('Sandbox name', name), ('Workspace folder', str(workspace)),
                                          ('Memory limit', '4g'), ('Host-local model ports', '')):
                         page.get_by_label(label, exact=True).fill(value)
@@ -86,7 +88,7 @@ def check(output, key):
                         page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Sandboxes', exact=True).click()
                         row = page.get_by_role('row').filter(has=page.get_by_text(name, exact=True))
                         row.get_by_label('More actions for ' + name).click()
-                        row.get_by_role('button', name='Model connections', exact=True).click()
+                        page.get_by_role('menuitem', name='Model connections', exact=True).click()
                         expect(page.get_by_role('heading', name='Model connections', exact=True)).to_be_visible()
                     open_connections()
                     page.get_by_label('Model provider', exact=True).select_option('huggingface')
@@ -234,7 +236,7 @@ def check_render(output):
                     expect(page).to_have_title('AI Sandbox Factory')
                     row = page.get_by_role('row').filter(has=page.get_by_text(name, exact=True))
                     row.get_by_label('More actions for ' + name).click()
-                    row.get_by_role('button', name='Model connections', exact=True).click()
+                    page.get_by_role('menuitem', name='Model connections', exact=True).click()
                     page.get_by_label('Model provider', exact=True).select_option('amazon-bedrock')
                     expect(page.get_by_text('This authentication method uses a sandbox-only key.', exact=False)).to_be_visible()
                     expect(page.get_by_label('Save entered key on this computer as · optional', exact=True)).to_be_disabled()

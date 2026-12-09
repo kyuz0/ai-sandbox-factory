@@ -13,6 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import uvicorn
+from manager_geometry import expand_creation_sections
 from ai_sandbox_factory import manager_application, manager_folders, manager_http
 from ai_sandbox_factory.sandbox_options import write_json
 
@@ -111,6 +112,7 @@ def check(output):
                 try:
                     page.goto(http.pair())
                     page.get_by_role('button', name='New sandbox', exact=True).click()
+                    expand_creation_sections(page)
                     field = page.get_by_label('Workspace folder', exact=True)
                     expect(field).to_have_value('')
                     browse = page.get_by_role('button', name='Browse workspace folder…', exact=True)

@@ -60,7 +60,7 @@ def check(output):
                             page.get_by_role('button', name='Sandboxes', exact=True).click()
                             row = page.get_by_role('row').filter(has=page.get_by_text('example', exact=True))
                             row.get_by_label('More actions for example').click()
-                            row.get_by_role('button', name='Provider keys', exact=True).click()
+                            page.get_by_role('menuitem', name='Provider keys', exact=True).click()
                             expect(page.get_by_role('heading', name='Provider keys', exact=True)).to_be_visible()
                             expect(page.get_by_label('Model provider', exact=True)).to_have_value('local-18080')
                         def submit(button, suffix='/provider-keys/apply'):

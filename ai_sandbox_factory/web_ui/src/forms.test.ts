@@ -3,9 +3,10 @@ import {
 	changedCategories,
 	changedForms,
 	equal,
+	groupSummary,
 	selectedMembers,
 } from "./forms";
-import type { Control } from "./types";
+import type { Control, Field } from "./types";
 
 const controls: Control[] = [
 	{
@@ -38,7 +39,73 @@ const controls: Control[] = [
 	},
 ];
 
+it("collapsed groups describe toggles, rows and instructions without revealing private text", () => {
+	const fields: Field[] = [
+		{ key: "browser", label: "Browser tools", type: "checkbox", value: false },
+		{ key: "folders", label: "Additional folders", type: "rows", value: [] },
+		{ key: "prompt", label: "Instructions", type: "textarea", value: "" },
+		{
+			key: "key",
+			label: "Credential",
+			type: "text",
+			value: "private-value",
+			private: true,
+		},
+		{
+			key: "hidden",
+			label: "Hidden",
+			type: "text",
+			value: "hidden-value",
+			visible_when: { editor: "browser" },
+		},
+	];
+	expect(
+		groupSummary(fields, {
+			browser: true,
+			folders: [{ name: "data", source: "/data", read_only: true }],
+			prompt: "Long user instructions",
+		}),
+	).toBe("Browser tools: On · Additional folders: 1 · Instructions: set");
+	expect(groupSummary(fields.slice(0, 1), {})).toBe("Browser tools: Off");
+});
+
 describe("combined draft contract", () => {
+	it("Add provider stages its explicit membership even when the shared form defaults to included", () => {
+		const provider: Control = {
+			id: "search-provider:searxng",
+			label: "SearXNG",
+			category: "network-settings",
+			action: "add-search-provider",
+			settings_revision: "current",
+			fields: [
+				{
+					key: "included",
+					label: "Include this provider",
+					type: "checkbox",
+					value: true,
+				},
+				{ key: "endpoint", label: "Server URL", type: "text", value: "" },
+			],
+		};
+		expect(changedForms([provider], {})).toEqual([]);
+		expect(
+			changedForms([provider], {
+				[provider.id]: {
+					included: true,
+					endpoint: "https://search.example.test",
+				},
+			}),
+		).toEqual([
+			{
+				section: provider.id,
+				values: {
+					included: true,
+					endpoint: "https://search.example.test",
+					settings_revision: "current",
+				},
+			},
+		]);
+	});
 	it("compares recovered connector rows by fields while preserving row order", () => {
 		const first = { alias: "build", port: 22 };
 		const recovered = { port: 22, alias: "build" };

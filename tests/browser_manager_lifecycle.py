@@ -60,10 +60,10 @@ def check(image, output, open_editor=False):
                     with page.expect_response(lambda response: response.url.endswith('/api/inventory')):
                         page.get_by_role('button', name='Refresh', exact=True).click()
                 def submit(action):
-                    label = {'start': 'Start sandbox', 'stop': 'Stop sandbox', 'delete': 'Delete sandbox', 'open': 'Open editor'}[action]
+                    label = {'start': 'Start sandbox', 'stop': 'Stop sandbox', 'delete': 'Delete sandbox'}[action]
                     if action == 'delete':
                         row().get_by_label(f'More actions for {name}', exact=True).click()
-                        row().get_by_role('button', name=label, exact=True).click()
+                        page.get_by_role('menuitem', name=label, exact=True).click()
                     else:
                         row().get_by_role('button', name=action.capitalize(), exact=True).click()
                     expect(page.get_by_role('heading', name=label, exact=True)).to_be_visible()
@@ -96,18 +96,23 @@ def check(image, output, open_editor=False):
                 opened = None
                 if open_editor:
                     inventory()
-                    opened = submit('open')
-                    card = page.locator(f'[data-job-id="{opened["id"]}"]')
                     links = []
                     page.on('request', lambda request: links.append(request.url) if request.url.endswith('/editor-link') else None)
+                    previous_jobs = len(store.list('jobs'))
                     page.evaluate('() => { window.fixtureRealOpen = window.open; window.open = () => null; }')
-                    card.get_by_role('button', name='Open editor', exact=True).click()
-                    expect(card.get_by_role('alert')).to_contain_text('blocked the editor tab')
+                    row().get_by_role('button', name='Open', exact=True).click()
+                    expect(page.get_by_role('alert')).to_contain_text('Allow popups')
                     assert not links, 'A blocked tab still minted a pairing code'
+                    assert len(store.list('jobs')) == previous_jobs, 'A blocked popup submitted an Open operation'
                     page.evaluate('() => { window.open = window.fixtureRealOpen; delete window.fixtureRealOpen; }')
                     assert len(page.context.pages) == 1, 'Restoring the native opener created an unrelated tab'
-                    with page.expect_response(lambda response: response.url.endswith('/editor-link')) as link_response, page.expect_popup() as popup:
-                        card.get_by_role('button', name='Open editor', exact=True).click()
+                    with page.expect_response(lambda response: response.url.endswith('/lifecycle-apply')) as admission, page.expect_response(lambda response: response.url.endswith('/editor-link'), timeout=180000) as link_response, page.expect_popup() as popup:
+                        row().get_by_role('button', name='Open', exact=True).click()
+                    assert admission.value.status == 200, admission.value.text()
+                    opened = store.get('jobs', admission.value.json()['id'])
+                    assert opened['status'] == 'succeeded', opened
+                    expect(page.get_by_role('heading', name='Sandboxes', exact=True)).to_be_visible()
+                    expect(page.get_by_role('heading', name='What will happen', exact=True)).to_have_count(0)
                     editor = popup.value
                     editor.on('pageerror', lambda error: errors.append(str(error)))
                     response = link_response.value
@@ -153,6 +158,20 @@ def check(image, output, open_editor=False):
                     assert public.locator('#editor').get_attribute('src') in (None, ''), 'An unpaired navigation received the editor frame'
                     public.close()
                     editor.close()
+                    page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Jobs', exact=True).click()
+                    card = page.locator(f'[data-job-id="{opened["id"]}"]')
+                    links.clear()
+                    page.evaluate('() => { window.fixtureRealOpen = window.open; window.open = () => null; }')
+                    card.get_by_role('button', name='Open editor', exact=True).click()
+                    expect(card.get_by_role('alert')).to_contain_text('blocked the editor tab')
+                    assert not links, 'Jobs minted a pairing code for a blocked popup'
+                    page.evaluate('() => { window.open = window.fixtureRealOpen; delete window.fixtureRealOpen; }')
+                    assert len(page.context.pages) == 1
+                    with page.expect_popup() as retry:
+                        card.get_by_role('button', name='Open editor', exact=True).click()
+                    expect(retry.value.frame_locator('#editor').locator('.monaco-workbench')).to_be_visible(timeout=90000)
+                    assert retry.value.evaluate('window.opener === null')
+                    retry.value.close()
                 inventory()
                 stopped = submit('stop')
                 assert engine('inspect', '--format', '{{.State.Running}}', container) == 'false'
@@ -173,7 +192,7 @@ def check(image, output, open_editor=False):
                 report.write_text(json.dumps({'status': 'passed', 'jobs': [value['id'] for value in (started, stopped, resumed, deleted)],
                     'editor_opened': bool(opened),
                     'flows': ['actual CLI saved configuration', 'browser Start', 'actual readiness', 'browser Stop',
-                              *(['real toolbar and FrostPi home/composer', 'one tab without opener', 'unpaired navigation denied'] if opened else []),
+                              *(['one-click Open without review', 'blocked Open submits nothing', 'real toolbar and FrostPi home/composer', 'one tab without opener', 'Jobs Open retry', 'unpaired navigation denied'] if opened else []),
                               'same-container resume', 'private home preserved', 'named deletion confirmation',
                               'workspace and drafts kept', 'terminal result after deletion', 'owned resources removed'],
                     'model_calls': 0, 'console_errors': errors}, indent=2) + '\n')

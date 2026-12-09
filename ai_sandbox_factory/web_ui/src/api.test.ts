@@ -2,12 +2,99 @@ import { afterEach, expect, test, vi } from "vitest";
 import {
 	APIError,
 	api,
+	clearCopiedManagerSession,
+	clearOpenSubmission,
 	pair,
 	readLibrarySubmission,
+	readOpenSubmission,
 	saveLibrarySubmission,
+	saveOpenSubmission,
 } from "./api";
 
 afterEach(() => vi.unstubAllGlobals());
+
+test("Open retries stay bound to their root and sandbox and retain uncertain records", async () => {
+	const records = new Map<string, string>();
+	const storage: Storage = {
+		get length() {
+			return records.size;
+		},
+		clear: () => records.clear(),
+		key: (index: number) => [...records.keys()][index] ?? null,
+		getItem: (key: string) => records.get(key) ?? null,
+		setItem: (key: string, value: string) => records.set(key, value),
+		removeItem: (key: string) => records.delete(key),
+	};
+	vi.stubGlobal("sessionStorage", storage);
+	vi.stubGlobal("history", { replaceState: vi.fn() });
+	vi.stubGlobal("location", {
+		hash: "#pair=synthetic",
+		pathname: "/",
+		search: "",
+	});
+	const connect = async (root: string) => {
+		vi.stubGlobal(
+			"fetch",
+			vi
+				.fn()
+				.mockResolvedValue(
+					new Response(
+						JSON.stringify({ root, token: "synthetic", build: "fixture" }),
+					),
+				),
+		);
+		await pair();
+	};
+	const receipt = {
+		name: "first",
+		body: {
+			review: "a".repeat(32),
+			instance: "b".repeat(32),
+			invocation: "c".repeat(32),
+			confirmation: "" as const,
+		},
+	};
+	await connect("root-a");
+	saveOpenSubmission(receipt);
+	expect(readOpenSubmission("other")).toBeNull();
+	await connect("root-b");
+	expect(readOpenSubmission("first")).toBeNull();
+	await connect("root-a");
+	expect(readOpenSubmission("first")).toEqual(receipt);
+	const newer = {
+		...receipt,
+		body: { ...receipt.body, invocation: "d".repeat(32) },
+	};
+	saveOpenSubmission(newer);
+	clearOpenSubmission(receipt);
+	expect(readOpenSubmission("first")).toEqual(newer);
+	const key = "factory-manager-open-v1:root-a:first";
+	for (const malformed of [
+		"{incomplete",
+		JSON.stringify({ ...receipt, name: "wrong" }),
+		JSON.stringify({ ...receipt, body: null }),
+	]) {
+		records.set(key, malformed);
+		expect(() => readOpenSubmission("first")).toThrow();
+		expect(() => clearOpenSubmission(receipt)).toThrow();
+		expect(records.get(key)).toBe(malformed);
+	}
+	saveOpenSubmission(newer);
+	clearCopiedManagerSession(storage);
+	expect(records.has("factory-manager-session-v1")).toBe(false);
+	expect(readOpenSubmission("first")).toEqual(newer);
+	clearOpenSubmission(newer);
+	expect(readOpenSubmission("first")).toBeNull();
+	vi.stubGlobal("sessionStorage", {
+		...storage,
+		setItem: () => {
+			throw new Error("Synthetic storage failure");
+		},
+	});
+	expect(() => saveOpenSubmission(receipt)).toThrow(
+		"Synthetic storage failure",
+	);
+});
 
 test("uncertain Library submissions survive root changes without sharing retry bodies", async () => {
 	const records = new Map<string, string>();

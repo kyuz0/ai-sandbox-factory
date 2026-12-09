@@ -1,5 +1,12 @@
 import { ChevronDown } from "lucide-react";
-import { Fragment, type ReactNode, useId, useState } from "react";
+import {
+	Fragment,
+	type ReactNode,
+	useEffect,
+	useId,
+	useRef,
+	useState,
+} from "react";
 import { DirectoryPicker } from "./DirectoryPicker";
 import { EmbeddingModels } from "./EmbeddingModels";
 import { FolderGrants } from "./FolderGrants";
@@ -143,25 +150,43 @@ function FieldInput({
 	const disabled = Boolean(field.depends && !values[field.depends]);
 	if (field.type === "rows" && field.row_kind === "folders")
 		return (
-			<fieldset className="field">
+			<fieldset
+				className="field"
+				data-field={field.key}
+				data-field-type={field.type}
+				aria-describedby={field.help ? `${id}-help` : undefined}
+			>
 				<legend>{field.label}</legend>
 				<FolderGrants
 					rows={folderRows(value) ? value : []}
 					onChange={onChange}
 				/>
-				{field.help ? <p className="field-help">{field.help}</p> : null}
+				{field.help ? (
+					<p className="field-help" id={`${id}-help`}>
+						{field.help}
+					</p>
+				) : null}
 			</fieldset>
 		);
 	if (field.type === "rows" && field.columns?.length)
 		return (
-			<fieldset className="field">
+			<fieldset
+				className="field"
+				data-field={field.key}
+				data-field-type={field.type}
+				aria-describedby={field.help ? `${id}-help` : undefined}
+			>
 				<legend>{field.label}</legend>
 				<SettingRows
 					field={field}
 					rows={settingsRows(value) ? value : []}
 					onChange={onChange}
 				/>
-				{field.help ? <p className="field-help">{field.help}</p> : null}
+				{field.help ? (
+					<p className="field-help" id={`${id}-help`}>
+						{field.help}
+					</p>
+				) : null}
 			</fieldset>
 		);
 	if (field.type === "multi")
@@ -178,11 +203,16 @@ function FieldInput({
 			/>
 		);
 	return (
-		<div className={`field ${disabled ? "field-disabled" : ""}`}>
+		<div
+			className={`field ${disabled ? "field-disabled" : ""}`}
+			data-field={field.key}
+			data-field-type={field.type}
+		>
 			{field.type === "checkbox" ? (
 				<label className="toggle-label" htmlFor={id}>
 					<input
 						id={id}
+						aria-describedby={field.help ? `${id}-help` : undefined}
 						type="checkbox"
 						role="switch"
 						aria-checked={Boolean(value)}
@@ -198,6 +228,7 @@ function FieldInput({
 					{field.type === "select" ? (
 						<select
 							id={id}
+							aria-describedby={field.help ? `${id}-help` : undefined}
 							value={String(value)}
 							disabled={disabled}
 							onChange={(event) => onChange(event.target.value)}
@@ -216,6 +247,7 @@ function FieldInput({
 					) : field.type === "textarea" ? (
 						<textarea
 							id={id}
+							aria-describedby={field.help ? `${id}-help` : undefined}
 							value={String(value)}
 							disabled={disabled}
 							rows={3}
@@ -224,6 +256,7 @@ function FieldInput({
 					) : (
 						<input
 							id={id}
+							aria-describedby={field.help ? `${id}-help` : undefined}
 							type={field.type === "password" ? "password" : "text"}
 							autoComplete={
 								field.type === "password" ? "new-password" : undefined
@@ -297,11 +330,13 @@ export function ControlFields({
 	sandbox,
 	edits,
 	onChange,
+	showHeading = true,
 }: {
 	control: Control;
 	sandbox?: { name: string; instance: string };
 	edits: Record<string, Values>;
 	onChange: (section: string, key: string, value: Value) => void;
+	showHeading?: boolean;
 }) {
 	const values: Values = Object.fromEntries(
 		control.fields.map((field) => [
@@ -312,6 +347,22 @@ export function ControlFields({
 	const grouped = new Set(
 		control.fields.filter((field) => field.group).map((field) => field.group),
 	);
+	const [choosingProvider, setChoosingProvider] = useState(false);
+	const providerPicker = useRef<HTMLDivElement>(null);
+	const [providerFocus, setProviderFocus] = useState("");
+	useEffect(() => {
+		if (!providerFocus || edits[providerFocus]?.included !== true) return;
+		const target = Array.from(
+			providerPicker.current?.querySelectorAll<HTMLElement>("[data-control]") ||
+				[],
+		).find((element) => element.dataset.control === providerFocus);
+		if (target) {
+			target
+				.querySelector<HTMLInputElement>("input, select, textarea")
+				?.focus();
+			setProviderFocus("");
+		}
+	}, [edits, providerFocus]);
 	const fields = (items: Field[]) =>
 		items.map((field) => (
 			<Fragment key={field.key}>
@@ -379,20 +430,58 @@ export function ControlFields({
 		));
 	if (control.id === "search-add")
 		return (
-			<details className="form-section expand-group">
-				<summary>
-					<ChevronDown size={18} />
-					{control.label}
-				</summary>
-				<p className="field-help">
-					Additional search providers can be configured in the terminal manager
-					in this prototype.
-				</p>
-			</details>
+			<div className="provider-picker" ref={providerPicker}>
+				{(control.children || [])
+					.filter((child) => edits[child.id]?.included === true)
+					.map((child) => (
+						<ControlFields
+							key={child.id}
+							control={{ ...child, action: undefined }}
+							edits={edits}
+							onChange={onChange}
+						/>
+					))}
+				<button
+					type="button"
+					disabled={(control.children || []).every(
+						(child) => edits[child.id]?.included === true,
+					)}
+					aria-expanded={choosingProvider}
+					onClick={() => setChoosingProvider((current) => !current)}
+				>
+					Add provider…
+				</button>
+				{choosingProvider ? (
+					<fieldset
+						className="provider-choices"
+						aria-label="Available search providers"
+					>
+						{(control.children || [])
+							.filter((child) => edits[child.id]?.included !== true)
+							.map((child) => (
+								<button
+									type="button"
+									key={child.id}
+									onClick={() => {
+										setProviderFocus(child.id);
+										onChange(child.id, "included", true);
+										setChoosingProvider(false);
+									}}
+								>
+									Add {child.label}
+								</button>
+							))}
+					</fieldset>
+				) : null}
+			</div>
 		);
 	return (
-		<section className="form-section">
-			<h3>{control.label}</h3>
+		<section
+			className={showHeading ? "form-section control-fields" : "control-fields"}
+			data-control={control.id}
+			aria-label={control.label}
+		>
+			{showHeading ? <h3>{control.label}</h3> : null}
 			{control.description ? (
 				<p className="field-help">{control.description}</p>
 			) : null}
@@ -435,7 +524,7 @@ export function ControlFields({
 			))}
 			{control.help ? (
 				<details className="explanation">
-					<summary>Explain</summary>
+					<summary>About {control.label}</summary>
 					<p>{control.help}</p>
 				</details>
 			) : null}

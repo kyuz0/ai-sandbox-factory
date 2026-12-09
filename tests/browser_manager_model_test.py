@@ -120,7 +120,7 @@ def check(output):
                     def models():
                         row = page.get_by_role('row').filter(has=page.get_by_text('example', exact=True))
                         row.get_by_label('More actions for example').click()
-                        row.get_by_role('button', name='Models', exact=True).click()
+                        page.get_by_role('menuitem', name='Models', exact=True).click()
                         expect(page.get_by_label('Model source', exact=True)).to_be_visible()
                     models()
                     expect(page.get_by_text('Reading saved catalogue…', exact=False)).to_be_visible()

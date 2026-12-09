@@ -2,7 +2,6 @@ import {
 	Bell,
 	BookOpen,
 	Boxes,
-	Ellipsis,
 	Info,
 	ListTodo,
 	LoaderCircle,
@@ -13,6 +12,7 @@ import {
 	Settings,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ActionMenu } from "./ActionMenu";
 import {
 	APIError,
 	api,
@@ -32,6 +32,7 @@ import { ModelsView } from "./ModelsView";
 import { RequestView } from "./RequestView";
 import { SettingsView } from "./SettingsView";
 import type { Inventory, Job, Sandbox, SettingsData } from "./types";
+import { useSandboxOpen } from "./useSandboxOpen";
 
 type Page = "sandboxes" | "library" | "jobs" | "app-settings" | "requests";
 type View =
@@ -48,11 +49,12 @@ const navigation = [
 	{ id: "sandboxes", label: "Sandboxes", icon: Boxes },
 	{ id: "library", label: "Library", icon: BookOpen },
 	{ id: "jobs", label: "Jobs", icon: ListTodo },
-	{ id: "app-settings", label: "App settings", icon: Settings },
+	{ id: "app-settings", label: "Browser access", icon: Settings },
 ] as const;
 const running = (row: Sandbox) => row.status === "running";
 
 export function App() {
+	const sandboxOpen = useSandboxOpen();
 	const [inventory, setInventory] = useState<Inventory | null>(null);
 	const [view, setView] = useState<View>({ kind: "page", page: "sandboxes" });
 	const page: Page =
@@ -373,6 +375,42 @@ export function App() {
 						</button>
 					</div>
 				) : null}
+				{Object.entries(sandboxOpen.openings)
+					.filter(([, opening]) => opening.error)
+					.map(([name, opening]) => (
+						<section
+							className="opening-status"
+							key={name}
+							aria-label={`Open ${name}`}
+						>
+							{opening.busy ? (
+								<LoaderCircle size={17} className="spin" />
+							) : null}
+							<strong>{name}</strong>
+							<span>{opening.message}</span>
+							{opening.error ? (
+								<>
+									<p className="error" role="alert">
+										{opening.error}
+									</p>
+									<button type="button" onClick={() => sandboxOpen.open(name)}>
+										Retry Open
+									</button>
+									{opening.freshAllowed ? (
+										<button
+											type="button"
+											onClick={() => sandboxOpen.open(name, true)}
+										>
+											New Open attempt
+										</button>
+									) : null}
+									<button type="button" onClick={() => void navigate("jobs")}>
+										Check Jobs
+									</button>
+								</>
+							) : null}
+						</section>
+					))}
 				{librarySubmission ? (
 					<section
 						className="notice"
@@ -505,7 +543,7 @@ export function App() {
 													? "Jobs"
 													: page === "requests"
 														? "Settings requests"
-														: "App settings"}
+														: "Browser access"}
 									</h1>
 									<p className="subtitle">
 										{page === "sandboxes"
@@ -516,7 +554,7 @@ export function App() {
 													? "Track operations started from this web manager."
 													: page === "library"
 														? "Profiles, providers, skills and prompt add-ons."
-														: "Your local Factory web connection."}
+														: "Manage this browser’s connection to Factory."}
 									</p>
 								</div>
 							</header>
@@ -597,14 +635,12 @@ export function App() {
 														<div className="row-actions">
 															<button
 																type="button"
-																onClick={() =>
-																	void openLifecycle({
-																		name: row.name,
-																		action: "open",
-																	})
-																}
+																disabled={sandboxOpen.openings[row.name]?.busy}
+																onClick={() => sandboxOpen.open(row.name)}
 															>
-																Open
+																{sandboxOpen.openings[row.name]?.busy
+																	? "Opening…"
+																	: "Open"}
 															</button>
 															<button
 																type="button"
@@ -623,69 +659,61 @@ export function App() {
 															>
 																Settings
 															</button>
-															<details className="row-menu">
-																<summary
-																	aria-label={`More actions for ${row.name}`}
-																>
-																	<Ellipsis size={23} />
-																</summary>
-																<button
-																	type="button"
-																	onClick={() =>
-																		void transition({
-																			kind: "diagnostics",
-																			name: row.name,
-																		})
-																	}
-																>
-																	Troubleshooting
-																</button>
-																<button
-																	type="button"
-																	onClick={() => void openCreation(row.name)}
-																>
-																	Copy settings
-																</button>
-																{row.agent === "pi" ? (
-																	<button
-																		type="button"
-																		onClick={() => void openModels(row.name)}
-																	>
-																		Models
-																	</button>
-																) : null}
-																{row.agent === "pi" ? (
-																	<button
-																		type="button"
-																		onClick={() =>
-																			void openConnections(row.name)
-																		}
-																	>
-																		Model connections
-																	</button>
-																) : null}
-																{row.agent === "pi" ? (
-																	<button
-																		type="button"
-																		onClick={() =>
-																			void openConnections(row.name, "keys")
-																		}
-																	>
-																		Provider keys
-																	</button>
-																) : null}
-																<button
-																	type="button"
-																	onClick={() =>
-																		void openLifecycle({
-																			name: row.name,
-																			action: "delete",
-																		})
-																	}
-																>
-																	Delete sandbox
-																</button>
-															</details>
+															<ActionMenu
+																name={row.name}
+																actions={[
+																	{
+																		label: "Troubleshooting",
+																		onSelect: () => {
+																			void transition({
+																				kind: "diagnostics",
+																				name: row.name,
+																			});
+																		},
+																	},
+																	{
+																		label: "Copy settings",
+																		onSelect: () => {
+																			void openCreation(row.name);
+																		},
+																	},
+																	...(row.agent === "pi"
+																		? [
+																				{
+																					label: "Models",
+																					onSelect: () => {
+																						void openModels(row.name);
+																					},
+																				},
+																				{
+																					label: "Model connections",
+																					onSelect: () => {
+																						void openConnections(row.name);
+																					},
+																				},
+																				{
+																					label: "Provider keys",
+																					onSelect: () => {
+																						void openConnections(
+																							row.name,
+																							"keys",
+																						);
+																					},
+																				},
+																			]
+																		: []),
+																	{
+																		label: "Delete sandbox",
+																		danger: true,
+																		onSelect: () => {
+																			void openLifecycle({
+																				name: row.name,
+																				action: "delete",
+																			});
+																		},
+																	},
+																]}
+															/>
 														</div>
 													</td>
 												</tr>
@@ -758,14 +786,16 @@ export function App() {
 							/>
 						) : (
 							<section className="form-section">
-								<h2>Paired with this computer</h2>
+								<h2>This browser is connected</h2>
 								<p>
-									Private drafts stay on the host. Signing out does not discard
-									them or stop your sandboxes.
+									Disconnect to remove this browser’s access. Your sandboxes
+									keep running, and saved drafts remain available when you
+									reconnect.
 								</p>
 								<button
 									type="button"
-									onClick={() =>
+									onClick={() => {
+										sandboxOpen.disconnect();
 										signOut()
 											.then(() => {
 												request.current += 1;
@@ -777,10 +807,10 @@ export function App() {
 													"Signed out. Open a fresh Factory web link to reconnect.",
 												);
 											})
-											.catch((reason) => setError(String(reason)))
-									}
+											.catch((reason) => setError(String(reason)));
+									}}
 								>
-									Sign out of this browser
+									Disconnect this browser
 								</button>
 							</section>
 						)}
@@ -789,7 +819,10 @@ export function App() {
 				{!selected && inventory?.preview ? (
 					<div className="prototype-note">
 						<Info size={18} />
-						<span>{inventory.preview}</span>
+						<span>
+							Development preview · Some management workflows are still being
+							added.
+						</span>
 					</div>
 				) : null}
 			</main>

@@ -8,6 +8,51 @@ export interface LibrarySubmission {
 	body: { review: string; invocation: string; confirmation: string };
 	title: string;
 }
+export interface OpenSubmission {
+	name: string;
+	body: {
+		review: string;
+		instance: string;
+		invocation: string;
+		confirmation: "";
+	};
+}
+function openStorageKey(name: string): string {
+	if (!session) throw new Error("Pair this browser before opening a sandbox.");
+	return `factory-manager-open-v1:${session.root}:${encodeURIComponent(name)}`;
+}
+export function readOpenSubmission(name: string): OpenSubmission | null {
+	const raw = sessionStorage.getItem(openStorageKey(name));
+	if (!raw) return null;
+	let value: OpenSubmission;
+	try {
+		value = JSON.parse(raw);
+	} catch {
+		throw new Error(
+			"The saved Open receipt is unreadable. Check Jobs; it has been kept so an uncertain operation is not repeated.",
+		);
+	}
+	if (
+		!value ||
+		value.name !== name ||
+		!value.body ||
+		value.body.confirmation !== "" ||
+		![value.body.review, value.body.instance, value.body.invocation].every(
+			(id) => typeof id === "string" && /^[a-f0-9]{32}$/.test(id),
+		)
+	)
+		throw new Error(
+			"The saved Open receipt is invalid. Check Jobs; the receipt has been kept.",
+		);
+	return value;
+}
+export function saveOpenSubmission(value: OpenSubmission): void {
+	sessionStorage.setItem(openStorageKey(value.name), JSON.stringify(value));
+}
+export function clearOpenSubmission(value: OpenSubmission): void {
+	if (readOpenSubmission(value.name)?.body.invocation === value.body.invocation)
+		sessionStorage.removeItem(openStorageKey(value.name));
+}
 const libraryKey = "factory-manager-library-submission-v1";
 function libraryStorageKey(): string {
 	if (!session)
@@ -132,6 +177,10 @@ export async function signOut(): Promise<void> {
 	await api("/api/logout", {});
 	session = null;
 	sessionStorage.removeItem(key);
+}
+
+export function clearCopiedManagerSession(storage: Storage): void {
+	storage.removeItem(key);
 }
 
 export function newID(): string {

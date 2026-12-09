@@ -25,7 +25,26 @@ mkdir -p "$TMPDIR"
 .venv/bin/python -m unittest discover -s tests -p 'test_*.py'
 ```
 
-The local web manager's creation checks run through its existing creation owner:
+The local web manager uses its existing shared owners for settings and lifecycle.
+
+Shared browser layout and one-click Open regressions use disposable local state:
+
+```sh
+.venv/bin/python tests/browser_manager_layout.py --output /tmp/factory-web-layout
+.venv/bin/python tests/browser_manager_open.py --output /tmp/factory-web-open
+```
+
+Run changed harnesses on minimum and latest supported Python. Layout checks use
+the built assets at desktop, tablet and narrow widths: bounded keyboard menus,
+compact fields, card and footer containment, retained accordion edits and a real
+provider Add action through native draft and serialized review. Open checks use
+actual HTTP admission and editor-link validation with simulated prepared-editor
+effects. They force lost replies, replacement documents, cached-page restoration,
+reload and disconnect; accepted jobs and exact retry receipts remain recoverable.
+The container-backed lifecycle check below remains required for actual editor and
+FrostPi readiness. Neither local fixture calls a model or external service.
+
+Creation checks:
 
 ```sh
 .venv/bin/python tests/check_button_heights.py test_manager_creation test_copy_settings test_creation test_prompt_controls test_runtime_context test_manager_jobs test_settings_workspace_ui

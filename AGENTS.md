@@ -107,6 +107,29 @@ control it explains; the next setting must not appear attached to that help text
 Preserve these boundaries in collapsed and expanded views, and check rendered
 layouts at the supported terminal sizes.
 
+HARD GATE — browser interfaces must use compact, consistent typography and
+content-sized controls. Use the shared type scale (14–16 px body text and
+24–32 px page titles), bounded short inputs and responsive columns for related
+fields. Keep optional configuration in named disclosures with current-value
+summaries; preserve edits when collapsed. Do not repeat a section title inside
+itself. Secondary actions belong in a bounded, keyboard-accessible popover,
+never an inline expansion that changes table geometry. Action groups must fit
+their card or footer; secondary actions align left and the main action right.
+Status text must not strand buttons between those groups. Open should open the
+saved client directly, with progress and actionable errors. Reserve confirmation
+and full consequence reviews for decisions that require them; keep container
+identifiers and diagnostics in Troubleshooting.
+Use buttons for actions such as Add provider; disclosures only reveal existing
+content or contextual help. Adding an item must expose its editable controls,
+move keyboard focus into that group and retain its draft through navigation.
+Keep a provider's controls and help together; use spacing between groups rather
+than horizontal rules through related content.
+For every changed browser component, exercise its real entry point with realistic
+long content, multiple records, desktop/tablet/narrow widths, keyboard operation
+and the affected loading/error states. Check current rectangles for containment,
+non-overlap, menu dismissal and footer clearance. Use shared geometry checks;
+do not replace rendered evidence with CSS-string assertions or a successful build.
+
 HARD GATE — preserve information hierarchy across interfaces and iterations.
 Keep or improve existing sections, subcategories, ordering and group selection;
 never flatten an organised control without the user's explicit consent and a
@@ -335,6 +358,9 @@ native tool activation and formatting when wrapping execution.
   intended result is independently observed. Force moving options, completed
   navigation, lost focus and wrong selection in regressions; do not force-click
   an unstable option or send Enter to an unrelated control.
+  Scope retries to their intended form or global recovery notice. A saved receipt
+  can expose global recovery before the original request settles; wait for that
+  request's failure before testing the originating form's retry.
   A new chat title confirms selection, not a ready Pi process. Wait for the
   selected runtime's ready status before sending fixture prompts. Force the
   title and empty editor to appear before readiness in a regression. Match the

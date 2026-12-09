@@ -37,6 +37,42 @@ export const editable = (field: Field): boolean =>
 	(["checkbox", "text", "textarea", "select", "multi"].includes(field.type) ||
 		(field.type === "rows" &&
 			(field.row_kind === "folders" || Boolean(field.columns?.length))));
+
+/** Short, non-secret current values for collapsed configuration groups. */
+export function groupSummary(fields: Field[], values: Values): string {
+	return (
+		fields
+			.filter(
+				(field) =>
+					!field.secret &&
+					!field.private &&
+					Object.entries(field.visible_when || {}).every(
+						([key, value]) => values[key] === value,
+					),
+			)
+			.map((field) => {
+				const value = values[field.key] ?? field.value;
+				if (field.type === "checkbox")
+					return `${field.label}: ${value ? "On" : "Off"}`;
+				if (Array.isArray(value))
+					return value.length ? `${field.label}: ${value.length}` : "";
+				if (!value) return "";
+				if (field.type === "select")
+					return (
+						field.choices?.find(([, key]) => key === value)?.[0] ||
+						"Saved selection"
+					);
+				if (field.type === "textarea") return `${field.label}: set`;
+				return ["name", "workspace", "memory", "local_model_ports"].includes(
+					field.key,
+				)
+					? String(value)
+					: `${field.label}: set`;
+			})
+			.filter(Boolean)
+			.join(" · ") || "Not configured"
+	);
+}
 export function flatten(controls: Control[]): Control[] {
 	return controls.flatMap((control) => [
 		control,
@@ -67,7 +103,10 @@ export function changedForms(
 					(field) =>
 						editable(field) &&
 						edits[control.id]?.[field.key] !== undefined &&
-						!equal(edits[control.id][field.key], field.value),
+						(!equal(edits[control.id][field.key], field.value) ||
+							(control.action === "add-search-provider" &&
+								field.key === "included" &&
+								edits[control.id][field.key] === true)),
 				)
 				.map((field) => [field.key, edits[control.id][field.key]]),
 		);
