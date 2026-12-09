@@ -1,6 +1,6 @@
 FROM docker.io/library/node:24-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143 AS cli-tools
 # Refresh OS packages when applying a tested maintenance update, including local builds.
-ARG FACTORY_APT_REFRESH=47348271919-1
+ARG FACTORY_APT_REFRESH=48351314673-1
 ARG NPM_VERSION=12.2.3
 COPY cli-tools/ /opt/cli-tools/
 COPY shared/ /opt/cli-tools/

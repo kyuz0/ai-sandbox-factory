@@ -1,7 +1,6 @@
 {
-  "checked_at": "2026-12-06T19:42:53.575331+00:00",
-  "source_commit": "338ddcc73d8510a36b93502d48fbaeedd2a1dd6e",
-  "image_index_sha256": "6b1968c0f87870ef519caa09f2dd84c50831a32e17c563038cc698f2e6ae8bcc",
+  "checked_at": "2026-12-09T16:41:47.111403+00:00",
+  "candidate_run": "48351314673",
   "components": {
     "pi": {
       "current": "1.8.0",
@@ -11,61 +10,71 @@
     },
     "codex": {
       "current": "0.174.0",
-      "available": "0.174.0",
-      "changed": false,
-      "status": "current"
+      "available": "0.175.0",
+      "changed": true,
+      "status": "updated"
     },
     "claude": {
       "current": "2.1.337",
-      "available": "2.1.337",
-      "changed": false,
-      "status": "current"
+      "available": "2.1.340",
+      "changed": true,
+      "status": "updated"
     },
     "agy": {
       "current": "1.5.25",
-      "available": "1.5.25",
-      "changed": false,
-      "status": "current"
+      "available": "1.5.27",
+      "changed": true,
+      "status": "updated"
     },
     "editor": {
       "current": "4.149.0",
-      "available": "4.149.0",
-      "changed": false,
-      "status": "current"
+      "available": "4.149.1",
+      "changed": true,
+      "status": "updated"
     },
     "tools": {
       "current": "explicit tool versions",
-      "available": "unchanged",
-      "changed": false,
-      "status": "current"
+      "available": [
+        "AWS CLI: 2.43.3 \u2192 2.43.5"
+      ],
+      "changed": true,
+      "status": "updated"
     },
     "npm": {
       "current": "locked packages",
-      "available": "unchanged",
-      "changed": false,
-      "status": "current"
+      "available": [
+        "ai_sandbox_factory/containers/dev/web-access/package.json: compatible dependency lock refreshed",
+        "@aws-crypto/sha256-js: 5.2.0 \u2192 6.0.0"
+      ],
+      "changed": true,
+      "status": "updated"
     },
     "python": {
       "current": "resolved document and AWS SDK packages",
-      "available": "unchanged",
-      "changed": false,
-      "status": "current"
+      "available": [
+        "ai_sandbox_factory/containers/dev/document-requirements",
+        "ai_sandbox_factory/containers/aws-access/client/requirements"
+      ],
+      "changed": true,
+      "status": "updated"
     },
     "bases": {
       "current": "declared base tags",
-      "available": "unchanged",
-      "changed": false,
-      "status": "current"
+      "available": [
+        "docker.io/library/postgres:17-alpine: sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0"
+      ],
+      "changed": true,
+      "status": "updated"
     },
     "security": {
       "current": "6ed936342b36a12566dc8ecdf2c1875f2f287dbf",
-      "available": "6ed936342b36a12566dc8ecdf2c1875f2f287dbf",
-      "changed": false,
+      "available": "55f96981f2d17e8d279b2914c7b51df5e2b39e9b",
+      "changed": true,
       "checked_dependencies": {
         "@anthropic-ai/sandbox-runtime": "0.0.83",
         "@earendil-works/pi-ai": "1.8.0",
         "@earendil-works/pi-coding-agent": "1.8.0",
-        "@gotgenes/pi-permission-system": "46.1.1",
+        "@gotgenes/pi-permission-system": "47.0.0",
         "@earendil-works/pi-tui": "1.8.0",
         "jiti": "2.7.0",
         "pi-goal": "0.1.7",
@@ -85,15 +94,17 @@
           "sha256": "b14d917140deeee7c0696feb49a93699f1a4c745125d28e9dc8d8775ac7a5a45"
         }
       },
-      "status": "current"
+      "status": "updated"
     },
     "extensions": {
       "current": "reviewed extension sources",
-      "available": "unchanged",
-      "changed": false,
+      "available": [
+        "pi-local-model-manager: b679aaf3f9a9b9cea6dbd00eba3bd30565bd7294 \u2192 d7f640aac0ec4f06ce6186318dcb0afbbcb35d33"
+      ],
+      "changed": true,
       "checked_paths": {
         "pi-session-naming": {
-          "main": "4f2ca1bad44d0d30365bab68785ed3d8d3b8e932",
+          "main": "5b7dfdc39a40ef2f0cd6a126d09afc3aec0c4a7d",
           "paths": [
             "LICENSE",
             "pi-packages/session-naming/config.ts",
@@ -103,7 +114,7 @@
           "content_changed": false
         }
       },
-      "status": "current"
+      "status": "updated"
     },
     "host": {
       "current": "Factory host dependencies",
@@ -120,6 +131,12 @@
       },
       "status": "current"
     },
+    "ci-tools": {
+      "current": "CI scanner, setup action and workflow linter",
+      "available": "Trivy 0.77.0, setup-trivy v0.3.1, actionlint 1.7.12",
+      "changed": false,
+      "status": "current"
+    },
     "installers": {
       "current": "recipe installer versions and verified npm archives",
       "available": "unchanged",
@@ -127,13 +144,6 @@
       "status": "current"
     }
   },
-  "candidate_run": "47679390731",
-  "base_commit": "9a5ca94534836e046e108dde30d82ce13c01d781",
-  "review_head": "3b1dd8de343742115317ed494ad4ce8eb15cfe39",
-  "provenance_correction": {
-    "release_tag": "v2026.12.6.194253",
-    "tagged_report_commit": "9a5ca94534836e046e108dde30d82ce13c01d781",
-    "original_candidate_run": "47667751266",
-    "reason": "Correct the candidate run for the unchanged tagged image index."
-  }
+  "base_commit": "ce17883342dfbfc806ab403e45125f6c587db3b2",
+  "review_head": "e718e7255bd3d7dfdad17d9f53cf4791b8e36a78"
 }

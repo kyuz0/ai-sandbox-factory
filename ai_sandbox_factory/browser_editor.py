@@ -20,9 +20,9 @@ from urllib.parse import urlsplit
 from . import editor_assets, editor_settings, host_platform, operation_locks
 from .sandbox_options import write_json
 
-VERSION = '4.149.0'
-SHA256 = '2a6afc1696d11214b03ac6114e7a46e87d6454efb022f9d5bee4d1fd10e510c1'
-ARM64_SHA256 = 'f9b22c68c3a6a4ecacd06ff6ad800f2913af33c6c87dfa5715f0b54fedbc7067'
+VERSION = '4.149.1'
+SHA256 = '28d330e82b77898d1340e8cc1cd9a811b5e6134e321120a93ae8f92e0241e2fe'
+ARM64_SHA256 = '4892a40b95b68cf3b839dff4b4e73eba1dbf8fc574a485604f735b635ff655a1'
 
 def release(arch):
     if arch not in ('x86_64', 'aarch64', 'arm64'):
