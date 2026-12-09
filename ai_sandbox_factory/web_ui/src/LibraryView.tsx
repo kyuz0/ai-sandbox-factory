@@ -12,6 +12,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { AWSLibraryView } from "./AWSLibraryView";
 import { APIError, api, type LibrarySubmission, newID } from "./api";
 import { DirectoryPicker } from "./DirectoryPicker";
 import { DraftQueue } from "./draftQueue";
@@ -136,7 +137,7 @@ export function LibraryView({
 		);
 	const writer = queue.current;
 	const flush = useCallback(() => writer.flush(), [writer]);
-	if (area !== "Skills") guard.current = flush;
+	if (area !== "Skills" && area !== "AWS access") guard.current = flush;
 	const refresh = useCallback(async () => {
 		const owner = ++request.current;
 		setLoading(true);
@@ -816,13 +817,13 @@ export function LibraryView({
 							initialDiscovery={skillDiscovery}
 						/>
 					) : (
-						<section className="form-section">
-							<h2>{area}</h2>
-							<p>
-								Manage {area.toLowerCase()} in the terminal Library. Existing
-								entries are kept.
-							</p>
-						</section>
+						<AWSLibraryView
+							guard={guard}
+							submitLibrary={submitLibrary}
+							pendingSubmission={pendingSubmission}
+							onJob={onJob}
+							onJobs={onJobs}
+						/>
 					)}
 				</>
 			)}

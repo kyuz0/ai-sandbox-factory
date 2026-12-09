@@ -198,6 +198,8 @@ class HTTP:
                         value = await asyncio.to_thread(self.application.folders, body)
                     elif request.method == 'GET' and path == '/api/library':
                         value = await asyncio.to_thread(self.application.library)
+                    elif request.method == 'GET' and path == '/api/library/aws':
+                        value = await asyncio.to_thread(self.application.aws_library)
                     elif request.method == 'GET' and path == '/api/library/skills':
                         value = await asyncio.to_thread(self.application.skill_library)
                     elif request.method == 'GET' and len(parts) == 5 and parts[:4] == ['api', 'library', 'skills', 'discoveries']:

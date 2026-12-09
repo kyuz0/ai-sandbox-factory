@@ -51,6 +51,10 @@ class Application:
         from . import manager_library
         return manager_library.metadata(self)
 
+    def aws_library(self):
+        from . import manager_aws
+        return manager_aws.metadata(self)
+
     def skill_library(self):
         from . import manager_skills
         return manager_skills.metadata(self)

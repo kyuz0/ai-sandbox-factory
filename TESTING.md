@@ -3125,3 +3125,24 @@ navigation that cannot obtain the editor frame. Stop immediately afterward must
 finish without a leaked daemon lifecycle lock. Pairing codes must not appear in
 the saved job history or worker log. Open's focused owner tests also reject
 changed client preferences, root identities and container bindings.
+
+
+### AWS access profile Library
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_aws test_aws_profiles test_manager_library test_manager_skills
+.venv/bin/python tests/browser_manager_aws.py --output /tmp/factory-web-aws
+```
+
+Run the owner checks and browser harness on the minimum and latest supported
+Python. The browser fixture uses actual authenticated HTTP, native detached
+profile saves and recoverable drafts. It covers create/edit/duplicate, stale
+edit rejection, lost admission replies, exact retry, navigation, unavailable
+selected targets and narrow layouts. The multi-target preview uses the native
+producer with a simulated prepared-client measurement; it makes no AWS calls.
+
+Owner checks exercise the real native preview and saved-job boundaries, with
+an autospecced update operation. They force recreated targets, changed settings
+and installation state, partial results, stale recovery readers, post-handoff
+errors and lost save results. Native AWS access and companion tests remain the
+separate enforcement checks for role assumption and signed operations.

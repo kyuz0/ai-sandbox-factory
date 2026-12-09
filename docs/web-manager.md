@@ -344,7 +344,25 @@ same reviewed operation without replacing a newer form. **Check Jobs** opens its
 saved outcome. Another Library action cannot be submitted until the earlier
 submission is confirmed or explicitly refused before admission.
 
-AWS access still uses the terminal Library.
+**AWS access** saves reusable host-profile, IAM role, region and permission choices.
+Choose **New AWS profile…**, **Edit…** or **Duplicate…**, then review the complete
+grant before saving. Edits and recovered drafts keep the profile revision that
+was opened; a concurrent edit requires reopening the current entry.
+
+Saving a Library profile keeps the grants already assigned to sandboxes.
+**Apply saved update…** lists sandboxes with an older saved copy. Select the
+sandboxes, review each target and the complete saved grant, then apply. This
+Library action updates prepared AWS connections. If a sandbox needs AWS tools,
+a gateway change or a replacement, review its AWS connector in sandbox Settings.
+
+Jobs retain each target’s result. A confirmed failure before execution leaves
+independent targets eligible to continue. An uncertain execution stops the
+remaining updates and keeps completed results. Inspect the diagnostic before
+reviewing another update. Unreadable sandbox assignments are listed separately;
+healthy profiles and drafts remain accessible.
+
+Host AWS sign-in and credentials stay with the existing native AWS owners.
+Library fields do not accept access keys or session tokens.
 
 For Pi, open **More actions → Models**, or **Choose models** under Model Providers
 in Settings. Choose an existing host-local, hosted or installed provider

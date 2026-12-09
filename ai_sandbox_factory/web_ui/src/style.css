@@ -1381,7 +1381,10 @@
 	margin: 0;
 }
 @media (max-width: 600px) {
-	:where(.skills-library .creation-summary > div) {
+	:where(
+		.skills-library .creation-summary > div,
+		.aws-library .creation-summary > div
+	) {
 		grid-template-columns: 1fr;
 		gap: 8px;
 	}
@@ -1398,4 +1401,14 @@
 }
 :where(html) {
 	scroll-padding-bottom: var(--draft-scroll-reserve, 0px);
+}
+
+:where(.aws-library .library-package .group-actions) {
+	flex-wrap: wrap;
+	justify-content: start;
+}
+:where(.aws-library .library-package .group-actions button) {
+	white-space: normal;
+	max-width: 100%;
+	overflow-wrap: anywhere;
 }
