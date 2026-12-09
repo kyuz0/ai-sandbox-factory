@@ -3,6 +3,10 @@
 Factory's browser manager uses the shared settings categories and operation owners
 from the terminal manager. Design around the user's next decision, with ordinary
 actions completed directly and consequential changes reviewed explicitly.
+Category names and order come from `browser_assets/settings-categories.json`,
+consumed by `settings_catalog.py` and the browser. Creation may begin with the
+Sandbox identity fields; its available categories and review retain the terminal
+order. Keep Editor controls separate from the agent's browser tools.
 
 - Use buttons with verbs for actions. **Add provider…** opens a choice of
   providers and then their editable controls. Move focus into the new group and

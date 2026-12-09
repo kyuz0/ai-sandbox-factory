@@ -12,7 +12,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from ai_sandbox_factory import creation, host_platform, manager_creation, manager_lifecycle, manager_store, operation_locks, operations, prompt_controls, prompt_library, registry, sandbox, web_access
+from ai_sandbox_factory import creation, host_platform, manager_creation, manager_lifecycle, manager_store, operation_locks, operations, prompt_controls, prompt_library, registry, sandbox, settings_catalog, web_access
 from ai_sandbox_factory.manager_store import sandbox_instance
 from ai_sandbox_factory.sandbox_options import write_json
 import test_manager as fixture
@@ -70,6 +70,18 @@ class Creation(unittest.TestCase):
             self.app.creation_apply(body, 'other')
         launched.assert_not_called()
         self.assertEqual(self.app.draft(saved['id'])['revision'], 1)
+
+    def test_creation_review_retains_rows_in_the_terminal_category_order(self):
+        _, review, _ = self.reviewed()
+        labels = [group['label'] for group in review['groups']]
+        expected = [category.label for category in settings_catalog.CATEGORIES.values()]
+        self.assertEqual(labels, ['Sandbox', *[label for label in expected if label in labels]])
+        self.assertEqual(len(labels), len(set(labels)))
+        rows = [row for group in review['groups'] for row in group['rows']]
+        self.assertIn({'label':'Workspace', 'value':str(self.workspace)}, rows)
+        self.assertIn({'label':'Memory limit', 'value':'4g'}, rows)
+        editor = next(group for group in review['groups'] if group['label'] == settings_catalog.CATEGORIES['editor-settings'].label)
+        self.assertIn({'label':'Editor', 'value':'Browser editor'}, editor['rows'])
 
     def test_new_inherits_workstation_choices_and_worker_keeps_the_reviewed_snapshot(self):
         defaults = operations.load_defaults()

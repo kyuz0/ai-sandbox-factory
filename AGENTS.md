@@ -136,6 +136,10 @@ Settings accordions use distinct bordered panel surfaces, padded contents and a
 neutral grey header background with a gold side accent so their titles and boundaries remain clear in both
 collapsed and expanded states. Retain compact type, visible focus and summaries;
 do not return to bare separator lines between ungrouped fields.
+Use `browser_assets/settings-categories.json` for category names and ordering in
+terminal and browser forms. The Sandbox identity preamble may precede categories;
+the available categories must retain their shared relative order in creation,
+editing and review. Do not introduce a separately ordered frontend list.
 For every changed browser component, exercise its real entry point with realistic
 long content, multiple records, desktop/tablet/narrow widths, keyboard operation
 and the affected loading/error states. Check current rectangles for containment,

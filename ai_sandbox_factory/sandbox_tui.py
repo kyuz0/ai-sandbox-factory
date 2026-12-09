@@ -36,6 +36,7 @@ from .advisors_ui import AdvisorChoices
 from .editor_ui import EditorFields, EditorScreen, OpenWith
 from .settings_catalog import (
     ADVISORS_LABEL, ADVISORS_PATH, CATEGORIES, CONTROL_LABELS, EDIT_FORMS, Category, network_mode_label,
+    PRIMARY_CATEGORIES, primary_categories,
     HOSTED_PROVIDERS_LABEL, INSTALL_SYSTEM_PACKAGES, LOCAL_MODELS_LABEL, LOCAL_MODELS_PATH,
     MODEL_PROVIDERS_PATH, NETWORK_LABEL, NETWORK_MODE_LABEL, NETWORK_PATH,
     NO_SYSTEM_PROMPT_ADD_ON, PROVIDER_PLUGINS_LABEL, SYSTEM_PROMPT_LABEL, SYSTEM_PROMPT_LIBRARY_LABEL, WEB_SEARCH_LABEL,
@@ -97,27 +98,6 @@ SIGN_IN_HELP = {
     'login': 'The first launch opens the agent’s sign-in flow.',
     'copy': 'Uses the account signed in on this computer and its subscription.',
 }
-PRIMARY_CATEGORIES = {
-    'primary-sign-in': Category(SIGN_IN_LABEL, 'primary-sign-in-section'),
-    'editor-settings': CATEGORIES['editor-settings'],
-    'folders': CATEGORIES['folders'],
-    'network-settings': Category(NETWORK_LABEL, 'network-section', 'network'),
-    'skills': CATEGORIES['skills'],
-    'primary-approvals': Category('Approvals', 'primary-approvals-section', 'native-approval'),
-    'primary-browser': Category('Browser', 'primary-browser-section', 'primary-browser'),
-    'system-prompt': CATEGORIES['system-prompt'],
-    'connectors': CATEGORIES['connectors'],
-    'resources': CATEGORIES['resources'],
-}
-
-
-def primary_categories(agent):
-    categories = {key: category for key, category in PRIMARY_CATEGORIES.items()
-                  if key != 'editor-settings' or len(editor_settings.modes(agent)) > 1}
-    if agent in WEB_SEARCH_OPTIONS:
-        categories['network-settings'] = Category(CATEGORIES['network-settings'].label, 'network-section', agent + '-web-search')
-    return categories
-
 def can_copy_primary_sign_in(agent):
     return not (host_platform.is_mac() and agent in ('claude', 'agy'))
 

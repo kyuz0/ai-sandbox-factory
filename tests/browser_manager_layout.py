@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import uvicorn
 from playwright.sync_api import expect, sync_playwright
-from ai_sandbox_factory import manager_http, prompt_library, registry, sandbox, settings_plan, web_access
+from ai_sandbox_factory import manager_http, prompt_library, registry, sandbox, settings_catalog, settings_plan, web_access
 from ai_sandbox_factory.sandbox_options import write_json
 from manager_geometry import assert_action_groups, assert_page_width, settle_disclosures
 from test_manager import ManagerFixture
@@ -138,6 +138,25 @@ def check(output):
                         agent = page.get_by_label('Coding agent', exact=True)
                         expect(name).to_be_visible()
                         expect(agent).to_be_visible()
+                        sections = page.locator('details.creation-group')
+                        ids = sections.evaluate_all('elements => elements.map(element => element.dataset.categoryId)')
+                        self_order = list(settings_catalog.categories('pi'))
+                        assert ids == ['identity', *[key for key in self_order if key in ids]], 'Creation sections differ from the terminal category order'
+                        labels = sections.locator(':scope > summary h2').all_text_contents()
+                        assert labels == ['Sandbox', *[settings_catalog.CATEGORIES[key].label for key in ids[1:]]], 'Creation labels differ from the terminal categories'
+                        name.fill('retained-agent-order-draft')
+                        for selected_agent in ('codex', 'claude', 'agy', 'pi'):
+                            agent.select_option(selected_agent)
+                            expected_categories = settings_catalog.categories(selected_agent)
+                            if selected_agent != 'pi':
+                                expect(sections.filter(has=page.get_by_role('heading', name='Sign-in', exact=True))).to_be_visible()
+                                expect(page.get_by_role('combobox', name='Sign-in', exact=True)).to_be_visible()
+                            else:
+                                expect(sections.filter(has=page.get_by_role('heading', name='Model Providers', exact=True))).to_be_visible()
+                            current_ids = sections.evaluate_all('elements => elements.map(element => element.dataset.categoryId)')
+                            assert current_ids == ['identity', *[key for key in expected_categories if key in current_ids]], f'{selected_agent} creation sections differ from the terminal order'
+                            assert sections.locator(':scope > summary h2').all_text_contents() == ['Sandbox', *[expected_categories[key].label for key in current_ids[1:]]]
+                            expect(name).to_have_value('retained-agent-order-draft')
                         panel = page.locator('details.creation-group').filter(has=name)
                         header = panel.locator(':scope > summary')
                         colors = panel.evaluate('element => ({panel:getComputedStyle(element).backgroundColor, header:getComputedStyle(element.querySelector(":scope > summary")).backgroundColor, page:getComputedStyle(document.body).backgroundColor})')
@@ -180,11 +199,15 @@ def check(output):
                         page.get_by_role('heading', name='Copy sandbox settings', exact=True).scroll_into_view_if_needed()
                         page.screenshot(path=str(output / 'accordion-grouping-desktop.png'))
                         page.set_viewport_size({'width': 390, 'height': 844})
-                        editor_group = page.locator('details.creation-group').filter(has=page.get_by_role('heading', name='Editor & browser', exact=True))
+                        editor_group = page.locator('details.creation-group').filter(has=page.get_by_role('heading', name='Pi features', exact=True))
                         editor_group.locator(':scope > summary').click()
                         page.get_by_role('switch', name='Browser tools', exact=True).set_checked(True)
                         editor_group.locator(':scope > summary').click()
                         expect(editor_group.locator(':scope > summary')).to_contain_text('Browser tools: On')
+                        resource_title = page.locator('[data-category-id="resources"] > summary h2')
+                        resource_title.scroll_into_view_if_needed()
+                        expect(resource_title).to_be_visible()
+                        assert resource_title.evaluate('element => { const node = element.firstChild; const range = document.createRange(); range.selectNodeContents(node); range.setStart(node, node.textContent.lastIndexOf(" ") + 1); return range.getClientRects().length === 1; }'), 'Narrow accordion title splits a word to make room for its summary'
                         assert_action_groups(page)
                         assert_page_width(page)
                         page.screenshot(path=str(output / 'creation-narrow.png'))
@@ -369,6 +392,7 @@ def check(output):
                         report.write_text(json.dumps({'status': 'passed', 'browser': 'Chromium; Browser plugin not available',
                             'viewports': [1536, 1920, 1024, 390], 'checks': ['menu containment and unchanged row', 'keyboard and outside dismissal',
                             'one menu and correct Copy selection', 'single headings', 'short field width and responsive grouping',
+                            'Pi/Codex/Claude/Antigravity creation labels and order match actual terminal categories; draft retained on switching',
                             'table/footer action containment', 'compact typography', 'accordion draft retention', 'provider Add action and keyboard focus',
                             'manual keyboard tabs and attached panels', '61 skill pagination and metadata search',
                             'visible item errors, complete details, refresh/removal reconciliation and focus recovery',

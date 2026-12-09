@@ -1641,6 +1641,22 @@
 	margin-top: 0;
 	padding: 18px;
 }
+@media (max-width: 780px) {
+	:where(.creation-group > summary) {
+		display: grid;
+		grid-template-columns: 14px minmax(0, 1fr);
+		gap: 4px 10px;
+	}
+	:where(.creation-group > summary h2) {
+		overflow-wrap: normal;
+		word-break: normal;
+	}
+	:where(.creation-group > summary > span) {
+		grid-column: 2;
+		margin-left: 0;
+		max-width: 100%;
+	}
+}
 :where(.accordion-body) {
 	padding: 16px;
 }

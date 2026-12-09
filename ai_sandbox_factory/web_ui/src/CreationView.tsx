@@ -5,6 +5,7 @@ import { DraftQueue } from "./draftQueue";
 import { ControlFields } from "./Fields";
 import { groupSummary } from "./forms";
 import { DiscardDialog } from "./SettingsView";
+import { orderCreationGroups } from "./settingsCategories";
 import type { Control, Draft, Field, Job, Values } from "./types";
 import { useFooterSpace } from "./useFooterSpace";
 
@@ -52,8 +53,9 @@ export function CreationView({
 	const admissionPending = useRef(false);
 	const [discard, setDiscard] = useState(false);
 	const [expanded, setExpanded] = useState<Record<string, boolean>>({
-		Sandbox: true,
-		Folders: true,
+		identity: true,
+		folders: true,
+		"primary-sign-in": true,
 	});
 	const invocation = useRef(newID());
 	const live = useRef(true);
@@ -259,7 +261,8 @@ export function CreationView({
 					...choices,
 				],
 	});
-	const groups: {
+	const sourceGroups: {
+		id: string;
 		label: string;
 		fields: Field[];
 		description?: string;
@@ -267,6 +270,7 @@ export function CreationView({
 	}[] = metadata
 		? [
 				{
+					id: "identity",
 					label: "Sandbox",
 					fields: [
 						text("name", "Sandbox name"),
@@ -275,17 +279,24 @@ export function CreationView({
 							"Coding agent",
 							metadata.agents.map(([id, label]) => [label, id]),
 						),
-						...(values.primary_agent !== "pi"
-							? [
+					],
+				},
+				...(values.primary_agent !== "pi"
+					? [
+							{
+								id: "primary-sign-in",
+								label: "Sign-in",
+								fields: [
 									select("primary_auth", "Sign-in", [
 										["Sign in separately", "login"],
 										["Copy sign-in from this computer", "copy"],
 									]),
-								]
-							: []),
-					],
-				},
+								],
+							},
+						]
+					: []),
 				{
+					id: "folders",
 					label: "Folders",
 					fields: [
 						text(
@@ -314,6 +325,7 @@ export function CreationView({
 					],
 				},
 				{
+					id: "resources",
 					label: "Resources & environment",
 					fields: [
 						select(
@@ -376,6 +388,7 @@ export function CreationView({
 					],
 				},
 				{
+					id: "network-settings",
 					label: "Network",
 					fields: [
 						select("network", "Network mode", [
@@ -385,7 +398,8 @@ export function CreationView({
 					],
 				},
 				{
-					label: "Editor & browser",
+					id: "editor-settings",
+					label: "Editor",
 					fields: [
 						select("editor", "Editor", [
 							["Browser editor", "browser"],
@@ -398,6 +412,12 @@ export function CreationView({
 							value: values.allow_uploads ?? false,
 							visible_when: { editor: "browser" },
 						} as Field,
+					],
+				},
+				{
+					id: values.primary_agent === "pi" ? "agent-tools" : "primary-browser",
+					label: "Browser",
+					fields: [
 						{
 							key: "browser",
 							label: "Browser tools",
@@ -409,6 +429,7 @@ export function CreationView({
 				...(values.primary_agent === "pi" || values.local_model_ports
 					? [
 							{
+								id: "models",
 								label: "Models",
 								fields: [
 									text(
@@ -420,9 +441,13 @@ export function CreationView({
 							},
 						]
 					: []),
-				metadata.prompt,
+				{ ...metadata.prompt, id: "system-prompt" },
 			]
 		: [];
+	const groups = orderCreationGroups(
+		sourceGroups,
+		String(values.primary_agent || "pi"),
+	);
 	return (
 		<div className="settings-page creation-detail">
 			<button
@@ -510,14 +535,15 @@ export function CreationView({
 						{groups.map((group) => (
 							<details
 								className="form-section creation-group"
-								key={group.label}
-								open={expanded[group.label] ?? false}
+								key={group.id}
+								data-category-id={group.id}
+								open={expanded[group.id] ?? false}
 								onToggle={(event) => {
 									const open = event.currentTarget.open;
 									setExpanded((current) =>
-										current[group.label] === open
+										current[group.id] === open
 											? current
-											: { ...current, [group.label]: open },
+											: { ...current, [group.id]: open },
 									);
 								}}
 							>

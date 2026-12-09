@@ -1,4 +1,6 @@
 """Names and navigation shared by sandbox creation and editing."""
+import json
+from pathlib import Path
 from typing import NamedTuple
 
 class Category(NamedTuple):
@@ -46,21 +48,24 @@ def network_mode_label(mode):
 
 # In display order. A focus target opens the shared settings form for a saved
 # sandbox. Other categories have a dedicated page for live operations.
-CATEGORIES = {
-    'models': Category('Model Providers', 'hosted-section'),
-    'editor-settings': Category('Editor', 'editor-section'),
-    'folders': Category('Folders', 'folders-section'),
-    'network-settings': Category(f'{NETWORK_LABEL} and {WEB_SEARCH_LABEL}', 'network-search-section', 'network-section'),
-    'approval-settings': Category('Approvals & sandbox', 'agent-section', 'inner-sandbox'),
-    'agent-tools': Category(PI_FEATURES_LABEL, 'skills-section', 'subagents'),
-    'system-prompt': Category(SYSTEM_PROMPT_LABEL, 'system-prompt-section'),
-    'advisors': Category(ADVISORS_LABEL, 'new-advisors-section'),
-    'communications': Category('Communications', 'communications-section', 'slack-enabled'),
-    'skills': Category('Skills', 'skill-library-section', 'manage-skills'),
-    'connectors': Category('Connectors', 'connectors-section'),
-    'document-search': Category('Document search', 'document-search-section', 'configure-document-search'),
-    'resources': Category('Resources & environment', 'resources-section', 'image-source'),
-}
+_CATALOG = json.loads((Path(__file__).parent / 'browser_assets/settings-categories.json').read_text())
+CATEGORIES = {key: Category(**_CATALOG['categories'][key]) for key in _CATALOG['pi']}
+PRIMARY_CATEGORIES = {key: Category(**(_CATALOG['categories'][key] | _CATALOG['native_overrides'].get(key, {})))
+                      for key in _CATALOG['native']}
+
+
+def primary_categories(agent):
+    from . import editor_settings
+    from .primary_workspace import WEB_SEARCH_OPTIONS
+    categories = {key: category for key, category in PRIMARY_CATEGORIES.items()
+                  if key != 'editor-settings' or len(editor_settings.modes(agent)) > 1}
+    if agent in WEB_SEARCH_OPTIONS:
+        categories['network-settings'] = Category(CATEGORIES['network-settings'].label, 'network-section', agent + '-web-search')
+    return categories
+
+
+def categories(agent='pi'):
+    return CATEGORIES if agent == 'pi' else primary_categories(agent)
 
 EDIT_FORMS = {action: category for action, category in CATEGORIES.items() if category.focus}
 EDIT_FORMS.update({

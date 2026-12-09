@@ -218,9 +218,12 @@ def review_groups(draft, profile):
         return str(value)
     def add(label, rows):
         groups.append({'label': label, 'rows': [{'label': key, 'value': str(value)} for key, value in rows]})
-    add('Sandbox', [('Name', draft['name']), ('Coding agent', primary_workspace.AGENTS[primary_workspace.agent(draft)]),
-        *([('Host sign-in', 'Copy the host sign-in into this sandbox’s private service' if draft.get('primary_auth') == 'copy' else 'Sign in separately')] if primary_workspace.agent(draft) != 'pi' else []),
-        ('Editor', editor_settings.MODES[draft['editor']['mode']]),
+    agent = primary_workspace.agent(draft)
+    add('Sandbox', [('Name', draft['name']), ('Coding agent', primary_workspace.AGENTS[agent])])
+    if agent != 'pi':
+        add(settings_catalog.categories(agent)['primary-sign-in'].label,
+            [('Host sign-in', 'Copy the host sign-in into this sandbox’s private service' if draft.get('primary_auth') == 'copy' else 'Sign in separately')])
+    add(settings_catalog.CATEGORIES['editor-settings'].label, [('Editor', editor_settings.modes(agent)[draft['editor']['mode']]),
         ('Browser file uploads', 'On' if draft['editor']['allow_uploads'] else 'Off')])
     add(settings_catalog.CATEGORIES['folders'].label, [('Workspace', draft['workspace']),
         ('Starting folder', draft.get('working_directory', '.')),
@@ -271,7 +274,8 @@ def review_groups(draft, profile):
     network_group['rows'].append({'label': 'Search provider settings', 'value': '\n'.join(
         f'{web_access.SERVICES[name][0]}: {row["endpoint"] or "Default endpoint"}; {row["model"] or "Automatic model"}; '
         + ('saved API key selected' if row['has_key'] else 'no saved API key') for name, row in search['providers'].items()) or 'None'})
-    return groups
+    order = {category.label: index for index, category in enumerate(settings_catalog.categories(primary_workspace.agent(draft)).values())}
+    return sorted(groups, key=lambda group: -1 if group['label'] == 'Sandbox' else order.get(group['label'], len(order)))
 
 
 def preview(application, body, session):
