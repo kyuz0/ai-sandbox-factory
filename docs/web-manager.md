@@ -152,6 +152,16 @@ SSH and other settings in one combined review and Apply. Host sign-in, repositor
 token setup and SSH key setup still use their existing terminal commands. The
 browser grant form does not perform authentication or test live service access.
 
+## Communications
+
+Under **Settings → Communications**, **Enable Slack tools** lets Pi read channels,
+search messages, download files and send replies through the configured Slack
+account. This permission joins the same global review as other settings.
+
+Enabling access does not copy tokens or verify a Slack sign-in. Configure tokens
+separately in the terminal manager after Apply. Disabling access removes the
+managed Slack extension while retaining the sandbox’s saved credentials and files.
+
 ## Pi advisors
 
 Under **Settings → Advisors (Codex/Claude/Antigravity)**, select the advisors Pi

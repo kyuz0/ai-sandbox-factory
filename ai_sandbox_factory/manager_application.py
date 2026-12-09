@@ -18,6 +18,7 @@ SECTION_CATEGORY = {
     'packages': 'resources', 'profile': 'resources', 'connectors': 'connectors',
     'prompt': 'system-prompt', 'editor':'editor-settings', 'environment':'resources', 'advisors':'advisors',
     'document-search': 'document-search',
+    'communications': 'communications',
 }
 PUBLIC_REVIEW = ('id', 'title', 'operation', 'notes', 'runtime_effect', 'summary', 'packages',
                  'groups', 'review_groups', 'sections', 'information')

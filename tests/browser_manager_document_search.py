@@ -82,6 +82,8 @@ def check(output):
             page.get_by_label('Embedding API base URL', exact=True).fill('https://embed.fixture.test/v1')
             page.get_by_label('Embedding model ID', exact=True).fill('fixture-embedding')
             areas = page.get_by_role('navigation', name='Settings areas')
+            areas.get_by_role('button', name='Communications', exact=False).click()
+            page.get_by_role('switch', name='Enable Slack tools', exact=True).check()
             areas.get_by_role('button', name='Resources & environment', exact=False).click()
             page.get_by_label('Memory limit', exact=True).fill('5g')
             areas.get_by_role('button', name='Document search', exact=False).click()
@@ -105,15 +107,25 @@ def check(output):
             assert config['memory'] == '5g'
             assert config['options']['knowledge_embedding_model'] == 'fixture-embedding'
             assert config['options']['knowledge_embedding_provider'] == '@custom'
+            assert config['options']['communications']['slack'] is True
+            slack_script = "const s=JSON.parse(require('fs').readFileSync('/home/node/.pi/agent/settings.json')); console.log(JSON.stringify(s.extensions.includes('/opt/pi-communications/extension.mjs')));"
+            slack = service.capture('exec', name, 'node', '-e', slack_script)
+            assert slack.returncode == 0 and json.loads(slack.stdout) is True, 'Slack permission did not register its installed extension'
+            assert service.communication_status(name) == {'botToken': False, 'userToken': False}, 'Enabling access copied unexpected credentials'
             actual = service.capture('exec', name, 'printenv', 'PI_KNOWLEDGE_EMBEDDING', 'PI_KNOWLEDGE_EMBEDDING_BASE_URL')
             assert actual.returncode == 0, actual.stderr
             assert actual.stdout.splitlines() == ['openai:fixture-embedding', inference.embedding_client_url(config)]
             settings()
             page.get_by_label('Document search mode', exact=True).select_option('off')
+            page.get_by_role('navigation', name='Settings areas').get_by_role('button', name='Communications', exact=False).click()
+            page.get_by_role('switch', name='Enable Slack tools', exact=True).uncheck()
             apply()
             config = service.config(name)
             assert config['options']['knowledge_embedding'] == 'off'
             assert not config['options']['knowledge_embedding_model']
+            assert config['options']['communications']['slack'] is False
+            slack = service.capture('exec', name, 'node', '-e', slack_script)
+            assert slack.returncode == 0 and json.loads(slack.stdout) is False, 'Disabled Slack permission retained its managed extension'
 
             # A nonsecret configured OpenRouter connection is a valid saved
             # setup state. Intercept catalogue HTTP here to force UI ordering;
@@ -160,6 +172,7 @@ def check(output):
             assert (workspace / 'user.txt').read_text() == 'Keep these documents.'
             result = {'status': 'passed', 'sandbox': name, 'jobs': jobs,
                 'flows': ['combined semantic-search/resource Apply', 'actual installed embedding environment',
+                          'combined Slack access registers and removes managed extension without credentials',
                           'keyword reset preserves documents', 'draft retained across sections', 'narrow layout',
                           'old catalogue after source switch ignored', 'typing retained through discovery failure and retry',
                           'explicit model selection autosaved'], 'console_errors': errors,

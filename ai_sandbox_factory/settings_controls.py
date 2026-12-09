@@ -164,8 +164,15 @@ def describe_host(config, state):
     from . import editor_controls, advisor_controls, document_search_controls
     advisor = advisor_controls.describe(config)
     documents = document_search_controls.describe(config)
+    channels = ([{'id': 'communications', 'label': 'Slack access',
+        'fields': [{'key': 'slack', 'label': 'Enable Slack tools', 'type': 'checkbox',
+                    'value': options(config.get('options'))['communications']['slack'],
+                    'help': 'Lets Pi read channels and threads, search messages, download files and send replies using its configured Slack account.'}],
+        'help': 'Changing this permission joins the global review and restarts sandbox processes. Tokens are configured separately in the terminal manager after Apply; enabling Slack does not copy credentials or verify sign-in.'}]
+        if primary_workspace.agent(config) == 'pi' else [])
     return [*describe(config,state), *([advisor] if advisor else []),
             *([documents] if documents else []),
+            *channels,
             {'id':'environment','label':'Environment file','fields':[
                 {'key':'env_file','label':'Environment file on this computer','type':'text','value':config.get('env_file') or '', 'browse':{'mode':'file'},
                  'help':'Optional file of literal UPPERCASE_NAME=value entries. Values are read on container start and are not shown in review. Leave empty to disconnect the file.'}]},
@@ -193,6 +200,18 @@ def prepare_environment(config, state, values):
 def prepare(config, state, section, values):
     """Translate one form into existing CLI inputs, rejecting hidden/unknown keys."""
     from . import browser_features
+    if section == 'communications':
+        from . import communications
+        if primary_workspace.agent(config) != 'pi':
+            raise ValueError('Slack tools apply only to Pi sandboxes.')
+        if not isinstance(values, dict):
+            raise ValueError('Slack access accepts only its displayed permission fields.')
+        before = options(config.get('options'))
+        after = communications.settings({**before['communications'], **values})
+        return {'operation': 'update', 'title': 'Slack access',
+            'changes': {'options': {**before, 'communications': after}} if after != before['communications'] else {},
+            'summary': [{'label': 'Enable Slack tools', 'type': 'checkbox', 'before': before['communications']['slack'], 'after': after['slack']}]
+                       if after != before['communications'] else []}
     if section == 'editor':
         from . import editor_controls
         return editor_controls.prepare(config, state, values)
