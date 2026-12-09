@@ -10,7 +10,7 @@ FIELDS = {'profile', 'model_providers', 'extra_skills', 'connector_manifests', '
 PROFILE_FIELDS = {'name', 'path', 'digest', 'description', 'agents', 'defaults', 'services',
                   'source_commit', 'customized_from', 'import_origin'}
 PROVIDER_FIELDS = {'name', 'path', 'digest', 'manifest', 'settings'}
-SKILL_FIELDS = {'name', 'path', 'digest', 'description', 'commit'}
+SKILL_FIELDS = {'name', 'path', 'digest', 'context_digest', 'description', 'commit'}
 
 
 def _pick(value, fields):
@@ -101,6 +101,10 @@ def _validate_skill(row):
     _shape(row, SKILL_FIELDS, 'skill')
     name = row.get('name')
     file = _package(row, 'skill') / 'SKILL.md'
+    if row.get('context_digest'):
+        from .sandbox import build_context_digest
+        if build_context_digest(file.parent, all_permissions=True) != row['context_digest']:
+            raise ValueError(f'Saved skill {name!r} changed files, permissions or directory layout. Restore its applied snapshot and retry.')
     pattern = r'^name:\s*[\'"]?' + re.escape(name) + r'[\'"]?\s*$'
     if not file.is_file() or not re.search(pattern, file.read_text(), re.M):
         raise ValueError(f'Saved skill {name!r} must declare that name in {file}.')

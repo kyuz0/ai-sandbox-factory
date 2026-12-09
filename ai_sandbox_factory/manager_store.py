@@ -77,8 +77,13 @@ class Store:
         self.root = Path(root).resolve()
         self.path = private_directory(self.root / '.manager')
         self._guard = threading.RLock()
-        for name in ('drafts', 'reviews', 'jobs'):
+        for name in ('drafts', 'reviews', 'jobs', 'skill-discoveries'):
             private_directory(self.path / name)
+        directory = os.open(self.path, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
         with self.locked():
             identity = self.read('identity.json')
             if identity is None:

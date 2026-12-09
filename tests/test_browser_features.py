@@ -130,7 +130,8 @@ class Features(unittest.TestCase):
         source = self.source()
         rows = features.discover_skills(str(source))
         identifiers = features.import_skills(dict(source=str(source),ref='',rows=rows))
-        expected = {row['id']:row['digest'] for row in rows}
+        expected = {row['id']:skill_library.selection_revision(row) for row in rows}
+        self.assertEqual(len(skill_library.snapshot(identifiers, self.root / 'sandbox', expected=expected)), 1)
         (source / 'SKILL.md').write_text((source / 'SKILL.md').read_text() + 'Changed.\n')
         features.import_skills(dict(source=str(source),ref='',rows=features.discover_skills(str(source))))
         with self.assertRaisesRegex(ValueError,'changed after review'):

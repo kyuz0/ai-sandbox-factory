@@ -58,6 +58,10 @@ def build(config, image, launcher, base_image=None):
             source = Path(skill['path'])
             if launcher.tree_digest(source) != skill['digest']:
                 raise ValueError('Additional skill snapshot was modified; add its remote source again')
+            if skill.get('context_digest'):
+                from .sandbox import build_context_digest
+                if build_context_digest(source, all_permissions=True) != skill['context_digest']:
+                    raise ValueError('Additional skill snapshot permissions or directory layout changed; add its source again')
             shutil.copytree(source, context / skill['name'])
             resources.append('/opt/extra-skills/' + skill['name'])
         (context / 'extra-resources.json').write_text(json.dumps({'skills': resources}))

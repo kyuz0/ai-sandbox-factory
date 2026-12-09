@@ -1,7 +1,76 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { APIError, api } from "./api";
+import {
+	APIError,
+	api,
+	pair,
+	readLibrarySubmission,
+	saveLibrarySubmission,
+} from "./api";
 
 afterEach(() => vi.unstubAllGlobals());
+
+test("uncertain Library submissions survive root changes without sharing retry bodies", async () => {
+	const records = new Map<string, string>();
+	vi.stubGlobal("sessionStorage", {
+		getItem: (key: string) => records.get(key) ?? null,
+		setItem: (key: string, value: string) => records.set(key, value),
+		removeItem: (key: string) => records.delete(key),
+	});
+	vi.stubGlobal("history", { replaceState: vi.fn() });
+	vi.stubGlobal("location", {
+		hash: "#pair=synthetic",
+		pathname: "/",
+		search: "",
+	});
+	const connect = async (root: string) => {
+		vi.stubGlobal(
+			"fetch",
+			vi
+				.fn()
+				.mockResolvedValue(
+					new Response(
+						JSON.stringify({ root, token: "synthetic", build: "fixture" }),
+					),
+				),
+		);
+		await pair();
+	};
+	const first = {
+		body: {
+			review: "a".repeat(32),
+			invocation: "b".repeat(32),
+			confirmation: "First entry",
+		},
+		title: "Remove first entry",
+	};
+	const second = {
+		body: {
+			review: "c".repeat(32),
+			invocation: "d".repeat(32),
+			confirmation: "",
+		},
+		title: "Find second source",
+	};
+	await connect("first-root");
+	saveLibrarySubmission(first);
+	await connect("second-root");
+	expect(readLibrarySubmission()).toBeNull();
+	saveLibrarySubmission(second);
+	await connect("first-root");
+	expect(readLibrarySubmission()).toMatchObject(first);
+	saveLibrarySubmission(null);
+	await connect("second-root");
+	expect(readLibrarySubmission()).toMatchObject(second);
+	const recordKey = "factory-manager-library-submission-v1:second-root";
+	for (const malformed of [
+		"{incomplete",
+		JSON.stringify({ root: "second-root", body: null, title: "Invalid" }),
+	]) {
+		records.set(recordKey, malformed);
+		expect(() => readLibrarySubmission()).toThrow();
+		expect(records.get(recordKey)).toBe(malformed);
+	}
+});
 
 test("only an explicit pre-admission refusal allows editing the review", async () => {
 	vi.stubGlobal(

@@ -1111,7 +1111,8 @@ def check(image, code_server, output, chromium, startup_only, chat_workflows, se
           subagent_case=None, subagent_client=None, subagent_compaction=None, nonblocking_questions=False,
           local_knowledge=False, deep_research=False, system_prompt=False, scheduled_tasks=False,
           reviewed_file_access=None, provider_connection_check=None, full_width=False, profile_services_check=False,
-          profile_edit_check=False, file_references_check=False, session_controls=False, settings_requests_check=False):
+          profile_edit_check=False, file_references_check=False, session_controls=False, settings_requests_check=False,
+          library_skills=False, local_model_manager=None):
     if profile_edit_check:
         profile_services_check = True
     output.mkdir(parents=True, exist_ok=True)
@@ -1313,6 +1314,8 @@ def check(image, code_server, output, chromium, startup_only, chat_workflows, se
         ]
         if code_server:
             mounts.append((code_server, '/opt/test-code-server', 'ro'))
+        if local_model_manager:
+            mounts.append((local_model_manager, '/opt/pi-local-model-manager', 'ro'))
         if provider_connection_check:
             mounts.append((provider_socket, '/run/inference', 'ro'))
         if folder_access:
@@ -1635,6 +1638,13 @@ p.write_text(json.dumps(v))
                     assert not errors, errors
                     browser.close()
                     return
+                if library_skills:
+                    from frostpi_library_skills import check as check_library
+                    check_library(page, frame, send, inside,
+                        lambda *command: podman('exec', '--user', '0', name, *command), name, output)
+                    assert not errors, errors
+                    browser.close()
+                    return
                 if system_prompt:
                     check_system_prompt(page, frame, send, inside, root, config, output, name)
                     assert not errors, errors
@@ -1850,6 +1860,7 @@ if __name__ == '__main__':
     parser.add_argument('--code-server', type=Path, help='Extracted code-server directory for VS Code browser checks.')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--chromium', help='Path to Chromium when Playwright uses an existing installation.')
+    parser.add_argument('--local-model-manager', type=Path, help='Optional local discovery checkout for a focused integration check.')
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument('--profile-services', action='store_true', help='Check profile recipes and direct SSH through the shipped FrostPi webview.')
     scope.add_argument('--file-references', action='store_true', help='Check real editor context menus, reference chips, keyboard editing and exact Pi prompt text.')
@@ -1864,6 +1875,7 @@ if __name__ == '__main__':
                        help='Check keyword search or an embedding endpoint on a read-only mount in both clients.')
     scope.add_argument('--deep-research', action='store_true', help='Check Deep Web Research from search to report in Pi and FrostPi.')
     scope.add_argument('--system-prompt', action='store_true', help='Check reusable system prompt changes in Pi and FrostPi.')
+    scope.add_argument('--library-skills', action='store_true', help='Check native Library skill snapshots and refreshed saved chats in Pi and FrostPi.')
     scope.add_argument('--folder-access', nargs='?', const='protected', choices=('protected','unprotected','native'), help='Check mounted-folder tools with credential protection on/off, or with native Bash and protected file tools.')
     scope.add_argument('--settings-requests', action='store_true', help='Check the installed request tool with the production receiver and host CLI.')
     scope.add_argument('--reviewed-file-access', choices=('automatic', 'assisted', 'manual'),
@@ -1894,4 +1906,6 @@ if __name__ == '__main__':
           scheduled_tasks=args.scheduled_tasks, reviewed_file_access=args.reviewed_file_access,
           provider_connection_check=args.provider_connection_check, profile_services_check=args.profile_services,
           profile_edit_check=args.profile_edit, file_references_check=args.file_references,
-          session_controls=args.session_controls, settings_requests_check=args.settings_requests)
+          session_controls=args.session_controls, settings_requests_check=args.settings_requests,
+          library_skills=args.library_skills,
+          local_model_manager=args.local_model_manager.resolve() if args.local_model_manager else None)

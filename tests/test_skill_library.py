@@ -126,9 +126,9 @@ class SkillLibraryTests(unittest.TestCase):
         self.skill('one')
         rows = self.discover(); skill_library.install(rows)
         saved = skill_library.snapshot([rows[0]['id']], self.root / 'sandbox')
-        (Path(rows[0]['path']) / 'SKILL.md').write_text('---\nname: one\ndescription: New version\n---\n')
-        rows[0]['digest'] = sandbox.tree_digest(Path(rows[0]['path']))
-        rows[0]['description'] = 'New version'
+        (self.source / 'one' / 'SKILL.md').write_text('---\nname: one\ndescription: New version\n---\n')
+        rows = skill_library.discover(str(self.source), self.root / 'updated-fetched')
+        self.assertEqual(rows[0]['id'], saved[0]['library_id'])
         skill_library.install(rows)
         self.assertEqual(skill_library.snapshot([], self.root / 'sandbox', saved), saved)
         self.assertNotEqual(saved[0]['digest'], skill_library.entries()[rows[0]['id']]['digest'])

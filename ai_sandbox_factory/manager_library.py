@@ -16,18 +16,27 @@ ACTIONS = {'add': 'Install', 'update': 'Fetch update', 'remove': 'Unregister'}
 
 
 def title(values):
+    if values['kind'] == 'skill':
+        from . import manager_skills
+        return manager_skills.title(values)
     if values['kind'] == 'prompt':
         return ('Remove add-on' if values['action'] == 'remove' else 'Save add-on') + ' · ' + (values['name'] or 'Untitled add-on')
     return f'{ACTIONS[values["action"]]} {values["kind"]} · ' + (values['name'] or 'Untitled package')
 
 
 def record_revision(values, *, registrations=None, prompts=None):
+    if values['kind'] == 'skill':
+        from . import manager_skills
+        return manager_skills.revision(values)
     if values['kind'] == 'prompt':
         return prompt_library.revision((prompt_library.entries() if prompts is None else prompts).get(values['key']))
     return registry.registration_revision(values['kind'], values['name'], data=registrations)
 
 
 def safe_values(values):
+    if isinstance(values, dict) and values.get('kind') == 'skill':
+        from . import manager_skills
+        return manager_skills.safe_values(values)
     if not isinstance(values, dict) or values.keys() - FIELDS or any(not isinstance(value, str) for value in values.values()):
         raise ValueError('Library drafts accept only package type, action, name, source, saved Git ref and subdirectory text. Credentials are not Library fields.')
     result = {'kind': 'profile', 'action': 'add', 'name': '', 'source': '', 'ref': '', 'subdir': '.', **values}
@@ -93,7 +102,7 @@ def metadata(application):
                          'values': values, 'remove_values': {**values, 'action': 'remove'}})
     return {'packages': packages, 'drafts': [{key: row[key] for key in ('id', 'revision', 'updated')}
         | {'label': title(row['sections'][0]['values'])}
-        for row in application.store.list('drafts') if row['name'] == NAMESPACE]}
+        for row in application.store.list('drafts') if row['name'] == NAMESPACE and row['sections'][0]['values'].get('kind') != 'skill']}
 
 
 def save_draft(application, body):
@@ -158,6 +167,9 @@ def preview(application, body, session):
     if (not draft or draft['name'] != NAMESPACE or draft['instance'] != application.store.identity
             or draft['revision'] != body['revision']):
         raise ValueError('The Library draft changed or belongs to another Factory root. Resume its current saved revision; your edits are kept.')
+    if draft['sections'][0]['values'].get('kind') == 'skill':
+        from . import manager_skills
+        return manager_skills.preview(application, draft, session)
     is_prompt = draft['sections'][0]['values'].get('kind') == 'prompt'
     registrations = {} if is_prompt else registry.read_registry(registry.root())
     prompts = prompt_library.entries() if is_prompt else {}
@@ -196,6 +208,9 @@ def checked(store, saved, job=None):
         raise ValueError('This Library review no longer matches its Factory root, package registry or exact operation. Open Library and review again; no package was changed.')
     if job and any(job[field] != saved[field] for field in ('root', 'name', 'instance', 'revision', 'operation_digest')):
         raise ValueError('The Library worker no longer matches its admitted review. No package was changed.')
+    if plan['values']['kind'] == 'skill':
+        from . import manager_skills
+        return manager_skills.checked(store, saved)
     is_prompt = plan['values']['kind'] == 'prompt'
     registrations = {} if is_prompt else registry.read_registry(registry.root())
     prompts = prompt_library.entries() if is_prompt else {}
@@ -211,6 +226,18 @@ def checked(store, saved, job=None):
     return plan
 
 
+def public(store, job):
+    value = manager_lifecycle.public(store, job)
+    from . import manager_skills
+    try:
+        if store.get('skill-discoveries', job['id']) is not None:
+            manager_skills.result(store, job['id'])
+            value['skill_discovery'] = job['id']
+    except (ValueError, OSError):
+        value['skill_discovery_error'] = 'The saved skill discovery could not be opened. Find its source again; the original record and job outcome are kept.'
+    return value
+
+
 def apply(application, body, session):
     if set(body) != {'review', 'invocation', 'confirmation'} or not isinstance(body['confirmation'], str):
         raise ValueError('Apply the exact Library review and invocation, including its removal confirmation.')
@@ -218,7 +245,7 @@ def apply(application, body, session):
     fingerprint = manager_jobs.digest(body)
     old = manager_jobs.existing(application.store, body['review'], body['invocation'], fingerprint)
     if old:
-        return manager_lifecycle.public(application.store, application.store.get('jobs', old['id']))
+        return public(application.store, application.store.get('jobs', old['id']))
     with ExitStack() as ownership:
         with manager_jobs.review_validation(application.store, body['review'], body['invocation'], fingerprint):
             fd = ownership.enter_context(manager_lifecycle.claim(application.store, body['review']))
@@ -232,12 +259,12 @@ def apply(application, body, session):
         job, created = manager_jobs.admit(application.store, body['review'], body['invocation'], fingerprint, saved)
         if created:
             manager_lifecycle.launch(application.store, job, fd)
-        return manager_lifecycle.public(application.store, application.store.get('jobs', job['id']))
+        return public(application.store, application.store.get('jobs', job['id']))
 
 
 def observe(store, job):
     if job['status'] in manager_jobs.TERMINAL:
-        return manager_lifecycle.public(store, job)
+        return public(store, job)
     try:
         with manager_lifecycle.claim(store, job['id']):
             manager_jobs.publish(store, job['id'], {'status': 'uncertain', 'error':
@@ -245,7 +272,7 @@ def observe(store, job):
                 expected=('admitted', 'running'))
     except manager_lifecycle.operation_locks.LockBusy:
         pass
-    return manager_lifecycle.public(store, store.get('jobs', job['id']))
+    return public(store, store.get('jobs', job['id']))
 
 
 def execute(root, key, fd):
@@ -264,8 +291,12 @@ def execute(root, key, fd):
             plan = checked(store, saved, job)
             manager_jobs.publish(store, key, {'status': 'running', 'steps': steps})
             values = plan['values']
+            completion = plan['completion']
             started = True
-            if values['kind'] == 'prompt':
+            if values['kind'] == 'skill':
+                from . import manager_skills
+                completion = manager_skills.execute(store, job, saved, plan)
+            elif values['kind'] == 'prompt':
                 if values['action'] == 'remove':
                     prompt_library.remove(values['key'], expected=saved['revision'], expected_root=plan['registry_dir'])
                 else:
@@ -279,13 +310,15 @@ def execute(root, key, fd):
                 registry.remove(values['kind'], values['name'], expected=saved['revision'], expected_root=plan['registry_dir'])
             returned = True
             steps[0]['status'] = 'completed'
-            manager_jobs.publish(store, key, {'status': 'succeeded', 'steps': steps})
+            manager_jobs.publish(store, key, {'status': 'succeeded', 'steps': steps, 'completion': completion})
             return True
         except BaseException as error:
             uncertain = returned or isinstance(error, registry.RegistryUncertain)
             if started and not returned and not uncertain and not isinstance(error, (registry.RegistryChanged, prompt_library.InvalidPrompt)):
                 try:
                     uncertain = record_revision(saved['plan']['values']) != saved['revision']
+                    if saved['plan']['values']['kind'] == 'skill' and saved['plan']['values']['action'] == 'discover':
+                        uncertain = store.get('skill-discoveries', key) is not None
                     # A new add-on receives its ID inside the native save. An interrupted
                     # write may have committed even though this worker never got the ID.
                     if saved['plan']['values']['kind'] == 'prompt' and not saved['plan']['values']['key']:

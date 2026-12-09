@@ -265,7 +265,7 @@ def package_directory(root, subdir):
     return selected
 
 
-def _copy_reviewed_local(root, destination, subdir):
+def _copy_reviewed_local(root, destination, subdir, *, preserve_symlinks=False):
     """Keep every opened source member inside the selected directory inode."""
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     descriptor = os.open(root.anchor, flags)
@@ -301,6 +301,10 @@ def _copy_reviewed_local(root, destination, subdir):
                         if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
                             raise ValueError(f'Package member {name!r} changed while being copied. Stop editing the package and retry.')
                     (target / name).chmod(stat.S_IMODE(before.st_mode))
+                elif stat.S_ISLNK(mode) and preserve_symlinks:
+                    # Discovery may contain unrelated links, but never follows
+                    # them. Candidate validation rejects links inside a skill.
+                    (target / name).symlink_to(os.readlink(name, dir_fd=fd))
                 else:
                     raise ValueError(f'Package member {name!r} is a symbolic link or special file. Use regular files and directories inside the selected source.')
             target.chmod(stat.S_IMODE(directory.st_mode))
@@ -323,7 +327,7 @@ def export(source, dest, ref=None, *, subdir=".", check=True, expected_source=No
         if check:
             safe_tree(selected)
         if expected_source is not None:
-            _copy_reviewed_local(local, dest, subdir)
+            _copy_reviewed_local(local, dest, subdir, **({'preserve_symlinks': True} if not check else {}))
         else:
             shutil.copytree(
                 selected, dest, symlinks=not check, ignore=shutil.ignore_patterns("__pycache__", ".env", ".env.*", ".venv")
@@ -393,7 +397,7 @@ def installed(kind):
     return read_registry(root()).get(kind, {})
 
 
-def write_registry(base, data):
+def write_registry(base, data, *, filename='registry.json'):
     descriptor, temporary = tempfile.mkstemp(prefix='.registry.json-', dir=base)
     replaced = False
     try:
@@ -402,12 +406,12 @@ def write_registry(base, data):
             stream.write('\n')
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, base / 'registry.json')
+        os.replace(temporary, base / filename)
         replaced = True
         _sync_directory(base)
     except OSError as error:
         failure = RegistryUncertain if replaced else OSError
-        raise failure(f'Cannot save Library registrations at {base / "registry.json"}: {error}. '
+        raise failure(f'Cannot save Library registrations at {base / filename}: {error}. '
                       + ('The registration was replaced; inspect it before explicitly retrying.' if replaced else 'The previous registration was kept; correct the filesystem error before retrying.')) from error
     finally:
         Path(temporary).unlink(missing_ok=True)

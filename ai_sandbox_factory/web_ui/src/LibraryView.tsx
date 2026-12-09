@@ -12,10 +12,11 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { APIError, api, newID } from "./api";
+import { APIError, api, type LibrarySubmission, newID } from "./api";
 import { DirectoryPicker } from "./DirectoryPicker";
 import { DraftQueue } from "./draftQueue";
 import { DiscardDialog } from "./SettingsView";
+import { SkillsLibraryView } from "./SkillsLibraryView";
 import type { Draft, Job } from "./types";
 import { useFooterSpace } from "./useFooterSpace";
 
@@ -74,14 +75,27 @@ export function LibraryView({
 	guard,
 	onJob,
 	onJobs,
+	initialSkillDiscovery,
+	submitLibrary,
+	pendingSubmission,
 }: {
 	guard: RefObject<(() => Promise<void>) | null>;
 	onJob: (job: Job) => void;
 	onJobs: () => void;
+	initialSkillDiscovery?: string;
+	pendingSubmission: LibrarySubmission | null;
+	submitLibrary: (
+		body: LibrarySubmission["body"],
+		title: string,
+	) => Promise<Job>;
 }) {
 	const [data, setData] = useState<Metadata | null>(null);
 	const [kind, setKind] = useState<Kind>("profile");
-	const [area, setArea] = useState("packages");
+	const [area, setArea] = useState(
+		initialSkillDiscovery ? "Skills" : "packages",
+	);
+	const areaRequest = useRef(0);
+	const [skillDiscovery, setSkillDiscovery] = useState(initialSkillDiscovery);
 	const [editing, setEditing] = useState(false);
 	const [values, setValues] = useState(initial("profile"));
 	const snapshot = useRef(values);
@@ -93,9 +107,8 @@ export function LibraryView({
 	const [loading, setLoading] = useState(false);
 	const [review, setReview] = useState<Review | null>(null);
 	const [confirmation, setConfirmation] = useState("");
-	const [unconfirmed, setUnconfirmed] = useState(false);
-	const admission = useRef(false);
 	const invocation = useRef(newID());
+	const unconfirmed = pendingSubmission?.body.invocation === invocation.current;
 	const live = useRef(true);
 	const request = useRef(0);
 	const [browsing, setBrowsing] = useState(false);
@@ -123,7 +136,7 @@ export function LibraryView({
 		);
 	const writer = queue.current;
 	const flush = useCallback(() => writer.flush(), [writer]);
-	guard.current = flush;
+	if (area !== "Skills") guard.current = flush;
 	const refresh = useCallback(async () => {
 		const owner = ++request.current;
 		setLoading(true);
@@ -143,7 +156,7 @@ export function LibraryView({
 		live.current = true;
 		void refresh();
 		function protect(event: BeforeUnloadEvent) {
-			if (writer.pending || writer.failure || admission.current) {
+			if (writer.pending || writer.failure) {
 				event.preventDefault();
 				event.returnValue = "";
 			}
@@ -161,6 +174,19 @@ export function LibraryView({
 		snapshot.current = next;
 		setValues(next);
 		writer.queue([{ section: "library", values: next }]);
+	}
+	async function chooseArea(next: string, selectedKind?: Kind) {
+		const owner = ++areaRequest.current;
+		try {
+			if (guard.current) await guard.current();
+			if (!live.current || owner !== areaRequest.current) return;
+			if (selectedKind) setKind(selectedKind);
+			if (next !== "Skills") setSkillDiscovery(undefined);
+			setArea(next);
+		} catch (reason) {
+			if (live.current && owner === areaRequest.current)
+				setError(String(reason));
+		}
 	}
 	async function open(next: Values, draft?: Draft) {
 		setBusy(true);
@@ -180,8 +206,7 @@ export function LibraryView({
 			setEditing(true);
 			setReview(null);
 			setConfirmation("");
-			setUnconfirmed(false);
-			admission.current = false;
+			invocation.current = newID();
 		} catch (reason) {
 			if (live.current) setError(String(reason));
 		} finally {
@@ -251,26 +276,23 @@ export function LibraryView({
 		if (!review || busy) return;
 		setBusy(true);
 		setError("");
-		setUnconfirmed(true);
-		admission.current = true;
+		const owner = areaRequest.current;
 		try {
-			const job = await api<Job>("/api/library/apply", {
-				review: review.id,
-				invocation: invocation.current,
-				confirmation,
-			});
-			if (live.current) {
-				admission.current = false;
+			const job = await submitLibrary(
+				{
+					review: review.id,
+					invocation: invocation.current,
+					confirmation,
+				},
+				review.title,
+			);
+			if (live.current && owner === areaRequest.current) {
 				onJob(job);
 			}
 		} catch (reason) {
 			if (live.current) {
 				const refused =
 					reason instanceof APIError && reason.admission === "not-admitted";
-				if (refused) {
-					admission.current = false;
-					setUnconfirmed(false);
-				}
 				setError(
 					`${reason instanceof Error ? reason.message : String(reason)}${refused ? "" : " Check Jobs or retry this exact submission before reviewing another operation."}`,
 				);
@@ -643,8 +665,7 @@ export function LibraryView({
 									}
 									aria-pressed={area === "packages" && kind === key}
 									onClick={() => {
-										setKind(key as Kind);
-										setArea("packages");
+										void chooseArea("packages", key as Kind);
 									}}
 								>
 									{label}
@@ -656,7 +677,7 @@ export function LibraryView({
 								type="button"
 								aria-pressed={area === label}
 								className={area === label ? "selected" : ""}
-								onClick={() => setArea(label)}
+								onClick={() => void chooseArea(label)}
 							>
 								{label}
 							</button>
@@ -668,8 +689,7 @@ export function LibraryView({
 								area === "packages" && kind === "prompt" ? "selected" : ""
 							}
 							onClick={() => {
-								setKind("prompt");
-								setArea("packages");
+								void chooseArea("packages", "prompt");
 							}}
 						>
 							System prompt add-ons
@@ -786,6 +806,15 @@ export function LibraryView({
 								</p>
 							) : null}
 						</>
+					) : area === "Skills" ? (
+						<SkillsLibraryView
+							guard={guard}
+							submitLibrary={submitLibrary}
+							pendingSubmission={pendingSubmission}
+							onJob={onJob}
+							onJobs={onJobs}
+							initialDiscovery={skillDiscovery}
+						/>
 					) : (
 						<section className="form-section">
 							<h2>{area}</h2>

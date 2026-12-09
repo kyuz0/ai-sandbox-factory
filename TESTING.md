@@ -2302,6 +2302,23 @@ backup on exit.
 
 ## Skill library
 
+The native browser Skills Library uses the existing discovery and snapshot owners:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_skills test_skill_library test_browser_features test_frozen_inputs test_manager_library test_settings_batch test_browser_shell test_skills_ui
+.venv/bin/python tests/browser_manager_skills.py --output /tmp/factory-web-skills
+```
+
+The browser fixture uses a synthetic local Git repository and five real detached
+jobs for discovery, installation, update and exact-entry removal. It checks saved
+source and selection drafts, invalid candidates, filtered selection, reviewed
+commits after a branch advances, grouped narrow layouts, uncertain submission
+recovery across navigation and reload, and preservation of another active draft.
+It creates no sandbox containers and calls no models. Owner regressions cover
+source-alias replacement, actual returned commits, content and permission changes,
+snapshot symlinks, duplicate names, stale reviews, persistence failures and damaged
+discovery records. Run changed harnesses on the minimum and latest supported Python.
+
 `PYTHONPATH=tests .venv/bin/python -m unittest test_skill_library test_skills_ui`
 checks multi-skill import, YAML validation without execution, duplicate names,
 source changes, atomic copies, retained sandbox snapshots and removal. Search tests
@@ -2314,14 +2331,17 @@ and creation/configuration selection at 80×24, 120×40 and 220×50.
 `tests/render_skill_search.py OUTPUT_DIR [--mono]` captures import search, retained
 selections, empty results and validation errors at the same sizes.
 
-Run `.venv/bin/python tests/check_library_skills.py IMAGE` against an existing
-Factory development image to build two synthetic library skills, remove their
-library entries, and check registration in the shipped Pi CLI and Pendant worker.
-It then removes and adds a skill in the client configuration and reopens the same
-saved conversation. A loopback server captures the actual outbound requests and
+Run `.venv/bin/python tests/check_library_skills.py IMAGE --output /tmp/factory-library-runtime`
+against an existing Factory development image with the bundled browser editor.
+It builds two synthetic library skills, removes their Library entries, and checks
+registration in the shipped Pi CLI and FrostPi webview. It then removes and restores
+a managed skill through bootstrap and resumes the same saved conversations.
+A loopback server captures the actual outbound requests and
 returns synthetic replies. The assertions check the updated system-prompt skill
 catalogue, preserved messages and lazy loading of skill bodies in both clients.
-The check uses a disposable image and containers with networking disabled.
+The check uses a disposable image and containers with networking disabled, and
+preserves an independent user skill throughout. The output directory keeps its
+browser screenshot and client diagnostics.
 Use `--local-model-manager PATH` to test an unbuilt dependency checkout.
 
 `tests/test_settings_effects.py` requires an explicit update-effect assessment for

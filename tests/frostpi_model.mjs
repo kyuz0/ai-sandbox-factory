@@ -329,6 +329,18 @@ export const server = http.createServer((request, response) => {
                    ? 'FACTORY PROFILE SERVICES VERIFIED' : 'FACTORY PROFILE SERVICES FAILED ' + JSON.stringify(results)};
         }
       }
+    } else if (/^Factory Library skills fixture (CLI|WEB) (BOTH|REMOVED|RESTORED)$/.test(userText)) {
+      const [, client, phase] = userText.match(/^Factory Library skills fixture (CLI|WEB) (BOTH|REMOVED|RESTORED)$/);
+      const system = JSON.stringify(messages.filter(message => message.role === 'system' || message.role === 'developer').at(-1));
+      const expected = phase === 'REMOVED' ? ['library-second', 'library-user-kept'] : ['library-first', 'library-second', 'library-user-kept'];
+      const earlier = phase === 'BOTH' ? [] : phase === 'REMOVED' ? ['BOTH'] : ['BOTH', 'REMOVED'];
+      const valid = expected.every(name => system.includes(name)) &&
+        (phase !== 'REMOVED' || !system.includes('library-first')) &&
+        !system.includes('Use this synthetic fixture only.') && !system.includes('Keep the independent skill body.') &&
+        earlier.every(previous => messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes(`Factory Library skills fixture ${client} ${previous}`)) &&
+          messages.some(message => message.role === 'assistant' && JSON.stringify(message.content).includes(`FACTORY LIBRARY SKILLS ${client} ${previous} VERIFIED`)));
+      console.log('LIBRARY SKILLS REQUEST', JSON.stringify({client, phase, expected, valid}));
+      delta = {content: valid ? `FACTORY LIBRARY SKILLS ${client} ${phase} VERIFIED` : `FACTORY LIBRARY SKILLS ${client} ${phase} FAILED`};
     } else if (userText === 'Factory profile prompt fixture') {
       const { text } = JSON.parse(readFileSync('/opt/pi-security/config/profile-system-prompt.json', 'utf8'));
       const system = messages.filter(message => message.role === 'system')

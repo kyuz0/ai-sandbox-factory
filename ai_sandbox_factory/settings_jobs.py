@@ -277,7 +277,8 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=(), *, manager_job=N
                 identifiers = browser_features.import_skills(request['skill_import'])
                 changes = json.loads((path / 'changes.json').read_text())
                 changes['library_skills'] = identifiers
-                changes['expected_library_skills'] = {row['id']:row['digest'] for row in request['skill_import']['rows']}
+                from . import skill_library
+                changes['expected_library_skills'] = {row['id']:skill_library.selection_revision(row) for row in request['skill_import']['rows']}
                 write_json(path / 'changes.json', changes)
             if request.get('operation') == 'batch':
                 argv = None

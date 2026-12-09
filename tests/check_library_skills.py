@@ -3,8 +3,9 @@ from pathlib import Path
 from types import SimpleNamespace
 project = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(project))
-parser=argparse.ArgumentParser(description='Build two synthetic library skills and check shipped Pi and Pendant registration.')
+parser=argparse.ArgumentParser(description='Build native Library snapshots and check shipped Pi and FrostPi registration.')
 parser.add_argument('image', help='Existing Factory development image')
+parser.add_argument('--output', type=Path, help='Keep browser screenshots and client diagnostics in this directory.')
 parser.add_argument('--local-model-manager', help='Optional dependency checkout to mount for pre-build integration')
 args=parser.parse_args()
 from ai_sandbox_factory import skill_library,sandbox_skills,sandbox
@@ -22,8 +23,8 @@ with tempfile.TemporaryDirectory(prefix='factory-library-runtime-') as temp:
  image='localhost/factory-skill-library-check:'+uuid.uuid4().hex[:12]
  try:
   sandbox_skills.build({'extra_skills':skills,'engine':'podman'},image,SimpleNamespace(run=run,tree_digest=sandbox.tree_digest),base_image=args.image)
-  command=['podman','run','--rm','--network','none','--security-opt','label=disable','--entrypoint','node','-v',str(project/'tests/check_radiance_discovery.mjs')+':/tmp/check.mjs:ro']
-  if args.local_model_manager: command += ['-v',str(Path(args.local_model_manager).resolve())+':/opt/pi-local-model-manager:ro']
-  subprocess.run(command+[image,'/tmp/check.mjs','--library-skills'],check=True)
+  command=[sys.executable,str(project/'tests/frostpi_editor.py'),'--image',image,'--output',str(args.output.resolve() if args.output else root/'browser'),'--library-skills']
+  if args.local_model_manager: command += ['--local-model-manager',str(Path(args.local_model_manager).resolve())]
+  subprocess.run(command,check=True)
  finally:
   subprocess.run(['podman','image','rm',image],check=False)

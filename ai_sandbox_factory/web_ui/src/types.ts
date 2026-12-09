@@ -92,6 +92,9 @@ export interface Sandbox {
 	request: RequestSummary;
 }
 export interface Job {
+	invocation?: string;
+	skill_discovery?: string;
+	skill_discovery_error?: string;
 	id: string;
 	name: string;
 	title: string;

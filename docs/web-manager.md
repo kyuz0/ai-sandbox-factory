@@ -323,7 +323,28 @@ container. Pi reads the new instructions on its next turn; other agents use them
 when next opened. Copy settings keeps the source’s assigned copy. Changing or
 removing a Library entry after review does not alter the reviewed snapshot.
 
-Skills and AWS access still use the terminal Library.
+**Skills → Add skills…** finds skills in a Git repository or local folder. Choose
+**Find and validate skills**, then open the job's **View found skills** result.
+Invalid skills show their validation error and cannot be selected. Filter the
+list and use **Select all visible** or **Clear visible** without changing hidden
+selections. Source edits and selections save as separate recoverable drafts.
+
+**Review skill changes** shows each selected skill's source and current and
+proposed version. Installation fetches the reviewed Git commit, or verifies the
+reviewed local files and permissions, before saving only those selections.
+**Find updates…** starts another discovery using the entry's saved source and
+ref. Edit a pinned ref there if you want a different revision. **Remove…** requires
+typing the skill name and removes only that exact Library entry. Existing sandbox
+copies and source files are kept. Apply a Library version to a sandbox separately
+through **Settings → Skills**.
+
+An unconfirmed Library submission stays available above other pages, including
+after a reload in the same browser tab. **Retry exact submission** checks the
+same reviewed operation without replacing a newer form. **Check Jobs** opens its
+saved outcome. Another Library action cannot be submitted until the earlier
+submission is confirmed or explicitly refused before admission.
+
+AWS access still uses the terminal Library.
 
 For Pi, open **More actions → Models**, or **Choose models** under Model Providers
 in Settings. Choose an existing host-local, hosted or installed provider

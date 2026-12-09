@@ -4,6 +4,55 @@ interface Session {
 	build: string;
 }
 const key = "factory-manager-session-v1";
+export interface LibrarySubmission {
+	body: { review: string; invocation: string; confirmation: string };
+	title: string;
+}
+const libraryKey = "factory-manager-library-submission-v1";
+function libraryStorageKey(): string {
+	if (!session)
+		throw new Error("Pair this browser before submitting Library changes.");
+	return `${libraryKey}:${session.root}`;
+}
+
+export function readLibrarySubmission(): LibrarySubmission | null {
+	const saved = sessionStorage.getItem(libraryStorageKey());
+	if (!saved) return null;
+	let value: LibrarySubmission & { root: string };
+	try {
+		value = JSON.parse(saved);
+	} catch {
+		throw new Error(
+			"The saved Library submission contains unreadable JSON. Its browser record and host drafts are kept. Check Jobs before correcting this browser's saved submission record.",
+		);
+	}
+	if (
+		!value ||
+		value.root !== session?.root ||
+		typeof value.title !== "string" ||
+		!value.body ||
+		typeof value.body.review !== "string" ||
+		typeof value.body.invocation !== "string" ||
+		!/^[a-f0-9]{32}$/.test(value.body.review) ||
+		!/^[a-f0-9]{32}$/.test(value.body.invocation) ||
+		typeof value.body.confirmation !== "string"
+	)
+		throw new Error(
+			"The saved Library submission could not be read. Its browser record and host drafts are kept. Check Jobs before correcting this browser's saved submission record.",
+		);
+	return value;
+}
+
+export function saveLibrarySubmission(value: LibrarySubmission | null): void {
+	if (value) {
+		if (!session)
+			throw new Error("Pair this browser before submitting Library changes.");
+		sessionStorage.setItem(
+			libraryStorageKey(),
+			JSON.stringify({ ...value, root: session.root }),
+		);
+	} else sessionStorage.removeItem(libraryStorageKey());
+}
 export class APIError extends Error {
 	constructor(
 		message: string,

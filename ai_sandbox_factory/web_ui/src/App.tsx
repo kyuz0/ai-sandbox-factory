@@ -13,7 +13,15 @@ import {
 	Settings,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, pair, signOut } from "./api";
+import {
+	APIError,
+	api,
+	type LibrarySubmission,
+	pair,
+	readLibrarySubmission,
+	saveLibrarySubmission,
+	signOut,
+} from "./api";
 import { ConnectionsView } from "./ConnectionsView";
 import { CreationView } from "./CreationView";
 import { DiagnosticsView } from "./DiagnosticsView";
@@ -23,11 +31,11 @@ import { type LifecycleAction, LifecycleView } from "./LifecycleView";
 import { ModelsView } from "./ModelsView";
 import { RequestView } from "./RequestView";
 import { SettingsView } from "./SettingsView";
-import type { Inventory, Sandbox, SettingsData } from "./types";
+import type { Inventory, Job, Sandbox, SettingsData } from "./types";
 
 type Page = "sandboxes" | "library" | "jobs" | "app-settings" | "requests";
 type View =
-	| { kind: "page"; page: Page }
+	| { kind: "page"; page: Page; skillDiscovery?: string }
 	| { kind: "request"; name: string; id: string }
 	| { kind: "settings"; data: SettingsData }
 	| { kind: "creation"; source: string }
@@ -69,6 +77,80 @@ export function App() {
 	const request = useRef(0);
 	const selectionRequest = useRef(0);
 	const failedSelection = useRef<(() => Promise<View>) | null>(null);
+	const [librarySubmission, setLibrarySubmission] =
+		useState<LibrarySubmission | null>(null);
+	const pendingLibrary = useRef<LibrarySubmission | null>(null);
+	const [retryingLibrary, setRetryingLibrary] = useState(false);
+	const [libraryRecoveryError, setLibraryRecoveryError] = useState("");
+	function rememberLibrary(value: LibrarySubmission | null) {
+		saveLibrarySubmission(value);
+		pendingLibrary.current = value;
+		setLibrarySubmission(value);
+	}
+	async function submitLibrary(
+		body: LibrarySubmission["body"],
+		title: string,
+	): Promise<Job> {
+		if (libraryRecoveryError)
+			throw new APIError(libraryRecoveryError, 0, "not-admitted");
+		if (
+			pendingLibrary.current &&
+			(pendingLibrary.current.body.invocation !== body.invocation ||
+				pendingLibrary.current.body.review !== body.review ||
+				pendingLibrary.current.body.confirmation !== body.confirmation)
+		)
+			throw new APIError(
+				"A previous Library submission is not confirmed. Check Jobs or retry that exact submission before applying another change. Your drafts are kept.",
+				0,
+				"not-admitted",
+			);
+		try {
+			rememberLibrary({ body: { ...body }, title });
+		} catch (reason) {
+			throw new APIError(
+				`The submission was not sent because its retry record could not be saved: ${String(reason)}. Your draft is kept.`,
+				0,
+				"not-admitted",
+			);
+		}
+		try {
+			const job = await api<Job>("/api/library/apply", body);
+			if (
+				job?.kind !== "library" ||
+				job.id !== body.review ||
+				job.invocation !== body.invocation
+			)
+				throw new Error(
+					"Factory's reply did not confirm this exact Library submission. Check Jobs or retry the saved submission; it will not start a second operation.",
+				);
+			if (pendingLibrary.current?.body.invocation === body.invocation)
+				rememberLibrary(null);
+			return job;
+		} catch (reason) {
+			if (
+				reason instanceof APIError &&
+				reason.admission === "not-admitted" &&
+				pendingLibrary.current?.body.invocation === body.invocation
+			)
+				rememberLibrary(null);
+			throw reason;
+		}
+	}
+	async function retryLibrary() {
+		const pending = pendingLibrary.current;
+		if (!pending || retryingLibrary) return;
+		setRetryingLibrary(true);
+		try {
+			await submitLibrary(pending.body, pending.title);
+			setNote(
+				"Library submission confirmed. Open Jobs to see its result. Your current form is kept.",
+			);
+		} catch (reason) {
+			setNote(String(reason));
+		} finally {
+			setRetryingLibrary(false);
+		}
+	}
 
 	const refresh = useCallback(async () => {
 		const identity = ++request.current;
@@ -91,7 +173,16 @@ export function App() {
 		let active = true;
 		pair()
 			.then(() => {
-				if (active) return refresh();
+				if (active) {
+					try {
+						const pending = readLibrarySubmission();
+						pendingLibrary.current = pending;
+						setLibrarySubmission(pending);
+					} catch (reason) {
+						setLibraryRecoveryError(String(reason));
+					}
+					return refresh();
+				}
 			})
 			.catch((reason) => {
 				if (active) {
@@ -281,6 +372,39 @@ export function App() {
 							Retry
 						</button>
 					</div>
+				) : null}
+				{librarySubmission ? (
+					<section
+						className="notice"
+						aria-label="Unconfirmed Library submission"
+					>
+						<p>
+							<strong>Library submission not yet confirmed</strong>
+						</p>
+						<p>
+							{librarySubmission.title}. Check Jobs for its result, or retry the
+							exact submission. Your saved drafts are kept.
+						</p>
+						<div className="button-row">
+							<button
+								type="button"
+								disabled={retryingLibrary}
+								onClick={() => void retryLibrary()}
+							>
+								{retryingLibrary
+									? "Checking submission…"
+									: "Retry exact submission"}
+							</button>
+							<button type="button" onClick={() => void navigate("jobs")}>
+								Check Jobs
+							</button>
+						</div>
+					</section>
+				) : null}
+				{libraryRecoveryError ? (
+					<p className="error" role="alert">
+						{libraryRecoveryError}
+					</p>
 				) : null}
 				{note ? (
 					<div className="notice navigation-notice" role="status">
@@ -605,13 +729,30 @@ export function App() {
 							)
 						) : page === "jobs" ? (
 							<JobsView
+								onSkillDiscovery={(id) =>
+									void transition({
+										kind: "page",
+										page: "library",
+										skillDiscovery: id,
+									})
+								}
 								onRequest={(name, id) => {
 									void openRequest({ name, id });
 								}}
 							/>
 						) : page === "library" ? (
 							<LibraryView
+								key={
+									view.kind === "page"
+										? view.skillDiscovery || "library"
+										: "library"
+								}
+								initialSkillDiscovery={
+									view.kind === "page" ? view.skillDiscovery : undefined
+								}
 								guard={guard}
+								submitLibrary={submitLibrary}
+								pendingSubmission={librarySubmission}
 								onJobs={() => void navigate("jobs")}
 								onJob={showJob}
 							/>
@@ -629,6 +770,9 @@ export function App() {
 											.then(() => {
 												request.current += 1;
 												setInventory(null);
+												pendingLibrary.current = null;
+												setLibrarySubmission(null);
+												setLibraryRecoveryError("");
 												setError(
 													"Signed out. Open a fresh Factory web link to reconnect.",
 												);

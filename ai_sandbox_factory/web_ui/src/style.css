@@ -427,6 +427,14 @@
 	display: grid;
 	gap: 24px;
 }
+:where(.skill-candidates) {
+	display: grid;
+	gap: 24px;
+	margin-top: 28px;
+}
+:where(.skills-library .library-package p) {
+	overflow-wrap: anywhere;
+}
 :where(.diagnostic-card) {
 	border: var(--brand-border);
 	border-radius: 8px;
@@ -1368,6 +1376,15 @@
 }
 :where(.library-package h3, .library-package p) {
 	margin: 0;
+}
+:where(.skills-library .library-package h4) {
+	margin: 0;
+}
+@media (max-width: 600px) {
+	:where(.skills-library .creation-summary > div) {
+		grid-template-columns: 1fr;
+		gap: 8px;
+	}
 }
 :where(.library-package .group-actions) {
 	margin-top: auto;

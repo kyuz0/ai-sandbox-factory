@@ -510,7 +510,7 @@ def execute(state, plan, revision, identifier, lock_fd, keys=None, *, manager_jo
 
 def _execute(state, plan, revision, identifier, lock_fd, keys=None, *, publish=None, manager_binding=None, editor_private=None):
     """Run ordered, journaled effects once; never replay an uncertain install."""
-    from . import browser_features, operation_locks, operations, runtime_context, sandbox, settings_jobs
+    from . import browser_features, operation_locks, operations, runtime_context, sandbox, settings_jobs, skill_library
     from .request_access import _write as write_json
     state = Path(state)
     keys = keys or {}
@@ -635,7 +635,7 @@ def _execute(state, plan, revision, identifier, lock_fd, keys=None, *, publish=N
                             *plan['changes'].get('library_skills', []), *identifiers]))
                         plan['changes']['expected_library_skills'] = {
                             **plan['changes'].get('expected_library_skills', {}),
-                            **{row['id']: row['digest'] for row in plan['skill_import']['rows']}}
+                            **{row['id']: skill_library.selection_revision(row) for row in plan['skill_import']['rows']}}
                     # Publish a successful configuration even if a later key
                     # save or APT installation fails. Its receipt remains true.
                     with runtime_context.applied(state, require_save=True):

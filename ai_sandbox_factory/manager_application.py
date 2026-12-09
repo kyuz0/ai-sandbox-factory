@@ -51,6 +51,14 @@ class Application:
         from . import manager_library
         return manager_library.metadata(self)
 
+    def skill_library(self):
+        from . import manager_skills
+        return manager_skills.metadata(self)
+
+    def skill_discovery(self, key):
+        from . import manager_skills
+        return manager_skills.result(self.store, key)
+
     def library_draft(self, body):
         from . import manager_library
         return manager_library.save_draft(self, body)

@@ -1455,7 +1455,8 @@ def _create(args, state):
             if skill['name'] in getattr(args, 'omit_skill', []):
                 continue
             source = Path(skill['path'])
-            if tree_digest(source) != skill['digest']:
+            if (tree_digest(source) != skill['digest'] or skill.get('context_digest')
+                    and build_context_digest(source, all_permissions=True) != skill['context_digest']):
                 source_name = 'the imported setup' if frozen else args.reuse_from
                 raise ValueError(f'Cannot copy settings from {source_name}: its saved skill {skill["name"]!r} '
                                  f'at {skill["path"]} was modified and no longer matches revision {skill["digest"]}. '

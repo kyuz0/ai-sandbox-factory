@@ -66,8 +66,10 @@ function CancelCreation({ job }: { job: Job }) {
 
 export function JobsView({
 	onRequest,
+	onSkillDiscovery,
 }: {
 	onRequest: (name: string, id: string) => void;
+	onSkillDiscovery: (id: string) => void;
 }) {
 	const [jobs, setJobs] = useState<Job[]>([]);
 	const [error, setError] = useState("");
@@ -144,6 +146,17 @@ export function JobsView({
 					) : null}
 					{job.status === "succeeded" && job.editor_ready ? (
 						<EditorLink job={job.id} />
+					) : null}
+					{job.skill_discovery ? (
+						<button
+							type="button"
+							onClick={() => onSkillDiscovery(job.skill_discovery || "")}
+						>
+							View found skills
+						</button>
+					) : null}
+					{job.skill_discovery_error ? (
+						<p className="error">{job.skill_discovery_error}</p>
 					) : null}
 					{job.status === "admitted" || job.status === "running" ? (
 						<p role="status">

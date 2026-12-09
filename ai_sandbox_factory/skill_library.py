@@ -39,16 +39,17 @@ def metadata(path):
     return {'name': name, 'description': ' '.join(description.split())}
 
 
-def entries():
-    path = registry.root() / 'skills.json'
+def entries(base=None):
+    path = (registry.root() if base is None else Path(base)) / 'skills.json'
     return json.loads(path.read_text()) if path.exists() else {}
 
 
 def _write(base, values):
-    temporary = base / 'skills.tmp'
-    temporary.write_text(json.dumps(values, indent=2) + '\n')
-    temporary.chmod(0o600)
-    temporary.replace(base / 'skills.json')
+    registry.write_registry(base, values, filename='skills.json')
+
+
+def record_revision(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
 def skill_source_url(source):
@@ -92,13 +93,14 @@ def resolve_source(source, ref=None):
     return repository, matched, folder
 
 
-def discover(source, destination, ref=None, *, resolved=None):
+def discover(source, destination, ref=None, *, resolved=None, expected_source=None):
     """Fetch once into a private staging directory and report each candidate separately."""
-    from .sandbox import tree_digest
+    from .sandbox import build_context_digest, tree_digest
     source = skill_source_url(source)
     try:
         repository, revision_ref, subdir = resolved or resolve_source(source, ref)
-        revision = registry.export(repository, Path(destination), revision_ref, subdir=subdir, check=False)
+        revision = registry.export(repository, Path(destination), revision_ref, subdir=subdir, check=False,
+                                   **({'expected_source': expected_source} if expected_source is not None else {}))
     except subprocess.CalledProcessError as error:
         detail = error.stderr or error.stdout or str(error)
         if isinstance(detail, bytes):
@@ -129,70 +131,139 @@ def discover(source, destination, ref=None, *, resolved=None):
                    source=source, folder=folder, commit=revision or 'local', path=str(file.parent), ref=ref,
                    repository=repository, source_root=subdir)
         try:
-            row.update(metadata(file.parent), digest=tree_digest(file.parent))
+            row.update(metadata(file.parent), digest=tree_digest(file.parent),
+                       context_digest=build_context_digest(file.parent, all_permissions=True))
         except (ValueError, UnicodeError, OSError) as error:
-            row.update(name=folder, description='', error=str(error))
+            row.update(name=folder, description='', error=str(error).replace(str(file.parent), 'skill folder'))
         rows.append(row)
     if not rows:
         raise ValueError('No SKILL.md files were found in this source')
     return sorted(rows, key=lambda row: row['folder'])
 
 
-def _store(source, target, digest):
-    from .sandbox import tree_digest
+def selection_revision(row):
+    return row['digest'] + ('-' + row['context_digest'] if row.get('context_digest') else '')
+
+
+def import_reviewed(source, ref, expected_rows, *, expected=None, expected_root=None):
+    """Fetch the reviewed commit/layout, then atomically install its selections."""
+    if not expected_rows:
+        raise ValueError('Select at least one valid skill from the discovery.')
+    first = expected_rows[0]
+    repository = first['repository']
+    local_source = repository if Path(repository).is_absolute() else None
+    if local_source is not None and skill_source_url(source) != local_source:
+        raise ValueError('The reviewed local skill source changed directory targets. Find skills again before importing.')
+    commit = first['commit']
+    resolved = (repository, commit if commit != 'local' else None, first['source_root'])
+    with tempfile.TemporaryDirectory(prefix='factory-reviewed-skills-') as temporary:
+        rows = discover(source, Path(temporary) / 'source', ref or None, resolved=resolved,
+                        **({'expected_source': local_source} if local_source is not None else {}))
+        selected = []
+        for reviewed in expected_rows:
+            row = next((row for row in rows if row['id'] == reviewed['id']), None)
+            fields = ('digest', 'name', 'commit', 'folder', 'repository', 'source_root')
+            if (not row or row.get('error') or any(row.get(key) != reviewed.get(key) for key in fields)
+                    or reviewed.get('context_digest') is not None and row.get('context_digest') != reviewed['context_digest']):
+                raise ValueError(f'Skill {reviewed["name"]} changed after review. Find skills again before importing.')
+            selected.append(row)
+        install(selected, **({'expected': expected} if expected is not None else {}),
+                **({'expected_root': expected_root} if expected_root is not None else {}))
+    return [row['id'] for row in selected]
+
+
+def _snapshot_directory(path):
+    path = Path(path)
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if path.is_symlink() or not path.is_dir():
+        raise ValueError(f'Skill snapshot directory {path} must be a regular directory. Its current data was kept; repair the Library before retrying.')
+    return path
+
+
+def _store(source, target, digest, *, context=None):
+    from .sandbox import build_context_digest, tree_digest
+    context = context or build_context_digest(source, all_permissions=True)
+    target = Path(target).with_name(digest + '-' + context)
+    _snapshot_directory(target.parent)
+    if target.is_symlink() or target.exists() and not target.is_dir():
+        raise ValueError(f'Skill snapshot {target} must be a regular directory. Its current data was kept; repair the Library before retrying.')
     if target.exists():
-        if tree_digest(target) != digest:
+        if tree_digest(target) != digest or build_context_digest(target, all_permissions=True) != context:
             raise ValueError('Stored skill snapshot was modified; import its source again')
-        return
-    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        registry._sync_tree(target)
+        registry._sync_directory(target.parent)
+        registry._sync_directory(target.parent.parent)
+        return target
     with tempfile.TemporaryDirectory(prefix='.skill-', dir=target.parent) as temp:
         staged = Path(temp) / 'skill'
         shutil.copytree(source, staged, ignore=shutil.ignore_patterns('.git', '__pycache__'))
-        if tree_digest(staged) != digest:
+        if tree_digest(staged) != digest or build_context_digest(staged, all_permissions=True) != context:
             raise ValueError('Skill changed during copy; validate it again')
+        registry._sync_tree(staged)
         staged.rename(target)
+        registry._sync_directory(target.parent)
+        registry._sync_directory(target.parent.parent)
+    return target
 
 
 def _collect_unused(base, values):
-    used = {row['digest'] for row in values.values()}
-    for folder in (base / 'skills').glob('*'):
-        if re.fullmatch(r'[0-9a-f]{16}', folder.name) and folder.name not in used and not folder.is_symlink():
+    directory = _snapshot_directory(base / 'skills')
+    used = {Path(row['path']).name for row in values.values()}
+    for folder in directory.glob('*'):
+        if re.fullmatch(r'[0-9a-f]{16}(?:-[0-9a-f]{64})?', folder.name) and folder.name not in used and not folder.is_symlink():
             shutil.rmtree(folder)
+    registry._sync_directory(directory)
 
 
-def install(rows):
+def install(rows, *, expected=None, expected_root=None):
     """Install only explicitly selected validated candidates, atomically as one list."""
-    from .sandbox import tree_digest
+    from .sandbox import build_context_digest, tree_digest
     if not rows:
         raise ValueError('Select at least one valid skill')
-    with registry.locked() as base:
-        values = entries()
+    if expected is not None and not isinstance(expected, dict):
+        raise ValueError('Reviewed skill versions must map the selected entry IDs to their saved revisions.')
+    with registry.locked(**({'expected_root': expected_root} if expected_root is not None else {})) as base:
+        values = entries(base)
+        if expected is not None and (set(expected) != {row['id'] for row in rows}
+                or any(record_revision(values.get(key)) != revision for key, revision in expected.items())):
+            raise registry.RegistryChanged('A selected Library skill changed after review. Review its current version before installing; no skill was changed.')
         for row in rows:
             source = Path(row['path'])
             info = metadata(source)
-            if row.get('error') or tree_digest(source) != row['digest'] or info['name'] != row['name']:
+            context = build_context_digest(source, all_permissions=True)
+            if (row.get('error') or tree_digest(source) != row['digest'] or info['name'] != row['name']
+                    or row.get('context_digest', context) != context):
                 raise ValueError('Skill changed during import; validate it again')
             target = base / 'skills' / row['digest']
-            _store(source, target, row['digest'])
-            values[row['id']] = {**row, **info, 'path': str(target)}
+            target = _store(source, target, row['digest'], context=context)
+            values[row['id']] = {**row, **info, 'context_digest': context, 'path': str(target)}
         _write(base, values)
-        _collect_unused(base, values)
+        try:
+            _collect_unused(base, values)
+        except (OSError, ValueError) as error:
+            raise registry.RegistryUncertain(f'Library skills were saved, but unused snapshot cleanup could not finish: {error}. Inspect Library before retrying.') from error
 
 
-def remove(identifier):
-    with registry.locked() as base:
-        values = entries()
+def remove(identifier, *, expected=None, expected_root=None):
+    with registry.locked(**({'expected_root': expected_root} if expected_root is not None else {})) as base:
+        values = entries(base)
+        if expected is not None and record_revision(values.get(identifier)) != expected:
+            raise registry.RegistryChanged('This Library skill changed after review. Review its current version before removing it; no skill was removed.')
         if identifier not in values:
             raise ValueError('Skill is no longer in the library')
+        _snapshot_directory(base / 'skills')
         del values[identifier]
         _write(base, values)
-        _collect_unused(base, values)
+        try:
+            _collect_unused(base, values)
+        except (OSError, ValueError) as error:
+            raise registry.RegistryUncertain(f'The Library skill was removed, but unused snapshot cleanup could not finish: {error}. Inspect Library before retrying.') from error
 
 
-def selections(identifiers):
+def selections(identifiers, *, base=None):
     if not isinstance(identifiers, list) or any(not isinstance(key, str) for key in identifiers):
         raise ValueError('Skills must be a list of library identifiers')
-    values = entries()
+    values = entries(base)
     rows = []
     for identifier in dict.fromkeys(identifiers):
         if identifier not in values:
@@ -206,29 +277,32 @@ def selections(identifiers):
 
 def snapshot(identifiers, state, existing=(), *, expected=None):
     """Copy into sandbox-owned state, preserving existing explicitly retained snapshots."""
-    from .sandbox import tree_digest
+    from .sandbox import build_context_digest, tree_digest
     if expected is not None and (not isinstance(expected,dict) or any(
             not isinstance(key,str) or not isinstance(value,str) for key,value in expected.items())):
         raise ValueError('Reviewed skill versions must map library identifiers to their digests.')
     result = list(existing)
     if not identifiers:
         return sorted(result, key=lambda row: row['name'])
-    with registry.locked():
-        for row in selections(identifiers):
-            if expected is not None and row['digest'] != expected.get(row['id']):
+    with registry.locked() as base:
+        _snapshot_directory(base / 'skills')
+        for row in selections(identifiers, base=base):
+            if expected is not None and selection_revision(row) != expected.get(row['id']):
                 raise ValueError(f"Library skill {row['name']} changed after review. Review its current version before applying.")
             previous = next((skill for skill in result if skill['name'] == row['name']), None)
             if previous:
-                if previous.get('library_id') == row['id'] and previous['digest'] == row['digest']:
+                if previous.get('library_id') == row['id'] and selection_revision(previous) == selection_revision(row):
                     continue
                 raise ValueError('Skill name is already selected in this sandbox: ' + row['name'])
             source = Path(row['path'])
             metadata(source)
-            if tree_digest(source) != row['digest']:
+            context = build_context_digest(source, all_permissions=True)
+            if tree_digest(source) != row['digest'] or row.get('context_digest', context) != context:
                 raise ValueError('Library skill was modified; import its source again')
             target = Path(state) / 'skills' / row['digest']
-            _store(source, target, row['digest'])
+            target = _store(source, target, row['digest'], context=context)
             result.append(dict(name=row['name'], repo=row['source'], folder=row['folder'],
                                commit=row['commit'], digest=row['digest'], path=str(target),
-                               library_id=row['id'], description=row['description']))
+                               library_id=row['id'], description=row['description'], portable_files=True,
+                               **({'context_digest': context} if row.get('context_digest') else {})))
     return sorted(result, key=lambda row: row['name'])

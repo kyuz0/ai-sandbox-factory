@@ -66,14 +66,14 @@ class SkillSelection(Vertical):
         self.rows = skill_library.entries()
         choices = []
         for index, row in enumerate(self.existing):
-            newer = self.rows.get(row.get('library_id'), {}).get('digest', row['digest']) != row['digest']
+            newer = skill_library.selection_revision(self.rows.get(row.get('library_id'), row)) != skill_library.selection_revision(row)
             choices.append(Vertical(
                 Checkbox(row['name'] + (' · saved copy; update available' if newer else ' · saved sandbox copy'),
                          value=row['name'] not in self.removed, id=f'saved-skill-{index}'),
                 Static(row.get('description', ''), markup=False, classes='setting-help checkbox-help'),
                 Feedback('', id=f'saved-skill-error-{index}', markup=False), classes='setting'))
         for key, row in self.rows.items():
-            if any(old.get('library_id') == key and old['digest'] == row['digest'] for old in self.existing):
+            if any(old.get('library_id') == key and skill_library.selection_revision(old) == skill_library.selection_revision(row) for old in self.existing):
                 self.chosen.discard(key)
                 continue
             choices.append(Vertical(
@@ -92,7 +92,7 @@ class SkillSelection(Vertical):
 
     def summary(self):
         saved = [row for row in self.existing if row['name'] not in self.removed]
-        updates = sum(self.rows.get(row.get('library_id'), {}).get('digest', row['digest']) != row['digest'] for row in saved)
+        updates = sum(skill_library.selection_revision(self.rows.get(row.get('library_id'), row)) != skill_library.selection_revision(row) for row in saved)
         parts = [f'{len(self.chosen)} from library', saved_skills_summary(len(saved))]
         if updates:
             parts.append(f'{updates} update' + ('s' if updates != 1 else '') + ' available')
