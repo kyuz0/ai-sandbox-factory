@@ -1838,7 +1838,7 @@ p.write_text(json.dumps(v))
                 (output / 'fixture.log').write_text(log.stdout + log.stderr)
             raise
         finally:
-            if subagents or system_prompt:
+            if subagents or system_prompt or library_skills:
                 log = subprocess.run(['podman', 'exec', name, 'cat', '/tmp/fixture.log'],
                                      text=True, capture_output=True)
                 (output / 'fixture.log').write_text(log.stdout + log.stderr)
