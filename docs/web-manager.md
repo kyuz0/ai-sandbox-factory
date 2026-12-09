@@ -171,6 +171,24 @@ first, then sign in and check the advisor through the terminal manager. Sign-in
 setup remains separate from saved permission and model preferences. These controls
 are available only for Pi in the host web manager and terminal settings.
 
+## Document search
+
+Under **Settings → Document search**, choose Keyword search or Semantic search.
+For Semantic search, choose a configured embedding provider and use **Find embedding
+models**, or enter the model ID directly. A custom server accepts an API base URL
+and model ID. It must be reachable without putting credentials in that URL.
+
+Discovery reads model metadata; it does not send documents or search queries.
+Your entered model ID stays available after a failed lookup or a provider change.
+Changing the search mode joins the global review and Apply with your other edits.
+The existing offline mode can be retained when already configured.
+
+Use **Folders** to add documents, keeping the mount read-only when appropriate.
+After choosing Semantic search, ask Pi to index the selected folder. Document
+passages and search queries go to the chosen embedding service. Switching back to
+Keyword search keeps the index and the source documents. **Explain** describes
+these effects before you apply the change.
+
 ## Editor and environment
 
 Under **Settings → Editor**, choose the browser editor or the agent’s terminal

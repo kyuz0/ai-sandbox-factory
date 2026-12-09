@@ -2981,6 +2981,22 @@ errors. It explicitly discards only its own draft after testing failure recovery
 narrow-layout smoke. This draft fixture does not exercise Apply or lifecycle.
 See [web manager usage](docs/web-manager.md) for current capabilities.
 
+Document-search configuration has focused shared-owner and rendered checks:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_document_search_controls test_document_search_ui test_embedding_models test_embedding_routes test_manager test_browser_shell
+.venv/bin/python tests/browser_manager_document_search.py --output /tmp/factory-web-document-search
+```
+
+Run the changed harnesses on the declared minimum and latest supported Python.
+The browser fixture owns a disposable sandbox, applies semantic-search and resource
+changes together, checks the installed embedding environment, and returns to keyword
+search. Controlled catalogue replies exercise stale results, typed-model retention,
+failure and retry without external inference. It checks narrow layout and removes
+its containers after closing the browser and controller. The owner tests separately
+exercise the authenticated catalogue route, fixed provider paths, public versus
+managed lifecycle ownership, and draft autosave while metadata is in flight.
+
 `tests/test_manager_jobs.py` forces admission/retry and receipt-publication races.
 Its child-process helper uses the real detached settings workers while substituting
 only the final synthetic mutation. It kills a waiting supervisor and, separately,

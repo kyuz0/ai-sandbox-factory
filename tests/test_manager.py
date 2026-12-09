@@ -457,18 +457,24 @@ class ManagerHTTP(ManagerFixture, unittest.IsolatedAsyncioTestCase):
                 tasks[0].cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await tasks[0]
-                self.assertEqual(len(self.http.speech_tasks), 4)
+                self.assertEqual(len(self.http.catalogue_tasks), 4)
                 refused = await self.client.post('/api/voice/catalogue', headers=headers,
                     json={'source': 'local', 'port': '8085', 'url': ''})
                 self.assertEqual(refused.status_code, 409)
-                self.assertIn('Four speech discovery requests', refused.json()['error'])
+                self.assertTrue(refused.json().get('error'))
                 self.assertEqual(owner.call_count, 4)
+                with patch.object(self.app, 'embedding_catalogue', autospec=True) as embedding:
+                    refused = await self.client.post('/api/sandboxes/example/embedding-catalogue', headers=headers,
+                        json={'instance': self.generation(), 'provider': 'openrouter'})
+                    self.assertEqual(refused.status_code, 409)
+                    self.assertTrue(refused.json().get('error'))
+                    embedding.assert_not_called()
             finally:
                 release.set()
                 responses = await asyncio.gather(*tasks[1:])
-                await asyncio.gather(*self.http.speech_tasks)
+                await asyncio.gather(*self.http.catalogue_tasks)
             self.assertTrue(all(reply.status_code == 200 for reply in responses))
-            self.assertEqual(len(self.http.speech_tasks), 0)
+            self.assertEqual(len(self.http.catalogue_tasks), 0)
 
     async def test_speech_shutdown_waits_for_disconnected_metadata_owner(self):
         entered, release = threading.Event(), threading.Event()
@@ -502,7 +508,7 @@ class ManagerHTTP(ManagerFixture, unittest.IsolatedAsyncioTestCase):
                 await shutdown_entered.wait()
                 close.assert_not_called()
                 self.assertFalse(closing.done(), 'Controller shutdown abandoned its in-flight speech owner')
-                self.assertEqual(len(self.http.speech_tasks), 1)
+                self.assertEqual(len(self.http.catalogue_tasks), 1)
             finally:
                 release.set()
                 if closing:
@@ -512,7 +518,7 @@ class ManagerHTTP(ManagerFixture, unittest.IsolatedAsyncioTestCase):
                 await asyncio.gather(caller, return_exceptions=True)
             close.assert_called_once_with()
             self.assertEqual(ordering, ['read-done', 'close'])
-            self.assertEqual(len(self.http.speech_tasks), 0)
+            self.assertEqual(len(self.http.catalogue_tasks), 0)
 
     async def test_connection_refusal_distinguishes_validation_from_admission_uncertainty(self):
         from ai_sandbox_factory import manager_connections, manager_lifecycle

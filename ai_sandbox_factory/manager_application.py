@@ -17,6 +17,7 @@ SECTION_CATEGORY = {
     'models': 'models', 'provider-plugins': 'models', 'resources': 'resources', 'directory': 'folders', 'skills': 'skills',
     'packages': 'resources', 'profile': 'resources', 'connectors': 'connectors',
     'prompt': 'system-prompt', 'editor':'editor-settings', 'environment':'resources', 'advisors':'advisors',
+    'document-search': 'document-search',
 }
 PUBLIC_REVIEW = ('id', 'title', 'operation', 'notes', 'runtime_effect', 'summary', 'packages',
                  'groups', 'review_groups', 'sections', 'information')
@@ -300,6 +301,32 @@ class Application:
     def model_catalogue(self, name, body):
         from . import manager_models
         return manager_models.catalogue(self, name, body)
+
+    def embedding_catalogue(self, name, body):
+        from . import embedding_models, manager_lifecycle
+        import copy
+        import subprocess
+        if (not isinstance(body, dict) or set(body) != {'instance', 'provider'}
+                or any(not isinstance(value, str) for value in body.values())):
+            raise ValueError('Embedding discovery accepts only the current sandbox instance and a configured provider. URLs, credentials and inference requests are not accepted.')
+        identifier(body['instance'])
+        def read(config, *, managed):
+            try:
+                return {'models': embedding_models.catalogue(config, body['provider'], **({'saved_config': config} if managed else {}))}
+            except (ValueError, OSError, subprocess.SubprocessError) as error:
+                raise ValueError(manager_lifecycle.diagnostic(str(error))) from None
+        with self.sandbox(name, body['instance']) as (_, _, config):
+            if primary_workspace.agent(config) != 'pi':
+                raise ValueError('Embedding model discovery applies only to Pi sandboxes.')
+            if body['provider'] not in embedding_models.sources(config):
+                raise ValueError('Choose a configured embedding provider. Enter a custom server’s model ID directly.')
+            if not embedding_models.public_catalogue(config, body['provider']):
+                # The companion is selected by name. Keep its instance and
+                # routes owned until its credentialed read has finished.
+                return read(config, managed=True)
+            snapshot = copy.deepcopy(config)
+        # This fixed public GET receives no saved-config authority or key choice.
+        return read(snapshot, managed=False)
 
     def model_draft(self, name, body):
         from . import manager_models

@@ -514,6 +514,7 @@ export function SettingsView({
 						{controls.length ? (
 							controls.map((control) => (
 								<ControlFields
+									sandbox={{ name: data.name, instance: data.instance }}
 									key={control.id}
 									control={control}
 									edits={{ ...edits, editor: { ...edits.editor, password } }}

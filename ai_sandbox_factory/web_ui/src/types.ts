@@ -57,6 +57,7 @@ export interface Control {
 	label: string;
 	category: string;
 	settings_revision?: string;
+	embedding_providers?: string[];
 	fields: Field[];
 	children?: Control[];
 	help?: string;

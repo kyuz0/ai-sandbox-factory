@@ -251,8 +251,8 @@ class Shell:
     def prepare_preview(self, body):
         import tempfile
         forms = body.get('sections', [body])
-        if any(row.get('section') in ('editor','environment','advisors') for row in forms):
-            raise ValueError('Editor connections, host environment files and advisor permissions must be changed in the host Factory manager. The sandbox toolbar cannot read or change those settings.')
+        if any(row.get('section') in ('editor','environment','advisors','document-search') for row in forms):
+            raise ValueError('Editor connections, host environment files, advisor permissions and embedding setup must be changed in the host Factory manager. The sandbox toolbar cannot read or change those settings.')
         # Translating a partial form and reviewing its merged options is one
         # operation. The CLI inherits this lock; unrelated callers cannot edit
         # the saved options between translation and revision capture.

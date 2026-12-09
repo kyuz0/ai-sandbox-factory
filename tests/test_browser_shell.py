@@ -71,7 +71,7 @@ class ShellCase(ShellFixture):
     async def test_host_only_settings_are_rejected_in_single_and_grouped_toolbar_previews(self):
         original=(self.state/'config.json').read_bytes()
         with patch.object(operations.Service,'preview_settings') as preview:
-            for section in ('editor','environment','advisors'):
+            for section in ('editor','environment','advisors','document-search'):
                 form={'section':section,'values':{}}
                 for body in (form,{'sections':[{'section':'resources','values':{'memory':'8g'}},form]}):
                     with self.subTest(body=body):

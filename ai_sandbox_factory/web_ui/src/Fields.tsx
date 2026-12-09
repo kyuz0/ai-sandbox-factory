@@ -1,6 +1,7 @@
 import { ChevronDown } from "lucide-react";
 import { Fragment, type ReactNode, useId, useState } from "react";
 import { DirectoryPicker } from "./DirectoryPicker";
+import { EmbeddingModels } from "./EmbeddingModels";
 import { FolderGrants } from "./FolderGrants";
 import {
 	editable,
@@ -293,10 +294,12 @@ function FieldGroup({
 
 export function ControlFields({
 	control,
+	sandbox,
 	edits,
 	onChange,
 }: {
 	control: Control;
+	sandbox?: { name: string; instance: string };
 	edits: Record<string, Values>;
 	onChange: (section: string, key: string, value: Value) => void;
 }) {
@@ -321,6 +324,19 @@ export function ControlFields({
 				{field.key === "voice_input_model" && values.voice_input ? (
 					<SpeechModels
 						values={values}
+						onSelect={(id) => onChange(control.id, field.key, id)}
+					/>
+				) : null}
+				{field.key === "knowledge_embedding_model" &&
+				values.knowledge_embedding === "endpoint" &&
+				control.embedding_providers?.includes(
+					String(values.knowledge_embedding_provider),
+				) &&
+				sandbox ? (
+					<EmbeddingModels
+						values={values}
+						name={sandbox.name}
+						instance={sandbox.instance}
 						onSelect={(id) => onChange(control.id, field.key, id)}
 					/>
 				) : null}

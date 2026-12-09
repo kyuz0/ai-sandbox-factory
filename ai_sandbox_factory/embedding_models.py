@@ -107,12 +107,17 @@ req.on('error',()=>process.exit(1));
     return int(status), data
 
 
+def public_catalogue(config, provider):
+    """Hosted OpenRouter's fixed embedding catalogue needs no account credential."""
+    return provider == 'openrouter' and 'openrouter' in {**config.get('hosted_connections', {}), **config.get('_hosted_changes', {})}
+
+
 def catalogue(config, provider, *, choice=None, saved_config=None):
     selected = _connections(config).get(provider)
     if not selected:
         raise ValueError('Choose a configured embedding provider.')
     route, _ = selected
-    if provider == 'openrouter' and 'openrouter' in {**config.get('hosted_connections', {}), **config.get('_hosted_changes', {})}:
+    if public_catalogue(config, provider):
         # OpenRouter publishes the same embedding catalogue without account credentials.
         status, body = _direct(route, None)
     elif choice:

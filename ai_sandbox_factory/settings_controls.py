@@ -161,9 +161,11 @@ def describe(config, state):
 
 def describe_host(config, state):
     """Host-only preferences never enter the embedded sandbox toolbar."""
-    from . import editor_controls, advisor_controls
+    from . import editor_controls, advisor_controls, document_search_controls
     advisor = advisor_controls.describe(config)
+    documents = document_search_controls.describe(config)
     return [*describe(config,state), *([advisor] if advisor else []),
+            *([documents] if documents else []),
             {'id':'environment','label':'Environment file','fields':[
                 {'key':'env_file','label':'Environment file on this computer','type':'text','value':config.get('env_file') or '', 'browse':{'mode':'file'},
                  'help':'Optional file of literal UPPERCASE_NAME=value entries. Values are read on container start and are not shown in review. Leave empty to disconnect the file.'}]},
@@ -197,6 +199,9 @@ def prepare(config, state, section, values):
     if section == 'prompt':
         from . import prompt_controls
         return prompt_controls.prepare(state, values)
+    if section == 'document-search':
+        from . import document_search_controls
+        return document_search_controls.prepare(config, values)
     if section.startswith('model-provider:'):
         from . import provider_controls
         return provider_controls.prepare(config, section, values)
