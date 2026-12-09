@@ -312,21 +312,30 @@ class Library(unittest.TestCase):
         for source in ('https://token@host.test/repo', 'HTTPS://name:synthetic-secret@host.test/repo',
                        'hTtPs://token@host.test/repo', 'ssh://git:synthetic-secret@host.test/repo',
                        'https://host.test/repo?token=synthetic-secret', ' HTTPS://name:synthetic-secret@host.test/repo',
-                       'git+https://token@host.test/repo', 'user:secret@host.test:org/repo.git'):
+                       'git+https://token@host.test/repo', 'user:secret@host.test:org/repo.git',
+                       'https://user:synthetic-secret', 'ssh://git:synthetic-secret',
+                       ' https:/user:synthetic-secret@host.test/repo',
+                       'ssh:/git:synthetic-secret@host.test/repo',
+                       'git+https:/user:synthetic-secret@host.test/repo'):
             with self.subTest(source=source), self.assertRaisesRegex(ValueError, 'cannot be saved'):
                 self.app.library_draft({'id': secrets.token_hex(16), 'revision': 0, 'values': {**self.values(), 'source': source}})
         self.assertEqual(self.app.store.list('drafts'), [])
-        for source in ('git@host.test:org/repo.git', 'ssh://git@host.test/org/repo.git', 'unfinished source'):
+        for source in ('git@host.test:org/repo.git', 'ssh://git@host.test/org/repo.git', 'unfinished source',
+                       'https://host.test:8443/org', 'ssh://git@host.test:2222/org/repo.git',
+                       'https://host.test/org/repo@version', str(self.sources['provider'])):
             manager_library.safe_values({**self.values(), 'source': source})
         row = registry.add('provider', 'legacy', str(self.sources['provider']))
-        with registry.locked() as base:
-            data = registry.read_registry(base)
-            data['provider']['legacy']['source'] = 'HTTPS://token@host.test/repo'
-            registry.write_registry(base, data)
-        metadata = self.app.library()
-        self.assertNotIn('token@', json.dumps(metadata))
-        legacy = next(row for row in metadata['packages'] if row['name'] == 'legacy')
-        self.assertIn('hidden', legacy['error'])
+        for source in ('HTTPS://token@host.test/repo', 'https://user:synthetic-secret',
+                       ' https:/user:synthetic-secret@host.test/repo'):
+            with registry.locked() as base:
+                data = registry.read_registry(base)
+                data['provider']['legacy']['source'] = source
+                registry.write_registry(base, data)
+            metadata = self.app.library()
+            self.assertNotIn('token@', json.dumps(metadata))
+            self.assertNotIn('synthetic-secret', json.dumps(metadata))
+            legacy = next(row for row in metadata['packages'] if row['name'] == 'legacy')
+            self.assertIn('hidden', legacy['error'])
         _, _, removed = self.run_values(legacy['remove_values'])
         self.assertEqual(removed['status'], 'succeeded')
         self.assertTrue(Path(row['path']).is_dir())

@@ -49,10 +49,13 @@ def safe_values(values):
         user = source.split('@', 1)[0]
         if ':' in user and '/' not in user and '\\' not in user:
             raise ValueError('The Library source cannot be saved with an SSH password. Use host Git sign-in without a password in the source; your current text stays in this tab.')
-    if '://' in source or source.strip().lower().startswith(('http:', 'https:', 'ssh:')):
+    if '://' in source or source.strip().lower().startswith(('http:', 'https:', 'ssh:', 'git+http:', 'git+https:', 'git+ssh:')):
         try:
             parsed = urlsplit(source.strip())
-            private = parsed.password or parsed.query or parsed.fragment or parsed.scheme != 'ssh' and parsed.username
+            _ = parsed.port
+            private = (parsed.password or parsed.query or parsed.fragment
+                       or parsed.scheme != 'ssh' and parsed.username
+                       or '@' in source and not parsed.netloc)
         except ValueError:
             private = True
         if private:
