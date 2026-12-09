@@ -25,6 +25,27 @@ function whenBothArrive(operation, worker, respond) {
 http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost:19382');
   const worker = url.searchParams.get('q') ?? url.searchParams.get('worker');
+  if (url.pathname === '/search' && url.searchParams.get('q')?.startsWith('Factory provider ')) {
+    console.log('PROVIDER SEARCH SEARXNG');
+    res.writeHead(503).end('Synthetic SearXNG unavailable');
+    return;
+  }
+  if (url.pathname.startsWith('/exa/')) console.log('PROVIDER SEARCH EXA');
+  if (url.pathname === '/exa/search' && req.method === 'POST') {
+    let body = '';
+    req.on('data', chunk => body += chunk);
+    req.on('end', () => {
+      if (req.headers['x-api-key'] !== 'synthetic-exa-only' ||
+          !JSON.parse(body).query?.startsWith('Factory provider ')) {
+        res.writeHead(400).end('Unexpected Exa request');
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ results: [{
+        title: 'SYNTHETIC_EXA_RESULT', url: 'https://example.invalid/search', highlights: ['Fixture result'],
+      }] }));
+    });
+    return;
+  }
   if (url.pathname === '/search' && worker === 'Factory research source') {
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ results: [{
       title: 'Example research source', url: 'https://example.org/research-fixture', content: 'MAPLE_WEB_EVIDENCE_185',

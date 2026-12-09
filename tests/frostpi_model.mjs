@@ -225,7 +225,50 @@ export const server = http.createServer((request, response) => {
       return;
     }
     let delta;
-    if (!tools.length && context.includes('Generate a concise title for a coding-agent chat session')) {
+    if (!tools.length && /Review one proposed coding-agent action|You are a fail-closed permission reviewer/.test(context) &&
+        context.includes('SESSION_PERMISSION_')) {
+      const { request: action } = JSON.parse(typeof last.content === 'string' ? last.content : last.content[0].text);
+      if (action?.toolName !== 'bash_escalate') throw new Error('Unexpected session permission action');
+      if (typeof action.command !== 'string') throw new Error('Session review lost its command');
+      const deny = action.command.includes('SESSION_PERMISSION_DENY_');
+      console.log('SESSION PERMISSION REVIEW', deny ? 'deny' : 'allow', action.command);
+      delta = { content: JSON.stringify({ outcome: deny ? 'deny' : 'allow', risk_level: 'medium',
+        user_authorization: 'high', rationale: 'Synthetic session permission decision.' }) };
+    } else if (tools.length && messages.findLast(message => message.role === 'user') &&
+        JSON.stringify(messages.findLast(message => message.role === 'user').content).includes('Factory session permissions ')) {
+      const start = messages.findLastIndex(message => message.role === 'user' &&
+        JSON.stringify(message.content).includes('Factory session permissions '));
+      const prompt = typeof messages[start].content === 'string' ? messages[start].content : messages[start].content[0].text;
+      const phase = prompt.match(/Factory session permissions (FORK|RESUMED)/)?.[1];
+      if (!phase) throw new Error('Missing session permission phase');
+      const results = messages.slice(start).filter(message => message.role === 'tool');
+      if (results.length < 2) {
+        delta = choice('bash_escalate', { command: results.length
+          ? `printf SESSION_PERMISSION_DENY_${phase} > /workspace/session-denied-${phase}`
+          : `printf SESSION_PERMISSION_ALLOW_${phase}`, justification: 'Check restored session permissions.' });
+      } else {
+        if (results.length !== 2 || !JSON.stringify(results[0]).includes('SESSION_PERMISSION_ALLOW_' + phase) ||
+            !/declined|denied|cancelled/i.test(JSON.stringify(results[1]))) throw new Error('Restored session permissions failed');
+        delta = { content: 'SESSION PERMISSIONS ' + phase + ' VERIFIED' };
+      }
+    } else if (tools.length && JSON.stringify(messages.findLast(message => message.role === 'user')?.content).includes('Factory search providers ')) {
+      const start = messages.findLastIndex(message => message.role === 'user' && JSON.stringify(message.content).includes('Factory search providers '));
+      const only = JSON.stringify(messages[start].content).includes('Factory search providers ONLY');
+      const phase = only ? 'ONLY' : 'FALLBACK';
+      const results = messages.slice(start).filter(message => message.role === 'tool');
+      if (results.length < (only ? 2 : 1)) {
+        if (!tools.includes('web_search')) throw new Error('Search tool was not loaded');
+        delta = choice('web_search', { query: 'Factory provider ' + phase, numResults: 1,
+          ...(results.length ? { provider: 'exa' } : {}) });
+      } else {
+        if (only ? results.length !== 2 || !JSON.stringify(results[0]).includes('503') ||
+            !JSON.stringify(results[1]).includes('disabled provider')
+          : results.length !== 1 || !JSON.stringify(results[0]).includes('SYNTHETIC_EXA_RESULT')) {
+          throw new Error('Search provider restriction or fallback failed: ' + JSON.stringify(results));
+        }
+        delta = { content: 'SEARCH PROVIDERS ' + phase + ' VERIFIED' };
+      }
+    } else if (!tools.length && context.includes('Generate a concise title for a coding-agent chat session')) {
       console.log('TITLE REQUEST');
       await new Promise(resolve => setTimeout(resolve, 1200));
       if (userText.includes('Investigate the failing checkout request')) {

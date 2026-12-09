@@ -26,7 +26,7 @@ p.add_argument('--name', required=True)
 p.add_argument('--provider', required=True)
 p.add_argument('--model', required=True)
 p.add_argument('--artifacts', type=Path, required=True)
-p.add_argument('--client', choices=['pi', 'pendant'], default='pi')
+p.add_argument('--client', choices=('pi',), default='pi', help='Pi RPC client (the default).')
 a = p.parse_args()
 a.artifacts.mkdir(parents=True, exist_ok=False)
 config = json.loads((a.state_dir / a.name / 'config.json').read_text())
@@ -47,12 +47,7 @@ def read_fixture():
         fixture_events.put(json.loads(line))
 threading.Thread(target=read_fixture, daemon=True).start()
 audit_path = '/tmp/browser-session-workflow-audit-' + str(time.time_ns()) + '.jsonl'
-if a.client == 'pendant':
-    subprocess.run([engine, 'exec', '-i', container, 'sh', '-c', 'cat > /tmp/session-worker-bridge.cjs'],
-        input=Path(__file__).with_name('session_worker_bridge.cjs').read_text(), text=True, check=True)
-    command = ['node', '/tmp/session-worker-bridge.cjs', a.provider, a.model]
-else:
-    command = ['pi', '--mode', 'rpc', '--provider', a.provider, '--model', a.model, '--no-session', '--approve']
+command = ['pi', '--mode', 'rpc', '--provider', a.provider, '--model', a.model, '--no-session', '--approve']
 worker = subprocess.Popen([engine, 'exec', '-i', '-e', 'PI_AUTO_REVIEW_AUDIT_FILE=' + audit_path, container, *command],
     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=(a.artifacts / 'pi.log').open('w'), text=True)
 lines, events = queue.Queue(), []
@@ -84,7 +79,7 @@ def turn(text):
             assert not errors, 'Live inference failed: ' + json.dumps(errors)
             return events[start:]
     raise AssertionError('Live-model turn did not finish')
-report = {'status': 'running', 'client': a.client, 'provider': a.provider, 'model': a.model,
+report = {'status': 'running', 'client': 'pi', 'provider': a.provider, 'model': a.model,
     'driverSha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
     'viewports': [[1440, 1000]], 'browserPlugin': 'not available; standalone Playwright test'}
 try:

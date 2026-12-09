@@ -135,9 +135,6 @@ cp /fixture/hook /home/git/project.git/hooks/pre-receive
             assert report['state'] == 'key_loaded', report
             run(engine, 'exec', '-e', 'SSH_AUTH_SOCK=', client, 'git', '-C', '/tmp/project', 'ls-remote', 'origin', 'HEAD')
             run(engine, 'exec', client, 'python3', '/usr/local/lib/sandbox-bootstrap.py')
-            worker = Path(__file__).with_name('check_pendant_worker.cjs').read_text()
-            subprocess.run([engine, 'exec', '-i', client, 'sh', '-c', 'cat > /tmp/check-ssh-pendant.cjs'],
-                           input=worker, text=True, check=True)
             result = subprocess.run([engine, 'exec', '-i', '-e', 'SSH_AUTH_SOCK=', client, 'python3', '-'],
                 input=Path(__file__).with_name('check_ssh_clients.py').read_text(), text=True, capture_output=True)
             assert result.returncode == 0, (result.stdout, result.stderr)

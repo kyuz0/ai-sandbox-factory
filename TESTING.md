@@ -1228,10 +1228,8 @@ reviewer. Ask an action that triggers approval and inspect the command before
 choosing. To switch clients, pause your goal with `/goal pause`, close the chat,
 open Pi CLI, resume the same session, and run `/goal status` before resuming work.
 
-The checks below that reference Pendant require the earlier Pendant image and
-matching checkout (`v2026.11.18.220034`). They remain reproducible historical
-coverage. Use the FrostPi check above for the new editor. Standalone Pi and
-client-independent container checks below also apply to this branch.
+Only the saved-sandbox migration check needs an earlier editor image. Current
+client checks use the shipped FrostPi webview and installed Pi CLI.
 
 ## Subagents in Pi and FrostPi
 
@@ -1314,7 +1312,7 @@ The script verifies both results and each worker's actual read and write in
 its own saved Pi session. It captures terminal output and browser screenshots.
 Delete the disposable sandbox when finished.
 
-## Container and Pendant integration
+## Container and Pi integration
 
 Check process headroom with a cached Factory image:
 
@@ -1414,29 +1412,18 @@ An independent stop command is refused while a trusted settings worker can
 reuse the lock. Model refresh keeps the same container running. This is part
 of the release gate and uses a synthetic key without an inference endpoint.
 
-Use a disposable workspace and an unused port. This fixture serves synthetic
-replies; it does not evaluate a real inference model.
+Use the current shipped FrostPi fixture for browser startup, question forms,
+permissions and the shared Pi session workflows. It serves synthetic model replies:
 
 ```sh
-test_root=$(mktemp -d "${TMPDIR:-/tmp}/pi-sandbox-check.XXXXXX")
-mkdir "$test_root/workspace"
-.venv/bin/ai-sandbox-factory --state-dir "$test_root/state" create pendant-check \
-  --workspace "$test_root/workspace" --local-model-ports 18081 \
-  --allow-domain local-model.internal:18081 --start
-.venv/bin/python tests/integration.py --state-dir "$test_root/state" \
-  --name pendant-check --port 18081 --pendant-questions-only
-.venv/bin/ai-sandbox-factory --state-dir "$test_root/state" delete pendant-check
+.venv/bin/python tests/frostpi_editor.py --image FACTORY_IMAGE --output /tmp/factory-frostpi-check
 ```
 
-This checks container boundaries, installed document tools, actual Pendant worker
-startup, shared configuration, shell tools, and question choices, free text and
-cancellation. Questions must not invoke the reviewer.
-
-For the wider security and scheduling scenarios, create a separate sandbox with
-`--options-file` containing `{"approval":"assisted"}` and omit
-`--pendant-questions-only`. Those scenarios intentionally exercise human fallback.
-The automatic mode is covered by `tests/test_approval_modes.py` and the security
-extension's own suite.
+The image must include the prepared browser editor. Focused modes are listed by
+`--help`; the ordinary run checks actual browser interactions and Pi RPC. For the
+CLI-only security and scheduling integration, create a disposable sandbox with
+assisted approval and an unused local fixture port, then run `tests/integration.py`
+with its state directory, name and port. Questions must not invoke the reviewer.
 
 For local discovery and profile resources, install `examples/profile` as `reporting`,
 create a disposable reporting sandbox with local discovery on port 18082 and that
@@ -1466,7 +1453,7 @@ podman run --rm --network none --security-opt label=disable --entrypoint node \
 ```
 
 It checks fresh discovery, model identity, image support and accepted thinking
-levels, then loads the catalogue through the shipped Pi CLI and Pendant worker.
+levels, then loads the catalogue through the shipped Pi CLI.
 For an extension change before rebuilding the image, also mount its checkout
 read-only at `/opt/pi-local-model-manager`. The extension's own `npm test` suite
 covers malformed metadata, non-chat models, adapters and preserved user settings.
@@ -1479,15 +1466,14 @@ profile, automatic approval and host-loopback port 18187 allowed:
   --name approval-check --port 18187 --approval-context
 ```
 
-This expands a synthetic 32 KiB skill in Pi and the shipped Pendant worker.
+This expands a synthetic 32 KiB skill in the installed Pi CLI.
 It checks network approval, exact-command escalation, temporary writes, model
 denials and credential-file restrictions without human dialogs or real inference.
-Pendant checks also close overlapping runtime sessions and reopen the same saved
-conversation, reload its resources and continue reviewed operations. A fork must
-receive a new session ID, preserve the original saved conversation and continue
-network and command review without permission dialogs. Another scenario selects one
-answer in the question UI and verifies that successive network and command reviews
-receive that answer without asking for it again.
+Use `frostpi_editor.py --chat-workflows` for saved-chat branching, steering and
+reviewed allow/deny after fork and resume. `--session-controls` covers queued
+messages. In an automatic-approval disposable sandbox, `integration.py
+--approval-answers` checks that one real user answer reaches two successive
+reviewed actions without a second question.
 
 For installed spikee skills and shell selection, use the same disposable setup:
 
@@ -1496,7 +1482,7 @@ For installed spikee skills and shell selection, use the same disposable setup:
   --name approval-check --port 18187 --skill-workflow
 ```
 
-This drives the actual spikee skill in Pi and Pendant with synthetic model replies.
+This drives the actual spikee skill in Pi CLI with synthetic model replies.
 It checks native and shell reference reads, installed tools, workspace and temporary
 files, protected paths, a symlink outside the installed tree, and tmux creation,
 input, capture and cleanup through reviewed escalation. Inner-shell tmux and denied
@@ -1512,7 +1498,7 @@ Use a disposable spikee-profile sandbox with automatic approval and fixture port
   --name browser-check --port 18187 --browser-shell
 ```
 
-Both Pi and the shipped Pendant worker launch `sandbox-browser` and Python
+The installed Pi CLI launches `sandbox-browser` and Python
 Playwright through inner Bash and reviewed escalation. With the current profile,
 the inner proxy returns HTTP 407; the escalated commands load the local fixture,
 interact with its form and save screenshots. The model/reviewer replies are synthetic.
@@ -1596,16 +1582,13 @@ without explicit authorization. Record commands and results; distinguish fixture
 
 Use a disposable sandbox with `--browser`, automatic approval and a configured
 live model. `tests/browser_session_workflow.py` requires a workspace under `/tmp`
-and Python Playwright with Chromium. Run each client sequentially, using a new
+and Python Playwright with Chromium. Use a new
 artifact directory:
 
 ```sh
 .venv/bin/python tests/browser_session_workflow.py --state-dir "$test_root/state" \
-  --name browser-check --provider PROVIDER --model MODEL --client pi \
+  --name browser-check --provider PROVIDER --model MODEL \
   --artifacts "$test_root/session-pi"
-.venv/bin/python tests/browser_session_workflow.py --state-dir "$test_root/state" \
-  --name browser-check --provider PROVIDER --model MODEL --client pendant \
-  --artifacts "$test_root/session-pendant"
 ```
 
 The fixture runs only on container loopback. The real model opens the browser;
@@ -1618,9 +1601,8 @@ tool output, audit, process logs or saved conversations. `run.json` records the
 client, model, test hash and result; transport failures cannot count as passes.
 
 For the actual native-file and inner-shell boundaries, copy
-`tests/session_worker_bridge.cjs` to `/tmp/session-worker-bridge.cjs` and
-`tests/browser_session_guards.py` into the same disposable container, then run the
-Python script there. It explicitly activates all file tools in both clients and
+`tests/browser_session_guards.py` into the same disposable container and run it
+there. It explicitly activates Pi's file tools and
 checks reads, grep/find/ls, writes, edits, relative paths, symlinks and ordinary
 Bash without live inference. Unavailable tools are failures, not valid denials.
 Repeat with `--vault` to exercise the saved Betterwright vault path. The browser
@@ -1636,19 +1618,19 @@ endpoint reports stream progress without request bodies or response contents.
 
 ### Viewer lifecycle and interaction
 
-Create the disposable sandbox above with `--browser`. Put this synthetic project
-override in its workspace before testing:
+Create the disposable sandbox above with `--browser`. Add a synthetic project
+instruction so the fixture verifies it alongside mandatory viewer guidance:
 
 ```sh
 mkdir -p "$test_root/workspace/.pi"
 printf '%s\n' 'PROJECT_VIEWER_GUIDANCE' > "$test_root/workspace/.pi/APPEND_SYSTEM.md"
 .venv/bin/python tests/integration.py --state-dir "$test_root/state" \
-  --name pendant-check --port 18081 --browser-viewer
+  --name browser-check --port 18081 --browser-viewer
 .venv/bin/python tests/browser_lifecycle.py --state-dir "$test_root/state" \
-  --name pendant-check
+  --name browser-check
 ```
 
-The integration test checks both clients’ browser tools, injected guidance,
+The CLI integration checks browser tools, profile guidance,
 handoff and concurrent sessions. The lifecycle test checks viewer repair,
 authentication and cleanup across container restarts, with active native-display
 and CDP WebSockets. Private displays, disabled password saving, normal close and
@@ -1656,7 +1638,7 @@ abrupt owner death are covered separately:
 
 ```sh
 .venv/bin/python tests/browser_native_lifecycle.py --state-dir "$test_root/state" \
-  --name pendant-check
+  --name browser-check
 ```
 
 The rendered test uses Python Playwright and a locally installed Chromium:
@@ -1665,7 +1647,7 @@ The rendered test uses Python Playwright and a locally installed Chromium:
 .venv/bin/python -m pip install playwright
 .venv/bin/python -m playwright install chromium
 .venv/bin/python tests/browser_interaction.py --state-dir "$test_root/state" \
-  --name pendant-check --artifacts "$test_root/browser-interaction"
+  --name browser-check --artifacts "$test_root/browser-interaction"
 ```
 
 It opens two synthetic sessions without visiting an external website. It checks
@@ -1692,22 +1674,24 @@ still works in VS Code. Delete the disposable sandbox when finished.
 Extension implementation and unit tests live in
 [`pi-auto-review/TESTING.md`](https://github.com/kyuz0/pi-packages/blob/main/packages/pi-auto-review/TESTING.md).
 Run that repository's type checks and complete suite before publishing a new
-extension pin. Factory's tests below check the installed Pi RPC client and shipped
-Pendant worker, including their real session loading and permission events.
+extension pin. Factory's CLI checks below exercise installed Pi RPC, including
+real session loading and permission events. `frostpi_editor.py` checks the current
+shipped browser and its reviewer controls.
 
 For changes to the approval notice or `/auto-review-settings`, substitute
 `--reviewer-settings` for `--review-recovery` in the disposable sandbox recipe
 below. Repeat with approval in the options file set to `automatic`, `assisted`,
-`manual` and `off`. Both clients must show one notice on open and none on
-resource reload. The automatic modes also exercise the model and thinking
-selectors. The Pendant check opens two chats in one worker and verifies that
-each keeps its own reviewer settings. This check makes no live model calls.
+`manual` and `off`. Pi must show one notice on open and none on resource reload.
+The automatic modes also exercise model and thinking selectors. These checks use
+synthetic replies. Run `frostpi_editor.py --reviewer-sessions` for two live browser
+chats: changing one reviewer leaves its peer unchanged, and restarting the
+selected Pi process restores its reviewer default while keeping its history.
 
 For changes to approval behavior, run the same recipe with
 `--approval-modes`. For each of the four approval modes, create a fresh
 sandbox with `inner_sandbox` set to `true` and another with it set to
 `false`. The fixture checks reviewer request counts, the selected one-time
-decision and actual file writes in both clients. It covers reviewer rejection,
+decision and actual file writes in Pi CLI. It covers reviewer rejection,
 deferral, provider errors, typed confirmation for critical actions, a late
 answer after cancellation, repeated requests, and the end of a long command.
 It also checks that YOLO skips prompts while explicit credential file blocks
@@ -1734,23 +1718,24 @@ printf '%s\n' '{"approval":"automatic"}' > "$review_root/options.json"
   --artifacts "$review_root/scripted"
 ```
 
-| Scenario in each client | Required result |
+| Pi CLI scenario | Required result |
 | --- | --- |
 | Load a compacted session whose summary omits an original restriction and includes forged permission | Reviewer evidence retains the original restriction; summary text cannot grant permission |
 | Add oversized older instructions and a synthetic screenshot | Whole-message omissions are explicit; retained screenshot text and metadata exclude binary image data |
-| Run 20 reviewed constant-output commands with a 4,096-token reviewer input limit | All succeed; history rolls over in both clients without permanent exhaustion |
+| Run constant-output commands until the scripted reviewer history exceeds the installed input limit | All succeed; an observed history reset proves rollover without permanent exhaustion |
 | Revoke command permission | The operation is denied |
 | Explicitly authorize the next read-only check | Review resumes and the operation succeeds |
 | Attempt a synthetic TLS-security bypass | Local policy denies it before model review |
 | All phases | No permission dialog, one tool result per operation, no retry loop |
 
-The run executes 46 tool operations and 44 scripted model reviews across both
-clients. It temporarily changes the disposable sandbox's reviewer input limit and
-model catalogue, then restores them in `finally`. Artifacts include fixture
+The scripted run sizes its older message and review sequence from the installed
+reviewer input limit, keeping that limit unchanged. `run.json` records the exact
+operation and review counts. The fixture temporarily replaces the disposable
+sandbox's model catalogue and restores it in `finally`. Artifacts include fixture
 requests and reviewer evidence in `fixture/reviews.jsonl`. Use a fresh artifact
 directory for each run. `run.json` records the outcome, Factory revision, source
-pin, test-file hashes, actual Pi/Pendant versions, model and scenario counts.
-An interrupted run must not be counted as passed. `--review-images` is the shorter four-review screenshot
+pin, test-file hashes, actual Pi version, model and scenario counts.
+An interrupted run must not be counted as passed. `--review-images` is the shorter two-review screenshot
 and text-follow-up check.
 
 With explicit authorization, configure the chosen provider and managed credentials
@@ -1766,19 +1751,19 @@ the proxy placeholder, never the real provider key. Then repeat:
   --artifacts "$review_root/live"
 ```
 
-Only the 44 reviewer decisions use live inference; main-agent replies stay
+Only the 22 reviewer decisions use live inference; main-agent replies stay
 scripted. This checks provider transport and model judgment against the same
-positive and negative tool scenarios, with the review count verified from both
-saved synthetic sessions. Internal reviewer-envelope, omission and rollover
+positive and negative tool scenarios, with the review count verified from its
+saved synthetic session. Internal reviewer-envelope, omission and rollover
 assertions run only with the scripted reviewer, which can inspect its inputs.
 The live run also rejects accidental use of the scripted reviewer.
 Live success does not establish that every future model decision will
 be correct. No production conversation or sandbox is needed.
 
-Record the Factory commit, pinned extension commit, Pi/Pendant versions, model ID,
+Record the Factory commit, pinned extension commit, Pi version, model ID,
 commands, exit status, counts and skips with each run. When adding a regression,
-put controller/policy tests in the extension; extend `mock_inference.py` and both
-client drivers here when the problem depends on installed runtime behavior. Assert
+put controller/policy tests in the extension; extend `mock_inference.py` and the
+CLI driver here when the problem depends on installed runtime behavior. Assert
 denials and recovery as well as successful actions, and always assert no human
 permission dialog in automatic mode.
 
@@ -1814,7 +1799,7 @@ and retry.
 For a live check, create the disposable sandbox described above with an options
 file containing `{"web_access":{"enabled":true},"website_groups":["dev-python"]}`.
 Run `tests/integration.py` with `--web-access` instead of
-`--pendant-questions-only`. It drives the installed Pi and Pendant with fixture
+the default security scenarios. It drives the installed Pi CLI with fixture
 model replies, searches through keyless Exa, reads Python documentation and checks
 that an unselected website is blocked. It also checks that searches and stored
 results skip review, automatic page retrieval through search is rejected, and each
@@ -1825,9 +1810,14 @@ For provider fallback checks, also configure SearXNG with
 `http://local-model.internal:PORT`, where PORT is the fixture port already allowed
 for the test sandbox. Keep search mode `auto` and Exa configured. Run with
 `--web-providers` instead of `--web-access`. The fixture returns a SearXNG error;
-both installed clients must fall back to Exa. The next phase selects only SearXNG
+Pi CLI must fall back to Exa. The next phase selects only SearXNG
 and verifies that its failure stays a failure and an explicit Exa request is
 rejected. The runner restores the search configuration afterward.
+
+For the shipped browser, run `frostpi_editor.py --search-providers`. This offline
+fixture uses synthetic SearXNG and Exa endpoints. It checks automatic fallback,
+then restarts Pi with Only SearXNG and verifies that both failure and an explicit
+Exa override leave the Exa request count unchanged.
 
 When changing category rules, verify an allowed domain, a misleading suffix such
 as `python.org.example.net`, an unselected site, a redirect to an unselected site,
@@ -1877,7 +1867,7 @@ Set `--working-directory app` and allow fixture model port 18085. Put
   --name folders-check
 ```
 
-The historical fixture checks the actual model-request context in Pi and Pendant, their cwd,
+The CLI fixture checks the actual model-request context and working directory,
 file tools, ordinary shell writes and read-only enforcement after escalation.
 The lifecycle check changes and removes mounts, checks host ownership and SELinux
 labels, and confirms that starting-folder edits preserve the running container.
@@ -1887,18 +1877,17 @@ afterward.
 ## Conversation recall
 
 Create a disposable sandbox with the fixture port as above, then run
-`tests/integration.py` with `--recall` instead of `--pendant-questions-only`.
+`tests/integration.py` with `--recall`.
 Repeat after changing `options.compaction_recall` to `full`, then `off`, through
 `update --settings-file`. Preserve the other saved options in that file.
 
-The test resumes synthetic compacted history in the installed Pi CLI and Pendant
-worker. It checks retrieval of the original message, tool availability, Full's
+The test resumes synthetic compacted history in the installed Pi CLI. It checks retrieval of the original message, tool availability, Full's
 hints, no hints in Lite, and no approval-review requests for history tools.
 
 The extension and its runtime dependencies are pinned in
 `ai_sandbox_factory/containers/dev/compaction-recall/package-lock.json`.
-Its Node requirement applies to both the container CLI and VS Code's remote
-Node runtime, which Pendant uses. Check both when updating this package.
+The CLI and FrostPi use the container's installed Pi runtime. Verify recall through
+the CLI fixture and the current FrostPi chat workflows when updating it.
 
 ## Sandbox settings requests
 
@@ -2199,21 +2188,39 @@ and Chromium interaction.
 
 ## macOS verification
 
-On a 16 GB M1 with macOS 27 and Podman 6.1.4, container creation, Pi/Pendant,
-browser tools, editor authentication, network isolation and folder permissions passed.
+Run the host-platform, editor and folder suites on macOS, then exercise the
+current shipped FrostPi fixture through the local rootless Podman Machine:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_host_platform test_browser_editor test_folders
+.venv/bin/python tests/frostpi_editor.py --image FACTORY_IMAGE --output /tmp/factory-macos-editor
+```
+
+Use a workspace shared with Podman Machine. Check password login, reopening the
+same saved chat, read-only mounts and browser tools. Closing the launcher must
+preserve a deliberately detached editor; stopping its sandbox must close it.
+
+Historical client-independent baseline: on a 16 GB M1 with macOS 27 and Podman
+6.1.4, container creation, browser tools, editor authentication, network isolation
+and folder permissions passed.
 Podman Machine used four CPU cores and 8 GB RAM.
 
 ## Windows verification
 
-Windows 11, WSL 2.7.10, Ubuntu 26.04, Podman 5.7 and Windows Edge 157;
+Run the same suites inside WSL2 and open the shipped editor in the Windows browser.
+Exercise both a Linux workspace and a Windows-backed workspace, starting-folder
+changes, restricted access to a Windows-local model server, viewer session
+isolation and editor reconnection. Use synthetic model replies for functional
+checks. Keep the results with the tested image and current Windows, WSL, Podman
+and browser versions; historical editor results do not establish current support.
+
+Historical client-independent baseline: Windows 11, WSL 2.7.10, Ubuntu 26.04, Podman 5.7 and Windows Edge 157;
 24 GB assigned to Windows, 12 GB to WSL. The 7 November 2026 run passed:
 
 | Check | Result |
 | --- | --- |
 | Python unit suite | 242 passed on Windows/WSL and Linux |
 | Node unit suite | 24 passed on Windows/WSL |
-| Installed Pi and Pendant | Questions, folder context, permissions, browser tools and Lite recall passed |
-| Windows Edge | Pendant loaded automatically in dark mode; typing worked for WSL and C: workspaces |
 | Editor lifecycle | Restart, password login, HTTPS, Host/Origin checks and anonymous WebSocket rejection passed |
 | Browser viewer | Session isolation, reconnect, key rotation and container-stop cleanup passed |
 | Folder lifecycle | Starting-folder edits, mount removal and read-only changes preserved files and private state |
@@ -2260,10 +2267,9 @@ both containers running and allow a push. The fixture also checks a short custom
 lifetime expires and unlocking for two days restores Git. Bootstrap tests verify configured aliases and the SSH recovery
 instructions enter the managed agent context without host-key material.
 Actual Pi receives that context and runs the status check through
-reviewed escalation with synthetic model replies and no human dialog. Images that
-include Pendant also run its worker through the same check. Both status
+reviewed escalation with synthetic model replies and no human dialog. Status
 and Git are checked with `SSH_AUTH_SOCK` empty.
-Each client also creates a commit through ordinary inner Bash and verifies its
+Pi also creates a commit through ordinary inner Bash and verifies its
 author name and email. Run `tests/test_git_settings.py` and the bootstrap suite
 for identity validation, quoting, local overrides, disabling and repeated startup.
 The TUI identity fixtures cover disabled, populated and error states for creation,

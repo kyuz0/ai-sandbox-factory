@@ -1,4 +1,4 @@
-"""Scenarios shared by Pi RPC and Pendant's shipped worker."""
+"""Scenarios for the installed Pi RPC permission checks."""
 
 
 def cases_for(approval, inner):

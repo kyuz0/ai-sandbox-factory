@@ -142,8 +142,7 @@ Factory software. Codex, Claude Code and Antigravity use **Actions… → Rebuil
 first, then replaces the main agent sandbox. Project files, saved chats and
 application data are kept. Running profile services keep running; a stopped
 sandbox stays stopped after rebuilding. **Alerts** offers **Update to FrostPi…**
-for older
-Pendant sandboxes. [Sandbox updates](docs/usage.md#update-factory-and-sandboxes) · [Archived Pendant branch](https://github.com/kyuz0/ai-sandbox-factory/tree/pendant)
+for older sandboxes. [Sandbox updates](docs/usage.md#update-factory-and-sandboxes)
 
 To manage sandboxes from scripts or another terminal, see the [command-line guide](docs/cli.md).
 

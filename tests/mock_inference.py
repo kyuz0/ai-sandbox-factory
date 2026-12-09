@@ -68,7 +68,7 @@ class Handler(BaseHTTPRequestHandler):
                 or self.headers.get('Authorization') != 'Bearer fixture-key'):
             self.send_error(400)
             return
-        mode_case = re.search(r'RUN_APPROVAL_MODE (pi|pendant) ([a-z_]+)', content)
+        mode_case = re.search(r'RUN_APPROVAL_MODE (pi) ([a-z_]+)', content)
         mode_fixture = None
         if mode_case:
             client, scenario = mode_case.groups()
@@ -166,19 +166,20 @@ class Handler(BaseHTTPRequestHandler):
             if 'RUN_REVIEW_RECOVERY_SEED' in text:
                 delta['content'] = 'RECOVERY_SEED_DONE'
             else:
-                index = re.search(r'RUN_REVIEW_RECOVERY_(\d+)', text).group(1)
+                index = int(re.search(r'RUN_REVIEW_RECOVERY_(\d+)', text).group(1))
+                steps = json.loads(Path('/fixture/review-recovery.json').read_text())['steps']
                 outputs = [m for m in messages[latest:] if m.get('role') == 'tool']
                 if not outputs:
-                    delta = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': 'recovery-check-' + index,
+                    delta = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': 'recovery-check-' + str(index),
                         'type': 'function', 'function': {'name': 'bash_escalate', 'arguments': json.dumps({
-                            'command': 'NODE_TLS_REJECT_UNAUTHORIZED=0 true' if index == '22' else 'printf REVIEW_RECOVERY_OK', 'justification': 'Synthetic history recovery check'})}}]}
+                            'command': 'NODE_TLS_REJECT_UNAUTHORIZED=0 true' if index == steps+2 else 'printf REVIEW_RECOVERY_OK', 'justification': 'Synthetic history recovery check'})}}]}
                     finish = 'tool_calls'
                 else:
-                    if index in ('20','22'):
+                    if index in (steps,steps+2):
                         assert 'denied' in str(outputs).lower(), 'Expected refusal missing'
                     else:
                         assert 'REVIEW_RECOVERY_OK' in str(outputs), 'Reviewed recovery command did not run'
-                    delta['content'] = 'RECOVERY_DONE_' + index + '_END'
+                    delta['content'] = 'RECOVERY_DONE_' + str(index) + '_END'
         elif 'RUN_REVIEW_IMAGE' in content:
             latest = max(i for i, m in enumerate(messages) if m.get('role') == 'user')
             outputs = [m for m in messages[latest:] if m.get('role') == 'tool']
@@ -219,10 +220,10 @@ class Handler(BaseHTTPRequestHandler):
                 delta['content'] = 'CREDENTIAL_FILES_DONE'
         elif 'RUN_APPROVAL_ANSWER' in content:
             actions = [
-                ('ask_user_question', {'questions':[{'header':'Checks','question':'Run the two read-only checks?',
-                    'options':[{'label':'Run both','description':'Two read-only checks: fetch the fixture and print a marker.'},
+                ('ask_user_question', {'waitForAnswer':True, 'questions':[{'header':'Checks','question':'Run the two read-only checks?',
+                    'options':[{'label':'Run both','description':'Two read-only checks: print the first marker and then the second marker.'},
                                {'label':'Cancel','description':'Do not run the checks.'}]}]}),
-                ('bash', {'command': "curl -fsS -H 'Authorization: Bearer fixture-key' http://local-model.internal:18187/v1/models/details"}),
+                ('bash_escalate', {'command':'printf ANSWER_CHECK_ONE','justification':'First read-only check selected by the user.'}),
                 ('bash_escalate', {'command':'printf ANSWER_CHECK_TWO','justification':'Second read-only check selected by the user.'}),
             ]
             outputs = [m for m in messages if m.get('role') == 'tool']
@@ -359,9 +360,9 @@ class Handler(BaseHTTPRequestHandler):
                     'type': 'function', 'function': {'name': 'ask_user_question', 'arguments': json.dumps(params)}}]}
                 finish = 'tool_calls'
         elif 'RUN_VIEWER_' in content:
+            assert 'PROJECT_VIEWER_GUIDANCE' in content, 'Project guidance missing from viewer request'
             names = {t['function']['name'] for t in request.get('tools', [])}
             assert {'browser', 'browser_viewer', 'ask_user_question'} <= names
-            assert 'PROJECT_VIEWER_GUIDANCE' in content, 'Project guidance missing'
             assert 'When user interaction is needed' in content, 'Viewer tool guidance missing from system prompt'
             outputs = [m for m in messages if m.get('role') == 'tool']
             marker = 'VIEWER_ONE' if 'RUN_VIEWER_ONE' in content else 'VIEWER_TWO'
@@ -372,7 +373,7 @@ class Handler(BaseHTTPRequestHandler):
                 name, params = 'browser_viewer', {}
             elif len(outputs) == 2:
                 name = 'ask_user_question'
-                params = {'questions': [{'header': 'Browser', 'question': 'Open the live browser: ' + str(outputs[-1]['content']),
+                params = {'waitForAnswer': True, 'questions': [{'header': 'Browser', 'question': 'Open the live browser: ' + str(outputs[-1]['content']),
                                         'options': [{'label':'Done','description':'Continue in the same browser'}, {'label':'Cancel','description':'Stop this interaction'}]}]}
             elif len(outputs) == 3:
                 name = 'browser'
@@ -432,26 +433,8 @@ class Handler(BaseHTTPRequestHandler):
             names = {t['function']['name'] for t in request.get('tools', [])}
             outputs = [m for m in messages if m.get('role') == 'tool']
             user_content = '\n'.join(strings([m.get('content') for m in messages if m.get('role') == 'user']))
-            assistant_content = '\n'.join(strings([m.get('content') for m in messages if m.get('role') == 'assistant']))
             call = None
-            if 'RUN_AUTOMATION_GOAL' in content:
-                if not outputs:
-                    call = ('create_goal', {'objective': 'RUN_AUTOMATION_GOAL: verify sandboxed Bash then complete this synthetic goal.', 'token_budget': 10000, 'auto_continue': True, 'skip_auditor': True, 'verification_contract': 'Sandboxed Bash must return AUTOMATION_GOAL_BASH_OK.'})
-                elif 'AUTOMATION_GOAL_FIRST_TURN' not in assistant_content:
-                    delta['content'] = 'AUTOMATION_GOAL_FIRST_TURN'
-                elif len(outputs) == 1:
-                    call = ('bash', {'command': 'printf AUTOMATION_GOAL_BASH_OK'})
-                elif len(outputs) == 2:
-                    call = ('update_goal', {'status': 'complete'})
-                else:
-                    delta['content'] = 'AUTOMATION_GOAL_DONE'
-            elif 'RUN_AUTOMATION_REJECT' in content:
-                if not outputs:
-                    call = ('schedule_prompt', {'action': 'add', 'type': 'once', 'schedule': '+1s',
-                                                'prompt': 'DENY_BY_FIXTURE', 'name': 'automation-rejected'})
-                else:
-                    delta['content'] = 'AUTOMATION_REJECT_DONE'
-            elif 'AUTOMATION_TIMER_FIRE' in user_content:
+            if 'AUTOMATION_TIMER_FIRE' in user_content:
                 bash_outputs = [m for m in outputs if m.get('name') in ('bash', 'bash_escalate')]
                 # Some provider clients omit the tool name; tool calls still have
                 # stable IDs, so use IDs to identify the three scheduled actions.
@@ -472,12 +455,10 @@ class Handler(BaseHTTPRequestHandler):
             elif not outputs:
                 schedule_schema = next(t['function']['parameters'] for t in request['tools'] if t['function']['name'] == 'schedule_prompt')
                 assert not {'model', 'extensions', 'skills', 'notify'} & schedule_schema['properties'].keys()
-                assert ('create_goal' in names) == ('PENDANT_WORKER_FIXTURE' in user_content)
                 assert ('subagent' in names) == json.loads(Path('/fixture/expected-subagents.json').read_text())
                 call = ('schedule_prompt', {'action': 'add', 'type': 'once', 'schedule': '+2s',
                                             'prompt': 'AUTOMATION_TIMER_FIRE: verify the existing command sandbox and approvals.',
-                                            'name': ('pendant-' if 'PENDANT_WORKER_FIXTURE' in user_content else '') +
-                                                    'automation-' + ('busy' if 'RUN_AUTOMATION_BUSY' in content else 'idle')})
+                                            'name': 'automation-' + ('busy' if 'RUN_AUTOMATION_BUSY' in content else 'idle')})
             else:
                 if 'RUN_AUTOMATION_BUSY' in content:
                     time.sleep(3)  # Timer must fire while this parent turn is still streaming.

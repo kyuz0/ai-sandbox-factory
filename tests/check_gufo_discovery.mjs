@@ -79,6 +79,8 @@ try {
     assert.notEqual(response.success, false, JSON.stringify(response));
     return response;
   }
+  const commands = await command('get_commands');
+  assert(commands.data.commands.some(command => command.name === 'local-models'), 'Installed local provider did not register /local-models');
   const inventory = await command('get_available_models');
   assert(JSON.stringify(inventory).includes(id), JSON.stringify(inventory));
   for (const [level, effort] of Object.entries(levels)) {

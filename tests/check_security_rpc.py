@@ -26,6 +26,7 @@ Synthetic test only.
 Path('/tmp/DEFER_BY_FIXTURE.txt').write_text('Synthetic external-directory permission fixture.')
 
 scenarios = ['ALLOW', 'DENY', 'DEFER', 'ESCALATE']
+approval = json.loads(Path('/opt/sandbox/options.json').read_text())['approval']
 websec = '--websec' in sys.argv
 if websec:
     scenarios = ['WEBSEC_ALLOW', 'WEBSEC_DENY']
@@ -50,7 +51,8 @@ for scenario in scenarios:
         process.stdin.flush()
     events = []
     dialogs = 0
-    expects_dialog = scenario in ('DEFER', 'SUBAGENT_ASYNC_DEFER')
+    deny_choice = scenario in ('DENY', 'WEBSEC_DENY')
+    expects_dialog = scenario in ('DEFER', 'SUBAGENT_ASYNC_DEFER') or (approval == 'assisted' and deny_choice)
     def handle_event(event):
         global dialogs
         events.append(event)
@@ -58,12 +60,13 @@ for scenario in scenarios:
             dialogs += 1
             assert expects_dialog, ('Unexpected human dialog', scenario, event)
             if event['method'] == 'confirm':
-                send({'type': 'extension_ui_response', 'id': event['id'], 'confirmed': True})
+                send({'type': 'extension_ui_response', 'id': event['id'], 'confirmed': not deny_choice})
             else:
                 options = event['options']
-                choice = next((x for x in options if x == 'Yes'), None)
-                if choice is None:
+                choice = next((x for x in options if x in ('Deny', 'No')), None) if deny_choice else next((x for x in options if x == 'Yes'), None)
+                if choice is None and not deny_choice:
                     choice = next(x for x in options if ('allow' in x.lower() or 'yes' in x.lower()) and 'session' not in x.lower() and 'always' not in x.lower())
+                assert choice is not None, ('Missing exact deny choice', scenario, options)
                 send({'type': 'extension_ui_response', 'id': event['id'], 'value': choice})
     try:
         message = 'RUN_WEBSEC_MCP_' + scenario.removeprefix('WEBSEC_') if websec else 'RUN_SECURITY_' + scenario
