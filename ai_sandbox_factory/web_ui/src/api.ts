@@ -173,12 +173,6 @@ export async function pair(): Promise<void> {
 		);
 }
 
-export async function signOut(): Promise<void> {
-	await api("/api/logout", {});
-	session = null;
-	sessionStorage.removeItem(key);
-}
-
 export function clearCopiedManagerSession(storage: Storage): void {
 	storage.removeItem(key);
 }

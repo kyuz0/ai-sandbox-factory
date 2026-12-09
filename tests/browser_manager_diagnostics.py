@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from manager_geometry import stub_application_update
 import httpx
 from playwright.sync_api import expect, sync_playwright
 from ai_sandbox_factory import manager, manager_application, manager_diagnostics, sandbox
@@ -72,6 +73,7 @@ def check(image, output):
                         page.on('pageerror', lambda error: errors.append(str(error)))
                         console_errors = []
                         page.on('console', lambda message: console_errors.append(message.text) if message.type == 'error' else None)
+                        stub_application_update(page)
                         page.goto(url)
                         expect(page).to_have_title('AI Sandbox Factory')
                         navigation = page.get_by_role('navigation', name='Main navigation')
@@ -86,6 +88,7 @@ def check(image, output):
                         page.get_by_role('tab', name='Containers', exact=True).focus()
                         page.keyboard.press('ArrowRight')
                         expect(page.get_by_role('tab', name='Logs', exact=True)).to_be_focused()
+                        page.keyboard.press('Enter')
                         page.get_by_label('Container', exact=True).select_option(primary)
                         with page.expect_response(lambda reply: reply.url.endswith('/logs')) as response:
                             page.get_by_role('button', name='Read logs', exact=True).click()

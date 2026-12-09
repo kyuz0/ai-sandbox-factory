@@ -205,19 +205,18 @@ def check(output):
                         page.route('**/editor-link', hold)
                         popup = start()
                         wait_held()
-                        navigation.get_by_role('button', name='Browser access', exact=True).click()
-                        page.get_by_role('button', name='Disconnect this browser', exact=True).click()
-                        expect(page.get_by_role('alert').filter(has_text='Signed out')).to_be_visible()
-                        release()
-                        assert popup.is_closed(), 'Disconnect left an authorized placeholder alive'
-                        assert all(job['status'] in ('succeeded', 'uncertain') for job in fixture.app.store.list('jobs'))
                         assert not errors, errors
-                        page.screenshot(path=str(output / 'disconnect.png'))
+                        page.screenshot(path=str(output / 'before-manager-close.png'))
+                        with popup.expect_event('close'):
+                            page.close(run_before_unload=True)
+                        release()
+                        assert popup.is_closed(), 'Closing the manager left an authorized placeholder alive'
+                        assert all(job['status'] in ('succeeded', 'uncertain') for job in fixture.app.store.list('jobs'))
                         report.write_text(json.dumps({'status': 'passed', 'native_admissions': len(launches),
                             'checks': ['one click; no review page', 'blocked popup submits nothing', 'no copied manager session',
                             'navigation continues delivery', 'lost admission exact retry', 'replacement Document preserved',
                             'same-name recreation and explicit new Open', 'terminal uncertainty never auto-replays',
-                            'cached-page exact recovery', 'reload exact recovery', 'disconnect invalidates delivery'],
+                            'cached-page exact recovery', 'reload exact recovery', 'closing the manager invalidates delivery'],
                             'limits': 'Actual HTTP, native review/admission and editor-link validation; synthetic prepared-editor effects, no containers or external requests.',
                             'errors': errors}, indent=2))
                     finally:

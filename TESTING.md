@@ -36,11 +36,15 @@ Shared browser layout and one-click Open regressions use disposable local state:
 
 Run changed harnesses on minimum and latest supported Python. Layout checks use
 the built assets at desktop, tablet and narrow widths: bounded keyboard menus,
-compact fields, card and footer containment, retained accordion edits and a real
+compact fields, table and footer containment, retained accordion edits and a real
 provider Add action through native draft and serialized review. Open checks use
 actual HTTP admission and editor-link validation with simulated prepared-editor
 effects. They force lost replies, replacement documents, cached-page restoration,
-reload and disconnect; accepted jobs and exact retry receipts remain recoverable.
+reload and manager closure; accepted jobs and exact retry receipts remain recoverable.
+The layout fixture also exercises manual keyboard tabs, attached content panels,
+61-item skill pagination, metadata search, full details and focus restoration
+after refresh/removal, visible item errors and the native application update
+notice. Update detection is synthetic; it makes no external release request.
 The container-backed lifecycle check below remains required for actual editor and
 FrostPi readiness. Neither local fixture calls a model or external service.
 

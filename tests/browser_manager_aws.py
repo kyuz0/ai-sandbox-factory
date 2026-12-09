@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from manager_geometry import stub_application_update
 from playwright.sync_api import expect, sync_playwright
 from ai_sandbox_factory import aws_profiles, manager, manager_application, sandbox
 from ai_sandbox_factory.sandbox_options import SANDBOX_NAME, write_json
@@ -31,12 +32,13 @@ def check(output):
                     page = browser.new_page(viewport={'width': 1440, 'height': 1000}, reduced_motion='reduce')
                     page.on('pageerror', lambda error: errors.append(str(error)))
                     try:
+                        stub_application_update(page)
                         page.goto(url)
                         nav = page.get_by_role('navigation', name='Main navigation')
-                        areas = page.get_by_role('navigation', name='Library areas')
+                        areas = page.get_by_role('tablist', name='Library areas')
                         def profiles():
                             nav.get_by_role('button', name='Library', exact=True).click()
-                            areas.get_by_role('button', name='AWS access', exact=True).click()
+                            areas.get_by_role('tab', name='AWS access', exact=True).click()
                             expect(page.get_by_role('button', name='New AWS profile…', exact=True)).to_be_visible()
                         def accepted(label):
                             with page.expect_response(lambda response: response.url.endswith('/api/library/apply')) as response:
@@ -55,9 +57,9 @@ def check(output):
                         page.get_by_role('button', name='Add permission', exact=True).click()
                         page.get_by_label('AWS action', exact=True).fill('ec2:DescribeRegions')
                         page.get_by_label('Resource', exact=True).fill('*')
-                        areas.get_by_role('button', name='Skills', exact=True).click()
+                        areas.get_by_role('tab', name='Skills', exact=True).click()
                         expect(page.get_by_role('button', name='Add skills…', exact=True)).to_be_visible()
-                        areas.get_by_role('button', name='AWS access', exact=True).click()
+                        areas.get_by_role('tab', name='AWS access', exact=True).click()
                         page.get_by_text('Saved AWS profile drafts', exact=True).click()
                         page.get_by_role('button', name='Save AWS access profile · Research', exact=True).click()
                         expect(page.get_by_label('AWS region', exact=True)).to_have_value('eu-west-1')
@@ -100,7 +102,7 @@ def check(output):
                         while not held:
                             assert time.monotonic() < deadline, 'AWS submission did not reach admission'
                             page.wait_for_timeout(10)
-                        areas.get_by_role('button', name='Provider plugins', exact=True).click()
+                        areas.get_by_role('tab', name='Provider plugins', exact=True).click()
                         expect(page.get_by_role('button', name='Install provider…', exact=True)).to_be_visible()
                         route, response = held.pop()
                         assert response.status == 200, response.text()
@@ -110,7 +112,7 @@ def check(output):
                         lost.value.finished()
                         page.unroute('**/api/library/apply')
                         expect(page.get_by_role('button', name='Install provider…', exact=True)).to_be_visible()
-                        areas.get_by_role('button', name='AWS access', exact=True).click()
+                        areas.get_by_role('tab', name='AWS access', exact=True).click()
                         page.get_by_role('button', name='New AWS profile…', exact=True).click()
                         page.get_by_label('Profile name', exact=True).fill('Newer typed work')
                         notice = page.get_by_role('region', name='Unconfirmed Library submission')
@@ -161,9 +163,9 @@ def check(output):
                         page.get_by_role('button', name='Select all', exact=True).click()
                         expect(page.get_by_text('3 selected', exact=True)).to_be_visible()
                         page.get_by_role('checkbox', name=names[2], exact=True).uncheck()
-                        areas.get_by_role('button', name='Skills', exact=True).click()
+                        areas.get_by_role('tab', name='Skills', exact=True).click()
                         expect(page.get_by_role('button', name='Add skills…', exact=True)).to_be_visible()
-                        areas.get_by_role('button', name='AWS access', exact=True).click()
+                        areas.get_by_role('tab', name='AWS access', exact=True).click()
                         page.get_by_text('Saved AWS profile drafts', exact=True).click()
                         page.get_by_role('button', name='Apply saved AWS update · Concurrent research', exact=True).click()
                         expect(page.get_by_role('checkbox', name=names[0], exact=True)).to_be_checked()
@@ -205,7 +207,7 @@ def check(output):
                         while not deferred_reviews:
                             assert time.monotonic() < deadline, 'AWS review did not reach its producer'
                             page.wait_for_timeout(10)
-                        areas.get_by_role('button', name='Skills', exact=True).click()
+                        areas.get_by_role('tab', name='Skills', exact=True).click()
                         expect(page.get_by_role('button', name='Add skills…', exact=True)).to_be_visible()
                         route, value = deferred_reviews.pop()
                         with page.expect_response(lambda response: response.url.endswith('/api/library/review')) as delivered:
@@ -214,7 +216,7 @@ def check(output):
                         expect(page.get_by_role('button', name='Add skills…', exact=True)).to_be_visible()
                         expect(page.get_by_role('heading', name='Review AWS changes', exact=True)).to_have_count(0)
                         page.unroute('**/api/library/review')
-                        areas.get_by_role('button', name='AWS access', exact=True).click()
+                        areas.get_by_role('tab', name='AWS access', exact=True).click()
                         page.get_by_text('Saved AWS profile drafts', exact=True).click()
                         page.get_by_role('button', name='Apply saved AWS update · Concurrent research', exact=True).click()
                         page.route('**/api/library/review', review_prepared)

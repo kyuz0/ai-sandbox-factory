@@ -41,6 +41,9 @@ class HTTP:
         self.pairs = {}
         self.inventory_guard = asyncio.Lock()
         self.inventory_task = None
+        self.update_guard = asyncio.Lock()
+        self.update_task = None
+        self.update_checked = 0
         self.catalogue_tasks = set()
         self.diagnostic_tasks = set()
         self.log_tasks = set()
@@ -89,6 +92,21 @@ class HTTP:
             if self.inventory_task is None or self.inventory_task.done():
                 self.inventory_task = asyncio.create_task(asyncio.to_thread(self.application.inventory))
             task = self.inventory_task
+        return await asyncio.shield(task)
+
+    async def application_update(self):
+        from . import updates
+        def check():
+            installed = updates.installed_version()
+            return {'installed': installed, 'available': updates.available_update(installed),
+                    'command': list(updates.UPGRADE_COMMAND), 'pipx': updates.pipx_install()}
+        async with self.update_guard:
+            failed = self.update_task is not None and self.update_task.done() and (
+                self.update_task.cancelled() or self.update_task.exception() is not None)
+            if self.update_task is None or failed or (self.update_task.done() and time.monotonic() - self.update_checked >= 900):
+                self.update_task = asyncio.create_task(asyncio.to_thread(check))
+                self.update_checked = time.monotonic()
+            task = self.update_task
         return await asyncio.shield(task)
 
     async def speech_catalogue(self, body):
@@ -194,6 +212,8 @@ class HTTP:
                     parts = path.strip('/').split('/')
                     if request.method == 'GET' and path == '/api/inventory':
                         value = await self.inventory()
+                    elif request.method == 'GET' and path == '/api/application-update':
+                        value = await self.application_update()
                     elif request.method == 'POST' and path == '/api/folders/list':
                         value = await asyncio.to_thread(self.application.folders, body)
                     elif request.method == 'GET' and path == '/api/library':
@@ -346,6 +366,8 @@ class HTTP:
                 self.stop_reads()
                 if self.inventory_task:
                     await asyncio.gather(self.inventory_task, return_exceptions=True)
+                if self.update_task:
+                    await asyncio.gather(self.update_task, return_exceptions=True)
                 if self.catalogue_tasks:
                     await asyncio.gather(*self.catalogue_tasks, return_exceptions=True)
                 if self.diagnostic_tasks:

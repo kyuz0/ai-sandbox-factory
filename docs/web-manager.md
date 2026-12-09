@@ -16,7 +16,6 @@ open it in a new tab. Allow popups for Factory. Progress appears on the button;
 errors offer a retry and a link to Jobs. A retry recovers the same accepted job.
 After a confirmed terminal result, **New Open attempt** explicitly prepares the
 editor again. Closing or navigating the manager keeps accepted jobs in Jobs.
-**Browser access** disconnects the current browser without stopping sandboxes.
 
 ## Troubleshooting
 
@@ -43,11 +42,11 @@ its review.
 From an installed checkout or package:
 
 ```sh
-ai-sandbox-factory web
+ai-sandbox-factory --web-ui
 ```
 
-Use `--no-browser` to print a pairing link without opening it, or `--port 8765`
-to choose a port. The one-use pairing link expires after two minutes. Running
+Use `ai-sandbox-factory web --no-browser` to print a pairing link without opening
+it, or `ai-sandbox-factory web --port 8765` to choose a port. The one-use pairing link expires after two minutes. Running
 `web` again creates a fresh link for the same controller. Keep pairing links
 private. The browser removes the code from its address after pairing.
 
@@ -59,6 +58,17 @@ ai-sandbox-factory web stop
 Stopping the web manager keeps saved drafts and does not stop sandbox containers.
 A different Factory build cannot attach to an older controller: stop and reopen
 it after updating the checkout. The normal terminal startup is unchanged.
+
+When a newer Factory release is available, a notice shows the installed and
+available versions and `pipx upgrade ai-sandbox-factory`. Run the update in your
+terminal, then stop and reopen the web manager. Installations managed another
+way should use their original installation method.
+
+Library uses tabs for Profiles, Provider plugins, Skills, AWS access and System
+prompt add-ons. Package and skill lists support search by name, description or
+source and show 25 items per page. Choose an item's name to read its complete
+description, source, folder and revision in a details dialog. Updating Library
+keeps already applied sandbox snapshots.
 
 A separate state root is useful for local UI experiments:
 

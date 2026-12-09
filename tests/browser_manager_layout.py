@@ -1,4 +1,4 @@
-"""Compact native manager layouts, bounded menus and realistic Library cards."""
+"""Compact layouts, bounded menus, accessible tabs and scalable Library lists."""
 import argparse
 from contextlib import ExitStack
 import json
@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import uvicorn
 from playwright.sync_api import expect, sync_playwright
-from ai_sandbox_factory import manager_http, registry, sandbox, settings_plan, web_access
+from ai_sandbox_factory import manager_http, prompt_library, registry, sandbox, settings_plan, web_access
 from ai_sandbox_factory.sandbox_options import write_json
 from manager_geometry import assert_action_groups, assert_page_width
 from test_manager import ManagerFixture
@@ -45,6 +45,19 @@ def check(output):
             (source / 'profile.md').write_text('Use synthetic fixtures.')
             (source / 'Dockerfile').write_text('ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\n')
             registry.add('profile', 'long-profile-name-for-layout', str(source))
+            prompt_text = 'Keep complete reusable instructions. ' * 20 + 'Distinct final instruction.'
+            prompt_library.save('Complete add-on', prompt_text)
+            skill_rows = [{'id': f'skill-{index:02}', 'name': f'fixture-skill-{index:02}',
+                'description': 'A complete long skill description. ' * 12,
+                'source': f'https://example.test/skills/{index:02}', 'folder': f'skills/fixture-{index:02}',
+                'ref': 'main', 'commit': 'a' * 40, 'digest': 'b' * 64, 'context_digest': 'c' * 64,
+                **({'error': 'Synthetic source needs correction.'} if index == 0 else {})}
+                for index in range(61)]
+            cleanup.enter_context(patch.object(fixture.app, 'skill_library', autospec=True,
+                side_effect=lambda: {'skills': skill_rows.copy(), 'discoveries': [], 'drafts': [], 'discovery_errors': []}))
+            fixture.update_check.return_value = '9.2.0'
+            cleanup.enter_context(patch('ai_sandbox_factory.updates.installed_version', autospec=True, return_value='9.1.0'))
+            cleanup.enter_context(patch('ai_sandbox_factory.updates.pipx_install', autospec=True, return_value=True))
             cleanup.enter_context(patch.object(fixture.app.service, 'inventory', autospec=True, return_value=[{
                 'name': name, 'workspace': str(fixture.root / ('project-' + name)), 'profile': 'base',
                 'config': {**fixture.config, 'name': name}, 'dev': 'running', 'settings_request': {},
@@ -70,6 +83,9 @@ def check(output):
                         page.goto(http.pair())
                         expect(page).to_have_title('AI Sandbox Factory')
                         expect(page.get_by_role('heading', name='Sandboxes', exact=True)).to_be_visible()
+                        update = page.get_by_role('status', name='Factory update', exact=True)
+                        expect(update).to_contain_text('Factory 9.2.0 is available')
+                        expect(update.locator('code')).to_have_text('pipx upgrade ai-sandbox-factory')
                         navigation = page.get_by_role('navigation', name='Main navigation')
                         row = page.get_by_role('row').filter(has=page.get_by_text('example', exact=True))
                         trigger = row.get_by_role('button', name='More actions for example', exact=True)
@@ -152,7 +168,7 @@ def check(output):
                         page.screenshot(path=str(output / 'creation-narrow.png'))
                         navigation.get_by_role('button', name='Library', exact=True).click()
                         expect(page.get_by_role('heading', name='Profiles', exact=True)).to_be_visible()
-                        card = page.locator('.library-package').filter(has=page.get_by_role('heading', name='long-profile-name-for-layout', exact=True))
+                        card = page.get_by_role('row').filter(has=page.get_by_role('button', name='long-profile-name-for-layout, view details', exact=True))
                         expect(card).to_be_visible()
                         assert_action_groups(page)
                         assert_page_width(page)
@@ -160,6 +176,101 @@ def check(output):
                         page.set_viewport_size({'width': 1536, 'height': 1024})
                         assert_action_groups(page)
                         page.screenshot(path=str(output / 'library-desktop.png'))
+                        tabs = page.get_by_role('tablist', name='Library areas')
+                        profiles = tabs.get_by_role('tab', name='Profiles', exact=True)
+                        skills = tabs.get_by_role('tab', name='Skills', exact=True)
+                        # Manual activation avoids saving/loading while merely moving focus.
+                        profiles.focus()
+                        profiles.press('ArrowRight')
+                        page.keyboard.press('Tab')
+                        page.keyboard.press('Shift+Tab')
+                        expect(profiles).to_be_focused()
+                        profiles.press('End')
+                        expect(tabs.get_by_role('tab', name='System prompt add-ons', exact=True)).to_be_focused()
+                        expect(profiles).to_have_attribute('aria-selected', 'true')
+                        page.keyboard.press('ArrowRight')
+                        expect(profiles).to_be_focused()
+                        profiles.press('ArrowRight')
+                        expect(tabs.get_by_role('tab', name='Provider plugins', exact=True)).to_be_focused()
+                        page.keyboard.press('Enter')
+                        expect(page.get_by_role('tabpanel', name='Provider plugins', exact=True)).to_be_visible()
+                        skills.focus()
+                        skills.press('Space')
+                        panel = page.get_by_role('tabpanel', name='Skills', exact=True)
+                        expect(panel).to_be_visible()
+                        expect(skills).to_have_attribute('aria-controls', panel.get_attribute('id'))
+                        expect(panel).to_have_attribute('aria-labelledby', skills.get_attribute('id'))
+                        search = panel.get_by_role('searchbox', name='Search Skills', exact=True)
+                        table = panel.get_by_role('table', name='Skills', exact=True)
+                        expect(table.locator('tbody tr')).to_have_count(25)
+                        expect(panel.get_by_text('1–25 of 61 items', exact=True)).to_be_visible()
+                        panel.get_by_role('button', name='Next page', exact=True).click()
+                        expect(panel.get_by_text('26–50 of 61 items', exact=True)).to_be_visible()
+                        panel.get_by_role('button', name='Next page', exact=True).click()
+                        expect(table.locator('tbody tr')).to_have_count(11)
+                        expect(panel.get_by_role('button', name='Next page', exact=True)).to_be_disabled()
+                        search.fill('https://example.test/skills/00')
+                        expect(table.locator('tbody tr')).to_have_count(1)
+                        expect(panel.get_by_text('Needs attention', exact=True)).to_be_visible()
+                        detail_button = table.get_by_role('button', name='fixture-skill-00, view details', exact=True)
+                        detail_button.click()
+                        details = page.get_by_role('dialog', name='fixture-skill-00', exact=True)
+                        expect(details).to_be_visible()
+                        expect(details).to_contain_text(skill_rows[0]['description'])
+                        expect(details).to_contain_text('https://example.test/skills/00')
+                        expect(details).to_contain_text('skills/fixture-00')
+                        expect(details).to_contain_text('a' * 40)
+                        expect(details).to_contain_text('Synthetic source needs correction.')
+                        page.screenshot(path=str(output / 'skill-details-desktop.png'))
+                        page.set_viewport_size({'width': 390, 'height': 844})
+                        assert_page_width(page)
+                        page.screenshot(path=str(output / 'skill-details-narrow.png'))
+                        page.set_viewport_size({'width': 1536, 'height': 1024})
+                        page.keyboard.press('Escape')
+                        expect(details).to_have_count(0)
+                        expect(detail_button).to_be_focused()
+                        # Refreshes must reconcile a visible dialog without discarding it.
+                        detail_button.click()
+                        skill_rows[0]['description'] = 'Updated complete description from the current source.'
+                        def refresh_skills():
+                            page.evaluate("""async () => {
+                                const button = [...document.querySelectorAll('button')].find(item => item.textContent.trim() === 'Refresh Skills');
+                                button.click();
+                            }""")
+                        with page.expect_response(lambda response: response.url.endswith('/api/library/skills')):
+                            refresh_skills()
+                        expect(details).to_contain_text(skill_rows[0]['description'])
+                        skill_rows.pop(0)
+                        with page.expect_response(lambda response: response.url.endswith('/api/library/skills')):
+                            refresh_skills()
+                        expect(details).to_contain_text('no longer in the current collection')
+                        expect(details).to_contain_text('Updated complete description from the current source.')
+                        details.get_by_role('button', name='Close details', exact=True).click()
+                        expect(search).to_be_focused()
+                        expect(panel.get_by_text('No matching items. Change your search to see more.', exact=True)).to_be_visible()
+                        search.fill('fixture-skill')
+                        expect(table.locator('tbody tr')).to_have_count(25)
+                        for width in (1536, 1024, 390):
+                            page.set_viewport_size({'width': width, 'height': 1024 if width > 390 else 844})
+                            skills.scroll_into_view_if_needed()
+                            tab_box, panel_box = tabs.bounding_box(), panel.bounding_box()
+                            assert tab_box and panel_box and abs(tab_box['y'] + tab_box['height'] - panel_box['y']) <= 1, 'Tabs are detached from their content'
+                            assert_page_width(page)
+                            assert_action_groups(page)
+                            assert table.get_by_role('columnheader', name='Name', exact=True).evaluate('element => { const range = document.createRange(); range.selectNodeContents(element); return range.getClientRects().length === 1; }'), 'The short Name header wraps letter by letter'
+                            page.screenshot(path=str(output / f'skills-list-{width}.png'))
+                        # Package search state must not leak into an unrelated collection.
+                        profiles.click()
+                        page.get_by_role('searchbox', name='Search Profiles', exact=True).fill('does-not-exist')
+                        tabs.get_by_role('tab', name='Provider plugins', exact=True).click()
+                        expect(page.get_by_role('searchbox', name='Search Provider plugins', exact=True)).to_have_value('')
+                        tabs.get_by_role('tab', name='System prompt add-ons', exact=True).click()
+                        expect(page.get_by_role('table', name='System prompt add-ons', exact=True)).to_contain_text('Saved instructions')
+                        page.get_by_role('button', name='Complete add-on, view details', exact=True).click()
+                        prompt_details = page.get_by_role('dialog', name='Complete add-on', exact=True)
+                        expect(prompt_details).to_contain_text(prompt_text)
+                        prompt_details.get_by_role('button', name='Close details', exact=True).click()
+                        page.set_viewport_size({'width': 1536, 'height': 1024})
                         navigation.get_by_role('button', name='Sandboxes', exact=True).click()
                         row.get_by_role('button', name='Settings', exact=True).click()
                         expect(page.get_by_role('heading', name='Sandbox settings', exact=True)).to_be_visible()
@@ -207,15 +318,16 @@ def check(output):
                         assert candidate['searxng']['endpoint'] == 'https://search.example.test'
                         assert candidate['exa']['has_key'], 'Adding a provider overwrote an existing provider'
                         assert 'searxng' not in json.loads((fixture.state / 'config.json').read_text())['options']['web_access']['providers'], 'Review applied settings without the user'
-                        navigation.get_by_role('button', name='Browser access', exact=True).click()
-                        expect(page.get_by_role('heading', name='This browser is connected', exact=True)).to_be_visible()
-                        expect(page.get_by_role('button', name='Disconnect this browser', exact=True)).to_be_visible()
+                        expect(navigation.get_by_role('button', name='Browser access', exact=True)).to_have_count(0)
                         assert not errors, errors
                         report.write_text(json.dumps({'status': 'passed', 'browser': 'Chromium; Browser plugin not available',
                             'viewports': [1536, 1920, 1024, 390], 'checks': ['menu containment and unchanged row', 'keyboard and outside dismissal',
                             'one menu and correct Copy selection', 'single headings', 'short field width and responsive grouping',
-                            'card/footer action containment', 'compact typography', 'accordion draft retention', 'provider Add action and keyboard focus',
-                            'provider navigation retention and actual serialized review', 'clear browser access'],
+                            'table/footer action containment', 'compact typography', 'accordion draft retention', 'provider Add action and keyboard focus',
+                            'manual keyboard tabs and attached panels', '61 skill pagination and metadata search',
+                            'visible item errors, complete details, refresh/removal reconciliation and focus recovery',
+                            'independent package searches', 'native update command notice',
+                            'provider navigation retention and actual serialized review', 'no redundant browser access screen'],
                             'limits': 'Native draft/compiler/review; runtime-effect measurement simulated, no settings Apply or containers.', 'errors': errors}, indent=2))
                     finally:
                         browser.close()

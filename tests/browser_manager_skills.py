@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from manager_geometry import stub_application_update
 from playwright.sync_api import expect, sync_playwright
 from ai_sandbox_factory import manager, manager_application, skill_library
 
@@ -50,13 +51,14 @@ def check(output):
                         page = browser.new_page(viewport={'width': 1536, 'height': 1024}, reduced_motion='reduce')
                         page.on('pageerror', lambda error: errors.append(str(error)))
                         page.on('console', lambda message: console_errors.append(message.text) if message.type == 'error' else None)
+                        stub_application_update(page)
                         page.goto(url)
                         expect(page).to_have_title('AI Sandbox Factory')
                         nav = page.get_by_role('navigation', name='Main navigation')
-                        areas = page.get_by_role('navigation', name='Library areas')
+                        areas = page.get_by_role('tablist', name='Library areas')
                         def skills():
                             nav.get_by_role('button', name='Library', exact=True).click()
-                            areas.get_by_role('button', name='Skills', exact=True).click()
+                            areas.get_by_role('tab', name='Skills', exact=True).click()
                             expect(page.get_by_role('button', name='Add skills…', exact=True)).to_be_visible()
                         def accepted(label):
                             with page.expect_response(lambda response: response.url.endswith('/api/library/apply')) as response:
@@ -70,9 +72,9 @@ def check(output):
                         page.get_by_role('button', name='Add skills…', exact=True).click()
                         page.get_by_label('Git URL or local folder', exact=True).fill(str(source))
                         page.get_by_label('Git ref (optional)', exact=True).fill('main')
-                        areas.get_by_role('button', name='Profiles', exact=True).click()
+                        areas.get_by_role('tab', name='Profiles', exact=True).click()
                         expect(page.get_by_role('button', name='Install profile…', exact=True)).to_be_visible()
-                        areas.get_by_role('button', name='Skills', exact=True).click()
+                        areas.get_by_role('tab', name='Skills', exact=True).click()
                         page.get_by_text('Saved skill drafts', exact=True).click()
                         page.get_by_role('button', name=re.compile('^Find and validate skills')).click()
                         expect(page.get_by_label('Git URL or local folder', exact=True)).to_have_value(str(source))
@@ -92,8 +94,8 @@ def check(output):
                         expect(page.get_by_role('checkbox', name='first', exact=True)).to_be_checked()
                         expect(page.get_by_role('checkbox', name='second', exact=True)).not_to_be_checked()
                         page.get_by_role('checkbox', name='second', exact=True).check()
-                        areas.get_by_role('button', name='Provider plugins', exact=True).click()
-                        areas.get_by_role('button', name='Skills', exact=True).click()
+                        areas.get_by_role('tab', name='Provider plugins', exact=True).click()
+                        areas.get_by_role('tab', name='Skills', exact=True).click()
                         expect(page.get_by_role('button', name='Add skills…', exact=True)).to_be_visible()
                         page.get_by_text('Saved skill drafts', exact=True).click()
                         page.get_by_role('button', name=re.compile('^Install selected skills')).click()
@@ -122,7 +124,7 @@ def check(output):
                         exact_body = route.request.post_data_json
                         original_job = original_reply.json()
                         jobs.append(original_job['id'])
-                        areas.get_by_role('button', name='Profiles', exact=True).click()
+                        areas.get_by_role('tab', name='Profiles', exact=True).click()
                         expect(page.get_by_role('button', name='Install profile…', exact=True)).to_be_visible()
                         with page.expect_response(lambda reply: reply.url.endswith('/api/library/apply')) as lost:
                             route.fulfill(status=200, json={**original_job, 'invocation': 'f' * 32})
@@ -215,7 +217,7 @@ def check(output):
                         route, confirmed = held_apply.pop()
                         removed_job = confirmed.json()
                         jobs.append(removed_job['id'])
-                        areas.get_by_role('button', name='Profiles', exact=True).click()
+                        areas.get_by_role('tab', name='Profiles', exact=True).click()
                         expect(page.get_by_role('button', name='Install profile…', exact=True)).to_be_visible()
                         with page.expect_response(lambda reply: reply.url.endswith('/api/library/apply')) as settled:
                             route.fulfill(response=confirmed)
@@ -236,7 +238,7 @@ def check(output):
                         while not held:
                             assert time.monotonic() < deadline
                             page.wait_for_timeout(10)
-                        areas.get_by_role('button', name='Profiles', exact=True).click()
+                        areas.get_by_role('tab', name='Profiles', exact=True).click()
                         expect(page.get_by_role('button', name='Install profile…', exact=True)).to_be_visible()
                         route, response = held.pop()
                         with page.expect_response(lambda reply: '/skills/discoveries/' in reply.url) as delivered:

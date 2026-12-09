@@ -8,6 +8,19 @@ actions completed directly and consequential changes reviewed explicitly.
   providers and then their editable controls. Move focus into the new group and
   preserve its draft when navigating. A disclosure reveals content; it must not
   masquerade as an action or expose an unimplemented placeholder.
+- Use attached tabs for peer views in the same context, such as Library's
+  categories. Implement tablist/tab/tabpanel relationships and roving keyboard
+  focus. Use manual Enter/Space activation when switching can save a draft or
+  load data; arrows and Home/End move focus without starting work.
+- Use compact tables or lists for collections people scan and compare. Do not
+  turn each skill or package description into a large equal-height card. Add
+  search, result counts and bounded pages when the collection can grow. Keep
+  errors visible in the list. Put complete descriptions and source/location/
+  revision metadata in an accessible details dialog with reliable focus return.
+- Keep ordinary startup direct. Launching with `--web-ui` opens the manager;
+  browser authentication does not need a dedicated settings screen. Surface
+  available application updates with their native terminal command, without
+  an extra confirmation page for reading that notice.
 - Keep controls, their status and help in one semantic group. Use space between
   groups and padding within a group. A separator may distinguish independent
   sections or destructive menu actions; it must not cut through related help.
@@ -38,4 +51,8 @@ Run the commands in [TESTING.md](../TESTING.md); a build alone is insufficient.
 These conventions apply the distinction between [buttons for actions](https://design-system.service.gov.uk/components/button/),
 [details for optional help](https://design-system.service.gov.uk/components/details/)
 and [accordions for related configuration](https://www.carbondesignsystem.com/building-blocks/core/components/accordion/guidelines).
+Tabs follow the [WAI keyboard and semantic pattern](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/)
+and [Carbon's related-content guidance](https://www.carbondesignsystem.com/building-blocks/core/components/tabs/guidelines).
+Collection layouts use [data-table guidance](https://www.carbondesignsystem.com/building-blocks/core/components/data-table/guidelines)
+for scanning resources, search, pagination and progressive disclosure.
 Factory retains its own typography, colors and application layout.

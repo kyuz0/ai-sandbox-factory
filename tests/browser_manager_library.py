@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from manager_geometry import assert_action_groups, assert_page_width
+from manager_geometry import stub_application_update, assert_action_groups, assert_page_width
 from ai_sandbox_factory import manager, manager_application, prompt_library, registry, sandbox
 from ai_sandbox_factory.sandbox_options import write_json
 
@@ -75,11 +75,12 @@ def check(output):
                 };
             ''')
             try:
+                stub_application_update(page)
                 page.goto(url)
                 expect(page).to_have_title('AI Sandbox Factory')
                 def library(kind):
                     page.get_by_role('button', name='Library', exact=True).click()
-                    page.get_by_role('navigation', name='Library areas').get_by_role('button', name={'profile':'Profiles', 'provider':'Provider plugins', 'prompt':'System prompt add-ons'}[kind], exact=True).click()
+                    page.get_by_role('tablist', name='Library areas').get_by_role('tab', name={'profile':'Profiles', 'provider':'Provider plugins', 'prompt':'System prompt add-ons'}[kind], exact=True).click()
                     expect(page.get_by_role('button', name='Refresh Library', exact=True)).to_be_enabled()
                 def submit(label):
                     with page.expect_response(lambda response: response.url.endswith('/api/library/apply')) as response:
@@ -93,9 +94,9 @@ def check(output):
                     assert result['status'] == 'succeeded', result
                     return result
                 library('provider')
-                areas = page.get_by_role('navigation', name='Library areas')
+                areas = page.get_by_role('tablist', name='Library areas')
                 for label in ('Profiles', 'Provider plugins', 'Skills', 'AWS access', 'System prompt add-ons'):
-                    expect(areas.get_by_role('button', name=label, exact=True)).to_be_visible()
+                    expect(areas.get_by_role('tab', name=label, exact=True)).to_be_visible()
                 page.get_by_role('button', name='Install provider…', exact=True).click()
                 page.get_by_label('Library name', exact=True).fill('browser-provider')
                 page.get_by_label('Git URL or local folder', exact=True).fill('unfinished folder')

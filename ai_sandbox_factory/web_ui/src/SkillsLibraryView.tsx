@@ -7,6 +7,7 @@ import {
 	useState,
 } from "react";
 import { api, type LibrarySubmission, newID } from "./api";
+import { CollectionTable } from "./CollectionTable";
 import { DirectoryPicker } from "./DirectoryPicker";
 import { DraftQueue } from "./draftQueue";
 import { DiscardDialog } from "./SettingsView";
@@ -728,21 +729,26 @@ export function SkillsLibraryView({
 							))}
 						</details>
 					) : null}
-					<div className="library-packages">
-						{data?.skills.map((row) => (
-							<article
-								key={row.id}
-								className="library-package"
-								data-skill-id={row.id}
-							>
-								<h3>{row.name}</h3>
-								<p>{row.description}</p>
-								<p>
-									{row.source || "Source hidden"} · {row.folder}
-								</p>
-								<p className="quiet">{version(row)}</p>
-								{row.error ? <p className="error">{row.error}</p> : null}
-								<div className="group-actions">
+					<CollectionTable
+						emptyMessage="No skills installed in Library. Add a trusted source to choose its skills."
+						label="Skills"
+						rows={(data?.skills || []).map((row) => ({
+							id: row.id,
+							error: row.error,
+							name: row.name,
+							description: row.description,
+							version: version(row),
+							attributes: { "data-skill-id": row.id },
+							details: [
+								["Source", row.source || "Source hidden"],
+								["Folder", row.folder],
+								["Git ref", row.ref || ""],
+								["Revision", row.commit],
+								["Snapshot", row.context_digest || row.digest],
+								["Status", row.error || "Ready"],
+							],
+							actions: (
+								<>
 									{row.source ? (
 										<button
 											type="button"
@@ -772,16 +778,10 @@ export function SkillsLibraryView({
 									>
 										Remove…
 									</button>
-								</div>
-							</article>
-						))}
-					</div>
-					{data && !data.skills.length ? (
-						<p>
-							No skills installed in Library. Add a trusted source to choose its
-							skills.
-						</p>
-					) : null}
+								</>
+							),
+						}))}
+					/>
 				</>
 			)}
 		</div>

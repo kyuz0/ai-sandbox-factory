@@ -58,11 +58,6 @@ export function useSandboxOpen() {
 				),
 			);
 	}, []);
-	function disconnect() {
-		stop();
-		terminal.current.clear();
-		setOpenings({});
-	}
 	useEffect(() => {
 		live.current = true;
 		window.addEventListener("pagehide", stop);
@@ -250,5 +245,5 @@ export function useSandboxOpen() {
 		report(name, { busy: true, message: "Opening editor…" });
 		void run(name, attempt);
 	}
-	return { openings, open, disconnect };
+	return { openings, open };
 }

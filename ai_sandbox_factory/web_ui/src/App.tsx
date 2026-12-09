@@ -9,10 +9,10 @@ import {
 	Plus,
 	RefreshCw,
 	Search,
-	Settings,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionMenu } from "./ActionMenu";
+import { ApplicationUpdate } from "./ApplicationUpdate";
 import {
 	APIError,
 	api,
@@ -20,7 +20,6 @@ import {
 	pair,
 	readLibrarySubmission,
 	saveLibrarySubmission,
-	signOut,
 } from "./api";
 import { ConnectionsView } from "./ConnectionsView";
 import { CreationView } from "./CreationView";
@@ -34,7 +33,7 @@ import { SettingsView } from "./SettingsView";
 import type { Inventory, Job, Sandbox, SettingsData } from "./types";
 import { useSandboxOpen } from "./useSandboxOpen";
 
-type Page = "sandboxes" | "library" | "jobs" | "app-settings" | "requests";
+type Page = "sandboxes" | "library" | "jobs" | "requests";
 type View =
 	| { kind: "page"; page: Page; skillDiscovery?: string }
 	| { kind: "request"; name: string; id: string }
@@ -49,7 +48,6 @@ const navigation = [
 	{ id: "sandboxes", label: "Sandboxes", icon: Boxes },
 	{ id: "library", label: "Library", icon: BookOpen },
 	{ id: "jobs", label: "Jobs", icon: ListTodo },
-	{ id: "app-settings", label: "Browser access", icon: Settings },
 ] as const;
 const running = (row: Sandbox) => row.status === "running";
 
@@ -366,6 +364,7 @@ export function App() {
 						</button>
 					) : null}
 				</div>
+				<ApplicationUpdate connected={connected} />
 				{error ? (
 					<div className="error" role="alert">
 						<Info size={22} />
@@ -541,9 +540,7 @@ export function App() {
 												? "Library"
 												: page === "jobs"
 													? "Jobs"
-													: page === "requests"
-														? "Settings requests"
-														: "Browser access"}
+													: "Settings requests"}
 									</h1>
 									<p className="subtitle">
 										{page === "sandboxes"
@@ -552,9 +549,7 @@ export function App() {
 												? "Review what your agents need, separately from your own settings drafts."
 												: page === "jobs"
 													? "Track operations started from this web manager."
-													: page === "library"
-														? "Profiles, providers, skills and prompt add-ons."
-														: "Manage this browser’s connection to Factory."}
+													: "Profiles, providers, skills and prompt add-ons."}
 									</p>
 								</div>
 							</header>
@@ -784,36 +779,7 @@ export function App() {
 								onJobs={() => void navigate("jobs")}
 								onJob={showJob}
 							/>
-						) : (
-							<section className="form-section">
-								<h2>This browser is connected</h2>
-								<p>
-									Disconnect to remove this browser’s access. Your sandboxes
-									keep running, and saved drafts remain available when you
-									reconnect.
-								</p>
-								<button
-									type="button"
-									onClick={() => {
-										sandboxOpen.disconnect();
-										signOut()
-											.then(() => {
-												request.current += 1;
-												setInventory(null);
-												pendingLibrary.current = null;
-												setLibrarySubmission(null);
-												setLibraryRecoveryError("");
-												setError(
-													"Signed out. Open a fresh Factory web link to reconnect.",
-												);
-											})
-											.catch((reason) => setError(String(reason)));
-									}}
-								>
-									Disconnect this browser
-								</button>
-							</section>
-						)}
+						) : null}
 					</>
 				)}
 				{!selected && inventory?.preview ? (

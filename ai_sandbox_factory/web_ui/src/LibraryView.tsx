@@ -14,10 +14,12 @@ import {
 } from "react";
 import { AWSLibraryView } from "./AWSLibraryView";
 import { APIError, api, type LibrarySubmission, newID } from "./api";
+import { CollectionTable } from "./CollectionTable";
 import { DirectoryPicker } from "./DirectoryPicker";
 import { DraftQueue } from "./draftQueue";
 import { DiscardDialog } from "./SettingsView";
 import { SkillsLibraryView } from "./SkillsLibraryView";
+import { Tabs } from "./Tabs";
 import type { Draft, Job } from "./types";
 import { useFooterSpace } from "./useFooterSpace";
 
@@ -653,49 +655,22 @@ export function LibraryView({
 					) : null}
 				</div>
 			) : (
-				<>
-					<nav className="library-tabs" aria-label="Library areas">
-						{Object.entries(kindLabels)
-							.filter(([key]) => key !== "prompt")
-							.map(([key, label]) => (
-								<button
-									key={key}
-									type="button"
-									className={
-										area === "packages" && kind === key ? "selected" : ""
-									}
-									aria-pressed={area === "packages" && kind === key}
-									onClick={() => {
-										void chooseArea("packages", key as Kind);
-									}}
-								>
-									{label}
-								</button>
-							))}
-						{["Skills", "AWS access"].map((label) => (
-							<button
-								key={label}
-								type="button"
-								aria-pressed={area === label}
-								className={area === label ? "selected" : ""}
-								onClick={() => void chooseArea(label)}
-							>
-								{label}
-							</button>
-						))}
-						<button
-							type="button"
-							aria-pressed={area === "packages" && kind === "prompt"}
-							className={
-								area === "packages" && kind === "prompt" ? "selected" : ""
-							}
-							onClick={() => {
-								void chooseArea("packages", "prompt");
-							}}
-						>
-							System prompt add-ons
-						</button>
-					</nav>
+				<Tabs
+					label="Library areas"
+					items={[
+						{ id: "profile", label: "Profiles" },
+						{ id: "provider", label: "Provider plugins" },
+						{ id: "Skills", label: "Skills" },
+						{ id: "AWS access", label: "AWS access" },
+						{ id: "prompt", label: "System prompt add-ons" },
+					]}
+					selected={area === "packages" ? kind : area}
+					onSelect={(id) => {
+						void (["profile", "provider", "prompt"].includes(id)
+							? chooseArea("packages", id as Kind)
+							: chooseArea(id));
+					}}
+				>
 					{area === "packages" ? (
 						<>
 							<div className="library-toolbar">
@@ -743,28 +718,44 @@ export function LibraryView({
 									))}
 								</details>
 							) : null}
-							<div className="library-packages">
-								{data?.packages
+							<CollectionTable
+								key={kind}
+								emptyMessage={
+									kind === "prompt"
+										? "No add-ons saved. Create one to reuse its instructions in your sandboxes."
+										: "No packages in this area. Install a trusted package to add one."
+								}
+								label={kindLabels[kind]}
+								rows={(data?.packages || [])
 									.filter((item) => item.kind === kind)
-									.map((item) => (
-										<section className="library-package" key={item.name}>
-											<div>
-												<h3>{item.name}</h3>
-												<p>{item.description}</p>
-											</div>
-											<p className="quiet">
-												{item.kind === "prompt"
-													? "Saved instructions"
-													: item.builtin
+									.map((item) => ({
+										id: item.name,
+										error: item.error,
+										name: item.name,
+										description: item.values?.text || item.description,
+										version:
+											item.kind === "prompt"
+												? "Saved instructions"
+												: item.builtin
+													? "Built in"
+													: item.commit
+														? item.commit.slice(0, 12)
+														: "Local folder",
+										details: [
+											[
+												"Source",
+												item.values?.source ||
+													(item.builtin
 														? "Built in · updated with Factory"
-														: item.commit
-															? `Git commit ${item.commit.slice(0, 12)}`
-															: "Installed from a local folder"}
-											</p>
-											{item.error ? (
-												<p className="error">{item.error}</p>
-											) : null}
-											<div className="group-actions">
+														: "Saved instructions"),
+											],
+											["Git ref", item.values?.ref || ""],
+											["Package subdirectory", item.values?.subdir || ""],
+											["Revision", item.commit || ""],
+											["Status", item.error || "Ready"],
+										],
+										actions: (
+											<>
 												{item.values ? (
 													<button
 														type="button"
@@ -795,17 +786,10 @@ export function LibraryView({
 														{item.kind === "prompt" ? "Remove…" : "Unregister…"}
 													</button>
 												) : null}
-											</div>
-										</section>
-									))}
-							</div>
-							{data && !data.packages.some((item) => item.kind === kind) ? (
-								<p>
-									{kind === "prompt"
-										? "No add-ons saved. Create one to reuse its instructions in your sandboxes."
-										: "No packages in this area. Install a trusted package to add one."}
-								</p>
-							) : null}
+											</>
+										),
+									}))}
+							/>
 						</>
 					) : area === "Skills" ? (
 						<SkillsLibraryView
@@ -825,7 +809,7 @@ export function LibraryView({
 							onJobs={onJobs}
 						/>
 					)}
-				</>
+				</Tabs>
 			)}
 		</div>
 	);

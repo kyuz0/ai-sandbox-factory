@@ -15,6 +15,7 @@ import uvicorn
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from manager_geometry import stub_application_update
 from playwright.sync_api import expect, sync_playwright
 from ai_sandbox_factory import manager_http
 from test_manager import ManagerFixture
@@ -60,6 +61,7 @@ def check(output):
                     page.on('pageerror', lambda error: errors.append(str(error)))
                     page.on('console', lambda message: console_errors.append((message.text, message.location.get('url', '')))
                             if message.type == 'error' else None)
+                    stub_application_update(page)
                     page.goto(http.pair())
                     expect(page).to_have_title('AI Sandbox Factory')
                     navigation = page.get_by_role('navigation', name='Main navigation')
@@ -142,8 +144,9 @@ def check(output):
                     expect(page.get_by_label('Sandbox name', exact=True)).to_be_visible()
                     page.get_by_role('button', name='Requests', exact=True).click()
                     expect(page.get_by_role('heading', name='Settings requests', exact=True)).to_be_visible()
-                    navigation.get_by_role('button', name='App settings', exact=True).click()
-                    expect(page.get_by_role('heading', name='Paired with this computer', exact=True)).to_be_visible()
+                    navigation.get_by_role('button', name='Library', exact=True).click()
+                    expect(page.get_by_role('tablist', name='Library areas')).to_be_visible()
+                    expect(navigation.get_by_role('button', name='Browser access', exact=True)).to_have_count(0)
                     assert not errors, errors
                     unexpected = [(text, url) for text, url in console_errors
                                   if not (url.endswith(('/draft', '/settings')) and '503' in text)]
@@ -153,7 +156,7 @@ def check(output):
                         'retry flush preserves acknowledged draft', 'old settings response cannot replace newer page',
                         'settings load failure has its own working retry', 'saved draft recovery',
                         'narrow retry feedback has separated actions',
-                        'exclusive creation/requests/app-settings views'], 'console_errors': errors,
+                        'exclusive creation/requests/Library views'], 'console_errors': errors,
                         'expected_transport_errors': console_errors}
             finally:
                 server.should_exit = True

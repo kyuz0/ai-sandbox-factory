@@ -1,6 +1,7 @@
 import { ArrowLeft, LoaderCircle, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { Tabs } from "./Tabs";
 
 interface Container {
 	name: string;
@@ -167,57 +168,16 @@ export function DiagnosticsView({
 				</p>
 			) : null}
 			{data && !loading && !error ? (
-				<>
-					<div
-						className="diagnostic-tabs"
-						role="tablist"
-						aria-label="Troubleshooting areas"
-					>
-						{areas.map((item) => (
-							<button
-								key={item}
-								type="button"
-								role="tab"
-								id={`diagnostic-${item}`}
-								aria-controls="diagnostic-panel"
-								aria-selected={item === area}
-								onClick={() => {
-									if (item === area) return;
-									invalidateLogs();
-									setArea(item);
-								}}
-								tabIndex={item === area ? 0 : -1}
-								onKeyDown={(event) => {
-									const index = areas.indexOf(area);
-									const next =
-										event.key === "ArrowRight"
-											? areas[(index + 1) % areas.length]
-											: event.key === "ArrowLeft"
-												? areas[(index + areas.length - 1) % areas.length]
-												: event.key === "Home"
-													? areas[0]
-													: event.key === "End"
-														? areas[areas.length - 1]
-														: null;
-									if (!next) return;
-									event.preventDefault();
-									invalidateLogs();
-									setArea(next);
-									event.currentTarget.parentElement
-										?.querySelector<HTMLButtonElement>(`#diagnostic-${next}`)
-										?.focus();
-								}}
-							>
-								{item}
-							</button>
-						))}
-					</div>
-					<section
-						className="form-section diagnostic-panel"
-						id="diagnostic-panel"
-						role="tabpanel"
-						aria-labelledby={`diagnostic-${area}`}
-					>
+				<Tabs
+					label="Troubleshooting areas"
+					items={areas.map((id) => ({ id, label: id }))}
+					selected={area}
+					onSelect={(id) => {
+						invalidateLogs();
+						setArea(id as typeof area);
+					}}
+				>
+					<div className="diagnostic-panel">
 						{area === "Containers" ? (
 							<>
 								<h2>Containers</h2>
@@ -424,8 +384,8 @@ export function DiagnosticsView({
 								)}
 							</>
 						)}
-					</section>
-				</>
+					</div>
+				</Tabs>
 			) : null}
 		</section>
 	);

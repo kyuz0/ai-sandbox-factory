@@ -3,7 +3,7 @@
 
 def assert_action_groups(page):
     """Actions must fit their semantic surface and remain separate hit targets."""
-    groups = page.locator('.library-package .group-actions, .draft-footer, .action-menu, .opening-status')
+    groups = page.locator('.library-package .group-actions, .collection-row-actions, .draft-footer, .action-menu, .opening-status')
     for group in groups.all():
         if not group.is_visible():
             continue
@@ -45,3 +45,9 @@ def expand_creation_sections(page):
     for group in groups.all():
         if group.get_attribute('open') is None:
             group.locator(':scope > summary').click()
+
+
+def stub_application_update(page):
+    """Unrelated browser fixtures must not contact the release service."""
+    page.route('**/api/application-update', lambda route: route.fulfill(json={
+        'installed':'0.0.0+fixture', 'available':None, 'command':['pipx','upgrade','ai-sandbox-factory'], 'pipx':False}))

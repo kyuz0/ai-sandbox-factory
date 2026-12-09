@@ -124,6 +124,14 @@ content or contextual help. Adding an item must expose its editable controls,
 move keyboard focus into that group and retain its draft through navigation.
 Keep a provider's controls and help together; use spacing between groups rather
 than horizontal rules through related content.
+Use tabs for related peer content views, with a visibly attached content panel,
+selected state, keyboard navigation and accessible tab/panel relationships.
+Reserve buttons for actions and links for navigation. Use compact lists or tables
+for collections users scan, search or compare; do not turn long descriptions into
+walls of equal-height cards. Growing collections need search, result counts and
+bounded paging. Keep descriptions, source URLs, local paths and revision details
+available through an accessible Details dialog or expansion. Filtering, paging
+and closing details must preserve drafts, selections and pending operations.
 For every changed browser component, exercise its real entry point with realistic
 long content, multiple records, desktop/tablet/narrow widths, keyboard operation
 and the affected loading/error states. Check current rectangles for containment,

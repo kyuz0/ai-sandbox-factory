@@ -2132,8 +2132,8 @@ def main(*, startup_notice=''):
     from .updates import installed_version
     parser.add_argument('--version', action='version', version=installed_version())
     parser.add_argument('--state-dir', default=str(Path.home() / '.local/state/ai-sandbox-factory'))
+    parser.add_argument('--web-ui', action='store_true', help='Open the browser manager')
     sub = parser.add_subparsers(dest='command')
-    parser.set_defaults(command='tui')
     sub.add_parser('tui', help='Open the terminal manager')
     web = sub.add_parser('web', help='Open the local web manager prototype')
     web.add_argument('web_action', choices=('open', 'status', 'stop'), nargs='?', default='open')
@@ -2343,6 +2343,12 @@ def main(*, startup_notice=''):
     from . import cli_models
     cli_models.register(sub)
     args = parser.parse_args()
+    if args.web_ui:
+        if args.command is not None:
+            parser.error('--web-ui opens the manager without a subcommand. Use web for its port and status options.')
+        args.command, args.web_action, args.port, args.no_browser = 'web', 'open', 0, False
+    elif args.command is None:
+        args.command = 'tui'
     if getattr(args, 'editor', None) == 'cli':
         args.editor = 'pi'
     from .cli_support import supplied_options

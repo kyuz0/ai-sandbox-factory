@@ -1384,7 +1384,7 @@
 		grid-column: 1 / -1;
 	}
 }
-:where(.library-tabs, .library-toolbar) {
+:where(.library-toolbar) {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
@@ -1394,9 +1394,56 @@
 :where(.library-toolbar h2) {
 	margin-right: auto;
 }
-:where(.library-tabs .selected) {
-	border-color: var(--brand-gold);
+:where(.tabbed-surface) {
+	margin-top: 24px;
+	min-width: 0;
+}
+:where(.content-tabs) {
+	display: flex;
+	overflow-x: auto;
+	background: #202428;
+	scrollbar-width: thin;
+}
+:where(.content-tabs > [role="tab"]) {
+	flex: 0 0 auto;
+	border: 0;
+	border-top: 2px solid transparent;
+	border-bottom: var(--brand-border);
+	border-radius: 0;
+	padding: 10px 16px;
+	min-height: 40px;
+	background: transparent;
+	font-weight: 500;
+}
+:where(.content-tabs > [aria-selected="true"]) {
+	border-top-color: var(--brand-gold);
+	border-bottom-color: transparent;
 	color: var(--brand-gold);
+	background: #25292e;
+}
+:where(.content-tabs > [role="tab"]:focus-visible) {
+	outline-offset: -4px;
+}
+:where(.content-tab-panel:not([hidden])) {
+	border: var(--brand-border);
+	border-top: 0;
+	padding: 20px;
+	background: #25292e;
+	min-width: 0;
+}
+:where(.content-tab-panel > .library-toolbar:first-child) {
+	margin-top: 0;
+}
+:where(.library-packages) {
+	align-items: start;
+}
+@media (max-width: 780px) {
+	:where(.content-tabs > [role="tab"]) {
+		min-height: 44px;
+	}
+	:where(.content-tab-panel:not([hidden])) {
+		padding: 12px;
+	}
 }
 :where(.library-packages) {
 	display: grid;
@@ -1620,4 +1667,126 @@
 	padding: 0;
 	border: 0;
 	background: transparent;
+}
+:where(.application-update) {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 16px;
+	margin: 56px 0 20px;
+	padding: 12px 16px;
+	border-left: 3px solid var(--brand-gold);
+	background: #25292e;
+	font-size: 14px;
+}
+:where(.application-update code) {
+	overflow-wrap: anywhere;
+}
+:where(.collection-tools) {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: end;
+	gap: 12px 20px;
+	margin: 20px 0 12px;
+	font-size: 14px;
+}
+:where(.collection-tools label) {
+	width: min(100%, 28rem);
+}
+:where(.collection-tools input) {
+	margin-top: 6px;
+}
+:where(.collection-table table) {
+	border-collapse: collapse;
+	text-align: left;
+	min-width: 0;
+	width: 100%;
+}
+:where(.collection-table th, .collection-table td) {
+	padding: 12px;
+	vertical-align: middle;
+	overflow-wrap: anywhere;
+	font-size: 14px;
+	border-bottom: var(--brand-border);
+}
+:where(.collection-table thead) {
+	background: #2b3036;
+}
+:where(.collection-table th[scope="row"]) {
+	width: 24%;
+}
+:where(.collection-table .collection-version) {
+	width: 11rem;
+}
+:where(.collection-table td:last-child, .collection-table th:last-child) {
+	width: 17rem;
+}
+:where(.collection-name) {
+	justify-content: start;
+	text-align: left;
+	white-space: normal;
+	word-break: break-word;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: #f7cd7d;
+	font-weight: 600;
+}
+:where(.collection-error) {
+	display: block;
+	color: #f0aaa2;
+	font-size: 12px;
+	font-weight: 500;
+}
+:where(.collection-row-actions) {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+:where(.collection-row-actions button) {
+	white-space: normal;
+}
+:where(.collection-pages) {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 12px;
+	margin-top: 16px;
+	font-size: 14px;
+}
+:where(.collection-details) {
+	max-width: 720px;
+	max-height: calc(100dvh - 40px);
+	overflow-y: auto;
+}
+:where(.collection-details p, .collection-details dd) {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+:where(.collection-details dl > div) {
+	margin-block: 16px;
+}
+:where(.collection-details dt) {
+	font-weight: 600;
+	font-size: 13px;
+	color: var(--brand-text-soft);
+}
+:where(.collection-details dd) {
+	margin: 4px 0 0;
+	font-size: 14px;
+}
+@media (max-width: 900px) {
+	:where(.collection-description, .collection-version) {
+		display: none;
+	}
+	:where(.collection-table th[scope="row"]) {
+		width: auto;
+	}
+	:where(.collection-table td:last-child, .collection-table th:last-child) {
+		width: 116px;
+	}
+	:where(.collection-row-actions) {
+		flex-direction: column;
+		align-items: stretch;
+	}
 }

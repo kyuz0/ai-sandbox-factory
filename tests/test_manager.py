@@ -20,6 +20,10 @@ from ai_sandbox_factory.sandbox_options import write_json
 
 class ManagerFixture:
     def setUp(self):
+        from ai_sandbox_factory import updates
+        checker = patch.object(updates, 'available_update', autospec=True, return_value=None)
+        self.update_check = checker.start()
+        self.addCleanup(checker.stop)
         temporary = tempfile.TemporaryDirectory(prefix='factory-manager-test-')
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
@@ -258,6 +262,53 @@ class ManagerHTTP(ManagerFixture, unittest.IsolatedAsyncioTestCase):
         response = await self.client.post('/api/pair', json={'code': code}, headers=self.headers)
         self.assertEqual(response.status_code, 200)
         return code, {**self.headers, 'Authorization': 'Bearer ' + response.json()['token']}
+
+    async def test_application_update_uses_native_detection_with_shared_cache_and_browser_authority(self):
+        self.assertEqual((await self.client.get('/api/application-update')).status_code, 403)
+        self.update_check.assert_not_called()
+        _, headers = await self.pair_browser()
+        self.update_check.return_value = '9.2.0'
+        from ai_sandbox_factory import updates
+        with patch.object(updates, 'installed_version', autospec=True, return_value='9.1.0'), \
+                patch.object(updates, 'pipx_install', autospec=True, return_value=True):
+            responses = await asyncio.gather(*(self.client.get('/api/application-update', headers=headers) for _ in range(3)))
+            for response in responses:
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json(), {'installed':'9.1.0', 'available':'9.2.0',
+                    'command':['pipx','upgrade','ai-sandbox-factory'], 'pipx':True})
+            self.update_check.assert_called_once_with('9.1.0')
+            self.http.update_checked -= 901
+            self.update_check.return_value = None
+            self.assertIsNone((await self.client.get('/api/application-update', headers=headers)).json()['available'])
+            self.assertEqual(self.update_check.call_count, 2)
+
+    async def test_application_update_retry_after_failure_and_abandoned_waiter_keeps_shared_owner(self):
+        self.update_check.side_effect = [OSError('synthetic update owner failure'), '9.2.0']
+        with self.assertRaisesRegex(OSError, 'synthetic update owner failure'):
+            await self.http.application_update()
+        self.assertEqual((await self.http.application_update())['available'], '9.2.0')
+        self.assertEqual(self.update_check.call_count, 2)
+        entered, release = threading.Event(), threading.Event()
+        def held_check(installed):
+            entered.set()
+            release.wait()
+            return '9.3.0'
+        self.update_check.side_effect = held_check
+        self.http.update_checked -= 901
+        first = asyncio.create_task(self.http.application_update())
+        try:
+            self.assertTrue(await asyncio.to_thread(entered.wait, 5), 'update owner never started')
+            first.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await first
+            self.assertFalse(self.http.update_task.done(), 'a cancelled request cancelled shared update ownership')
+            second = asyncio.create_task(self.http.application_update())
+            release.set()
+            self.assertEqual((await second)['available'], '9.3.0')
+            self.assertEqual(self.update_check.call_count, 3)
+        finally:
+            release.set()
+            await asyncio.gather(first, self.http.update_task, return_exceptions=True)
 
     async def test_folder_metadata_needs_browser_authority_and_never_returns_file_content(self):
         with tempfile.TemporaryDirectory(prefix='factory-folder-http-') as directory:
