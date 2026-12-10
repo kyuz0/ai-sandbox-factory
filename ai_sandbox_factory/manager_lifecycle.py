@@ -12,17 +12,18 @@ import sys
 import time
 from urllib.parse import urlsplit
 
-from . import browser_editor, browser_shell, cli_support, editor_settings, host_platform, manager_jobs, manager_maintenance, operation_locks, operations, primary_workspace, sandbox, settings_plan
+from . import browser_editor, browser_shell, cli_support, editor_settings, host_platform, manager_jobs, manager_maintenance, manager_packages, manager_service_data, operation_locks, operations, primary_workspace, sandbox, settings_plan
 from .manager_store import Store, identifier, sandbox_instance
 
 ACTIONS = {'start': 'Start sandbox', 'stop': 'Stop sandbox', 'delete': 'Delete sandbox', 'open': 'Open editor',
-           'open-browser': 'Open with browser editor', **manager_maintenance.ACTIONS}
+           'open-browser': 'Open with browser editor', manager_packages.ACTION: manager_packages.TITLE,
+           **manager_maintenance.ACTIONS, **manager_service_data.ACTIONS}
 EDITOR_ACTIONS = ('open', 'open-browser')
 DIAGNOSTIC_BYTES = 65536
 
 
 def digest(plan):
-    return manager_jobs.digest({key: plan[key] for key in ('action', 'containers', 'editor_revision', 'maintenance') if key in plan})
+    return manager_jobs.digest({key: plan[key] for key in ('action', 'containers', 'editor_revision', 'maintenance', 'installation', 'service_data') if key in plan})
 
 
 def diagnostic(text):
@@ -99,7 +100,11 @@ def claim(store, key, inherited=None):
 
 
 def preview(application, name, body, session):
-    if (set(body) not in ({'action'}, {'action', 'instance'}) or not isinstance(body['action'], str)
+    package_review = body.get('action') == manager_packages.ACTION
+    data_review = body.get('action') in manager_service_data.ACTIONS if isinstance(body.get('action'), str) else False
+    shapes = (({'action', 'instance', 'values'},) if data_review else
+              ({'action', 'instance', 'packages'},) if package_review else ({'action'}, {'action', 'instance'}))
+    if (set(body) not in shapes or not isinstance(body['action'], str)
             or body['action'] not in ACTIONS):
         raise ValueError('Choose Start, Stop, Open, Delete or a listed maintenance action for this sandbox.')
     action = body['action']
@@ -126,13 +131,23 @@ def preview(application, name, body, session):
                    [f'Delete {name}: its containers, private home, saved conversations, service data and saved configuration.'])
         if action in manager_maintenance.ACTIONS:
             plan['maintenance'], title, summary = manager_maintenance.reviewed(action, config, state)
+        if package_review:
+            plan['installation'], summary = manager_packages.reviewed(config, runtime, body['packages'])
+        if data_review:
+            selected = manager_service_data.values(body['values'])
+            if selected['action'] != action:
+                raise ValueError('The selected service-data action does not match its review.')
+            plan['service_data'], summary = manager_service_data.reviewed(application.store, config, selected)
         kept = ['Host workspace files are kept.', 'Web drafts and saved job results are kept.']
         if action != 'delete':
             kept.insert(0, 'Private home, saved conversations and service data are kept.')
+        completion = ('Packages installed.' if package_review else
+                      'Service data exported to ' + plan['service_data']['destination']['path'] + '.'
+                      if action == 'service-data-export' else f'{title} completed for {name}.')
         record = {'id': key, 'kind': 'lifecycle', 'root': application.store.identity,
                   'name': name, 'instance': generation, 'session': manager_jobs.session_identity(session),
                   'revision': settings_plan.revision(state), 'operation_digest': digest(plan),
-                  'plan': {**plan, 'title': title, 'completion': f'{title} completed for {name}.'},
+                  'plan': {**plan, 'title': title, 'completion': completion},
                   'created': time.time()}
         application.store.put('reviews', key, record)
         return {'id': key, 'instance': generation, 'name': name, 'action': action,
@@ -157,6 +172,7 @@ def launch(store, job, lock_fd, *, private_input=None):
             module = {'creation': 'ai_sandbox_factory.manager_creation', 'models': 'ai_sandbox_factory.manager_models',
                       'connection': 'ai_sandbox_factory.manager_connections',
                       'transfer': 'ai_sandbox_factory.manager_transfers',
+                      'chat-copy': 'ai_sandbox_factory.manager_chat_copy',
                       'service-key': 'ai_sandbox_factory.manager_service_keys',
                       'defaults': 'ai_sandbox_factory.manager_defaults',
                       'library': 'ai_sandbox_factory.manager_library'}.get(job.get('kind'), 'ai_sandbox_factory.manager_lifecycle')
@@ -213,6 +229,7 @@ def apply(application, name, body, session):
             if digest(plan) != saved['operation_digest']:
                 raise ValueError('The saved lifecycle review changed. Review the current action again.')
             manager_maintenance.check(plan, config, state)
+            manager_service_data.check(application.store, plan, config)
             if containers(config) != plan['containers']:
                 raise ValueError('The sandbox containers changed after review. Review their current identities and state again; no operation was started.')
             fd = ownership.enter_context(claim(application.store, body['review']))
@@ -264,6 +281,7 @@ def execute(root, key, fd):
                 config = service.config(job['name'])
                 validate_config(config, job['name'])
                 manager_maintenance.check(saved['plan'], config, state)
+                manager_service_data.check(store, saved['plan'], config)
                 if containers(config) != saved['plan']['containers']:
                     raise ValueError('The reviewed containers changed before the lifecycle worker began. No effects were started; review current state.')
                 action = saved['plan']['action']
@@ -298,8 +316,15 @@ def execute(root, key, fd):
                         result = {'editor_ready': True, 'editor_container': current['Id']}
                 elif action in ('stop', 'delete'):
                     service.run(['down' if action == 'stop' else 'delete', job['name']], lambda line: print(line, flush=True))
+                elif action == manager_packages.ACTION:
+                    if not manager_packages.install(store, job, saved['plan'], config):
+                        steps[-1]['status'] = 'cancelled'
+                        manager_jobs.publish(store, key, {'status': 'cancelled', 'steps': steps, 'cancel_status': 'accepted'})
+                        return
                 elif action in manager_maintenance.ACTIONS:
                     manager_maintenance.execute(saved['plan'], service, job['name'], lambda line: print(diagnostic(line), flush=True))
+                elif action in manager_service_data.ACTIONS:
+                    manager_service_data.execute(saved['plan'], service, job['name'], lambda line: print(diagnostic(line), flush=True))
                 else:
                     raise ValueError(f'The lifecycle action {action!r} is not supported. No operation was started.')
                 steps[-1]['status'] = 'completed'
@@ -311,6 +336,8 @@ def execute(root, key, fd):
             if steps and not confirmed:
                 steps[-1]['status'] = 'failed'
             message = diagnostic(f'{job["title"]} for {job["name"]} could not record a complete result: {error}. Inspect the sandbox’s current state and the saved job log before retrying.')
+            if job.get('package_install'):
+                message += ' A failed or interrupted install can leave some packages installed.'
             try:
                 manager_jobs.publish(store, key, {'status': 'uncertain' if confirmed else 'failed', 'steps': steps,
                     **({'recording_error': diagnostic(f'The operation completed, but saving its terminal result did not finish: {error}. Its confirmed step is retained; do not repeat it automatically.')} if confirmed else {}),

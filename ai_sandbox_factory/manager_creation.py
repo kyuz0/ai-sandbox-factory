@@ -13,7 +13,8 @@ from types import SimpleNamespace
 
 from . import (cli_lifecycle, creation, creation_defaults, editor_settings, folders, manager_jobs, manager_lifecycle,
                operations, operation_locks, primary_workspace, prompt_controls, registry, sandbox, settings_catalog, web_access)
-from . import manager_creation_choices as creation_choices
+from . import manager_creation_choices as creation_choices, manager_creation_import as archive_import
+from . import creation_workspace, manager_creation_setup as setup
 from .manager_store import atomic_json, identifier, sandbox_instance
 from .sandbox_options import SANDBOX_NAME, SANDBOX_NAME_ERROR, options
 
@@ -21,7 +22,7 @@ NAMESPACE = '@creation'
 TEXT_FIELDS = frozenset(('name', 'workspace', 'profile', 'primary_agent', 'primary_auth', 'network',
                         'memory', 'engine', 'image_source', 'editor', 'local_model_ports', 'working_directory',
                         'source', 'source_instance', 'source_revision', 'env_file', 'pi_config', *prompt_controls.FIELDS))
-BOOL_FIELDS = frozenset(('browser','allow_uploads'))
+BOOL_FIELDS = frozenset(('browser','allow_uploads','mkdir','open_editor'))
 REVIEW_OPTIONS = {
     'approval-settings': {'approval_model': 'Reviewer model'},
     'network-settings': {'codex_web_search': 'Codex Web Search', 'claude_web_search': 'Claude Web Search', 'agy_web_search': 'Antigravity Web Search'},
@@ -41,8 +42,16 @@ def receipt_text(receipt):
 
 
 def safe_values(value):
-    if not isinstance(value, dict) or set(value) - (TEXT_FIELDS | BOOL_FIELDS | {'extra_folders', 'defaults_receipt'}):
+    if not isinstance(value, dict) or set(value) - (TEXT_FIELDS | BOOL_FIELDS | {'extra_folders', 'defaults_receipt', 'archive_path', 'archive_request', 'import_id'}):
         raise ValueError('Creation drafts accept only the displayed non-credential sandbox fields. Enter credentials through their dedicated setup controls.')
+    if 'archive_path' in value or 'archive_request' in value:
+        if not isinstance(value.get('archive_path'), str):
+            raise ValueError('Choose the archive path on the computer running Factory.')
+        identifier(value.get('archive_request'))
+    if 'import_id' in value:
+        identifier(value.get('import_id'))
+        if value.get('defaults_receipt') or any(value.get(key) for key in ('source', 'source_instance', 'source_revision')):
+            raise ValueError('Choose one creation source for this settings import.')
     result = copy.deepcopy(value)
     for key, item in value.items():
         if key == 'defaults_receipt':
@@ -66,6 +75,7 @@ def project(draft):
     return {key: str(draft.get(key) or '') for key in TEXT_FIELDS - {'source', 'source_instance', 'source_revision'}} | {
         'editor': draft.get('editor', {}).get('mode', 'browser'),
         'browser': options(draft.get('options'))['browser'],
+        'open_editor': bool(draft.get('open_editor', False)), 'mkdir': False,
         'allow_uploads':draft.get('editor',{}).get('allow_uploads',False),
         'extra_folders': folders.draft_rows(draft.get('extra_folders', [])),
         'working_directory': draft.get('working_directory') or '.',
@@ -84,15 +94,22 @@ def form_choices(application):
         if row['name'] == NAMESPACE:
             fields = row['sections'][0]['values']
             drafts.append({key: row[key] for key in ('id', 'revision', 'updated')} | {
-                'label': fields.get('name') or 'Untitled sandbox', 'source': fields.get('source', '')})
-    return {'profiles': profiles, 'agents': list(primary_workspace.AGENTS.items()), 'drafts': drafts}
+                'label': fields.get('name') or 'Untitled sandbox', 'source': ('Settings ZIP' if fields.get('import_id') else fields.get('source', ''))})
+    return {'profiles': profiles, 'agents': list(primary_workspace.AGENTS.items()), 'drafts': drafts,
+            'copy_sign_in_agents': [name for name in primary_workspace.AGENTS if primary_workspace.can_copy_sign_in(name)]}
 
 
 def _source_key_providers(config):
     return [p for p, row in options(config.get('options'))['web_access']['providers'].items() if row['has_key']]
 
 
-def _controls(values, baseline, *, source_has_keys=()):
+def _connector_manifests(config, state):
+    from . import connectors
+    return {name: connectors._read(state / 'connector-manifests' / (name + '.json'), name)[1]
+            for name in config.get('connector_ids', [])}
+
+
+def _controls(values, baseline, *, source_has_keys=(), form_values=None):
     agent = primary_workspace.agent(values)
     profile = sandbox.load_profile(values['profile'])
     if values.get('source'):
@@ -103,26 +120,35 @@ def _controls(values, baseline, *, source_has_keys=()):
         if agent != 'pi':
             draft['options'] = options({key: draft['options'][key] for key in ('git_identity', 'website_groups')})
     draft['primary_agent'] = agent
-    return creation_choices.controls(draft, profile)
+    draft['local_model_ports'] = values.get('local_model_ports', draft.get('local_model_ports')) or None
+    draft['editor'] = {**draft.get('editor', {}), 'mode': values.get('editor', 'browser')}
+    records = baseline.get('model_providers', [])
+    return creation_choices.controls(draft, profile) + setup.controls(
+        draft, records if isinstance(records, list) else [], form_values=form_values)
 
 
 def choices(application, body):
-    if set(body) != {'values'}:
+    if set(body) - {'sections'} != {'values'}:
         raise ValueError('Select a creation baseline, coding agent and profile.')
+    forms = setup.routing_values(body.get('sections', []))
     values = safe_values(body['values'])
+    if values.get('import_id'):
+        return archive_import.describe(application, values, form_values=forms)
     if source := values.get('source'):
         with application.sandbox(source, values.get('source_instance')) as (state, _, config):
             manager_lifecycle.check_recovery(state)
             record = {'name': source, 'config': config}
             if operations.copy_revision(record, application.store.root) != values.get('source_revision'):
                 raise ValueError('The source sandbox changed. Its creation draft is kept.')
-            controls = _controls(values, operations.copy_draft(record, application.store.root),
-                                 source_has_keys=_source_key_providers(config))
+            baseline = operations.copy_draft(record, application.store.root)
+            if config.get('connector_ids'):
+                baseline['_creation_connector_manifests'] = _connector_manifests(config, state)
+            controls = _controls(values, baseline, source_has_keys=_source_key_providers(config), form_values=forms)
     else:
         baseline = creation_defaults.snapshot(search_status=primary_workspace.agent(values) == 'pi')
         if receipt_text(baseline['receipt']) != values.get('defaults_receipt'):
             raise creation_defaults.DefaultsChanged('Workstation defaults changed. Copy the saved edits into a new draft.')
-        controls = _controls(values, baseline['values'])
+        controls = _controls(values, baseline['values'], form_values=forms)
     return {'controls': controls}
 
 
@@ -139,6 +165,8 @@ def template(application, name):
         manager_lifecycle.validate_config(config, name)
         manager_lifecycle.check_recovery(state)
         draft = operations.copy_draft({'name': name, 'config': config}, application.store.root)
+        if config.get('connector_ids'):
+            draft['_creation_connector_manifests'] = _connector_manifests(config, state)
         values = project(draft)
         values.update(name='', workspace='', source=name, source_instance=instance,
                       source_revision=operations.copy_revision({'name': name, 'config': config}, application.store.root))
@@ -147,18 +175,53 @@ def template(application, name):
             'agents': config['profile'].get('agents', list(primary_workspace.AGENTS) if config['profile']['name'] == 'base' else ['pi'])}}
 
 
+def _draft_sections(application, values, sections, draft_id):
+    if (not isinstance(sections, list) or any(not isinstance(row, dict) or set(row) != {'section', 'values'}
+            or not isinstance(row['section'], str) or not isinstance(row['values'], dict) for row in sections)
+            or len({row['section'] for row in sections}) != len(sections)):
+        raise ValueError('Save each displayed creation section once with its public field values.')
+    ordinary = [r for r in sections if not setup.owns(r['section'])]
+    creation_choices.public_sections(ordinary)
+    extra = [r for r in sections if setup.owns(r['section'])]
+    if not extra:
+        return sections
+    old = application.store.get('drafts', identifier(draft_id))
+    known = {r['section']:r['values'] for r in old['sections'][1:]} if old and old['name'] == NAMESPACE else {}
+    changed = [r for r in extra if r['values'] != known.get(r['section'])]
+    if changed:
+        form_values = setup.routing_values(extra)
+        if values.get('import_id'):
+            controls = archive_import.describe(application, values, form_values=form_values)['controls']
+        elif values.get('source'):
+            with application.sandbox(values['source'], values.get('source_instance')) as (state, _, config):
+                base = operations.copy_draft({'name': values['source'], 'config': config}, application.store.root)
+                if config.get('connector_ids'):
+                    base['_creation_connector_manifests'] = _connector_manifests(config, state)
+                controls = _controls(values, base, form_values=form_values)
+        else:
+            controls = _controls(values, creation_defaults.snapshot()['values'], form_values=form_values)
+        available = creation_choices.flatten(controls)
+        for row in changed:
+            if row['section'] not in available:
+                raise ValueError('The setup form changed. Keep the saved draft and reload the selected setup choices.')
+            setup.public_values(row['section'], row['values'], available[row['section']])
+    return sections
+
+
 def save_draft(application, body):
     if set(body) - {'sections'} != {'id', 'revision', 'values'}:
         raise ValueError('Save a creation draft with its ID, saved revision and displayed field values.')
     values = safe_values(body['values'])
-    sections = creation_choices.public_sections(body.get('sections', []))
+    sections = _draft_sections(application, values, body.get('sections', []), body['id'])
     store = application.store
     with store.locked():
+        if key := values.get('import_id'):
+            archive_import.receipt(store, key)
         old = store.get('drafts', body['id'])
         if old and old['name'] == NAMESPACE:
             baseline = old['sections'][0]['values']
             if any(baseline.get(field) != values.get(field)
-                   for field in ('defaults_receipt', 'source', 'source_instance', 'source_revision')):
+                   for field in ('defaults_receipt', 'source', 'source_instance', 'source_revision', 'import_id')):
                 raise ValueError('Keep the saved creation baseline. Copy edits into a new draft to use current defaults.')
         return store.save_draft(body['id'], name=NAMESPACE, instance=store.identity,
             revision=body['revision'], sections=[{'section': 'creation', 'values': values}, *sections])
@@ -177,7 +240,11 @@ def compile_draft(application, values, sections=(), entered=None):
     name = values.get('name', '')
     if not SANDBOX_NAME.fullmatch(name):
         raise ValueError(SANDBOX_NAME_ERROR)
+    workspace, pending = creation_workspace.requested(values.get('workspace'), mkdir=values.get('mkdir', False))
+    values['workspace'] = workspace
     source = values.get('source', '')
+    if values.get('primary_auth') == 'copy' and not primary_workspace.can_copy_sign_in(primary_workspace.agent(values)):
+        raise ValueError('Choose a separate sign-in for this coding agent on this computer.')
     entered = private_keys({} if entered is None else entered)
     keys, original_providers = {}, {}
     if source:
@@ -186,6 +253,8 @@ def compile_draft(application, values, sections=(), entered=None):
             if operations.copy_revision({'name': source, 'config': config}, application.store.root) != values.get('source_revision'):
                 raise ValueError('The source sandbox settings changed after this copy draft was opened. Start a fresh copy review; this draft is kept.')
             draft = operations.copy_draft({'name': source, 'config': config}, application.store.root)
+            if config.get('connector_ids'):
+                draft['_creation_connector_manifests'] = _connector_manifests(config, state)
             original_providers = options(config.get('options'))['web_access']['providers']
             draft['_source_has_search_keys'] = [p for p, row in original_providers.items() if row['has_key']]
             copy_keys = any(row['section'] == 'copy-search' and row['values'].get('include_source_search_keys') for row in sections)
@@ -216,12 +285,15 @@ def compile_draft(application, values, sections=(), entered=None):
                 ports = list(dict.fromkeys([*ports, speech_port]))
             initial['allowlist'] = '\n'.join(f'local-model.internal:{port}' for port in ports) if initial.get('network', defaults['network']) != 'unrestricted' else ''
         draft = cli_lifecycle.complete_draft(initial,
-            SimpleNamespace(name=name, start=True, open=False, use_defaults=True, secrets_stdin=False), defaults=defaults)
+            SimpleNamespace(name=name, start=True, open=False, use_defaults=True, secrets_stdin=False), defaults=defaults,
+            **({'workspace_receipt': pending} if pending else {}))
     for key in ('workspace', 'profile', 'primary_agent', 'primary_auth', 'network', 'engine', 'image_source'):
         if key in values:
             draft[key] = values[key]
+    if pending:
+        draft['_new_workspace'] = pending
     draft.update(name=name, memory=values.get('memory') or None, local_model_ports=values.get('local_model_ports') or None,
-                 open_editor=False, editor=editor_settings.copy_choice({**draft.get('editor', {}), 'mode': values.get('editor', 'browser')}))
+                 open_editor=values.get('open_editor',False), editor=editor_settings.copy_choice({**draft.get('editor', {}), 'mode': values.get('editor', 'browser')}))
     draft['editor']['allow_uploads'] = values.get('allow_uploads', draft['editor']['allow_uploads'])
     if 'env_file' in values:
         from . import settings_controls
@@ -244,8 +316,14 @@ def compile_draft(application, values, sections=(), entered=None):
     draft['options'] = options(draft.get('options'))
     draft['options']['browser'] = values.get('browser', draft['options']['browser'])
     profile = sandbox.load_profile(draft['profile'])
-    if sections or entered:
-        creation_choices.apply_sections(draft, profile, list(sections), entered)
+    previous_providers = draft.get('model_providers', [])
+    previous_providers = previous_providers if isinstance(previous_providers, list) else []
+    public_sections = [row for row in sections if not setup.owns(row['section'])]
+    if public_sections or entered:
+        creation_choices.apply_sections(draft, profile, public_sections, entered)
+    if any(setup.owns(row['section']) for row in sections) or draft.get('_hosted_changes'):
+        setup.apply_sections(draft, sections, previous_providers)
+    draft.pop('_creation_connector_manifests', None)
     draft.pop('_source_has_search_keys', None)
     final = draft['options']['web_access']['providers']
     actions = draft.get('_search_key_actions', {})
@@ -260,7 +338,6 @@ def compile_draft(application, values, sections=(), entered=None):
             if latest := curlie_catalog.metadata():
                 draft['_curlie_list'] = latest['revision']
     providers = draft.get('model_providers') or {}
-    previous_providers = providers if isinstance(providers, list) else []
     if isinstance(providers, list):
         providers = {row['name']: row.get('settings', {}) for row in providers}
     if not draft.get('local_model_ports'):
@@ -368,6 +445,12 @@ def review_groups(draft, profile):
     model_group = next(row for row in groups if row['label'] == settings_catalog.CATEGORIES['models'].label)
     model_group['rows'].append({'label': 'Provider settings', 'value': display(
         providers if isinstance(providers, dict) else {row['name']: row.get('settings', {}) for row in providers})})
+    from . import manager_creation_services
+    for category, label, value in manager_creation_services.review_rows(draft):
+        heading = settings_catalog.CATEGORIES[category].label
+        matching = next((row for row in groups if row['label'] == heading), None)
+        if matching:
+            matching['rows'].append({'label': label, 'value': value})
     network_group = next(row for row in groups if row['label'] == settings_catalog.CATEGORIES['network-settings'].label)
     network_group['rows'].append({'label': 'Search provider settings', 'value': '\n'.join(
         f'{web_access.SERVICES[name][0]}: {row["endpoint"] or "Default endpoint"}; {row["model"] or "Automatic model"}; '
@@ -388,29 +471,63 @@ def review_groups(draft, profile):
 
 
 def preview(application, body, session):
-    if set(body) - {'search_private'} != {'draft', 'revision'}:
+    if set(body) - {'search_private', 'credentials'} != {'draft', 'revision'}:
         raise ValueError('Review the exact saved creation draft and revision.')
     row = draft_record(application, body['draft'], body['revision'])
-    draft, profile, keys = compile_draft(application, row['sections'][0]['values'], row['sections'][1:], body.get('search_private'))
+    values = row['sections'][0]['values']
+    if values.get('import_id'):
+        keys = private_keys(body.get('search_private', {}))
+        with archive_import.compiled(application, values, row['sections'][1:], search_keys=keys) as (draft, profile, record):
+            inputs = {'import_id': record['id'], 'sha256': record['sha256'], 'values': values, 'sections': row['sections'][1:],
+                      'inputs': draft['_reviewed_inputs'], 'engine': draft['engine'], 'runtime_revision': record['runtime_revision']}
+            return _record_review(application, row, session, draft, profile, keys, inputs, body.get('credentials', {}))
+    draft, profile, keys = compile_draft(application, values, row['sections'][1:], body.get('search_private'))
     search = draft['options']['web_access']
     for provider, value in search['providers'].items():
         value['has_key'] = bool(keys.get(provider))
     conflicts = application.service.check_creation(draft)
     conflicts.require_available()
     draft['engine'] = conflicts.engine
+    inputs = {'draft': draft, 'profile_digest': profile['digest'], 'common_digest': draft['_common_digest']}
+    return _record_review(application, row, session, draft, profile, keys, inputs, body.get('credentials', {}))
+
+
+def _private_setup(draft, supplied):
+    from . import settings_transfer
+    result = setup.bind_private(draft, supplied)
+    if draft.get('_frozen_inputs'):
+        settings_transfer.check_start(result.draft, pending_connector_tokens=result.connector_tokens)
+    return result
+
+
+def _credential_proof(keys, bound):
+    return {'search': keys, 'setup': bound.proof} if bound.proof else keys
+
+
+def _record_review(application, row, session, draft, profile, keys, inputs, supplied):
+    proof = _credential_proof(keys, _private_setup(draft, supplied))
     key = secrets.token_hex(16)
     plan = {'title': 'Create sandbox', 'completion': f'Sandbox {draft["name"]} is ready. Open it or configure its model connection in Settings.',
-            'draft': draft, 'profile_digest': profile['digest'], 'common_digest': draft['_common_digest']}
+            **inputs}
     saved = {'id': key, 'kind': 'creation', 'root': application.store.identity, 'name': draft['name'],
         'instance': secrets.token_hex(16), 'session': manager_jobs.session_identity(session),
-        'revision': manager_jobs.digest(draft), 'operation_digest': manager_jobs.digest(plan),
+        'revision': manager_jobs.digest(inputs if 'import_id' in inputs else draft), 'operation_digest': manager_jobs.digest(plan),
         'draft_id': row['id'], 'draft_revision': row['revision'], 'plan': plan, 'created': time.time()}
-    if keys:
+    if proof:
         from . import manager_connections
         saved['credential_commitment'] = manager_connections.commitment(
-            manager_connections.verifier(application, key), saved['operation_digest'], keys)
+            manager_connections.verifier(application, key), saved['operation_digest'], proof)
     application.store.put('reviews', key, saved)
-    return {'id': key, 'name': draft['name'], 'groups': review_groups(draft, profile),
+    groups = review_groups(draft, profile)
+    token_effects = archive_import.token_effects(draft)
+    if token_effects:
+        connector_group = next(group for group in groups if group['label'] == settings_catalog.CATEGORIES['connectors'].label)
+        connector_group['rows'].extend(token_effects)
+    if 'import_id' in inputs:
+        archive = archive_import.receipt(application.store, inputs['import_id'])
+        groups[0]['rows'].extend([{'label': 'Settings ZIP', 'value': archive['label']},
+                                  {'label': 'Verified SHA-256', 'value': archive['sha256']}])
+    return {'id': key, 'name': draft['name'], 'groups': groups,
         'notes': ['The selected workspace is kept. This sandbox gets its own private home and saved conversations.',
                   'Images and profile software may be downloaded or built. Closing the browser does not cancel an accepted job.',
                   'Existing resources with this name block creation; this action never deletes conflicting data.']}
@@ -439,7 +556,7 @@ def check_inputs(application, saved):
 
 
 def apply(application, body, session):
-    if set(body) - {'search_private', 'lookup_only'} != {'review', 'invocation'} or type(body.get('lookup_only', False)) is not bool:
+    if set(body) - {'search_private', 'credentials', 'lookup_only'} != {'review', 'invocation'} or type(body.get('lookup_only', False)) is not bool:
         raise ValueError('Create the exact reviewed configuration using its review and invocation IDs.')
     submission = {key: identifier(body[key]) for key in ('review', 'invocation')}
     fingerprint = manager_jobs.digest(submission)
@@ -458,20 +575,29 @@ def apply(application, body, session):
             ownership.enter_context(operation_locks.sandbox(saved['name'], 'create'))
             fd = ownership.enter_context(manager_lifecycle.claim(application.store, saved['id']))
             entered = private_keys(body.get('search_private', {}))
-            reviewed = saved['plan']['draft']
+            if 'import_id' in saved['plan']:
+                reviewed, _, _ = ownership.enter_context(archive_import.checked(application, saved, entered))
+            else:
+                reviewed = saved['plan']['draft']
             actions = reviewed.get('_search_key_actions', {})
             if entered.keys() != {name for name, intent in actions.items() if intent == 'replace'}:
                 raise ValueError('Reenter the selected Web Search keys and review this creation draft.')
+            supplied = body.get('credentials', {})
+            bound = _private_setup(reviewed, supplied)
+            if bound.proof and not saved.get('credential_commitment'):
+                raise ValueError('The setup credential review is incomplete. Review the saved creation draft again.')
             if saved.get('credential_commitment'):
                 from . import manager_connections
-                keys = {**search_keys(reviewed, application), **entered}
+                keys = entered if 'import_id' in saved['plan'] else {**search_keys(reviewed, application), **entered}
                 verifier = manager_connections.verifier(application, saved['id'])
-                if not hmac.compare_digest(manager_connections.commitment(verifier, saved['operation_digest'], keys), saved['credential_commitment']):
-                    raise ValueError('The saved Web Search keys changed or Factory restarted after review. Your creation draft is kept; review it again before creating the sandbox.')
-                envelope = json.dumps({'run': True, 'keys': keys, 'verifier': verifier.hex()})
+                if not hmac.compare_digest(manager_connections.commitment(verifier, saved['operation_digest'], _credential_proof(keys, bound)), saved['credential_commitment']):
+                    cause = 'The selected setup credentials changed' if bound.proof else 'The saved Web Search keys changed'
+                    raise ValueError(cause + ' or Factory restarted after review. Your creation draft is kept; review it again before creating the sandbox.')
+                envelope = json.dumps({'run': True, 'keys': keys, 'verifier': verifier.hex(), **({'credentials': supplied} if supplied else {})})
                 if len(envelope.encode()) > manager_connections.INPUT_LIMIT:
                     raise ValueError('The private creation input exceeds the supported control-message size. No sandbox was created.')
-            check_inputs(application, saved)
+            if 'import_id' not in saved['plan']:
+                check_inputs(application, saved)
         with application.store.locked():
             with manager_jobs.review_validation(application.store, body['review'], body['invocation'], fingerprint):
                 draft_record(application, saved['draft_id'], saved['draft_revision'])
@@ -546,7 +672,7 @@ def _execute(root, key, fd, envelope):
     from . import cli_support, manager_connections
     keys, verifier = {}, None
     if envelope is not None:
-        if not isinstance(envelope, dict) or set(envelope) != {'run', 'keys', 'verifier'} or envelope['run'] is not True:
+        if not isinstance(envelope, dict) or set(envelope) - {'credentials'} != {'run', 'keys', 'verifier'} or envelope['run'] is not True:
             raise ValueError('Creation did not receive its exact private startup input. No sandbox was created.')
         keys = private_keys(envelope['keys'])
         for secret in keys.values():
@@ -599,13 +725,23 @@ def _execute(root, key, fd, envelope):
             if (not saved or saved.get('kind') != 'creation' or job['status'] != 'admitted'
                     or any(saved[field] != job[field] for field in ('name', 'instance', 'revision', 'operation_digest'))):
                 raise ValueError('The creation admission changed. No sandbox was created; review the current draft.')
+            if 'import_id' in saved['plan']:
+                draft, _, _ = ownership.enter_context(archive_import.checked(application, saved, keys))
+            else:
+                check_inputs(application, saved)
+                draft = saved['plan']['draft']
+            bound = _private_setup(draft, envelope.get('credentials', {}) if envelope else {})
+            # Earlier search-only jobs predate the separate job commitment.
+            admitted = job.get('creation_credentials', None if bound.proof else saved.get('credential_commitment'))
+            if admitted != saved.get('credential_commitment'):
+                raise ValueError('The private creation review changed after admission. Review the current choices.')
             if saved.get('credential_commitment'):
-                if verifier is None or not hmac.compare_digest(manager_connections.commitment(verifier, saved['operation_digest'], keys), saved['credential_commitment']):
-                    raise ValueError('The private creation input differs from its reviewed search connections. No sandbox was created.')
-            elif envelope is not None:
-                raise ValueError('This creation review did not authorize a private search-key handoff. No sandbox was created.')
-            check_inputs(application, saved)
-            draft = saved['plan']['draft']
+                if verifier is None or not hmac.compare_digest(manager_connections.commitment(
+                        verifier, saved['operation_digest'], _credential_proof(keys, bound)), saved['credential_commitment']):
+                    raise ValueError('The private creation input differs from its reviewed connections. No sandbox was created.')
+            elif envelope is not None or bound.proof:
+                raise ValueError('This creation review did not authorize a private handoff. No sandbox was created.')
+            draft = bound.draft
             if job.get('cancel_requested'):
                 controller.cancel()
             manager_jobs.publish(store, key, {'status': 'running', 'steps': steps,
@@ -613,6 +749,11 @@ def _execute(root, key, fd, envelope):
             if not job.get('cancel_requested'):
                 watcher = threading.Thread(target=watch_cancel, name='factory-web-create-cancel')
                 watcher.start()
+            if not controller.requested.is_set():
+                if receipt := draft.pop('_new_workspace', None):
+                    creation_workspace.create(draft['workspace'], receipt)
+                    cli_lifecycle.validate_draft(draft, store.root)
+                archive_import.save_connector_tokens(store, key, draft, bound.connector_tokens, steps, controller)
             application.service.create(draft, keys or None, lambda line: print(manager_lifecycle.diagnostic(line), flush=True), cancellation=controller)
             confirmed = True
             done.set()
@@ -627,9 +768,15 @@ def _execute(root, key, fd, envelope):
             for step in steps:
                 if step['status'] == 'running':
                     step['status'] = 'completed'
+            followups = {}
+            if draft.get('open_editor') or draft.get('_ssh_key') or draft.get('_hosted_changes') or draft.get('_provider_credential_choices'):
+                from . import manager_creation_followups
+                followups = manager_creation_followups.available(draft, application.service.config(job['name']), state)
             with store.locked():
                 current = store.get('jobs', key)
-                manager_jobs.publish(store, key, {'status': 'succeeded', 'steps': steps,
+                manager_jobs.publish(store, key, {'status': 'succeeded', 'steps': steps, 'setup_choices': followups,
+                    **({'creation_client': editor_settings.load(state)['mode']} if 'open' in followups else {}),
+                    **({'ssh_setup_duration': draft['_ssh_key_duration']} if 'ssh-import' in followups else {}),
                     **({'cancel_status': 'too_late'} if current.get('cancel_requested') and not current.get('cancel_status') else {}),
                     **({'recording_error': manager_lifecycle.diagnostic('Creation completed, but cancellation monitoring reported: ' + watcher_error[0])} if watcher_error else {})})
         except Exception as error:

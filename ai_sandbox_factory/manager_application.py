@@ -363,6 +363,30 @@ class Application:
         from .manager_requests import Requests
         return Requests(self).decide(name, body, session)
 
+    def package_drafts(self, name, body):
+        from . import manager_packages
+        return manager_packages.metadata(self, name, body)
+
+    def saved_service_data(self, name, body):
+        from . import manager_service_data
+        return manager_service_data.metadata(self, name, body)
+
+    def save_service_data_draft(self, name, body):
+        from . import manager_service_data
+        return manager_service_data.save_draft(self, name, body)
+
+    def save_package_draft(self, name, body):
+        from . import manager_packages
+        return manager_packages.save_draft(self, name, body)
+
+    def cli_recipe(self, name, body):
+        from . import manager_packages
+        return manager_packages.cli_recipe(self, name, body)
+
+    def cancel_packages(self, key):
+        from . import manager_packages
+        return manager_packages.cancel(self, key)
+
     def lifecycle_review(self, name, body, session):
         from . import manager_lifecycle
         return manager_lifecycle.preview(self, name, body, session)
@@ -378,6 +402,10 @@ class Application:
     def creation_metadata(self):
         from . import manager_creation
         return manager_creation.metadata(self)
+
+    def creation_followup(self, body):
+        from . import manager_creation_followups
+        return manager_creation_followups.target(self, body)
 
     def creation_choices(self, body):
         from . import manager_creation
@@ -448,6 +476,18 @@ class Application:
         from . import manager_transfers
         return manager_transfers.metadata(self, name, body)
 
+    def chat_copy(self, name, operation, body, session):
+        from . import manager_chat_copy
+        handlers = {'metadata': manager_chat_copy.metadata, 'capture': manager_chat_copy.capture,
+                    'draft': manager_chat_copy.save_draft}
+        if operation in handlers:
+            return handlers[operation](self, name, body)
+        if operation == 'review':
+            return manager_chat_copy.preview(self, name, body, session)
+        if operation == 'apply':
+            return manager_chat_copy.apply(self, name, body, session)
+        raise ValueError('Choose a listed chat copy action.')
+
     def transfer_draft(self, name, body):
         from . import manager_transfers
         return manager_transfers.save_draft(self, name, body)
@@ -464,6 +504,9 @@ class Application:
         from . import manager_transfers
         with self.store.locked():
             row = self.store.get('drafts', key)
+            if row and row['name'] == '@creation' and row['sections'][0]['values'].get('import_id'):
+                from . import manager_creation_import
+                return manager_creation_import.discard(self.store, row, revision)
             if not row or not row['name'].startswith('@transfers:'):
                 return self.store.discard_draft(key, revision)
         return manager_transfers.discard_draft(self.store, key, revision)
@@ -535,6 +578,10 @@ class Application:
     def provider_key_apply(self, name, body, session):
         from . import manager_connections
         return manager_connections.apply(self, name, body, session, managed=True)
+
+    def creation_import(self, body):
+        from . import manager_creation_import
+        return manager_creation_import.inspect(self, body)
 
     def creation_template(self, body):
         from . import manager_creation

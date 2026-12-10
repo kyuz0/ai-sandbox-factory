@@ -28,7 +28,8 @@ class SessionTransferTests(unittest.TestCase):
     def test_apply_requires_review_and_detects_changed_target(self):
         with self.assertRaisesRegex(ValueError, 'Preview'):
             self.transfer.apply()
-        with patch.object(session_transfer, 'build'), patch.object(self.transfer, 'run', return_value={'warnings': []}) as run:
+        with patch.object(session_transfer, 'build'), patch.object(self.transfer, 'run', return_value={
+                'warnings': [], 'conversion_preferences': {'model_provider': None, 'model': None}}) as run:
             self.transfer.preview('sessions/chat.jsonl', self.config, self.state)
             request = run.call_args.args[0]
             self.assertEqual(request['target_agent'], 'pi')
@@ -44,6 +45,13 @@ class SessionTransferTests(unittest.TestCase):
             self.assertEqual(run.call_args.args[0]['session_id'], session_id)
             self.assertEqual(run.call_args.args[0]['operation'], 'apply')
             self.assertIsNone(self.transfer.plan)
+
+    def test_missing_converter_preference_receipt_cannot_reuse_previous_plan(self):
+        self.transfer.plan = ({'operation': 'preview'}, self.config, self.state)
+        with patch.object(session_transfer, 'build'), patch.object(self.transfer, 'run', return_value={'warnings': []}):
+            with self.assertRaisesRegex(ValueError, 'did not confirm'):
+                self.transfer.preview('sessions/chat.jsonl', self.config, self.state)
+        self.assertIsNone(self.transfer.plan)
 
     def test_target_antigravity_and_unlisted_chat_report_error(self):
         with self.assertRaisesRegex(ValueError, 'Antigravity'):

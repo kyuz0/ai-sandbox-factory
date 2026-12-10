@@ -50,7 +50,12 @@ def session_identity(session):
 
 def public(job):
     value = {key: copy.deepcopy(job[key]) for key in
-            ('id', 'invocation', 'name', 'title', 'status', 'created', 'updated', 'error', 'steps', 'exit_code', 'completion', 'recording_error', 'dispatch_warning', 'kind', 'request_id', 'decision', 'delivery', 'request_state', 'delivery_error', 'editor_ready', 'cancel_requested', 'cancel_status', 'progress') if key in job}
+            ('id', 'invocation', 'name', 'title', 'status', 'created', 'updated', 'error', 'steps', 'exit_code', 'completion', 'recording_error', 'dispatch_warning', 'kind', 'request_id', 'decision', 'delivery', 'request_state', 'delivery_error', 'editor_ready', 'package_install', 'cancel_requested', 'cancel_status', 'progress') if key in job}
+    if job.get('kind') == 'creation' and job['status'] == 'succeeded' and job.get('setup_choices'):
+        value['creation_instance'] = job['instance']
+        if job.get('creation_client') in ('pi', 'browser'):
+            value['creation_client'] = job['creation_client']
+        value['creation_followups'] = [key for key in job['setup_choices'] if key not in job.get('interactive_setup', {})]
     if job.get('kind') == 'transfer' and job['status'] == 'succeeded' and 'transfer_result' in job:
         value['transfer_result'] = copy.deepcopy(job['transfer_result'])
     return value
@@ -90,8 +95,12 @@ def admit(store, review, invocation, fingerprint, saved, *, job_id=None):
                'title': saved['plan']['title'], 'completion': saved['plan'].get('completion', 'Settings updated.'),
                'status': 'admitted', 'created': time.time(), 'updated': time.time(), 'steps': [],
                **{field: saved[field] for field in ('kind', 'request_binding', 'request_id', 'decision') if field in saved}}
+        if job.get('kind') == 'creation' and saved.get('credential_commitment'):
+            job['creation_credentials'] = saved['credential_commitment']
         if job.get('kind') == 'request':
             job['delivery'] = 'pending'
+        if job.get('kind') == 'lifecycle' and saved['plan'].get('action') == 'install-system-packages':
+            job['package_install'] = True
         atomic_json(store.path / 'jobs' / f'{key}.json', job)
         return job, True
 
@@ -130,6 +139,12 @@ def publish(store, key, value, *, expected=None, refine=False):
         for field in ('error', 'exit_code', 'recording_error', 'delivery', 'request_state', 'completion', 'editor_ready', 'editor_container', 'cancel_status', 'progress'):
             if field in value:
                 job[field] = value[field]
+        if job.get('kind') == 'creation' and value['status'] == 'succeeded' and value.get('setup_choices'):
+            job['setup_choices'] = value['setup_choices']
+            if value.get('creation_client') in ('pi', 'browser'):
+                job['creation_client'] = value['creation_client']
+            if 'ssh_setup_duration' in value:
+                job['ssh_setup_duration'] = value['ssh_setup_duration']
         if job.get('kind') == 'transfer' and value['status'] == 'succeeded':
             job['transfer_result'] = value['transfer_result']
         atomic_json(store.path / 'jobs' / f'{key}.json', job)
@@ -205,7 +220,7 @@ def observe(store, key):
     if job.get('kind') == 'library':
         from . import manager_library
         return manager_library.observe(store, job)
-    if job.get('kind') in ('lifecycle', 'creation', 'models', 'connection', 'service-key', 'transfer'):
+    if job.get('kind') in ('lifecycle', 'creation', 'models', 'connection', 'service-key', 'transfer', 'chat-copy'):
         from . import manager_lifecycle
         return manager_lifecycle.observe(store, job)
     if job['status'] in TERMINAL:

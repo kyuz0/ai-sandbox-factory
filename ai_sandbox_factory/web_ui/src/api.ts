@@ -302,7 +302,19 @@ export interface ServiceSubmission {
 	invocation: string;
 }
 
-type SandboxOperation = "service-setup" | "transfer";
+type SandboxOperation =
+	| "service-setup"
+	| "transfer"
+	| "packages"
+	| "chat-copy"
+	| "service-data";
+const sandboxOperations = {
+	"service-setup": "service setup",
+	transfer: "transfer",
+	packages: "package installation",
+	"chat-copy": "chat copy",
+	"service-data": "service-data operation",
+};
 
 function sandboxSubmissionKey(
 	name: string,
@@ -311,7 +323,7 @@ function sandboxSubmissionKey(
 ) {
 	if (!session)
 		throw new Error(
-			`Pair this browser before applying ${operation === "transfer" ? "a transfer" : "service setup"}.`,
+			`Pair this browser before applying ${sandboxOperations[operation]}.`,
 		);
 	return `factory-manager-${operation}-v1:${session.root}:${encodeURIComponent(name)}:${instance}`;
 }
@@ -347,7 +359,7 @@ export function readSandboxSubmission(
 		/* Keep an unreadable record until the user checks Jobs. */
 	}
 	throw new Error(
-		`The saved ${operation === "transfer" ? "transfer" : "service"} submission is unreadable. Check Jobs before applying another change.`,
+		`The saved ${sandboxOperations[operation]} submission is unreadable. Check Jobs before applying another change.`,
 	);
 }
 
@@ -361,7 +373,7 @@ export function saveSandboxSubmission(
 		(existing.review !== review || existing.invocation !== invocation)
 	)
 		throw new Error(
-			`Check the earlier ${operation === "transfer" ? "transfer" : "service"} submission before applying another change.`,
+			`Check the earlier ${sandboxOperations[operation]} submission before applying another change.`,
 		);
 	sessionStorage.setItem(
 		sandboxSubmissionKey(name, instance, operation),

@@ -7,6 +7,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { CollectionTable } from "./CollectionTable";
 import { DirectoryPicker } from "./DirectoryPicker";
 import { EmbeddingModels } from "./EmbeddingModels";
 import { FolderGrants } from "./FolderGrants";
@@ -367,8 +368,9 @@ export function ControlFields({
 	const [choosingProvider, setChoosingProvider] = useState(false);
 	const providerPicker = useRef<HTMLDivElement>(null);
 	const [providerFocus, setProviderFocus] = useState("");
+	const [editingProvider, setEditingProvider] = useState("");
 	useEffect(() => {
-		if (!providerFocus || edits[providerFocus]?.included !== true) return;
+		if (!providerFocus) return;
 		const target = Array.from(
 			providerPicker.current?.querySelectorAll<HTMLElement>("[data-control]") ||
 				[],
@@ -379,7 +381,7 @@ export function ControlFields({
 				?.focus();
 			setProviderFocus("");
 		}
-	}, [edits, providerFocus]);
+	}, [providerFocus]);
 	const fields = (items: Field[]) =>
 		items.map((field) => (
 			<Fragment key={field.key}>
@@ -449,6 +451,64 @@ export function ControlFields({
 				) : null}
 			</Fragment>
 		));
+	if (control.action === "choose-creation-provider") {
+		const children = control.children || [];
+		const selected = children.find((child) => child.id === editingProvider);
+		const enabled = (child: Control) =>
+			Boolean(
+				edits[child.id]?.enabled ??
+					child.fields.find((field) => field.key === "enabled")?.value,
+			);
+		return (
+			<section
+				aria-label={control.label}
+				className="form-section creation-provider-list"
+				ref={providerPicker}
+			>
+				<h3>{control.label}</h3>
+				<CollectionTable
+					label={control.label}
+					keepVersionOnNarrow
+					columnLabels={{
+						name: "Provider",
+						description: "Connection",
+						version: "Status",
+					}}
+					rows={children.map((child) => {
+						const active = enabled(child);
+						const action = active ? "Edit" : "Add";
+						return {
+							id: child.id,
+							name: child.label,
+							description: child.description || "",
+							version: active ? "Enabled" : "Off",
+							details: [
+								["Provider", child.label],
+								["Connection", child.description || "—"],
+								["Status", active ? "Enabled" : "Off"],
+							],
+							actions: (
+								<button
+									type="button"
+									aria-label={`${action} ${child.label}`}
+									onClick={() => {
+										if (!active) onChange(child.id, "enabled", true);
+										setEditingProvider(child.id);
+										setProviderFocus(child.id);
+									}}
+								>
+									{action}
+								</button>
+							),
+						};
+					})}
+				/>
+				{selected && enabled(selected) && (
+					<ControlFields control={selected} edits={edits} onChange={onChange} />
+				)}
+			</section>
+		);
+	}
 	if (control.id === "search-add")
 		return (
 			<div className="provider-picker" ref={providerPicker}>

@@ -61,6 +61,36 @@ class ConnectorControls(unittest.TestCase):
         self.assertIn('https://results.example.test/latest', json.dumps(descriptor))
         self.assertNotIn('/host/private/', json.dumps(descriptor))
 
+    def test_creation_and_saved_settings_share_explicit_service_grant_preparation(self):
+        from ai_sandbox_factory import manager_creation_services
+        descriptor = self.child()
+        section = {'section': descriptor['id'], 'values': {
+            'enabled': True, 'settings_revision': descriptor['settings_revision']}}
+        with patch.object(connectors, 'has_token', return_value=True):
+            with self.assertRaises(ValueError):
+                self.prepare(descriptor, enabled=True)
+            with self.assertRaises(ValueError):
+                manager_creation_services.apply_sections(dict(self.config), [section], {}, {})
+        section['values']['operations'] = ['latest']
+        with patch.object(connectors, 'has_token', return_value=False):
+            with self.assertRaisesRegex(ValueError, 'connector-login test-results'):
+                manager_creation_services.apply_sections(dict(self.config), [section], {}, {})
+            # A pending token is validated separately before admission. It does not save a key here.
+            section['values']['write_token'] = True
+            draft, intents = dict(self.config), {}
+            manager_creation_services.apply_sections(draft, [section], {}, intents)
+        self.assertEqual(draft['connector_ids'], ['test-results'])
+        self.assertEqual(draft['connector_operations'], {'test-results': ['latest']})
+        self.assertEqual(intents['connector_tokens:test-results']['routing']['operations'], ['latest'])
+        # An unchanged copied grant must remain explicit for the new connection.
+        copied = {**self.config, 'connector_ids': ['test-results'],
+                  'connector_operations': {'test-results': ['archive']}}
+        revision = connector_controls._external(connectors._parse(self.plugin, 'test-results'), copied)['settings_revision']
+        with patch.object(connectors, 'has_token', return_value=True):
+            manager_creation_services.apply_sections(copied, [
+                {'section': descriptor['id'], 'values': {'settings_revision': revision}}], {}, {})
+        self.assertEqual(copied['connector_operations'], {'test-results': ['archive']})
+
     def test_unreadable_builtin_library_preserves_other_connectors(self):
         with patch.object(connectors.ADAPTERS['aws'], 'browser_describe',
                           side_effect=ValueError('Saved profile has invalid JSON at line 6')):

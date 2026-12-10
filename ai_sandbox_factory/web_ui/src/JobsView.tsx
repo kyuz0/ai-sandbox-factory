@@ -11,6 +11,10 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import {
+	CreationFollowups,
+	type CreationSetupTarget,
+} from "./CreationFollowups";
 import { EditorLink } from "./EditorLink";
 import type { Job } from "./types";
 
@@ -60,24 +64,29 @@ function CancelCreation({
 	cancel: () => void;
 }) {
 	const { pending, acknowledgement, error } = cancellation || {};
+	const packages = !!job.package_install;
 	return (
 		<div className="creation-cancel">
 			{acknowledgement &&
 			!["admitted", "running"].includes(acknowledgement.status) ? (
 				<p role="status">
-					Creation has finished ({statusInfo(acknowledgement.status).label}).
-					Its saved result will appear here.
+					{packages ? "Package installation" : "Creation"} has finished (
+					{statusInfo(acknowledgement.status).label}). Its saved result will
+					appear here.
 				</p>
 			) : (job.cancel_status || acknowledgement?.cancel_status) ===
 				"too_late" ? (
 				<p role="status">
-					Creation is finishing. Its completed result will appear here.
+					{packages
+						? "APT has started. Its result will appear here."
+						: "Creation is finishing. Its completed result will appear here."}
 				</p>
 			) : (job.cancel_status || acknowledgement?.cancel_status) ===
 				"accepted" ? (
 				<p role="status">
-					Cancellation accepted. Waiting for the creation worker and its cleanup
-					to finish.
+					{packages
+						? "Cancellation accepted. APT will not start."
+						: "Cancellation accepted. Waiting for the creation worker and its cleanup to finish."}
 				</p>
 			) : acknowledgement?.cancel_requested || job.cancel_requested ? (
 				<p role="status">
@@ -85,7 +94,11 @@ function CancelCreation({
 				</p>
 			) : (
 				<button type="button" disabled={pending} onClick={cancel}>
-					{pending ? "Requesting cancellation…" : "Cancel creation"}
+					{pending
+						? "Requesting cancellation…"
+						: packages
+							? "Cancel package installation"
+							: "Cancel creation"}
 				</button>
 			)}
 			{error ? (
@@ -98,6 +111,7 @@ function CancelCreation({
 }
 
 type JobActions = {
+	onCreationSetup: (target: CreationSetupTarget) => void;
 	onRequest: (name: string, id: string) => void;
 	onSkillDiscovery: (id: string) => void;
 };
@@ -159,6 +173,7 @@ function JobDetails({
 	close,
 	onRequest,
 	onSkillDiscovery,
+	onCreationSetup,
 }: JobActions & {
 	job: Job;
 	stale: boolean;
@@ -207,6 +222,17 @@ function JobDetails({
 				{job.status === "succeeded" ? (
 					<p>{job.completion || "All reviewed changes completed."}</p>
 				) : null}
+				{job.status === "succeeded" &&
+					Boolean(job.creation_followups?.length) && (
+						<CreationFollowups
+							job={job}
+							stale={stale}
+							onSetup={(target) => {
+								close();
+								onCreationSetup(target);
+							}}
+						/>
+					)}
 				{job.status === "succeeded" && job.transfer_result && (
 					<TransferResult result={job.transfer_result} />
 				)}
@@ -248,7 +274,7 @@ function JobDetails({
 				{job.progress && job.status === "running" ? (
 					<p role="status">{job.progress.label}</p>
 				) : null}
-				{job.kind === "creation" &&
+				{(job.kind === "creation" || job.package_install) &&
 				(job.status === "admitted" || job.status === "running") ? (
 					<CancelCreation
 						job={job}
@@ -313,7 +339,11 @@ function JobDetails({
 	);
 }
 
-export function JobsView({ onRequest, onSkillDiscovery }: JobActions) {
+export function JobsView({
+	onRequest,
+	onSkillDiscovery,
+	onCreationSetup,
+}: JobActions) {
 	const [jobs, setJobs] = useState<Job[]>([]);
 	const [error, setError] = useState("");
 	const [loading, setLoading] = useState(true);
@@ -324,10 +354,14 @@ export function JobsView({ onRequest, onSkillDiscovery }: JobActions) {
 	const [cancellations, setCancellations] = useState<
 		Record<string, Cancellation>
 	>({});
-	async function cancelCreation(id: string) {
+	async function cancelJob(job: Job) {
+		const id = job.id;
 		setCancellations((current) => ({ ...current, [id]: { pending: true } }));
 		try {
-			const acknowledgement = await api<Job>(`/api/jobs/${id}/cancel`, {});
+			const acknowledgement = await api<Job>(
+				`/api/jobs/${id}/${job.package_install ? "cancel-packages" : "cancel"}`,
+				{},
+			);
 			setCancellations((current) => ({
 				...current,
 				[id]: { acknowledgement },
@@ -550,9 +584,10 @@ export function JobsView({ onRequest, onSkillDiscovery }: JobActions) {
 					job={details}
 					stale={!selected}
 					cancellation={cancellations[selectedId]}
-					cancel={() => void cancelCreation(selectedId)}
+					cancel={() => void cancelJob(details)}
 					onRequest={onRequest}
 					onSkillDiscovery={onSkillDiscovery}
+					onCreationSetup={onCreationSetup}
 					close={() => setSelectedId(null)}
 				/>
 			)}

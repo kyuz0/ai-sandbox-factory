@@ -73,7 +73,9 @@ export function DiscardDialog({
 		| "library"
 		| "service setup"
 		| "defaults"
-		| "transfer";
+		| "transfer"
+		| "service data"
+		| "package";
 	hasPrivatePassword?: boolean;
 	localOnly?: boolean;
 }) {

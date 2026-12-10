@@ -95,7 +95,7 @@ def check(output):
                         menu = page.get_by_role('menu', name='Actions for example', exact=True)
                         expect(menu).to_be_visible()
                         expect(menu.get_by_role('menuitem')).to_have_text([
-                            'Troubleshooting', 'Copy settings', 'Transfer settings and chats',
+                            'Troubleshooting', 'Copy settings', 'CLI commands', 'Install system packages', 'Transfer settings and chats',
                             'Models', 'Model connections', 'Provider keys', 'Delete sandbox'])
                         after = row.bounding_box()
                         assert after and abs(after['height'] - before['height']) <= 1, 'Opening actions changed the row layout'

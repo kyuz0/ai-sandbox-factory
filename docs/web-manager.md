@@ -90,10 +90,11 @@ manager does not create example sandboxes or seed fictitious running containers.
 
 ## Create and copy
 
-Choose **New sandbox**, enter an existing workspace folder, and choose the coding
+Choose **New sandbox**, enter the workspace folder, and choose the coding
 agent, profile, resources, networking and editor. Resources also accepts an optional
 environment file and, for Pi, a settings folder used to seed its private home.
-New starts from your saved workstation defaults. The review includes retained
+Select **Create the workspace folder if it does not exist** to create the reviewed
+folder when the job starts. New starts from your saved workstation defaults. The review includes retained
 choices, including independent local speech settings and skill sources.
 If defaults change while the form is open, **Copy edits into current defaults**
 creates a separate draft for a fresh review and keeps the original. Older New
@@ -104,8 +105,13 @@ The Pi folder needs a valid `models.json` for restricted networking. These host 
 are left empty when copying a sandbox; file-upload permission is retained.
 Choose a Library prompt add-on,
 write custom instructions, or keep the agent’s usual prompt. Pi can connect to the listed
-host-local model ports. After creation, use **Model connections** to configure
-a hosted provider or manage an existing connection.
+host-local model ports, hosted providers and installed model providers. Choose
+**Add** beside a provider to open its settings. Enter its credentials or choose a
+saved key for its endpoint.
+Under **Connectors**, choose the operations each service may perform. Saving a
+service token on this computer is a separate choice shown in the review.
+Private fields such as provider keys and the browser editor password stay in the
+current form. When you resume a draft, reenter the credentials its selections need.
 
 **Review sandbox** shows the configuration under its settings categories before
 **Create and start sandbox** starts a background job. Edits save as you type;
@@ -127,6 +133,12 @@ the source’s private home, saved chats and credentials are not copied. Changed
 source settings require a new review. An existing sandbox or conflicting container
 resource blocks creation without deleting it. Project folders must be outside
 Factory’s private state root.
+
+In the completed job’s **View details**, **Finish sandbox setup** offers the actions
+you selected during creation. Choose SSH setup, model selection, sign-in or
+**Open client** to continue. Interactive sign-in and SSH import use a command
+you run in a host terminal. These actions check the created sandbox instance
+and its current settings before proceeding.
 
 Jobs show the creation stage and **Cancel creation**. Cancellation requests are
 acknowledged separately from finished cleanup. Accepted cancellation uses the
@@ -244,6 +256,22 @@ From a sandbox’s **More actions** menu, choose **Transfer settings and chats**
 new ZIP file. **Export chats** writes saved chat history to a separate ZIP file.
 Choose an existing folder on the computer running Factory and a new filename.
 
+To create a sandbox from a settings ZIP, choose **New sandbox → Import settings
+from a ZIP**, enter its path on the computer running Factory, then choose
+**Inspect settings ZIP**. Factory verifies and retains an independent copy of the
+archive. Choose a new sandbox name and workspace, and resolve any local folder
+or connection requirements before reviewing creation. The imported packages
+remain tied to the verified ZIP even if their Library entries change.
+
+Credentials are excluded from settings archives. Enter the recipient's keys in
+the corresponding creation sections. Any offered workstation token save is
+shown separately in the review; a saved token remains on the computer if later
+sandbox creation fails. Interrupted replies retain the inspected ZIP and saved
+draft for recovery. Discarding that draft leaves the selected source ZIP intact.
+Retrying an interrupted inspection verifies its retained copy before reopening
+the source. If that copy is incomplete, **Inspect source in a new draft** starts
+a separate inspection and keeps the interrupted copy.
+
 **Import chats** accepts a Factory chat ZIP or an individual Pi JSONL file for a
 Pi sandbox. Pi adds missing conversations and skips existing conversation IDs.
 Other coding agents require a stopped sandbox, an empty chat history and a
@@ -254,6 +282,23 @@ until it confirms success. The selected host file stays in place.
 Review the host path before applying. Open the transfer in **Jobs** for its
 path, available counts and archive digest when provided. After an interrupted
 reply, **Check transfer submission** retrieves the original job.
+
+## Continue a chat in another sandbox
+
+Choose **More actions → Continue in another sandbox** after stopping both
+sandboxes. **Read saved chats** keeps a private snapshot of the source history.
+Search the compact chat list, select a conversation and choose the destination.
+**Preview copy** shows conversion warnings before **Copy chat** creates a new
+conversation through the same converter used by the terminal manager. Existing
+chats and project files are kept. The destination can use a different coding agent;
+this converter writes Pi, Codex and Claude Code conversations.
+
+Saved snapshots and selections remain available after navigation or a restart.
+**Recover snapshot** verifies an interrupted retained copy without rereading the
+source. If that copy is incomplete, **Read a new snapshot** starts a separate
+inspection and keeps the interrupted attempt. A lost Apply reply retains an exact
+submission receipt; **Check chat copy submission** recovers its original job.
+An uncertain result is kept in Jobs and is never repeated automatically.
 
 ## Connector grants
 
@@ -602,6 +647,30 @@ reports uncertainty instead of repeating the operation. A delivery error include
 its cause. Reopen the request to check the receiver’s current status.
 
 ## Sandbox lifecycle
+
+**More actions → Install system packages** opens a saved draft of Debian package
+names. Separate names with spaces or commas. Review lists the normalized names
+and APT's effects on the running workspace. Package scripts run as root inside
+that container. Installed packages last until the container is replaced.
+**Jobs → View details → Cancel package installation** can cancel preparation
+before APT starts. If installation fails, check its diagnostic and the installed
+packages before preparing another operation. Reopen the package form to recover
+a draft or retry an unconfirmed submission.
+
+**More actions → CLI commands** displays the native recipe for creating a copy
+with the saved sandbox settings. Read the accompanying notes and use **Copy
+commands** to copy the recipe to your clipboard. Run it in a host terminal when
+you want to create the copy.
+
+**More actions → Saved service data** lists recovery copies retained when a
+profile service was replaced, removed or restored. Search the list and open a
+copy's details for its source image, applied profile and volume locations.
+Choose a copy to export one volume into a new host `.tar` file, or restore its
+volumes into a service with matching storage keys. Restore stops that service,
+keeps its current data as another recovery copy and checks the restored service
+before committing. Other services and coding-agent sessions stay unchanged.
+Review shows the exact saved copy, target and volume mapping. Drafts survive
+navigation, and an unconfirmed submission can only retry its original job.
 
 Choose **Start** or **Stop** beside a sandbox to review the operation and its
 current containers. **More actions → Delete sandbox** lists the private data

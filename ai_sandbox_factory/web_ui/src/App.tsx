@@ -24,7 +24,10 @@ import {
 	readLibrarySubmission,
 	saveLibrarySubmission,
 } from "./api";
+import { ChatCopyView } from "./ChatCopyView";
+import { CLIRecipeView } from "./CLIRecipeView";
 import { ConnectionsView } from "./ConnectionsView";
+import type { CreationSetupTarget } from "./CreationFollowups";
 import { CreationView } from "./CreationView";
 import { DefaultsView } from "./DefaultsView";
 import { DiagnosticsView } from "./DiagnosticsView";
@@ -34,7 +37,9 @@ import { LibraryView } from "./LibraryView";
 import { type LifecycleAction, LifecycleView } from "./LifecycleView";
 import { TerminalDialog } from "./MaintenanceActions";
 import { ModelsView } from "./ModelsView";
+import { PackageInstallView } from "./PackageInstallView";
 import { RequestView } from "./RequestView";
+import { SavedServiceDataView } from "./SavedServiceDataView";
 import { ServiceSetupView, type ServiceTab } from "./ServiceSetupView";
 import { SettingsView } from "./SettingsView";
 import { TransfersView } from "./TransfersView";
@@ -49,9 +54,19 @@ type View =
 	| { kind: "service-setup"; data: SettingsData; tab: ServiceTab }
 	| { kind: "creation"; source: string }
 	| { kind: "diagnostics"; name: string }
-	| { kind: "transfers"; name: string; instance: string }
-	| { kind: "models"; name: string }
-	| { kind: "connections"; name: string; mode: "hosted" | "keys" }
+	| { kind: "transfers" | "chat-copy"; name: string; instance: string }
+	| {
+			kind: "packages" | "cli-recipe" | "service-data";
+			name: string;
+			instance: string;
+	  }
+	| { kind: "models"; name: string; instance?: string }
+	| {
+			kind: "connections";
+			name: string;
+			mode: "hosted" | "keys";
+			instance?: string;
+	  }
 	| {
 			kind: "lifecycle";
 			name: string;
@@ -264,11 +279,15 @@ export function App() {
 	function openCreation(source = "") {
 		return transition({ kind: "creation", source });
 	}
-	function openModels(name: string) {
-		return transition({ kind: "models", name });
+	function openModels(name: string, instance?: string) {
+		return transition({ kind: "models", name, instance });
 	}
-	function openConnections(name: string, mode: "hosted" | "keys" = "hosted") {
-		return transition({ kind: "connections", name, mode });
+	function openConnections(
+		name: string,
+		mode: "hosted" | "keys" = "hosted",
+		instance?: string,
+	) {
+		return transition({ kind: "connections", name, mode, instance });
 	}
 	function openSettings(row: Sandbox) {
 		return transition(async () => ({
@@ -295,6 +314,30 @@ export function App() {
 		setNote("");
 		setView({ kind: "page", page: "jobs" });
 		void refresh();
+	}
+	function openCreationSetup(target: CreationSetupTarget) {
+		if (target.kind === "open") {
+			sandboxOpen.open(
+				target.name,
+				false,
+				undefined,
+				target.instance,
+				target.editorTab,
+			);
+		} else if (target.kind === "models") {
+			void openModels(target.name, target.instance);
+		} else {
+			void transition(async () => {
+				const data = await api<SettingsData>(
+					`/api/sandboxes/${encodeURIComponent(target.name)}/settings`,
+				);
+				if (data.instance !== target.instance)
+					throw new Error(
+						"This sandbox was replaced. Open its current Settings from Sandboxes; the previous setup is kept.",
+					);
+				return { kind: "service-setup", data, tab: "ssh" };
+			});
+		}
 	}
 
 	const requests =
@@ -566,6 +609,40 @@ export function App() {
 						}
 						onJob={() => void navigate("jobs")}
 					/>
+				) : view.kind === "service-data" ? (
+					<SavedServiceDataView
+						key={`${view.name}:${view.instance}`}
+						name={view.name}
+						instance={view.instance}
+						guard={guard}
+						onJob={showJob}
+						onBack={() => void navigate("sandboxes")}
+					/>
+				) : view.kind === "packages" ? (
+					<PackageInstallView
+						key={`${view.name}:${view.instance}`}
+						name={view.name}
+						instance={view.instance}
+						guard={guard}
+						onJob={showJob}
+						onBack={() => void navigate("sandboxes")}
+					/>
+				) : view.kind === "cli-recipe" ? (
+					<CLIRecipeView
+						key={`${view.name}:${view.instance}`}
+						name={view.name}
+						instance={view.instance}
+						onBack={() => void navigate("sandboxes")}
+					/>
+				) : view.kind === "chat-copy" ? (
+					<ChatCopyView
+						key={`${view.name}:${view.instance}`}
+						name={view.name}
+						instance={view.instance}
+						guard={guard}
+						onBack={() => void navigate("sandboxes")}
+						onJob={showJob}
+					/>
 				) : view.kind === "transfers" ? (
 					<TransfersView
 						key={`${view.name}:${view.instance}`}
@@ -594,13 +671,17 @@ export function App() {
 					/>
 				) : connectionsName ? (
 					<ConnectionsView
-						key={`${connectionsMode}:${connectionsName}`}
+						key={`${connectionsMode}:${connectionsName}:${view.kind === "connections" ? view.instance || "" : ""}`}
 						name={connectionsName}
+						expectedInstance={
+							view.kind === "connections" ? view.instance : undefined
+						}
 						mode={connectionsMode}
 						onOther={() =>
 							void openConnections(
 								connectionsName,
 								connectionsMode === "keys" ? "hosted" : "keys",
+								view.kind === "connections" ? view.instance : undefined,
 							)
 						}
 						guard={guard}
@@ -609,10 +690,19 @@ export function App() {
 					/>
 				) : modelsName ? (
 					<ModelsView
-						key={modelsName}
+						key={`${modelsName}:${view.kind === "models" ? view.instance || "" : ""}`}
 						name={modelsName}
+						expectedInstance={
+							view.kind === "models" ? view.instance : undefined
+						}
 						guard={guard}
-						onConnections={() => void openConnections(modelsName)}
+						onConnections={() =>
+							void openConnections(
+								modelsName,
+								"hosted",
+								view.kind === "models" ? view.instance : undefined,
+							)
+						}
 						onBack={() => void navigate("sandboxes")}
 						onJob={showJob}
 					/>
@@ -793,6 +883,39 @@ export function App() {
 																	...(row.instance
 																		? [
 																				{
+																					label: "CLI commands",
+																					onSelect: () => {
+																						if (row.instance)
+																							void transition({
+																								kind: "cli-recipe",
+																								name: row.name,
+																								instance: row.instance,
+																							});
+																					},
+																				},
+																				{
+																					label: "Install system packages",
+																					onSelect: () => {
+																						if (row.instance)
+																							void transition({
+																								kind: "packages",
+																								name: row.name,
+																								instance: row.instance,
+																							});
+																					},
+																				},
+																				{
+																					label: "Saved service data",
+																					onSelect: () => {
+																						if (row.instance)
+																							void transition({
+																								kind: "service-data",
+																								name: row.name,
+																								instance: row.instance,
+																							});
+																					},
+																				},
+																				{
 																					label: "Transfer settings and chats",
 																					onSelect: () => {
 																						if (row.instance)
@@ -805,6 +928,17 @@ export function App() {
 																				},
 																			]
 																		: []),
+																	{
+																		label: "Continue in another sandbox",
+																		onSelect: () => {
+																			if (row.instance)
+																				void transition({
+																					kind: "chat-copy",
+																					name: row.name,
+																					instance: row.instance,
+																				});
+																		},
+																	},
 																	...(row.agent === "pi"
 																		? [
 																				{
@@ -885,6 +1019,7 @@ export function App() {
 							)
 						) : page === "jobs" ? (
 							<JobsView
+								onCreationSetup={openCreationSetup}
 								onSkillDiscovery={(id) =>
 									void transition({
 										kind: "page",

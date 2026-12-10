@@ -25,11 +25,12 @@ function reserveViewport() {
 }
 
 /** Reserve the measured action footer height, including wrapped narrow layouts. */
-export function useFooterSpace(enabled = true) {
+export function useFooterSpace(enabled = true, revealFocusedOnResize = false) {
 	return useCallback(
 		(element: HTMLElement | null) => {
 			if (!element || !enabled) return;
 			const page = element.closest<HTMLElement>(".settings-page");
+			let frame = 0;
 			activeFooters.add(element);
 			const sync = () => {
 				if (!activeFooters.has(element) || !element.isConnected) return;
@@ -43,16 +44,37 @@ export function useFooterSpace(enabled = true) {
 			};
 			const observer = new ResizeObserver(sync);
 			observer.observe(element);
-			window.addEventListener("resize", sync);
+			const resize = () => {
+				sync();
+				if (!revealFocusedOnResize) return;
+				cancelAnimationFrame(frame);
+				frame = requestAnimationFrame(() => {
+					if (!activeFooters.has(element) || !element.isConnected) return;
+					const focused = document.activeElement;
+					if (
+						!(focused instanceof HTMLElement) ||
+						!page?.contains(focused) ||
+						element.contains(focused) ||
+						focused.closest("dialog")
+					)
+						return;
+					const field = focused.getBoundingClientRect(),
+						footer = element.getBoundingClientRect();
+					if (field.top < footer.bottom && field.bottom > footer.top - 6)
+						window.scrollBy(0, field.bottom - footer.top + 8);
+				});
+			};
+			window.addEventListener("resize", resize);
 			sync();
 			return () => {
 				activeFooters.delete(element);
 				observer.disconnect();
-				window.removeEventListener("resize", sync);
+				window.removeEventListener("resize", resize);
+				cancelAnimationFrame(frame);
 				page?.style.removeProperty("--draft-footer-height");
 				reserveViewport();
 			};
 		},
-		[enabled],
+		[enabled, revealFocusedOnResize],
 	);
 }

@@ -49,12 +49,14 @@ const initial: Values = {
 
 export function ModelsView({
 	name,
+	expectedInstance,
 	guard,
 	onBack,
 	onJob,
 	onConnections,
 }: {
 	name: string;
+	expectedInstance?: string;
 	guard: RefObject<(() => Promise<void>) | null>;
 	onBack: () => void;
 	onJob: (job: Job) => void;
@@ -132,6 +134,10 @@ export function ModelsView({
 		void api<Metadata>(base)
 			.then((value) => {
 				if (!active) return;
+				if (expectedInstance && value.instance !== expectedInstance)
+					throw new Error(
+						"This sandbox was replaced. Open its current Models from Sandboxes; the previous setup is kept.",
+					);
 				setData(value);
 				generation.current = value.instance;
 				const selected = value.sources[0]?.id || "approval";
@@ -159,7 +165,7 @@ export function ModelsView({
 			catalogueRequest.current += 1;
 			window.removeEventListener("beforeunload", protect);
 		};
-	}, [base, writer]);
+	}, [base, writer, expectedInstance]);
 	const sourceID = String(values.source);
 	const adapter =
 		data?.sources.find((row) => row.id === sourceID)?.kind === "adapter";

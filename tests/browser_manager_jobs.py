@@ -11,7 +11,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
 from playwright.sync_api import expect, sync_playwright
-from ai_sandbox_factory import manager, manager_lifecycle
+from ai_sandbox_factory import manager, manager_jobs, manager_lifecycle, manager_packages, updating
 from ai_sandbox_factory.manager_store import Store
 from manager_geometry import assert_page_width, stub_application_update
 
@@ -69,6 +69,19 @@ def check(output):
                 job['editor_ready'] = True
             if i == 1:
                 job.update(kind='creation', progress={'current': 1, 'total': 2, 'label': 'Preparing synthetic images'})
+            if i in (2, 7):
+                plan = {'action': manager_packages.ACTION, 'containers': [],
+                        'installation': {'packages': ['hello'], 'container': 'synthetic-workspace'}}
+                job.update(review=job['id'], instance=store.identity, package_install=True,
+                           operation_digest=manager_lifecycle.digest(plan),
+                           title=manager_packages.TITLE,
+                           status='admitted' if i == 2 else 'running')
+                store.put('reviews', job['id'], {'id': job['id'], 'kind': 'lifecycle',
+                    'root': store.identity, 'name': job['name'], 'instance': job['instance'],
+                    'operation_digest': job['operation_digest'], 'plan': plan})
+                if i == 7:
+                    # Model the native leaf having claimed APT, without a worker or engine.
+                    assert updating.begin_apply(manager_packages._gate(store, job['id']))
             if i == 12:
                 job.update(status='future-state', name='')
             if i in (13, 14, 15):
@@ -77,7 +90,7 @@ def check(output):
                            14: {'path': '/tmp/empty chats.zip', 'count': None},
                            15: {'path': '/tmp/import.zip', 'sha256': '2'*64, 'added': 0, 'skipped': 1}}
                 job.update(kind='transfer', transfer_result=results[i])
-            if i in (1, 2, 12):
+            if i in (1, 2, 7, 12):
                 cleanup.enter_context(manager_lifecycle.claim(store, job['id']))
             if i == 3:
                 log = store.path / 'jobs' / (job['id'] + '.log')
@@ -203,21 +216,49 @@ def check(output):
         opened.get_by_role('button', name='Close details').click()
         expect(search).to_be_focused()
         assert not writes, writes
+        # Keep the polling consumer unchanged while native POST acknowledgements
+        # are held. A background read must not settle the deliberately delayed reply.
+        poll_snapshot = {'jobs': [manager_jobs.public(job) for job in store.list('jobs')]}
+        page.route('**/api/jobs', lambda route: route.fulfill(json=poll_snapshot))
         # Delay the actual explicit native cancel acknowledgement across close/reopen.
         creation = show(1)
         cancellations = []
+        def cancellation_reply():
+            deadline = time.monotonic() + 15
+            while not cancellations:
+                assert time.monotonic() < deadline, 'Native cancellation did not return its acknowledgement'
+                page.wait_for_timeout(10)
+            return cancellations.pop()
         page.route('**/api/jobs/*/cancel', lambda route: cancellations.append((route,route.fetch())))
         creation.get_by_role('button', name='Cancel creation').click()
         expect(creation.get_by_role('button', name='Requesting cancellation…')).to_be_disabled()
         page.keyboard.press('Escape')
         creation = show(1)
-        assert cancellations
-        route, response = cancellations.pop()
+        route, response = cancellation_reply()
         assert response.ok and response.json()['cancel_requested']
         route.fulfill(response=response)
         expect(creation).to_contain_text('Cancellation requested.')
         page.keyboard.press('Escape')
-        assert len(writes) == 1 and writes[0].endswith(rows[1]['id']+'/cancel'), writes
+        page.route('**/api/jobs/*/cancel-packages', lambda route: cancellations.append((route,route.fetch())))
+        for index, status, message in ((2, 'accepted', 'Cancellation accepted. APT will not start.'),
+                                       (7, 'too_late', 'APT has started. Its result will appear here.')):
+            packages = show(index)
+            packages.get_by_role('button', name='Cancel package installation').click()
+            expect(packages.get_by_role('button', name='Requesting cancellation…')).to_be_disabled()
+            page.keyboard.press('Escape')
+            packages = show(index)
+            expect(packages.get_by_role('button', name='Requesting cancellation…')).to_be_disabled()
+            expect(packages.get_by_text(message, exact=True)).to_have_count(0)
+            route, response = cancellation_reply()
+            assert response.ok and response.json()['cancel_status'] == status
+            route.fulfill(response=response)
+            expect(packages.get_by_text(message, exact=True)).to_be_visible()
+            expect(packages.get_by_role('button', name='Cancel package installation')).to_have_count(0)
+            page.screenshot(path=str(output / f'jobs-package-cancel-{status}.png'))
+            page.keyboard.press('Escape')
+        assert len(writes) == 3, writes
+        for request, index, endpoint in zip(writes, (1, 2, 7), ('cancel', 'cancel-packages', 'cancel-packages')):
+            assert request.endswith(rows[index]['id']+'/'+endpoint), writes
         assert not errors, errors
         assert len(store.list('jobs')) == 31
         report.write_text(json.dumps({'status': 'passed', 'seeded_receipts': 32, 'workers_started': 0,

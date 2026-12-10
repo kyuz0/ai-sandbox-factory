@@ -73,7 +73,7 @@ def command(config, container, packages):
             '/bin/sh', '-c', INSTALL, 'factory-apt', *packages]
 
 
-def install(config, requested, apply_gate, *, pass_fds=()):
+def install(config, requested, apply_gate, *, pass_fds=(), expected_container=None):
     from . import sandbox
 
     progress = job_progress.Progress(('Check running sandbox', 'Install packages with APT'))
@@ -82,8 +82,10 @@ def install(config, requested, apply_gate, *, pass_fds=()):
         container = sandbox.inspect(config, sandbox.names(config)[0])
         if not container or not container['State']['Running']:
             raise ValueError('Start the sandbox, then choose Install system packages again.')
+        if expected_container is not None and container['Id'] != expected_container:
+            raise ValueError('The running workspace container changed after review. Review its packages again.')
     if not updating.begin_apply(apply_gate):
-        return
+        return False
     with progress.stage('Install packages with APT'):
         result = sandbox.run(command(config, container, packages), check=False, **({'pass_fds': pass_fds} if pass_fds else {}))
         if result.returncode:
@@ -92,3 +94,4 @@ def install(config, requested, apply_gate, *, pass_fds=()):
             raise ValueError(f'APT could not install {", ".join(packages)} (exit {result.returncode}). '
                              f'See the package manager output.{advice}')
     print(f'System packages ready in the running sandbox: {", ".join(packages)}.')
+    return True

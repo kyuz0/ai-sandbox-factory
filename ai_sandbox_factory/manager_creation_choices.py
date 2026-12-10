@@ -47,7 +47,12 @@ def controls(draft, profile):
         result.append(control(agent + '-search', 'network-settings', settings_catalog.WEB_SEARCH_LABEL,
             [spec.describe(draft, None) for spec in specs['web-search'][1]]))
     result.append(control(approval_id, approval_id, specs['approvals'][0], approvals))
-    skill_form = browser_features.skills({**draft, 'profile': profile if agent == 'pi' else {}})
+    skill_config = {**draft, 'profile': profile if agent == 'pi' else {}}
+    if draft.get('_frozen_inputs'):
+        # Extraction locations change on each verified open. The source ZIP binds their contents.
+        skill_config['extra_skills'] = [{key: value for key, value in row.items() if key not in ('path', 'portable_files')}
+                                       for row in draft.get('extra_skills', [])]
+    skill_form = browser_features.skills(skill_config)
     skill_form.pop('children')  # Source installs belong to the Library. Creation assigns reviewed versions.
     selection = next(f for f in skill_form['fields'] if f['key'] == 'selected')
     offered = {value for _, value in selection['choices']}

@@ -95,6 +95,106 @@ class Creation(unittest.TestCase):
         for directory in ('drafts','reviews','jobs'):
             self.assertNotIn(entered['brave'], json.dumps(self.app.store.list(directory)))
 
+    def test_private_creation_setup_survives_review_retry_without_persisting_inputs(self):
+        from argon2 import PasswordHasher
+        fields = {'hosted:openrouter': {'enabled': True},
+                  'editor-connection': {'set_password': True}}
+        values = {**self.values, 'open_editor': True}
+        saved = self.choice_draft(values, fields)
+        request = {'draft': saved['id'], 'revision': saved['revision']}
+        credentials = {'hosted': {'openrouter': 'synthetic-private-hosted-key'},
+                       'editor': {'password': 'synthetic-only-editor-password'}}
+        with self.assertRaises(ValueError):
+            self.app.creation_review(request, 'session')
+        reviewed = self.app.creation_review({**request, 'credentials': credentials}, 'session')
+        review_text = json.dumps(reviewed['groups'])
+        self.assertIn('OpenRouter', review_text)
+        self.assertIn('Set the entered password', review_text)
+        submit = {'review': reviewed['id'], 'invocation': secrets.token_hex(16)}
+        with self.assertRaisesRegex(ValueError, 'credentials changed'):
+            self.app.creation_apply({**submit, 'credentials': {**credentials, 'hosted': {
+                'openrouter': 'synthetic-unreviewed-value'}}}, 'session')
+        self.assertEqual(self.app.store.list('jobs'), [])
+        def leaf(service, draft, keys, token, log):
+            connection = draft['_hosted_changes']['openrouter']
+            self.assertEqual(connection['credential']['key'], credentials['hosted']['openrouter'])
+            self.assertTrue(PasswordHasher().verify(draft['editor']['password_hash'], credentials['editor']['password']))
+            self.leaf(service, draft, keys, token, log)
+        job = self.run_worker({**submit, 'credentials': credentials}, leaf)
+        self.assertEqual(job['status'], 'succeeded', job.get('error'))
+        self.assertEqual(job['creation_followups'], ['models', 'open'])
+        self.assertEqual(job['creation_client'], 'browser')
+        self.assertEqual(self.app.creation_apply({**submit, 'lookup_only': True}, 'cold-session')['id'], job['id'])
+        for table in ('reviews', 'jobs', 'drafts'):
+            records = json.dumps(self.app.store.list(table))
+            for secret in (credentials['hosted']['openrouter'], credentials['editor']['password'], '$argon2'):
+                self.assertNotIn(secret, records)
+
+    def test_setup_worker_requires_the_separate_admission_commitment(self):
+        credentials = {'editor': {'password': 'synthetic-only-editor-password'}}
+        saved = self.choice_draft(self.values, {'editor-connection': {'set_password': True}})
+        review = self.app.creation_review({'draft': saved['id'], 'revision': saved['revision'],
+                                           'credentials': credentials}, 'session')
+        def drop_receipt(store, job, fd, *, private_input=None):
+            job.pop('creation_credentials')
+            store.put('jobs', job['id'], job)
+            with self.assertRaisesRegex(ValueError, 'changed after admission'):
+                manager_creation.execute(store.root, job['id'], os.dup(fd), json.loads(private_input))
+        with patch.object(manager_lifecycle, 'launch', side_effect=drop_receipt):
+            job = self.app.creation_apply({'review': review['id'], 'invocation': secrets.token_hex(16),
+                                           'credentials': credentials}, 'session')
+        self.assertEqual(job['status'], 'failed')
+        self.assertFalse((self.root / self.values['name']).exists())
+        self.assertEqual(self.app.draft(saved['id'])['revision'], saved['revision'])
+
+    def test_followups_recheck_instance_and_current_saved_setup_before_navigation(self):
+        from ai_sandbox_factory import manager_creation_followups
+        key = secrets.token_hex(16)
+        with self.app.sandbox('example') as (state, instance, config):
+            draft = {'_ssh_key': 'import', '_hosted_changes': {'openrouter': {}}, 'open_editor': True}
+            choices = manager_creation_followups.available(draft, config, state)
+        self.assertEqual(list(choices), ['ssh-import', 'models', 'open'])
+        job = {'id': key, 'root': self.app.store.identity, 'instance': instance,
+               'name': 'example', 'kind': 'creation', 'status': 'succeeded', 'setup_choices': choices}
+        self.app.store.put('jobs', key, job)
+        self.assertEqual(self.app.creation_followup({'job': key, 'action': 'open'}),
+                         {'name': 'example', 'instance': instance, 'action': 'open', 'client': 'browser'})
+        self.assertIn('command', self.app.creation_followup({'job': key, 'action': 'ssh-import'}))
+        write_json(self.state / 'config.json', {**self.config, 'local_model_ports': '8123'})
+        with self.assertRaisesRegex(ValueError, 'setup changed'):
+            self.app.creation_followup({'job': key, 'action': 'models'})
+        self.app.store.put('jobs', key, {**job, 'interactive_setup': {'ssh-import': 'started'}})
+        with self.assertRaisesRegex(ValueError, 'already started'):
+            self.app.creation_followup({'job': key, 'action': 'ssh-import'})
+        manager_store.atomic_json(self.state / '.manager-instance', secrets.token_hex(16))
+        with self.assertRaisesRegex(ValueError, 'recreated'):
+            self.app.creation_followup({'job': key, 'action': 'open'})
+
+    def test_native_sign_in_is_an_explicit_activated_terminal_followup(self):
+        from ai_sandbox_factory import manager_creation_followups
+        key = secrets.token_hex(16)
+        write_json(self.state / 'config.json', {**self.config, 'primary_agent': 'codex', 'primary_auth': 'login'})
+        with self.app.sandbox('example') as (state, instance, config):
+            choices = manager_creation_followups.available({'open_editor': True}, config, state)
+        self.assertEqual(list(choices), ['primary-login', 'open'])
+        job = {'id': key, 'root': self.app.store.identity, 'instance': instance,
+               'name': 'example', 'kind': 'creation', 'status': 'succeeded', 'setup_choices': choices}
+        self.app.store.put('jobs', key, job)
+        with patch.object(manager_creation_followups, 'subprocess', autospec=True) as child:
+            command = child.run
+            reply = self.app.creation_followup({'job': key, 'action': 'primary-login'})
+            self.assertIn('primary-login', reply['command'])
+            command.assert_not_called()
+            with patch.object(sys.stdin, 'isatty', return_value=True):
+                command.return_value.returncode = 7
+                with self.assertRaisesRegex(ValueError, 'status 7'):
+                    manager_creation_followups.terminal(self.app, key, 'primary-login')
+                with self.assertRaisesRegex(ValueError, 'already started'):
+                    manager_creation_followups.terminal(self.app, key, 'primary-login')
+            command.assert_called_once()
+            self.assertEqual(command.call_args.args[0][-2:], ['primary-login', 'example'])
+            self.assertEqual(self.app.store.get('jobs', key)['interactive_setup'], {'primary-login': 'started'})
+
     def test_copy_opt_in_binds_source_endpoints_and_rotated_keys(self):
         self.search_defaults()
         config = {**self.config, 'profile':sandbox.load_profile('base'), 'workspace':str(self.workspace),

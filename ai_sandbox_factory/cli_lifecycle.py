@@ -151,7 +151,7 @@ def secrets(args, value=None):
     return value
 
 
-def complete_draft(value, args, *, staged_inputs=None, defaults=None):
+def complete_draft(value, args, *, staged_inputs=None, defaults=None, workspace_receipt=None):
     if not isinstance(value, dict) or set(value) - REQUEST_FIELDS:
         invalid = sorted(set(value) - REQUEST_FIELDS) if isinstance(value, dict) else ['not an object']
         raise ValueError(f'Unknown creation fields: {", ".join(invalid)}. Use the documented CLI creation fields.')
@@ -245,7 +245,12 @@ def complete_draft(value, args, *, staged_inputs=None, defaults=None):
     if not draft.get('workspace'):
         raise ValueError('A workspace is required. Use --workspace PATH or set workspace in --config.')
     try:
-        draft['workspace'] = str(host_platform.resolve_path(draft['workspace'], strict=True))
+        if workspace_receipt is not None:
+            from . import creation_workspace
+            creation_workspace.check(draft['workspace'], workspace_receipt)
+            draft['_new_workspace'] = workspace_receipt
+        else:
+            draft['workspace'] = str(host_platform.resolve_path(draft['workspace'], strict=True))
     except FileNotFoundError as error:
         raise ValueError(f'Workspace {draft["workspace"]!r} does not exist. Choose an existing project folder.') from error
     if draft.get('env_file'):
@@ -289,7 +294,13 @@ def validate_draft(draft, state_root=None):
         raise ValueError('subagents must be true or false.')
     if draft['network'] == 'unrestricted' and draft.get('allowlist', '').strip():
         raise ValueError('Unrestricted networking cannot include an allowlist. Remove the destinations or use allowlist networking.')
-    draft['workspace'] = str(sandbox.directory(draft['workspace']))
+    if receipt := draft.get('_new_workspace'):
+        from . import creation_workspace
+        creation_workspace.check(draft['workspace'], receipt)
+        if draft.get('working_directory', '.') != '.':
+            raise ValueError('A new workspace starts in its root folder. Choose an existing workspace for another starting folder.')
+    else:
+        draft['workspace'] = str(sandbox.directory(draft['workspace']))
     if primary_workspace.agent(draft) != 'pi' and any(draft.get(field) for field in
             ('model_providers', 'local_model_ports', 'pi_config', 'advisors', 'subagents',
              '_hosted_changes', '_provider_credential_choices')):
@@ -305,7 +316,8 @@ def validate_draft(draft, state_root=None):
         pairs += [(workspace, shared), (shared, Path(state_root))]
     if any(folders.overlaps(first, second) for first, second in pairs):
         raise ValueError('Workspace, shared Pi config, and the entire Factory state root must be separate, non-nested directories. Choose a project folder outside Factory’s private state.')
-    folders.working_directory(workspace, draft.get('working_directory', '.'))
+    if not draft.get('_new_workspace'):
+        folders.working_directory(workspace, draft.get('working_directory', '.'))
     folders.validate_config(draft, state_root, saved=bool(draft.get('_reviewed_folders')))
     if primary_workspace.agent(draft) != 'pi':
         primary_workspace.validate_mounts(draft, state_root)

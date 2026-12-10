@@ -75,6 +75,22 @@ The browser exports settings, imports a Pi conversation and exports the restored
 chat. It checks the files and job receipts, saved draft recovery, host filename
 aliases, late replies and responsive form geometry.
 
+Settings archive creation uses the native ZIP verifier and creation workflow:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_creation_import test_settings_archive test_settings_transfer
+.venv/bin/python tests/browser_manager_creation_import.py --output /tmp/factory-web-creation-import
+```
+
+Run the changed harness on minimum and latest supported Python. The browser
+exports a disposable Podman sandbox, loses the inspection reply, moves the
+source ZIP, and creates an independent recipient from the retained verified
+copy. It checks recipient folders, package identity, retained project files,
+completed native steps and form geometry at desktop, tablet and narrow widths.
+The owner checks also cover stale inputs, explicit token-save effects and
+receipt failure after atomic replacement, process death before the final
+inspection receipt, and retained partial or unrecorded copies.
+
 
 Private service setup uses synthetic credentials and local status checks:
 
@@ -146,6 +162,7 @@ npm run test --prefix ai_sandbox_factory/web_ui
 npm run build --prefix ai_sandbox_factory/web_ui
 .venv/bin/python tests/browser_manager_creation.py --output /tmp/factory-web-creation-check
 .venv/bin/python tests/browser_manager_creation_recovery.py --output /tmp/factory-web-creation-recovery
+.venv/bin/python tests/browser_manager_creation_setup.py --output /tmp/factory-web-creation-setup
 ```
 
 The browser check creates two uniquely named disposable Pi sandboxes using current
@@ -160,6 +177,13 @@ No external inference or account credentials are used. Owner regressions force
 stale prompt reviews, partial completion, publication and restoration failures,
 and uncertain receipts without replay. The process regressions separately force
 cancellation, supervisor death, cleanup failure and late terminal publication.
+
+The setup fixture reviews hosted credentials, resumes a local model selection,
+creates a workspace with a password-protected editor and verifies that Copy
+gets independent private settings. Its Jobs checks hold a browser Open past
+user activation, preserve a replacement tab, and reject changed sandbox
+instances during model and SSH setup. Use `--followups-only` to exercise the
+Jobs actions against a synthetic completed receipt without creating a sandbox.
 
 The recovery fixture changes workstation defaults after opening and reviewing a
 New form, preserves stale and legacy drafts through explicit cloning, and forces
@@ -461,6 +485,20 @@ official actionlint image at an explicit release version; the existing daily
 commits cancel superseded PR checks. Main, manual and reusable candidate runs
 retain their jobs and release recovery.
 
+### Cross-agent browser chat copy
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_chat_copy test_session_transfer
+.venv/bin/python tests/session_transfer_integration.py --image IMAGE
+.venv/bin/python tests/browser_manager_chat_copy.py --image IMAGE --output /tmp/factory-web-chat-copy
+```
+
+The browser fixture uses disposable stopped Pi and Codex chat volumes, the pinned
+native converter and the shipped manager. It checks searchable/paged snapshots,
+selection retention, full source details, review, three widths and a lost Apply
+reply recovered as one native write. The native suite also rejects changed model
+preferences before writing and restores immutable snapshots without re-exporting.
+
 ### Reusing merged PR verification
 
 The two long container jobs can carry their original PR result onto an ordinary
@@ -747,6 +785,29 @@ The Codex run uses a sandbox without a subscription sign-in.
 PYTHONPATH=. .venv/bin/python tests/system_packages_integration.py --agent pi
 PYTHONPATH=. .venv/bin/python tests/system_packages_integration.py --agent codex
 ```
+
+The packaged browser fixture covers CLI recipe copying, saved package drafts,
+normalized review and exact recovery of a lost admission reply. Add
+`--browser-output /tmp/factory-live-apt-browser` to the Pi live APT command
+above to run its permitted install through the browser with the same workspace
+and terminal checks.
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_packages test_manager_lifecycle test_system_packages test_cli_recipes
+.venv/bin/python tests/browser_manager_packages.py --output /tmp/factory-package-browser
+```
+
+Saved service-data browser checks use synthetic native receipts and volumes:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_service_data test_service_data test_service_data_cli test_manager_lifecycle test_manager_transfers
+.venv/bin/python tests/browser_manager_service_data.py --output /tmp/factory-service-data-browser
+```
+
+They exercise native export and restore dispatch, no-clobber publication through
+the reviewed directory after a rename, retained drafts and exact admission retry.
+The browser checks searchable recovery copies, details and volume mappings at
+desktop, tablet and narrow widths. No account, model or container is started.
 
 Render the package dialog, input validation and job details at all supported review sizes:
 

@@ -73,6 +73,7 @@ const initialKeys: Values = {
 
 export function ConnectionsView({
 	name,
+	expectedInstance,
 	guard,
 	onBack,
 	onJob,
@@ -80,6 +81,7 @@ export function ConnectionsView({
 	onOther,
 }: {
 	name: string;
+	expectedInstance?: string;
 	guard: RefObject<(() => Promise<void>) | null>;
 	onBack: () => void;
 	onJob: (job: Job) => void;
@@ -187,6 +189,10 @@ export function ConnectionsView({
 		let active = true;
 		void api<Metadata>(base)
 			.then((value) => {
+				if (expectedInstance && value.instance !== expectedInstance)
+					throw new Error(
+						"This sandbox was replaced. Open its current connections from Sandboxes; the previous setup is kept.",
+					);
 				if (!active) return;
 				generation.current = value.instance;
 				setData(value);
@@ -222,7 +228,7 @@ export function ConnectionsView({
 			live.current = false;
 			window.removeEventListener("beforeunload", protect);
 		};
-	}, [base, writer, managed]);
+	}, [base, writer, managed, expectedInstance]);
 	const forgetID = forgetJob?.id;
 	useEffect(() => {
 		if (!forgetID) return;

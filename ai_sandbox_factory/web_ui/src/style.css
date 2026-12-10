@@ -1553,7 +1553,7 @@
 :where(.field > textarea, .field-help) {
 	max-width: 72ch;
 }
-:where(.creation-detail > fieldset) {
+:where(.creation-detail > fieldset, .creation-detail > .creation-disclosure) {
 	max-width: 1040px;
 }
 :where(.creation-detail > fieldset > .form-section) {
@@ -1655,6 +1655,31 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+:where(.creation-group > .creation-provider-list) {
+	margin-inline: 18px;
+}
+:where(.creation-refresh) {
+	margin-inline: 18px;
+	max-width: calc(100% - 36px);
+	white-space: normal;
+}
+:where(.creation-archive-digest code, .creation-archive-title) {
+	overflow-wrap: anywhere;
+}
+:where(.creation-archive-title) {
+	min-width: 0;
+}
+:where(.creation-detail .group-actions) {
+	flex-wrap: wrap;
+	justify-content: start;
+}
+:where(.creation-disclosure > summary > svg) {
+	flex-shrink: 0;
+}
+:where(.creation-source-action) {
+	max-width: 100%;
+	white-space: normal;
 }
 :where(.creation-group > .control-fields) {
 	margin-top: 0;
@@ -1864,5 +1889,13 @@
 	}
 	:where(.collection-status-table th, .collection-status-table td) {
 		padding-inline: 4px;
+	}
+	:where(.creation-provider-list .collection-status-table .collection-version) {
+		width: 4.25rem;
+	}
+	:where(
+		.creation-provider-list .collection-status-table :is(td, th):last-child
+	) {
+		width: 4rem;
 	}
 }

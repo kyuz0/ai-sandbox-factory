@@ -6,7 +6,7 @@ import shutil
 import unittest
 from unittest.mock import patch
 
-from ai_sandbox_factory import inference, manager_connections, manager_jobs, manager_lifecycle, manager_provider_keys, operations, provider_credentials
+from ai_sandbox_factory import inference, manager_connections, manager_jobs, manager_lifecycle, manager_provider_keys, operations, provider_credentials, sandbox
 from ai_sandbox_factory.sandbox_options import write_json
 from test_manager import ManagerFixture
 from test_saved_provider_keys import Vault
@@ -18,6 +18,11 @@ class ProviderKeys(ManagerFixture, unittest.TestCase):
         self.config.update(local_model_ports='18080', model_providers=[{'name': 'fixture-plugin', 'manifest': {'inference': {
             'origin': 'https://models.example.invalid', 'basePath': '/v1', 'auth': {'type': 'bearer'},
             'operations': [{'method': 'GET', 'path': '/v1/models'}, {'method': 'POST', 'path': '/v1/chat/completions'}]}}}])
+        package = self.state / 'model-providers' / 'fixture-plugin'
+        package.mkdir(parents=True)
+        row = self.config['model_providers'][0]
+        write_json(package / 'provider.json', row['manifest'])
+        row.update(path=str(package), digest=sandbox.tree_digest(package), settings={})
         write_json(self.state / 'config.json', self.config)
         self.vault = Vault()
         self.index = self.root / 'workstation-keys.json'

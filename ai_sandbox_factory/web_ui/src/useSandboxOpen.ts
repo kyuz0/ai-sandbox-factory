@@ -239,11 +239,20 @@ export function useSandboxOpen() {
 		fresh = false,
 		target?: BrowserOpenTarget,
 		instance?: string,
+		reserved?: EditorTab,
 	) {
-		if (attempts.current.has(name)) return;
+		if (attempts.current.has(name)) {
+			if (reserved) closeEditorTab(reserved);
+			return;
+		}
 		let attempt: EditorTab | null = null;
 		try {
-			attempt = reserveEditorTab(name);
+			attempt = reserved ?? reserveEditorTab(name);
+			if (
+				attempt &&
+				(attempt.controller.signal.aborted || !ownsEditorTab(attempt))
+			)
+				throw new Error("The reserved editor tab changed. Choose Open again.");
 			if (!attempt) {
 				report(name, {
 					target,

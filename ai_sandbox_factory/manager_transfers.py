@@ -338,7 +338,7 @@ def _descriptor_path(directory):
 
 
 def _publish_from_temporary(source, directory, leaf, action):
-    # This runs only in the dedicated transfer worker. Relative names keep
+    # This runs only in a dedicated operation worker. Relative names keep
     # native no-clobber publication bound to the open directory across renames.
     old = os.open('.', os.O_DIRECTORY | os.O_RDONLY)
     temporary = Path('.factory-export-' + secrets.token_hex(16))
@@ -361,12 +361,12 @@ def _publish_from_temporary(source, directory, leaf, action):
 
 
 @contextmanager
-def _output(selection, action):
+def _output(selection, action, *, descriptor=True):
     path = Path(selection['path'])
     with _directory(path.parent) as directory:
         if _identity(os.fstat(directory)) != selection['parent']:
             raise ValueError('The reviewed output folder was replaced. Review its current location.')
-        anchor = _descriptor_path(directory)
+        anchor = _descriptor_path(directory) if descriptor else None
         if anchor is not None:
             yield anchor / path.name
         else:

@@ -1,4 +1,4 @@
-import { ArrowLeft, LoaderCircle } from "lucide-react";
+import { ArrowLeft, ChevronDown, LoaderCircle } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import {
 	APIError,
@@ -9,6 +9,13 @@ import {
 	readCreationSubmission,
 	saveCreationSubmission,
 } from "./api";
+import { CollectionTable } from "./CollectionTable";
+import {
+	type CreationPrivateFields,
+	creationCredentialPayload,
+	displayedCreationCredentials,
+	enterCreationCredential,
+} from "./creationCredentials";
 import { DraftQueue } from "./draftQueue";
 import { ControlFields } from "./Fields";
 import { equal, flatten, groupSummary } from "./forms";
@@ -23,7 +30,19 @@ interface Profile {
 	label: string;
 	agents: string[];
 }
+interface Archive {
+	label: string;
+	sha256: string;
+	requirements: {
+		extra_folders?: { name: string; read_only: boolean }[];
+		aws_access?: { profile: boolean };
+		knowledge_embedding?: boolean;
+	};
+	notices: string[];
+}
 interface Metadata {
+	archive?: Archive;
+	copy_sign_in_agents?: string[];
 	values: Values;
 	profiles: Profile[];
 	agents: [string, string][];
@@ -73,6 +92,8 @@ export function CreationView({
 	const edits = useRef<Record<string, Values>>({});
 	const [keys, setKeys] = useState<Record<string, string>>({});
 	const privateKeys = useRef<Record<string, string>>({});
+	const enteredSetup = useRef<CreationPrivateFields>({});
+	const [setupFields, setSetupFields] = useState<CreationPrivateFields>({});
 	const epoch = useRef(0);
 	const [loadingChoices, setLoadingChoices] = useState(false);
 	const [choiceIssue, setChoiceIssue] = useState("");
@@ -122,11 +143,17 @@ export function CreationView({
 		);
 	const writer = queue.current;
 	function clearKeys() {
+		enteredSetup.current = {};
+		setSetupFields({});
 		privateKeys.current = {};
 		setKeys({});
 	}
 	async function confirmLeaveKeys() {
-		if (!Object.keys(privateKeys.current).length) return;
+		if (
+			!Object.keys(privateKeys.current).length &&
+			!Object.keys(enteredSetup.current).length
+		)
+			return;
 		if (!leave.current) {
 			let resolve!: () => void, reject!: (error: Error) => void;
 			const promise = new Promise<void>((yes, no) => {
@@ -172,12 +199,38 @@ export function CreationView({
 	function activeKeys() {
 		return snapshot.current.primary_agent === "pi" ? privateKeys.current : {};
 	}
+	function privateBody() {
+		const search = activeKeys();
+		const setup = creationCredentialPayload(
+			enteredSetup.current,
+			flatten(metadata?.controls || []),
+			edits.current,
+		);
+		return {
+			...(Object.keys(search).length ? { search_private: search } : {}),
+			...(Object.keys(setup).length ? { credentials: setup } : {}),
+		};
+	}
 	function changeChoice(section: string, key: string, value: Values[string]) {
 		const control = flatten(metadata?.controls || []).find(
 			(row) => row.id === section,
 		);
 		if (!control) return;
 		const fields = { ...edits.current[section] };
+		if (
+			key !== "api_key" &&
+			control.fields.find((item) => item.key === key)?.secret
+		) {
+			enteredSetup.current = enterCreationCredential(
+				enteredSetup.current,
+				control,
+				fields,
+				key,
+				String(value),
+			);
+			setSetupFields(enteredSetup.current);
+			return;
+		}
 		if (key === "api_key") {
 			const provider = section.slice("search-provider:".length);
 			const next = { ...privateKeys.current };
@@ -226,7 +279,10 @@ export function CreationView({
 		try {
 			const response = await api<{ controls: Control[] }>(
 				"/api/creation/choices",
-				{ values: next },
+				{
+					values: next,
+					...(forms().length > 1 ? { sections: forms().slice(1) } : {}),
+				},
 			);
 			if (
 				live.current &&
@@ -253,6 +309,7 @@ export function CreationView({
 	useEffect(() => {
 		live.current = true;
 		let active = true;
+		const firstDraft = writer.identity.id;
 		try {
 			const prior = readCreationSubmission();
 			setSubmission(prior);
@@ -263,22 +320,33 @@ export function CreationView({
 		}
 		void choices(source)
 			.then((data) => {
-				if (!active) return;
+				if (!active || writer.identity.id !== firstDraft) return;
 				setMetadata(data);
-				const initial = data.values;
+				const selected = snapshot.current;
+				const initial = selected.archive_request
+					? {
+							...data.values,
+							archive_path: selected.archive_path,
+							archive_request: selected.archive_request,
+						}
+					: data.values;
 				snapshot.current = initial;
 				initialValues.current = initial;
 				initialControls.current = data.controls || [];
 				setValues(initial);
+				if (initial.archive_request)
+					writer.queue([{ section: "creation", values: initial }]);
 			})
 			.catch((reason) => {
-				if (active) setError(String(reason));
+				if (active && writer.identity.id === firstDraft)
+					setError(String(reason));
 			});
 		function protect(event: BeforeUnloadEvent) {
 			if (
 				writer.pending ||
 				writer.failure ||
 				Object.keys(privateKeys.current).length ||
+				Object.keys(enteredSetup.current).length ||
 				admissionPending.current
 			) {
 				event.preventDefault();
@@ -293,13 +361,85 @@ export function CreationView({
 			window.removeEventListener("beforeunload", protect);
 		};
 	}, [source, writer]);
-	function change(key: string, value: Values[string]) {
+	async function change(key: string, value: Values[string]) {
+		if (key === "profile" || key === "primary_agent" || key === "editor") {
+			const draftID = writer.identity.id;
+			try {
+				await writer.flush();
+				if (!live.current || writer.identity.id !== draftID) return;
+				if (key !== "editor") await confirmLeaveKeys();
+			} catch (reason) {
+				if (!(reason instanceof KeepEditing) && live.current)
+					setError(String(reason));
+				return;
+			}
+			if (!live.current) return;
+		}
 		const next = { ...snapshot.current, [key]: value };
 		snapshot.current = next;
 		setValues(next);
 		writer.queue(forms());
-		if (key === "profile" || key === "primary_agent")
+		if (key === "profile" || key === "primary_agent" || key === "editor")
 			void reloadControls(next, writer.identity.id);
+	}
+	function pickArchive(path: string) {
+		snapshot.current = {
+			...snapshot.current,
+			archive_path: path,
+			archive_request: newID(),
+		};
+		setValues(snapshot.current);
+		if (metadata) writer.queue(forms());
+	}
+	async function inspectArchive(separate = false) {
+		const selected = String(snapshot.current.archive_path || "");
+		const id = separate
+			? newID()
+			: String(snapshot.current.archive_request || "");
+		if (!selected || !id) return;
+		setBusy(true);
+		setError("");
+		const owner = ++epoch.current;
+		try {
+			await guard.current?.();
+			if (!live.current || owner !== epoch.current) return;
+			if (separate) {
+				writer.fork(newID());
+				snapshot.current = { ...snapshot.current, archive_request: id };
+				setValues(snapshot.current);
+				writer.queue(forms());
+				await writer.flush();
+				if (!live.current || owner !== epoch.current) return;
+			}
+			const result = await api<Metadata & { draft: Draft }>(
+				"/api/creation/import",
+				{ id, revision: 0, source: selected },
+			);
+			if (!live.current || owner !== epoch.current) return;
+			writer.adopt({ id: result.draft.id, revision: result.draft.revision });
+			const next = result.draft.sections[0].values;
+			initialValues.current = result.values;
+			initialControls.current = result.controls || [];
+			snapshot.current = next;
+			setMetadata(result);
+			restore(result.draft.sections.slice(1));
+			clearKeys();
+			setValues(next);
+			setLoadingChoices(false);
+			setChoiceIssue("");
+			setSourceIssue("");
+			setStale(false);
+			setExpanded({ identity: true, folders: true });
+		} catch (reason) {
+			if (
+				live.current &&
+				owner === epoch.current &&
+				!(reason instanceof KeepEditing)
+			)
+				setError(String(reason));
+		} finally {
+			if (live.current && owner === epoch.current) setBusy(false);
+		}
 	}
 	async function recover(id: string) {
 		++epoch.current;
@@ -323,7 +463,11 @@ export function CreationView({
 			let fresh: Metadata;
 			let issue = "";
 			try {
-				fresh = await choices(savedSource);
+				fresh = savedValues.import_id
+					? await api<Metadata>("/api/creation/choices", {
+							values: savedValues,
+						})
+					: await choices(savedSource);
 				if (
 					savedSource &&
 					(fresh.values.source_instance !== savedValues.source_instance ||
@@ -333,7 +477,7 @@ export function CreationView({
 						"The saved source sandbox or its applied settings changed.",
 					);
 			} catch (reason) {
-				if (!savedSource || !metadata) throw reason;
+				if ((!savedSource && !savedValues.import_id) || !metadata) throw reason;
 				// Identity choices and the draft index are shared. The selected
 				// profile and prompt descriptors belong to the exact source.
 				fresh = {
@@ -342,7 +486,9 @@ export function CreationView({
 					values: savedValues,
 					profiles: [],
 				};
-				issue = `Could not verify the saved Copy source ${savedSource}. ${reason} Your public edits are kept. Restore the original source to review this copy.`;
+				issue = savedValues.import_id
+					? `Could not verify the saved settings ZIP. ${reason} Your public edits are kept.`
+					: `Could not verify the saved Copy source ${savedSource}. ${reason} Your public edits are kept. Restore the original source to review this copy.`;
 			}
 			if (!live.current) return;
 			setMetadata(fresh);
@@ -352,6 +498,7 @@ export function CreationView({
 			initialControls.current = fresh.controls || [];
 			setStale(
 				!savedSource &&
+					!savedValues.import_id &&
 					savedValues.defaults_receipt !== fresh.values.defaults_receipt,
 			);
 			writer.adopt({ id: saved.id, revision: saved.revision });
@@ -362,8 +509,10 @@ export function CreationView({
 			if (
 				!issue &&
 				savedValues.defaults_receipt === fresh.values.defaults_receipt &&
-				(savedValues.primary_agent !== fresh.values.primary_agent ||
-					savedValues.profile !== fresh.values.profile)
+				(saved.sections.length > 1 ||
+					["primary_agent", "profile", "editor", "local_model_ports"].some(
+						(key) => savedValues[key] !== fresh.values[key],
+					))
 			)
 				await reloadControls(savedValues, saved.id);
 			if (saved.sections.some((row) => row.values.replace_key))
@@ -390,7 +539,10 @@ export function CreationView({
 			};
 			const refreshed = await api<{ controls: Control[] }>(
 				"/api/creation/choices",
-				{ values: next },
+				{
+					values: next,
+					...(forms().length > 1 ? { sections: forms().slice(1) } : {}),
+				},
 			);
 			if (!live.current) return;
 			initialControls.current = fresh.controls || [];
@@ -434,9 +586,7 @@ export function CreationView({
 			const next = await api<Review>("/api/creation/review", {
 				draft: writer.identity.id,
 				revision: writer.identity.revision,
-				...(Object.keys(activeKeys()).length
-					? { search_private: activeKeys() }
-					: {}),
+				...privateBody(),
 			});
 			if (live.current) {
 				setReview(next);
@@ -445,7 +595,11 @@ export function CreationView({
 		} catch (reason) {
 			if (live.current) {
 				setError(String(reason));
-				if (reason instanceof APIError && !snapshot.current.source) {
+				if (
+					reason instanceof APIError &&
+					!snapshot.current.source &&
+					!snapshot.current.import_id
+				) {
 					// Distinguish a changed baseline from an ordinary validation error,
 					// including changes since opening this form.
 					try {
@@ -476,7 +630,7 @@ export function CreationView({
 				});
 			if (!live.current) return;
 			writer.adopt({ id: newID(), revision: 0 });
-			if (sourceIssue) {
+			if (sourceIssue || snapshot.current.import_id) {
 				clearKeys();
 				setDiscard(false);
 				onBack();
@@ -530,11 +684,7 @@ export function CreationView({
 		try {
 			const job = await api<Job>("/api/creation/apply", {
 				...exact.body,
-				...(cold.current
-					? { lookup_only: true }
-					: Object.keys(activeKeys()).length
-						? { search_private: activeKeys() }
-						: {}),
+				...(cold.current ? { lookup_only: true } : privateBody()),
 			});
 			if (
 				job.id !== exact.body.review ||
@@ -629,7 +779,16 @@ export function CreationView({
 								fields: [
 									select("primary_auth", "Sign-in", [
 										["Sign in separately", "login"],
-										["Copy sign-in from this computer", "copy"],
+										...(metadata.copy_sign_in_agents?.includes(
+											String(values.primary_agent),
+										)
+											? [
+													["Copy sign-in from this computer", "copy"] as [
+														string,
+														string,
+													],
+												]
+											: []),
 									]),
 								],
 							},
@@ -653,6 +812,12 @@ export function CreationView({
 							...(values.workspace
 								? { browse: { within: String(values.workspace) } }
 								: {}),
+						},
+						{
+							key: "mkdir",
+							label: "Create the workspace folder if it does not exist",
+							type: "checkbox",
+							value: values.mkdir ?? false,
 						},
 						{
 							key: "extra_folders",
@@ -746,6 +911,12 @@ export function CreationView({
 							["Terminal", "pi"],
 						]),
 						{
+							key: "open_editor",
+							label: "Offer to open the client when creation finishes",
+							type: "checkbox",
+							value: values.open_editor ?? false,
+						},
+						{
 							key: "allow_uploads",
 							label: "Allow file uploads",
 							type: "checkbox",
@@ -775,7 +946,7 @@ export function CreationView({
 									text(
 										"local_model_ports",
 										"Host-local model ports",
-										"For example, 8000 or 8081,13305. You can configure hosted providers in Settings after creation.",
+										"For example, 8000 or 8081,13305. Choose Refresh model choices after changing the ports.",
 									),
 								],
 							},
@@ -797,6 +968,15 @@ export function CreationView({
 			});
 	}
 	const displayedEdits: Record<string, Values> = { ...sectionEdits };
+	for (const control of flatten(subcontrols)) {
+		const fields = displayedCreationCredentials(
+			setupFields,
+			control,
+			sectionEdits[control.id] || {},
+		);
+		if (Object.keys(fields).length)
+			displayedEdits[control.id] = { ...sectionEdits[control.id], ...fields };
+	}
 	for (const [provider, key] of Object.entries(keys)) {
 		const id = `search-provider:${provider}`;
 		displayedEdits[id] = { ...displayedEdits[id], api_key: key };
@@ -831,7 +1011,9 @@ export function CreationView({
 						? "Check every section below, then create this sandbox. Your draft is kept."
 						: values.source
 							? `Copying settings from ${values.source}. Choose a new name and workspace. The copy gets a fresh private home. Search keys require an explicit selection.`
-							: "Choose your workspace, coding agent and container setup."}
+							: metadata?.archive
+								? `Imported settings from ${metadata.archive.label}. Choose a new name, workspace and local connections.`
+								: "Choose your workspace, coding agent and container setup."}
 			</p>
 			{error ? (
 				<p role="alert" className="error">
@@ -900,7 +1082,9 @@ export function CreationView({
 								disabled={busy || !!saveError}
 								onClick={() => void recover(identity.id)}
 							>
-								Recheck Copy source
+								{values.import_id
+									? "Recheck settings ZIP"
+									: "Recheck Copy source"}
 							</button>
 						</div>
 					) : null}
@@ -919,20 +1103,119 @@ export function CreationView({
 							</button>
 						</div>
 					) : null}
-					{metadata?.drafts.length ? (
-						<details className="form-section">
-							<summary>Saved creation drafts</summary>
-							{metadata.drafts.map((draft) => (
-								<p key={draft.id}>
+					{!source ? (
+						<details className="form-section expand-group creation-disclosure">
+							<summary>
+								<ChevronDown size={18} />
+								<span className="creation-archive-title">
+									Import settings from a ZIP
+								</span>
+							</summary>
+							<div className="accordion-body">
+								<div className="field">
+									<label htmlFor="creation-settings-archive">
+										Settings ZIP on this computer
+									</label>
+									<input
+										id="creation-settings-archive"
+										value={String(values.archive_path || "")}
+										disabled={busy}
+										onChange={(event) => pickArchive(event.target.value)}
+									/>
+								</div>
+								<div className="group-actions">
 									<button
 										type="button"
-										disabled={busy}
-										onClick={() => void recover(draft.id)}
+										disabled={busy || !values.archive_path}
+										onClick={() => void inspectArchive()}
 									>
-										Resume {draft.label}
+										Inspect settings ZIP
 									</button>
+									{error && values.archive_path ? (
+										<button
+											type="button"
+											className="creation-source-action"
+											disabled={busy}
+											onClick={() => void inspectArchive(true)}
+										>
+											Inspect source in a new draft
+										</button>
+									) : null}
+								</div>
+							</div>
+						</details>
+					) : null}
+					{metadata?.archive ? (
+						<details className="form-section expand-group creation-disclosure">
+							<summary>
+								<ChevronDown size={18} />
+								<span className="creation-archive-title">
+									Imported settings · {metadata.archive.label}
+								</span>
+							</summary>
+							<div className="accordion-body">
+								<p className="creation-archive-digest">
+									Verified SHA-256 <code>{metadata.archive.sha256}</code>
 								</p>
-							))}
+								{metadata.archive.requirements.extra_folders?.length ? (
+									<p>
+										Choose a local folder for each imported mount in Folders, or
+										remove the mount.
+									</p>
+								) : null}
+								{metadata.archive.requirements.aws_access ? (
+									<p>
+										Choose a local profile or turn off AWS access in Connectors.
+									</p>
+								) : null}
+								{metadata.archive.requirements.knowledge_embedding ? (
+									<p>
+										Choose keyword search or an embedding server in Document
+										search.
+									</p>
+								) : null}
+								{metadata.archive.notices.map((notice) => (
+									<p key={notice}>{notice}</p>
+								))}
+							</div>
+						</details>
+					) : null}
+					{metadata?.drafts.length ? (
+						<details className="form-section expand-group creation-disclosure">
+							<summary>
+								<ChevronDown size={18} />
+								Saved creation drafts
+							</summary>
+							<div className="accordion-body">
+								<CollectionTable
+									label="Saved creation drafts"
+									columnLabels={{
+										name: "Sandbox",
+										description: "Source",
+										version: "Revision",
+									}}
+									rows={metadata.drafts.map((draft) => ({
+										id: draft.id,
+										name: draft.label,
+										description: draft.source || "Workstation defaults",
+										version: String(draft.revision),
+										details: [
+											["Source", draft.source || "Workstation defaults"],
+											["Draft revision", String(draft.revision)],
+										],
+										actions: (
+											<button
+												type="button"
+												disabled={busy}
+												aria-label={`Resume ${draft.label}`}
+												onClick={() => void recover(draft.id)}
+											>
+												Resume
+											</button>
+										),
+									}))}
+								/>
+							</div>
 						</details>
 					) : null}
 					<fieldset disabled={busy || !metadata}>
@@ -983,6 +1266,20 @@ export function CreationView({
 									edits={{ [group.label]: values }}
 									onChange={(_section, key, value) => change(key, value)}
 								/>
+								{(group.id === "models" || group.id === "connectors") && (
+									<button
+										type="button"
+										className="creation-refresh"
+										disabled={busy || loadingChoices}
+										onClick={() =>
+											void reloadControls(snapshot.current, writer.identity.id)
+										}
+									>
+										{group.id === "models"
+											? "Refresh model choices"
+											: "Refresh token choices"}
+									</button>
+								)}
 								{!loadingChoices &&
 									!choiceIssue &&
 									subcontrols
@@ -1075,7 +1372,7 @@ export function CreationView({
 			</footer>
 			{leaving ? (
 				<LeavePasswords
-					description="Your public creation draft is saved. Leaving clears the Web Search keys entered in this tab."
+					description="Your public creation draft is saved. Leaving clears the Web Search keys and other private setup values entered in this tab."
 					onKeep={() => {
 						leave.current?.reject(new KeepEditing());
 						leave.current = null;

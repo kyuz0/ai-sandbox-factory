@@ -28,6 +28,11 @@ def agent(config):
     return value
 
 
+def can_copy_sign_in(agent):
+    from . import host_platform
+    return not (host_platform.is_mac() and agent in ('claude', 'agy'))
+
+
 def auth(config):
     value = config.get('primary_auth', 'login')
     if value not in ('login', 'copy'):

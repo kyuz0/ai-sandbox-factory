@@ -11,7 +11,7 @@ def settle_disclosures(page):
 
 def assert_action_groups(page):
     """Actions must fit their semantic surface and remain separate hit targets."""
-    groups = page.locator('.library-package .group-actions, .collection-row-actions, .draft-footer, .action-menu, .opening-status')
+    groups = page.locator('.library-package .group-actions, .creation-detail .group-actions, .collection-row-actions, .draft-footer, .action-menu, .opening-status')
     for group in groups.all():
         if not group.is_visible():
             continue

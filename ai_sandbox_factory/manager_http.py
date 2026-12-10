@@ -245,8 +245,12 @@ class HTTP:
                         value = await self.speech_catalogue(body)
                     elif request.method == 'GET' and path == '/api/creation':
                         value = await asyncio.to_thread(self.application.creation_metadata)
+                    elif request.method == 'POST' and path == '/api/creation/import':
+                        value = await asyncio.to_thread(self.application.creation_import, body)
                     elif request.method == 'POST' and path == '/api/creation/template':
                         value = await asyncio.to_thread(self.application.creation_template, body)
+                    elif request.method == 'POST' and path == '/api/creation/follow-up':
+                        value = await asyncio.to_thread(self.application.creation_followup, body)
                     elif request.method == 'POST' and path == '/api/creation/choices':
                         value = await asyncio.to_thread(self.application.creation_choices, body)
                     elif request.method == 'POST' and path == '/api/creation/draft':
@@ -267,6 +271,10 @@ class HTTP:
                         if body:
                             raise ValueError('Cancel the exact creation job by its ID; extra operation choices are not accepted.')
                         value = await asyncio.to_thread(self.application.cancel_creation, parts[2])
+                    elif request.method == 'POST' and len(parts) == 4 and parts[:2] == ['api', 'jobs'] and parts[3] == 'cancel-packages':
+                        if body:
+                            raise ValueError('Cancel the exact package job by its ID without additional fields.')
+                        value = await asyncio.to_thread(self.application.cancel_packages, parts[2])
                     elif request.method == 'GET' and len(parts) == 3 and parts[:2] == ['api', 'drafts']:
                         value = await asyncio.to_thread(self.application.draft, parts[2])
                     elif request.method == 'POST' and len(parts) == 4 and parts[:2] == ['api', 'drafts'] and parts[3] == 'discard':
@@ -274,6 +282,8 @@ class HTTP:
                             raise ValueError('Discard requires the exact saved draft revision.')
                         await asyncio.to_thread(self.application.discard_draft, parts[2], body['revision'])
                         value = {'discarded': True}
+                    elif request.method == 'POST' and len(parts) == 5 and parts[:2] == ['api', 'sandboxes'] and parts[3] == 'chat-copy':
+                        value = await asyncio.to_thread(self.application.chat_copy, parts[2], parts[4], body, session)
                     elif request.method == 'POST' and len(parts) == 5 and parts[:2] == ['api', 'sandboxes'] and parts[3] == 'transfers':
                         name, operation = parts[2], parts[4]
                         if operation == 'metadata':
@@ -370,6 +380,16 @@ class HTTP:
                             value = await asyncio.to_thread(self.application.save_draft, name, body)
                         elif request.method == 'POST' and action == 'request-review':
                             value = await asyncio.to_thread(self.application.request_review, name, body, session)
+                        elif request.method == 'POST' and action == 'package-drafts':
+                            value = await asyncio.to_thread(self.application.package_drafts, name, body)
+                        elif request.method == 'POST' and action == 'saved-service-data':
+                            value = await asyncio.to_thread(self.application.saved_service_data, name, body)
+                        elif request.method == 'POST' and action == 'service-data-draft':
+                            value = await asyncio.to_thread(self.application.save_service_data_draft, name, body)
+                        elif request.method == 'POST' and action == 'package-draft':
+                            value = await asyncio.to_thread(self.application.save_package_draft, name, body)
+                        elif request.method == 'POST' and action == 'cli-recipe':
+                            value = await self.diagnostic_read(self.application.cli_recipe, name, body)
                         elif request.method == 'POST' and action == 'lifecycle-review':
                             value = await asyncio.to_thread(self.application.lifecycle_review, name, body, session)
                         elif request.method == 'POST' and action == 'lifecycle-apply':

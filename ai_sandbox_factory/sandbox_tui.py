@@ -99,7 +99,8 @@ SIGN_IN_HELP = {
     'copy': 'Uses the account signed in on this computer and its subscription.',
 }
 def can_copy_primary_sign_in(agent):
-    return not (host_platform.is_mac() and agent in ('claude', 'agy'))
+    from .primary_workspace import can_copy_sign_in
+    return can_copy_sign_in(agent)
 
 
 def settings_client(config, state):

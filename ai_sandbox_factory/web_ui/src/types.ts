@@ -99,7 +99,16 @@ export interface Sandbox {
 	error?: string;
 	request: RequestSummary;
 }
+export type CreationFollowup =
+	| "ssh-generate"
+	| "ssh-import"
+	| "models"
+	| "primary-login"
+	| "open";
 export interface Job {
+	creation_instance?: string;
+	creation_client?: "browser" | "pi";
+	creation_followups?: CreationFollowup[];
 	transfer_result?: {
 		path: string;
 		sha256?: string;
@@ -124,6 +133,7 @@ export interface Job {
 	recording_error?: string;
 	dispatch_warning?: string;
 	kind?: string;
+	package_install?: boolean;
 	cancel_requested?: boolean;
 	cancel_status?: string;
 	progress?: { current: number; total: number; label: string };

@@ -5,9 +5,12 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 from uuid import uuid4
 
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 from ai_sandbox_factory import codex_history, sandbox, session_transfer
 
 
@@ -67,6 +70,26 @@ def check(image):
                 manifest = transfer.preview(valid[0]['path'], target, target_state)
                 identifier = manifest['target']['session_id']
                 assert manifest['target']['format'] == destination
+                if (source, destination) == ('pi', 'codex'):
+                    target_volume = sandbox.names(target)[3]
+                    engine('run', '--rm', '--network=none', '--userns=keep-id:uid=1000,gid=1000',
+                           '--security-opt=label=disable', '-v', target_volume + ':/home/node',
+                           '--entrypoint', 'python3', image, '-c',
+                           'from pathlib import Path;p=Path("/home/node/.codex/config.toml");'
+                           'p.parent.mkdir(parents=True,exist_ok=True);'
+                           'p.write_text(\'model_provider = "changed-fixture"\\n\')')
+                    try:
+                        transfer.apply()
+                    except ValueError as error:
+                        assert 'destination model preferences changed' in str(error), error
+                    else:
+                        raise AssertionError('A changed native conversion preference was accepted')
+                    engine('run', '--rm', '--network=none', '--userns=keep-id:uid=1000,gid=1000',
+                           '--security-opt=label=disable', '-v', target_volume + ':/home/node',
+                           '--entrypoint', 'python3', image, '-c',
+                           'from pathlib import Path;p=Path("/home/node/.codex");'
+                           'assert not list((p/"sessions").rglob("*.jsonl"));'
+                           '(p/"config.toml").unlink()')
                 result = transfer.apply()
                 assert result['target']['session_id'] == identifier
                 assert transfer.plan is None

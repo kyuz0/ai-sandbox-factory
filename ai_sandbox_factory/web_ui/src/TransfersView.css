@@ -83,3 +83,21 @@
 		grid-template-columns: minmax(0, 1fr);
 	}
 }
+
+.chat-copy-view .collection-name,
+.chat-copy-view .chat-copy-title {
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+.chat-copy-view .transfer-panel {
+	gap: 0.75rem;
+}
+.chat-copy-view .transfer-panel > p,
+.chat-copy-view .transfer-panel > .expand-group {
+	margin: 0;
+}
+.chat-copy-view .transfer-panel > h2 {
+	font-size: 16px;
+}
