@@ -95,7 +95,8 @@ def check(output):
                         menu = page.get_by_role('menu', name='Actions for example', exact=True)
                         expect(menu).to_be_visible()
                         expect(menu.get_by_role('menuitem')).to_have_text([
-                            'Troubleshooting', 'Copy settings', 'CLI commands', 'Install system packages', 'Transfer settings and chats',
+                            'Troubleshooting', 'Copy settings', 'CLI commands', 'Install system packages', 'Saved service data',
+                            'Transfer settings and chats', 'Continue in another sandbox',
                             'Models', 'Model connections', 'Provider keys', 'Delete sandbox'])
                         after = row.bounding_box()
                         assert after and abs(after['height'] - before['height']) <= 1, 'Opening actions changed the row layout'
@@ -116,6 +117,7 @@ def check(output):
                         page.get_by_role('button', name='More actions for another-sandbox', exact=True).click()
                         peer_menu = page.get_by_role('menu', name='Actions for another-sandbox', exact=True)
                         expect(peer_menu).to_be_visible()
+                        expect(peer_menu.get_by_role('menuitem', name='Continue in another sandbox', exact=True)).to_have_count(0)
                         # The upper trigger remains outside the lower menu's overlay.
                         trigger.click()
                         expect(peer_menu).not_to_be_visible()

@@ -928,17 +928,21 @@ export function App() {
 																				},
 																			]
 																		: []),
-																	{
-																		label: "Continue in another sandbox",
-																		onSelect: () => {
-																			if (row.instance)
-																				void transition({
-																					kind: "chat-copy",
-																					name: row.name,
-																					instance: row.instance,
-																				});
-																		},
-																	},
+																	...(row.instance
+																		? [
+																				{
+																					label: "Continue in another sandbox",
+																					onSelect: () => {
+																						if (row.instance)
+																							void transition({
+																								kind: "chat-copy",
+																								name: row.name,
+																								instance: row.instance,
+																							});
+																					},
+																				},
+																			]
+																		: []),
 																	...(row.agent === "pi"
 																		? [
 																				{
