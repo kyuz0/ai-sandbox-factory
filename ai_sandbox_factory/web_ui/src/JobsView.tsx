@@ -33,7 +33,7 @@ function statusInfo(status: string) {
 		? statuses[status as keyof typeof statuses]
 		: { label: "Unknown", icon: CircleHelp };
 }
-function JobStatus({ status }: { status: string }) {
+export function JobStatus({ status }: { status: string }) {
 	const { label, icon: Icon } = statusInfo(status);
 	return (
 		<span className="job-status" data-status={status}>

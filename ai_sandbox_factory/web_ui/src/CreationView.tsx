@@ -10,6 +10,7 @@ import {
 	saveCreationSubmission,
 } from "./api";
 import { CollectionTable } from "./CollectionTable";
+import { type CleanupTarget, CreationCleanup } from "./CreationCleanup";
 import {
 	type CreationPrivateFields,
 	creationCredentialPayload,
@@ -83,6 +84,10 @@ export function CreationView({
 	onBack: () => void;
 	onJob: (job: Job) => void;
 }) {
+	const [cleanupTarget, setCleanupTarget] = useState<CleanupTarget | null>(
+		null,
+	);
+	const cleanupTrigger = useRef<HTMLButtonElement>(null);
 	const [metadata, setMetadata] = useState<Metadata | null>(null);
 	const [values, setValues] = useState<Values>({});
 	const snapshot = useRef<Values>({});
@@ -571,6 +576,26 @@ export function CreationView({
 			setStale(false);
 			writer.queue(forms());
 			await writer.flush();
+		} catch (reason) {
+			if (live.current) setError(String(reason));
+		} finally {
+			if (live.current) setBusy(false);
+		}
+	}
+	async function reviewConflicts() {
+		setBusy(true);
+		setError("");
+		const id = writer.identity.id;
+		try {
+			if (!writer.identity.revision) writer.queue(forms());
+			await writer.flush();
+			if (live.current && writer.identity.id === id)
+				setCleanupTarget({
+					kind: "conflicts",
+					name: String(snapshot.current.name || ""),
+					draft: id,
+					revision: writer.identity.revision,
+				});
 		} catch (reason) {
 			if (live.current) setError(String(reason));
 		} finally {
@@ -1314,6 +1339,25 @@ export function CreationView({
 					</fieldset>
 				</>
 			)}
+			{!review && !submission && metadata ? (
+				<div className="group-actions">
+					<button
+						type="button"
+						disabled={
+							busy ||
+							!!saveError ||
+							stale ||
+							!!sourceIssue ||
+							!!choiceIssue ||
+							loadingChoices
+						}
+						onClick={() => void reviewConflicts()}
+						ref={cleanupTrigger}
+					>
+						Review name conflicts…
+					</button>
+				</div>
+			) : null}
 			<footer ref={footer} className="draft-footer lifecycle-actions">
 				<span>
 					{submission
@@ -1370,6 +1414,17 @@ export function CreationView({
 							: "Review sandbox"}
 				</button>
 			</footer>
+			{cleanupTarget ? (
+				<CreationCleanup
+					target={cleanupTarget}
+					onClose={() => {
+						setCleanupTarget(null);
+						requestAnimationFrame(() =>
+							cleanupTrigger.current?.focus({ preventScroll: true }),
+						);
+					}}
+				/>
+			) : null}
 			{leaving ? (
 				<LeavePasswords
 					description="Your public creation draft is saved. Leaving clears the Web Search keys and other private setup values entered in this tab."

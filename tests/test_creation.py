@@ -56,6 +56,37 @@ class CreationTests(unittest.TestCase):
         self.assertEqual((workspace / 'receipt.txt').read_text(), 'keep')
         self.assertFalse(job.retry_blocked)
 
+    def test_partial_state_receiver_keeps_changed_ownership_and_resource_checkpoint(self):
+        token = 'a' * 48
+        for mutation in ('checkpoint', 'reservation', 'identity', 'unchanged'):
+            with self.subTest(mutation=mutation):
+                state = self.root / mutation
+                state.mkdir()
+                (state / creation.MARKER).write_text(token)
+                (state / 'config.json').write_text('Partial configuration')
+                info = state.lstat()
+                identity = (info.st_dev, info.st_ino)
+                if mutation == 'checkpoint':
+                    (state / creation.READY).write_text(token)
+                elif mutation == 'reservation':
+                    (state / creation.MARKER).write_text('b' * 48)
+                elif mutation == 'identity':
+                    state.rename(self.root / 'retained-partial')
+                    state.mkdir()
+                    (state / creation.MARKER).write_text(token)
+                    (state / 'config.json').write_text('Replacement work')
+                with patch.object(sandbox, 'run', autospec=True) as engine:
+                    if mutation == 'unchanged':
+                        creation.remove_partial_state(state, token, identity=identity)
+                        self.assertFalse(state.exists())
+                    else:
+                        with patch.object(sandbox, 'remove_state', autospec=True) as remove:
+                            with self.assertRaises(ValueError):
+                                creation.remove_partial_state(state, token, identity=identity)
+                        remove.assert_not_called()
+                        self.assertTrue((state / 'config.json').exists())
+                engine.assert_not_called()
+
     def test_cancel_after_start_uses_checked_delete_and_suppresses_worker_error(self):
         job = creation.Creation()
         def worker(service, draft, key, token, log):

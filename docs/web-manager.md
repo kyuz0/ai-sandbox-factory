@@ -134,6 +134,26 @@ source settings require a new review. An existing sandbox or conflicting contain
 resource blocks creation without deleting it. Project folders must be outside
 Factory’s private state root.
 
+**Review name conflicts…** checks the saved public creation choices without
+consuming entered credentials. If that name has container resources, inspect
+the exact containers, private volumes and networks; volume backup commands use
+the selected Podman connection. Type the target name and acknowledge every
+listed resource kind before deletion. The creation form stays open with its
+entered credentials and edits. Cleanup never creates the sandbox automatically;
+return to the draft and use **Review sandbox** when ready.
+
+For an interrupted creation that has not reached container preparation,
+**More actions → Delete incomplete creation…** reviews only its reserved partial
+state. It keeps host project files, drafts and container resources. Changed or
+unrecognized state is preserved. Later creation checkpoints use the ordinary
+sandbox deletion review instead.
+
+A lost cleanup reply keeps the exact public consent and invocation in this
+browser. **Retry exact cleanup** returns the original admitted job or submits
+that same request if it never reached Factory. After a reload, use the
+**Unconfirmed cleanup submissions** list. Unknown or unreadable receipts remain
+available for investigation in Jobs; they do not authorize a fresh deletion.
+
 In the completed job’s **View details**, **Finish sandbox setup** offers the actions
 you selected during creation. Choose SSH setup, model selection, sign-in or
 **Open client** to continue. Interactive sign-in and SSH import use a command

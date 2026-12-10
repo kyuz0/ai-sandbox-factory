@@ -255,7 +255,9 @@ def runtime_revision(draft, archive_digest):
 
 
 @contextmanager
-def compiled(application, values, sections, *, search_keys, expected=None):
+def compiled(application, values, sections, *, search_keys, expected=None, for_cleanup=False):
+    if for_cleanup and (search_keys or expected is not None):
+        raise ValueError('Cleanup compiles public imported choices without private input or creation approval.')
     from types import SimpleNamespace
     from . import cli_lifecycle, creation_workspace, sandbox
     with open_archive(application.store, values['import_id']) as (opened, record):
@@ -263,8 +265,11 @@ def compiled(application, values, sections, *, search_keys, expected=None):
         changes = _overrides(application, values, opened)
         shared = [row for row in sections if manager_creation_setup.owns(row['section'])]
         ordinary = [row for row in sections if not manager_creation_setup.owns(row['section'])]
-        manager_creation_choices.apply_sections(form, profile, ordinary, search_keys)
-        manager_creation_setup.apply_sections(form, shared, providers)
+        if for_cleanup:
+            manager_creation_choices.apply_sections(form, profile, ordinary, {}, require_private=False)
+        else:
+            manager_creation_choices.apply_sections(form, profile, ordinary, search_keys)
+        manager_creation_setup.apply_sections(form, shared, providers, **({'for_cleanup':True} if for_cleanup else {}))
         changes['options'] = {**form['options'], **changes['options']}
         changes.update({key: form[key] for key in ('allowlist', 'advisors', 'repositories', 'ssh', 'library_skills', 'subagents')
                         if key in form})
@@ -293,11 +298,12 @@ def compiled(application, values, sections, *, search_keys, expected=None):
                 draft[key] = form[key]
         for provider, setting in draft['options']['web_access']['providers'].items():
             setting['has_key'] = bool(search_keys.get(provider))
-        inputs = manager_creation_choices.package_inputs(draft, profile, providers, fetch=expected is None)
+        inputs = manager_creation_choices.package_inputs(draft, profile, providers, fetch=expected is None and not for_cleanup)
         cli_lifecycle.validate_draft(draft, application.store.root)
-        conflicts = application.service.check_creation(draft)
-        conflicts.require_available()
-        draft['engine'] = conflicts.engine
+        if not for_cleanup:
+            conflicts = application.service.check_creation(draft)
+            conflicts.require_available()
+            draft['engine'] = conflicts.engine
         if expected is not None:
             previous = expected['inputs']
             if (opened.digest != expected['sha256'] or draft['engine'] != expected['engine']

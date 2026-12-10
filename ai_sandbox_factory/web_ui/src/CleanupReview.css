@@ -1,0 +1,131 @@
+.cleanup-dialog {
+	width: min(64rem, calc(100vw - 32px));
+	max-width: calc(100vw - 32px);
+	max-height: calc(100dvh - 32px);
+	padding: 20px;
+	overflow: hidden;
+}
+.cleanup-dialog[open] {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+.cleanup-dialog > h2 {
+	margin: 0;
+	font-size: 24px;
+	overflow-wrap: anywhere;
+}
+.cleanup-content {
+	overflow: auto;
+	min-height: 0;
+	padding: 2px 4px 8px;
+}
+.cleanup-content p,
+.cleanup-content ul {
+	margin: 0;
+}
+.cleanup-content > * + * {
+	margin-top: 16px;
+}
+.cleanup-content li + li {
+	margin-top: 6px;
+}
+.cleanup-group {
+	display: grid;
+	gap: 16px;
+	min-width: 0;
+}
+.cleanup-group .expand-group {
+	margin: 0;
+}
+.cleanup-dialog .collection-name {
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+.cleanup-dialog .collection-details h2 {
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+.cleanup-dialog pre {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	margin: 8px 0 0;
+}
+.cleanup-target {
+	overflow-wrap: anywhere;
+}
+.cleanup-kept {
+	padding: 12px;
+	background: #25292e;
+	border: var(--brand-border);
+	border-radius: 6px;
+}
+.cleanup-kept h3 {
+	margin: 0 0 8px;
+	font-size: 16px;
+}
+.cleanup-ack {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	line-height: 1.5;
+}
+.cleanup-ack input {
+	flex: none;
+	margin-top: 4px;
+}
+.cleanup-dialog .field input {
+	width: min(100%, 24rem);
+}
+.cleanup-actions {
+	display: flex;
+	gap: 12px;
+	align-items: center;
+	flex-wrap: wrap;
+	border-top: var(--brand-border);
+	padding-top: 16px;
+}
+.cleanup-actions > button {
+	white-space: normal;
+	overflow-wrap: anywhere;
+	min-width: 0;
+}
+.cleanup-actions > button:last-child:not(:first-child) {
+	margin-left: auto;
+}
+.cleanup-actions > span {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+.cleanup-available {
+	display: flex;
+	gap: 10px;
+	align-items: flex-start;
+}
+.cleanup-available svg {
+	flex: none;
+	color: #85d78b;
+}
+@media (max-width: 600px) {
+	.cleanup-dialog {
+		padding: 14px;
+	}
+	.cleanup-dialog > h2 {
+		font-size: 22px;
+	}
+	.cleanup-actions > button {
+		flex: 1 1 8rem;
+	}
+	.cleanup-actions > span {
+		order: -1;
+		flex-basis: 100%;
+	}
+}
+.cleanup-actions > button.primary:first-child {
+	margin-left: auto;
+}

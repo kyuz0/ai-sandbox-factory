@@ -43,6 +43,19 @@ def saved_reservation(state):
     return token if re.fullmatch(r'[0-9a-f]{48}', token) else None
 
 
+def remove_partial_state(state, token, *, identity=None):
+    """Remove only the reserved pre-resource tree; never delete containers."""
+    if not owns(state, token):
+        raise ValueError('Creation ownership changed; no resources were removed.')
+    info = state.lstat()
+    if identity is not None and (info.st_dev, info.st_ino) != identity:
+        raise ValueError('Creation directory changed; its current contents were kept.')
+    if os.path.lexists(state / READY):
+        raise ValueError('Creation reached its container-resource checkpoint; partial-state deletion was refused.')
+    from . import sandbox
+    sandbox.remove_state(state)
+
+
 def reserved(state, token):
     if not token or not owns(state, token) or set(p.name for p in state.iterdir()) != {MARKER}:
         raise ValueError('Creation reservation changed; refusing to use this sandbox state.')
@@ -255,8 +268,7 @@ class Creation:
             service.run(['delete', state.name], log)
         else:
             # No container launch was permitted before the resource checkpoint.
-            from . import sandbox
-            sandbox.remove_state(state)
+            remove_partial_state(state, token)
 
     def _worker(self, service, draft, key, token, log):
         # Keys travel only over stdin, never temporary files, argv or environment.

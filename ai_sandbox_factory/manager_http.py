@@ -251,6 +251,12 @@ class HTTP:
                         value = await asyncio.to_thread(self.application.creation_template, body)
                     elif request.method == 'POST' and path == '/api/creation/follow-up':
                         value = await asyncio.to_thread(self.application.creation_followup, body)
+                    elif request.method == 'POST' and path == '/api/creation/cleanup-review':
+                        value = await asyncio.to_thread(self.application.creation_cleanup_review, body, session)
+                    elif request.method == 'POST' and path == '/api/creation/cleanup-apply':
+                        value = await asyncio.to_thread(self.application.creation_cleanup_apply, body, session)
+                    elif request.method == 'GET' and len(parts) == 4 and parts[:3] == ['api', 'creation', 'cleanup-reviews']:
+                        value = await asyncio.to_thread(self.application.cleanup_review_metadata, parts[3])
                     elif request.method == 'POST' and path == '/api/creation/choices':
                         value = await asyncio.to_thread(self.application.creation_choices, body)
                     elif request.method == 'POST' and path == '/api/creation/draft':
@@ -392,6 +398,10 @@ class HTTP:
                             value = await self.diagnostic_read(self.application.cli_recipe, name, body)
                         elif request.method == 'POST' and action == 'lifecycle-review':
                             value = await asyncio.to_thread(self.application.lifecycle_review, name, body, session)
+                        elif request.method == 'POST' and action == 'incomplete-cleanup-review':
+                            value = await asyncio.to_thread(self.application.incomplete_cleanup_review, name, body, session)
+                        elif request.method == 'POST' and action == 'incomplete-cleanup-apply':
+                            value = await asyncio.to_thread(self.application.incomplete_cleanup_apply, name, body, session)
                         elif request.method == 'POST' and action == 'lifecycle-apply':
                             value = await asyncio.to_thread(self.application.lifecycle_apply, name, body, session)
                         elif request.method == 'POST' and action == 'request-decision':

@@ -27,6 +27,11 @@ import {
 import { ChatCopyView } from "./ChatCopyView";
 import { CLIRecipeView } from "./CLIRecipeView";
 import { ConnectionsView } from "./ConnectionsView";
+import {
+	CleanupRecovery,
+	type CleanupTarget,
+	CreationCleanup,
+} from "./CreationCleanup";
 import type { CreationSetupTarget } from "./CreationFollowups";
 import { CreationView } from "./CreationView";
 import { DefaultsView } from "./DefaultsView";
@@ -84,6 +89,9 @@ const running = (row: Sandbox) => row.status === "running";
 
 export function App() {
 	const sandboxOpen = useSandboxOpen();
+	const [cleanupTarget, setCleanupTarget] = useState<CleanupTarget | null>(
+		null,
+	);
 	const [inventory, setInventory] = useState<Inventory | null>(null);
 	const [view, setView] = useState<View>({ kind: "page", page: "sandboxes" });
 	const page: Page =
@@ -438,6 +446,16 @@ export function App() {
 					) : null}
 				</div>
 				<ApplicationUpdate connected={connected} />
+				{inventory ? (
+					<CleanupRecovery root={inventory.root} onOpen={setCleanupTarget} />
+				) : null}
+				{cleanupTarget ? (
+					<CreationCleanup
+						target={cleanupTarget}
+						onClose={() => setCleanupTarget(null)}
+						onResult={() => void refresh()}
+					/>
+				) : null}
 				{error ? (
 					<div className="error" role="alert">
 						<Info size={22} />
@@ -804,18 +822,22 @@ export function App() {
 													<td>
 														<strong>{row.name}</strong>
 														<code>{row.workspace}</code>
-														{row.error ? (
-															<small className="row-error">{row.error}</small>
+														{row.error || row.client_error ? (
+															<small className="row-error">
+																{row.error || row.client_error}
+															</small>
 														) : null}
 													</td>
 													<td>
-														{row.agent === "pi"
-															? "Pi"
-															: row.agent === "codex"
-																? "Codex"
-																: row.agent === "claude"
-																	? "Claude Code"
-																	: "Antigravity"}{" "}
+														{!row.agent
+															? "Not configured"
+															: row.agent === "pi"
+																? "Pi"
+																: row.agent === "codex"
+																	? "Codex"
+																	: row.agent === "claude"
+																		? "Claude Code"
+																		: "Antigravity"}{" "}
 														· {row.profile || row.engine}
 													</td>
 													<td>
@@ -836,150 +858,198 @@ export function App() {
 													</td>
 													<td>
 														<div className="row-actions">
-															<button
-																type="button"
-																disabled={sandboxOpen.openings[row.name]?.busy}
-																onClick={() => sandboxOpen.openDefault(row)}
-															>
-																{sandboxOpen.openings[row.name]?.busy
-																	? "Opening…"
-																	: "Open"}
-															</button>
-															<button
-																type="button"
-																onClick={() =>
-																	void openLifecycle({
-																		name: row.name,
-																		action: running(row) ? "stop" : "start",
-																	})
-																}
-															>
-																{running(row) ? "Stop" : "Start"}
-															</button>
-															<button
-																type="button"
-																onClick={() => openSettings(row)}
-															>
-																Settings
-															</button>
-															<ActionMenu
-																name={row.name}
-																actions={[
-																	{
-																		label: "Troubleshooting",
-																		onSelect: () => {
-																			void transition({
-																				kind: "diagnostics",
-																				name: row.name,
-																			});
+															{row.creation ? (
+																<ActionMenu
+																	name={row.name}
+																	actions={[
+																		{
+																			label: "Refresh creation state",
+																			onSelect: () => void refresh(),
 																		},
-																	},
-																	{
-																		label: "Copy settings",
-																		onSelect: () => {
-																			void openCreation(row.name);
-																		},
-																	},
-																	...(row.instance
-																		? [
-																				{
-																					label: "CLI commands",
-																					onSelect: () => {
-																						if (row.instance)
-																							void transition({
-																								kind: "cli-recipe",
+																		...(row.creation_instance
+																			? [
+																					{
+																						label:
+																							"Delete incomplete creation…",
+																						danger: true,
+																						onSelect: () =>
+																							setCleanupTarget({
+																								kind: "incomplete",
+																								name: row.name,
+																								instance:
+																									row.creation_instance as string,
+																							}),
+																					},
+																				]
+																			: []),
+																		...(row.instance
+																			? [
+																					{
+																						label: "Delete sandbox",
+																						danger: true,
+																						onSelect: () =>
+																							void openLifecycle({
 																								name: row.name,
 																								instance: row.instance,
-																							});
+																								action: "delete",
+																							}),
 																					},
-																				},
-																				{
-																					label: "Install system packages",
-																					onSelect: () => {
-																						if (row.instance)
-																							void transition({
-																								kind: "packages",
-																								name: row.name,
-																								instance: row.instance,
-																							});
-																					},
-																				},
-																				{
-																					label: "Saved service data",
-																					onSelect: () => {
-																						if (row.instance)
-																							void transition({
-																								kind: "service-data",
-																								name: row.name,
-																								instance: row.instance,
-																							});
-																					},
-																				},
-																				{
-																					label: "Transfer settings and chats",
-																					onSelect: () => {
-																						if (row.instance)
-																							void transition({
-																								kind: "transfers",
-																								name: row.name,
-																								instance: row.instance,
-																							});
-																					},
-																				},
-																			]
-																		: []),
-																	...(row.instance
-																		? [
-																				{
-																					label: "Continue in another sandbox",
-																					onSelect: () => {
-																						if (row.instance)
-																							void transition({
-																								kind: "chat-copy",
-																								name: row.name,
-																								instance: row.instance,
-																							});
-																					},
-																				},
-																			]
-																		: []),
-																	...(row.agent === "pi"
-																		? [
-																				{
-																					label: "Models",
-																					onSelect: () => {
-																						void openModels(row.name);
-																					},
-																				},
-																				{
-																					label: "Model connections",
-																					onSelect: () => {
-																						void openConnections(row.name);
-																					},
-																				},
-																				{
-																					label: "Provider keys",
-																					onSelect: () => {
-																						void openConnections(
-																							row.name,
-																							"keys",
-																						);
-																					},
-																				},
-																			]
-																		: []),
-																	{
-																		label: "Delete sandbox",
-																		danger: true,
-																		onSelect: () => {
+																				]
+																			: []),
+																	]}
+																/>
+															) : (
+																<>
+																	<button
+																		type="button"
+																		disabled={
+																			sandboxOpen.openings[row.name]?.busy
+																		}
+																		onClick={() => sandboxOpen.openDefault(row)}
+																	>
+																		{sandboxOpen.openings[row.name]?.busy
+																			? "Opening…"
+																			: "Open"}
+																	</button>
+																	<button
+																		type="button"
+																		onClick={() =>
 																			void openLifecycle({
 																				name: row.name,
-																				action: "delete",
-																			});
-																		},
-																	},
-																]}
-															/>
+																				action: running(row) ? "stop" : "start",
+																			})
+																		}
+																	>
+																		{running(row) ? "Stop" : "Start"}
+																	</button>
+																	<button
+																		type="button"
+																		onClick={() => openSettings(row)}
+																	>
+																		Settings
+																	</button>
+																	<ActionMenu
+																		name={row.name}
+																		actions={[
+																			{
+																				label: "Troubleshooting",
+																				onSelect: () => {
+																					void transition({
+																						kind: "diagnostics",
+																						name: row.name,
+																					});
+																				},
+																			},
+																			{
+																				label: "Copy settings",
+																				onSelect: () => {
+																					void openCreation(row.name);
+																				},
+																			},
+																			...(row.instance
+																				? [
+																						{
+																							label: "CLI commands",
+																							onSelect: () => {
+																								if (row.instance)
+																									void transition({
+																										kind: "cli-recipe",
+																										name: row.name,
+																										instance: row.instance,
+																									});
+																							},
+																						},
+																						{
+																							label: "Install system packages",
+																							onSelect: () => {
+																								if (row.instance)
+																									void transition({
+																										kind: "packages",
+																										name: row.name,
+																										instance: row.instance,
+																									});
+																							},
+																						},
+																						{
+																							label: "Saved service data",
+																							onSelect: () => {
+																								if (row.instance)
+																									void transition({
+																										kind: "service-data",
+																										name: row.name,
+																										instance: row.instance,
+																									});
+																							},
+																						},
+																						{
+																							label:
+																								"Transfer settings and chats",
+																							onSelect: () => {
+																								if (row.instance)
+																									void transition({
+																										kind: "transfers",
+																										name: row.name,
+																										instance: row.instance,
+																									});
+																							},
+																						},
+																					]
+																				: []),
+																			...(row.instance
+																				? [
+																						{
+																							label:
+																								"Continue in another sandbox",
+																							onSelect: () => {
+																								if (row.instance)
+																									void transition({
+																										kind: "chat-copy",
+																										name: row.name,
+																										instance: row.instance,
+																									});
+																							},
+																						},
+																					]
+																				: []),
+																			...(row.agent === "pi"
+																				? [
+																						{
+																							label: "Models",
+																							onSelect: () => {
+																								void openModels(row.name);
+																							},
+																						},
+																						{
+																							label: "Model connections",
+																							onSelect: () => {
+																								void openConnections(row.name);
+																							},
+																						},
+																						{
+																							label: "Provider keys",
+																							onSelect: () => {
+																								void openConnections(
+																									row.name,
+																									"keys",
+																								);
+																							},
+																						},
+																					]
+																				: []),
+																			{
+																				label: "Delete sandbox",
+																				danger: true,
+																				onSelect: () => {
+																					void openLifecycle({
+																						name: row.name,
+																						action: "delete",
+																					});
+																				},
+																			},
+																		]}
+																	/>
+																</>
+															)}
 														</div>
 													</td>
 												</tr>

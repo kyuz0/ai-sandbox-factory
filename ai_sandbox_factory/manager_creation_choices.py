@@ -114,7 +114,7 @@ def flatten(controls):
     return {row['id']: row for control in controls for row in (control, *flatten(control.get('children', [])).values())}
 
 
-def apply_sections(draft, profile, sections, entered):
+def apply_sections(draft, profile, sections, entered, *, require_private=True):
     """Apply only the submitted deltas. Keep hidden agent choices in the public draft."""
     forms = flatten(controls(draft, profile))
     search_base = {'options': options(draft['options'])}
@@ -164,11 +164,11 @@ def apply_sections(draft, profile, sections, entered):
         elif section.startswith('search-provider:'):
             name = section.removeprefix('search-provider:')
             replace = values.pop('replace_key', False)
-            if replace != (name in entered):
+            if require_private and replace != (name in entered):
                 raise ValueError('Reenter the selected Web Search keys to review this creation draft.')
             if replace and (not values.get('included', name in search['providers']) or values.get('remove_key')):
                 raise ValueError('Include the provider and choose one action for its Web Search key.')
-            if replace:
+            if replace and name in entered:
                 values['api_key'] = entered[name]
             prepared = browser_features.prepare_search(search_base, section, {**values, 'settings_revision': version})
             providers = prepared['changes'].get('options', search_base['options'])['web_access']['providers']
@@ -187,7 +187,7 @@ def apply_sections(draft, profile, sections, entered):
             if 'subagents' in values:
                 draft['subagents'] = values.pop('subagents')
             draft['options'].update(values)
-    if entered.keys() != {name for name, intent in private_actions.items() if intent == 'replace'}:
+    if require_private and entered.keys() != {name for name, intent in private_actions.items() if intent == 'replace'}:
         raise ValueError('Each entered Web Search key requires its own selected provider in the creation draft.')
     search['mode'] = mode if mode is not None else search['mode'] if search['mode'] in search['providers'] else 'auto'
     draft['options'] = options(draft['options'])

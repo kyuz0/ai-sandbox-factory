@@ -389,10 +389,131 @@ export function clearSandboxSubmission(
 	if (
 		previous?.invocation === value.invocation &&
 		previous.review === value.review
-	)
+	) {
 		sessionStorage.removeItem(
 			sandboxSubmissionKey(value.name, value.instance, operation),
 		);
+	}
+}
+
+export interface CleanupSubmission extends ServiceSubmission {
+	confirmation: string;
+	acknowledgements?: string[];
+}
+
+function cleanupSubmissionKey(name: string, instance: string) {
+	if (!session) throw new Error("Pair this browser before applying cleanup.");
+	return `factory-manager-creation-cleanup-v1:${session.root}:${encodeURIComponent(name)}:${instance}`;
+}
+
+function cleanupSubmission(value: unknown): CleanupSubmission {
+	const row = value as Record<string, unknown> | null;
+	const hasAcknowledgements = !!row && Object.hasOwn(row, "acknowledgements");
+	const expected = hasAcknowledgements
+		? "acknowledgements,confirmation,instance,invocation,name,review,root"
+		: "confirmation,instance,invocation,name,review,root";
+	if (
+		!row ||
+		Object.keys(row).sort().join(",") !== expected ||
+		row.root !== session?.root ||
+		typeof row.name !== "string" ||
+		!row.name ||
+		row.confirmation !== row.name ||
+		![row.instance, row.review, row.invocation].every(
+			(value) => typeof value === "string" && /^[0-9a-f]{32}$/.test(value),
+		) ||
+		(hasAcknowledgements &&
+			(!Array.isArray(row.acknowledgements) ||
+				!row.acknowledgements.length ||
+				row.acknowledgements.some(
+					(kind) => !["containers", "volumes", "networks"].includes(kind),
+				) ||
+				new Set(row.acknowledgements).size !== row.acknowledgements.length))
+	)
+		throw new Error(
+			"The saved cleanup submission is unreadable. Its original record is kept; check Jobs before another cleanup.",
+		);
+	return {
+		name: row.name,
+		confirmation: row.name,
+		instance: row.instance as string,
+		review: row.review as string,
+		invocation: row.invocation as string,
+		...(hasAcknowledgements
+			? { acknowledgements: [...(row.acknowledgements as string[])].sort() }
+			: {}),
+	};
+}
+
+/** Keep the exact consent and invocation; only an explicit retry submits it. */
+export function saveCleanupSubmission(value: CleanupSubmission) {
+	const checked = cleanupSubmission({ root: session?.root, ...value });
+	const key = cleanupSubmissionKey(checked.name, checked.instance);
+	const raw = sessionStorage.getItem(key);
+	if (
+		raw !== null &&
+		JSON.stringify(cleanupSubmission(JSON.parse(raw))) !==
+			JSON.stringify(checked)
+	)
+		throw new Error(
+			"Check the earlier cleanup submission before replacing its receipt.",
+		);
+	sessionStorage.setItem(
+		key,
+		JSON.stringify({ root: session?.root, ...checked }),
+	);
+	window.dispatchEvent(new Event("factory-creation-cleanup-receipts"));
+}
+
+export function clearCleanupSubmission(value: CleanupSubmission) {
+	const key = cleanupSubmissionKey(value.name, value.instance);
+	const raw = sessionStorage.getItem(key);
+	if (raw !== null) {
+		const previous = cleanupSubmission(JSON.parse(raw));
+		if (
+			previous.review === value.review &&
+			previous.invocation === value.invocation
+		) {
+			sessionStorage.removeItem(key);
+			window.dispatchEvent(new Event("factory-creation-cleanup-receipts"));
+		}
+	}
+}
+
+/** Enumerate only this paired root; unreadable siblings remain recoverable. */
+export function readCleanupSubmissions(name?: string): {
+	values: CleanupSubmission[];
+	errors: string[];
+} {
+	const result: { values: CleanupSubmission[]; errors: string[] } = {
+		values: [],
+		errors: [],
+	};
+	if (!session) return result;
+	const prefix = `factory-manager-creation-cleanup-v1:${session.root}:`;
+	const keys = Array.from({ length: sessionStorage.length }, (_, index) =>
+		sessionStorage.key(index),
+	);
+	for (const selected of keys) {
+		if (
+			!selected?.startsWith(prefix) ||
+			(name && !selected.startsWith(`${prefix}${encodeURIComponent(name)}:`))
+		)
+			continue;
+		try {
+			const value = cleanupSubmission(
+				JSON.parse(sessionStorage.getItem(selected) || "null"),
+			);
+			if (cleanupSubmissionKey(value.name, value.instance) !== selected)
+				throw new Error();
+			result.values.push(value);
+		} catch {
+			result.errors.push(
+				"A saved cleanup receipt is unreadable. Check Jobs; its original record is kept.",
+			);
+		}
+	}
+	return result;
 }
 
 export {

@@ -1,5 +1,5 @@
 """Native creation drafts and jobs using Factory's reservation/cleanup supervisor."""
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import copy
 import hmac
 import json
@@ -229,13 +229,15 @@ def save_draft(application, body):
 
 def draft_record(application, key, revision):
     draft = application.store.get('drafts', identifier(key))
-    if (not draft or draft['name'] != NAMESPACE or draft['instance'] != application.store.identity
-            or draft['revision'] != revision):
+    if (not draft or draft.get('id') != key or draft['name'] != NAMESPACE or draft['instance'] != application.store.identity
+            or type(revision) is not int or type(draft['revision']) is not int or draft['revision'] != revision):
         raise ValueError('This creation draft changed or belongs to another Factory root. Resume its current saved revision before reviewing it; your edits are kept.')
     return draft
 
 
-def compile_draft(application, values, sections=(), entered=None):
+def compile_draft(application, values, sections=(), entered=None, *, for_cleanup=False):
+    if for_cleanup and entered:
+        raise ValueError('Cleanup compiles public creation choices without private credential input.')
     values = safe_values(values)
     name = values.get('name', '')
     if not SANDBOX_NAME.fullmatch(name):
@@ -258,7 +260,7 @@ def compile_draft(application, values, sections=(), entered=None):
             original_providers = options(config.get('options'))['web_access']['providers']
             draft['_source_has_search_keys'] = [p for p, row in original_providers.items() if row['has_key']]
             copy_keys = any(row['section'] == 'copy-search' and row['values'].get('include_source_search_keys') for row in sections)
-            if primary_workspace.agent(values) == 'pi' and copy_keys and draft['_source_has_search_keys']:
+            if not for_cleanup and primary_workspace.agent(values) == 'pi' and copy_keys and draft['_source_has_search_keys']:
                 keys = private_keys(web_access.matching_keys(application.service.search_keys(source), options(config.get('options'))['web_access']))
             target_agent = values.get('primary_agent') or primary_workspace.agent(draft)
             if target_agent != primary_workspace.agent(draft):
@@ -266,7 +268,8 @@ def compile_draft(application, values, sections=(), entered=None):
             draft['_reuse_instance'] = instance
             draft['_reuse_state_revision'] = values['source_revision']
     else:
-        snapshot = creation_defaults.snapshot(include_search_keys=primary_workspace.agent(values) == 'pi')
+        snapshot = (creation_defaults.snapshot(search_status=True, include_search_keys=False) if for_cleanup else
+                    creation_defaults.snapshot(include_search_keys=primary_workspace.agent(values) == 'pi'))
         if values.get('defaults_receipt') != receipt_text(snapshot['receipt']):
             raise creation_defaults.DefaultsChanged('Workstation defaults changed or this draft predates defaults receipts. Copy the saved edits into a new draft to review them with current defaults.')
         defaults = snapshot['values']
@@ -320,9 +323,12 @@ def compile_draft(application, values, sections=(), entered=None):
     previous_providers = previous_providers if isinstance(previous_providers, list) else []
     public_sections = [row for row in sections if not setup.owns(row['section'])]
     if public_sections or entered:
-        creation_choices.apply_sections(draft, profile, public_sections, entered)
+        if for_cleanup:
+            creation_choices.apply_sections(draft, profile, public_sections, {}, require_private=False)
+        else:
+            creation_choices.apply_sections(draft, profile, public_sections, entered)
     if any(setup.owns(row['section']) for row in sections) or draft.get('_hosted_changes'):
-        setup.apply_sections(draft, sections, previous_providers)
+        setup.apply_sections(draft, sections, previous_providers, **({'for_cleanup':True} if for_cleanup else {}))
     draft.pop('_creation_connector_manifests', None)
     draft.pop('_source_has_search_keys', None)
     final = draft['options']['web_access']['providers']
@@ -372,8 +378,26 @@ def compile_draft(application, values, sections=(), entered=None):
     draft['_profile_digest'] = profile['digest']
     draft['_common_digest'] = sandbox.common_profile()['digest']
     cli_lifecycle.validate_draft(draft, application.store.root)
-    draft['_reviewed_inputs'] = creation_choices.package_inputs(draft, profile, previous_providers)
+    draft['_reviewed_inputs'] = (creation_choices.package_inputs(draft, profile, previous_providers, fetch=False)
+                                 if for_cleanup else creation_choices.package_inputs(draft, profile, previous_providers))
     return draft, profile, keys
+
+
+@contextmanager
+def cleanup_draft(application, key, revision):
+    """Compile the same public form without reading or consuming credentials."""
+    row = draft_record(application, key, revision)
+    values, sections = row['sections'][0]['values'], row['sections'][1:]
+    if values.get('import_id'):
+        with archive_import.compiled(application, values, sections, search_keys={}, for_cleanup=True) as (draft, _, record):
+            fingerprint = manager_jobs.digest({'values': values, 'sections': sections,
+                'runtime': record['runtime_revision'], 'inputs': draft['_reviewed_inputs']})
+            yield draft, fingerprint
+    else:
+        draft, _, keys = compile_draft(application, values, sections, for_cleanup=True)
+        if keys:
+            raise ValueError('Cleanup must not hydrate creation credentials.')
+        yield draft, manager_jobs.digest({'values': values, 'sections': sections, 'draft': draft})
 
 
 def review_groups(draft, profile):

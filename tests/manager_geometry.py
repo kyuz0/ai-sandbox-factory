@@ -11,7 +11,7 @@ def settle_disclosures(page):
 
 def assert_action_groups(page):
     """Actions must fit their semantic surface and remain separate hit targets."""
-    groups = page.locator('.library-package .group-actions, .creation-detail .group-actions, .collection-row-actions, .draft-footer, .action-menu, .opening-status')
+    groups = page.locator('.library-package .group-actions, .creation-detail .group-actions, .collection-row-actions, .draft-footer, .cleanup-actions, .action-menu, .opening-status')
     for group in groups.all():
         if not group.is_visible():
             continue
@@ -34,7 +34,8 @@ def assert_action_groups(page):
                 overlap_y = min(rect['y'] + rect['height'], other['y'] + other['height']) - max(rect['y'], other['y'])
                 assert overlap_x <= 1 or overlap_y <= 1, f'Action hit targets overlap: {label}'
             rectangles.append(rect)
-        if 'draft-footer' in (group.get_attribute('class') or '') and len(rectangles) > 1:
+        classes = (group.get_attribute('class') or '').split()
+        if any(name in classes for name in ('draft-footer', 'cleanup-actions')) and len(rectangles) > 1:
             secondary = group.get_by_role('button').first.bounding_box()
             assert secondary and secondary['width'] > 0 and secondary['x'] - surface['x'] <= 24, 'Secondary footer action is stranded away from the left edge'
             primary = group.get_by_role('button').last.bounding_box()

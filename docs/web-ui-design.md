@@ -113,7 +113,7 @@ until it is finished and tested or the owner explicitly changes the scope.
 - Put secondary row actions in a bounded popover that does not change table
   geometry. Support keyboard opening, arrows, Home/End, Escape and outside
   dismissal. Keep its focus ring visible and restore focus on dismissal.
-- Keep card actions inside their card. In persistent footers, keep secondary
+- Keep row actions inside their row or its bounded menu. In persistent footers, keep secondary
   actions together at the left and the primary action at the right. Status text
   sits alongside them on desktop and above them when space is limited. Reserve
   enough scroll space for the actual footer height.

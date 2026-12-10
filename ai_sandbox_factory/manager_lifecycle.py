@@ -170,6 +170,7 @@ def launch(store, job, lock_fd, *, private_input=None):
                 raise ValueError(f'The lifecycle diagnostic {path} must be a private regular file owned by your user. Correct its permissions before starting another review.')
             log.truncate(0)
             module = {'creation': 'ai_sandbox_factory.manager_creation', 'models': 'ai_sandbox_factory.manager_models',
+                      'creation-cleanup': 'ai_sandbox_factory.manager_creation_cleanup',
                       'connection': 'ai_sandbox_factory.manager_connections',
                       'transfer': 'ai_sandbox_factory.manager_transfers',
                       'chat-copy': 'ai_sandbox_factory.manager_chat_copy',

@@ -187,7 +187,7 @@ export function ActionMenu({
 									disabled={disabled}
 									className={action.danger ? "destructive-action" : undefined}
 									onClick={() => {
-										close();
+										close(true);
 										action.onSelect();
 									}}
 								>

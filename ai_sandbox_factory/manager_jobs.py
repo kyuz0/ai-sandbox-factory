@@ -220,7 +220,7 @@ def observe(store, key):
     if job.get('kind') == 'library':
         from . import manager_library
         return manager_library.observe(store, job)
-    if job.get('kind') in ('lifecycle', 'creation', 'models', 'connection', 'service-key', 'transfer', 'chat-copy'):
+    if job.get('kind') in ('lifecycle', 'creation', 'creation-cleanup', 'models', 'connection', 'service-key', 'transfer', 'chat-copy'):
         from . import manager_lifecycle
         return manager_lifecycle.observe(store, job)
     if job['status'] in TERMINAL:

@@ -24,6 +24,7 @@ export function CollectionTable({
 	},
 	searchHint = "Name, description or source…",
 	keepVersionOnNarrow = false,
+	variant = "full",
 }: {
 	label: string;
 	rows: Row[];
@@ -31,6 +32,7 @@ export function CollectionTable({
 	columnLabels?: { name: string; description: string; version: string };
 	searchHint?: string;
 	keepVersionOnNarrow?: boolean;
+	variant?: "full" | "names";
 }) {
 	const id = useId();
 	const [query, setQuery] = useState("");
@@ -106,13 +108,17 @@ export function CollectionTable({
 					<thead>
 						<tr>
 							<th scope="col">{columnLabels.name}</th>
-							<th scope="col" className="collection-description">
-								{columnLabels.description}
-							</th>
-							<th scope="col" className="collection-version">
-								{columnLabels.version}
-							</th>
-							<th scope="col">Actions</th>
+							{variant === "full" && (
+								<>
+									<th scope="col" className="collection-description">
+										{columnLabels.description}
+									</th>
+									<th scope="col" className="collection-version">
+										{columnLabels.version}
+									</th>
+									<th scope="col">Actions</th>
+								</>
+							)}
 						</tr>
 					</thead>
 					<tbody>
@@ -135,17 +141,23 @@ export function CollectionTable({
 										<span className="collection-error">Needs attention</span>
 									) : null}
 								</th>
-								<td className="collection-description">
-									{row.description.length > 160
-										? `${row.description.slice(0, 157)}…`
-										: row.description}
-								</td>
-								<td className="collection-version">
-									{row.versionDisplay ?? row.version}
-								</td>
-								<td>
-									<div className="collection-row-actions">{row.actions}</div>
-								</td>
+								{variant === "full" && (
+									<>
+										<td className="collection-description">
+											{row.description.length > 160
+												? `${row.description.slice(0, 157)}…`
+												: row.description}
+										</td>
+										<td className="collection-version">
+											{row.versionDisplay ?? row.version}
+										</td>
+										<td>
+											<div className="collection-row-actions">
+												{row.actions}
+											</div>
+										</td>
+									</>
+								)}
 							</tr>
 						))}
 					</tbody>
@@ -186,6 +198,7 @@ export function CollectionTable({
 					aria-labelledby={`${id}-details-title`}
 					onCancel={(event) => {
 						event.preventDefault();
+						event.stopPropagation();
 						setDetails(null);
 					}}
 				>

@@ -86,6 +86,7 @@ export interface RequestSummary {
 	status_label?: string;
 }
 export interface Sandbox {
+	creation_instance?: string;
 	name: string;
 	instance?: string;
 	default_client?: "pi" | "browser";

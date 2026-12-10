@@ -91,7 +91,7 @@ def _token(intents, group, target, routing):
     intents[group + ':' + target] = {'group': group, 'target': target, 'routing': routing, 'method': 'token'}
 
 
-def apply_sections(draft, rows, model_config, intents):
+def apply_sections(draft, rows, model_config, intents, *, for_cleanup=False):
     plugins, _ = catalogue(draft)
     settings = options(draft.get('options'))
     selected = list(draft.get('connector_ids', []))
@@ -115,9 +115,10 @@ def apply_sections(draft, rows, model_config, intents):
                 settings['git_identity'] = change['options']['git_identity']
             continue
         write_token = values.pop('write_token', False)
+        public_only = {'require_token':False} if for_cleanup else {}
         prepared = connector_controls.prepare_external(
             {**draft, 'connector_ids': selected, 'connector_operations': grants}, plugin, values,
-            expected_revision=expected, new_connection=True, token_pending=write_token)
+            expected_revision=expected, new_connection=True, token_pending=write_token, **public_only)
         selected = prepared['changes'].get('connector_ids', selected)
         grants = prepared['changes'].get('connector_operations', grants)
         if name in selected and write_token:

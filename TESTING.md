@@ -92,6 +92,27 @@ receipt failure after atomic replacement, process death before the final
 inspection receipt, and retained partial or unrecorded copies.
 
 
+Creation conflict cleanup delegates resource deletion to the native creation
+owner and limits pre-resource cleanup to the exact reserved partial state:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_creation test_manager_creation_cleanup
+.venv/bin/python tests/browser_manager_cleanup_layout.py --output /tmp/factory-web-cleanup-layout
+.venv/bin/python tests/browser_manager_creation_cleanup.py --image CACHED_IMAGE --output /tmp/factory-web-cleanup
+```
+
+Run changed harnesses on minimum and latest supported Python. The layout fixture
+uses explicit synthetic scope without applying it and checks long collections,
+search, paging, details, keyboard focus, consent and responsive modal geometry.
+The native fixture removes only its disposable reviewed resources, retains an
+unrelated container and volume, keeps the mounted form’s private credentials,
+and retries the identical submission after a lost reply. It also recovers partial
+state cleanup after a browser reload while preserving unknown state, host files
+and container resources. The native checks cover changed reservations, directory
+identities and checkpoints, credential-independent public compilation, stale
+resource reviews and exact HTTP receipt recovery.
+
+
 Private service setup uses synthetic credentials and local status checks:
 
 ```sh

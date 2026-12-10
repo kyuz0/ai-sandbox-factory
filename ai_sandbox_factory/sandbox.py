@@ -2546,9 +2546,7 @@ def sandbox_command(args, state, parser):
         from . import creation
         reservation = creation.saved_reservation(state)
         if reservation and not os.path.lexists(state / creation.READY):
-            if not creation.owns(state, reservation):
-                raise ValueError('Creation ownership changed; no resources were removed.')
-            remove_state(state)
+            creation.remove_partial_state(state, reservation)
             print(f'Deleted incomplete creation state for {state.name}. You can create it again.')
             return
         if not (state / 'config.json').exists():

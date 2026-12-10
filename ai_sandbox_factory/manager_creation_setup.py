@@ -215,9 +215,9 @@ def public_values(section, values, form):
     return dict(values)
 
 
-def _intent(group, name, choice, binding, routing, submitted, *, required=False):
+def _intent(group, name, choice, binding, routing, submitted, *, required=False, public_only=False):
     if choice == 'later':
-        if required:
+        if required and not public_only:
             raise ValueError('This hosted connection needs a credential before creation.')
         return {}
     if choice not in ('enter', 'iam'):
@@ -232,13 +232,13 @@ def _intent(group, name, choice, binding, routing, submitted, *, required=False)
         raise ValueError('Name the new key before replacing a saved key.')
     return {'group': group, 'target': name, 'method': choice if choice in ('enter', 'iam') else 'saved',
             'routing': routing, 'binding': binding, 'choice': saved,
-            'records': manager_provider_keys.records(binding, saved)}
+            'records': {} if public_only else manager_provider_keys.records(binding, saved)}
 
 
-def apply_sections(draft, sections, provider_records):
+def apply_sections(draft, sections, provider_records, *, for_cleanup=False):
     if primary_workspace.agent(draft) != 'pi':
         intents = {}
-        services.apply_sections(draft, sections, draft, intents)
+        services.apply_sections(draft, sections, draft, intents, **({'for_cleanup':True} if for_cleanup else {}))
         if intents:
             draft['_setup_credentials'] = intents
         return
@@ -264,7 +264,7 @@ def apply_sections(draft, sections, provider_records):
                 continue
             route = inference.local_route(int(name))
             intent = _intent('local_model_keys', name, values.get('credential', 'later'),
-                             provider_credentials.scope('local', route), route, values)
+                             provider_credentials.scope('local', route), route, values, public_only=for_cleanup)
         else:
             if name == 'local' or name not in names:
                 raise ValueError('This model provider is unavailable. Choose an installed or included provider.')
@@ -290,7 +290,7 @@ def apply_sections(draft, sections, provider_records):
                     item['type'] == 'secret' for item in row['manifest'].get('settings', {}).values()):
                 raise ValueError('This model provider does not declare a credential.')
             intent = _intent('provider_credentials' if binding else 'provider_keys', name,
-                             values.get('credential', 'later'), binding, route or {}, values)
+                             values.get('credential', 'later'), binding, route or {}, values, public_only=for_cleanup)
         if intent:
             intents[section] = intent
     for name, row in hosted.items():
@@ -299,7 +299,7 @@ def apply_sections(draft, sections, provider_records):
         routing = manager_connections.connection(name, row)
         binding = hosted_models.credential_scope({'provider': name, **routing})
         method = 'iam' if routing.get('method') == 'iam' else values.get('credential', 'enter')
-        intents[section] = _intent('hosted', name, method, binding, routing, values, required=True)
+        intents[section] = _intent('hosted', name, method, binding, routing, values, required=True, public_only=for_cleanup)
     draft['model_providers'] = selected
     if hosted:
         draft['_hosted_changes'] = {name: {'provider': name, **manager_connections.connection(name, row)}
@@ -307,7 +307,8 @@ def apply_sections(draft, sections, provider_records):
     else:
         draft.pop('_hosted_changes', None)
     draft.pop('hosted_connections', None)
-    services.apply_sections(draft, sections, _model_config(draft, provider_records), intents)
+    services.apply_sections(draft, sections, _model_config(draft, provider_records), intents,
+                            **({'for_cleanup':True} if for_cleanup else {}))
     if intents:
         draft['_setup_credentials'] = intents
 

@@ -138,7 +138,21 @@ class Application:
             name = row['name']
             request = row.get('settings_request') or {}
             client = {}
-            if config.get('engine') in ('podman', 'docker') and not row.get('creation'):
+            if row.get('creation') == 'interrupted':
+                from . import manager_creation_cleanup
+                try:
+                    with operation_locks.sandbox(name, 'read interrupted creation ownership for'):
+                        try:
+                            generation = manager_creation_cleanup.incomplete_instance(self.store, name)
+                            client = {'creation_instance': generation}
+                        except manager_creation_cleanup.ResourcesReady:
+                            current = self.service.config(name)
+                            from .manager_lifecycle import validate_config
+                            validate_config(current, name)
+                            client = {'instance': self.instance(self.state(name))}
+                except (ValueError, OSError) as error:
+                    client = {'client_error': str(error)}
+            elif config.get('engine') in ('podman', 'docker') and not row.get('creation'):
                 try:
                     with operation_locks.sandbox(name, 'read the selected client for'):
                         state = self.state(name)
@@ -147,7 +161,7 @@ class Application:
                     client = {'client_error': str(error)}
             result.append({'name': name, **client, 'workspace': row.get('workspace', ''),
                            'engine': row.get('engine', config.get('engine', 'Unknown')),
-                           'agent': primary_workspace.agent(config), 'profile': row.get('profile', ''),
+                           'agent': primary_workspace.agent(config) if config.get('engine') in ('podman', 'docker') else '', 'profile': row.get('profile', ''),
                            'status': row.get('dev', 'unknown'), 'creation': row.get('creation'),
                            'error': row.get('error') or row.get('inspection_error'),
                            'request': {key: request[key] for key in
@@ -406,6 +420,26 @@ class Application:
     def creation_followup(self, body):
         from . import manager_creation_followups
         return manager_creation_followups.target(self, body)
+
+    def creation_cleanup_review(self, body, session):
+        from . import manager_creation_cleanup
+        return manager_creation_cleanup.preview_conflicts(self, body, session)
+
+    def creation_cleanup_apply(self, body, session):
+        from . import manager_creation_cleanup
+        return manager_creation_cleanup.apply_conflicts(self, body, session)
+
+    def cleanup_review_metadata(self, key):
+        from . import manager_creation_cleanup
+        return manager_creation_cleanup.metadata(self, key)
+
+    def incomplete_cleanup_review(self, name, body, session):
+        from . import manager_creation_cleanup
+        return manager_creation_cleanup.preview_incomplete(self, name, body, session)
+
+    def incomplete_cleanup_apply(self, name, body, session):
+        from . import manager_creation_cleanup
+        return manager_creation_cleanup.apply_incomplete(self, name, body, session)
 
     def creation_choices(self, body):
         from . import manager_creation
