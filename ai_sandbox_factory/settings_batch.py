@@ -253,10 +253,10 @@ def prepare_profile(service, config, state, values):
                                               'replaced_services', 'retained_volumes', 'shared_with')}}
 
 
-def prepare_forms(service, name, forms, *, discovery=None, editor_private=None):
+def prepare_forms(service, name, forms, *, discovery=None, editor_private=None, search_private=None):
     """Compile one global review from the Web UI or TUI's preserved form drafts."""
     import secrets
-    from . import browser_features, operation_locks, settings_controls
+    from . import browser_features, operation_locks, search_credentials, settings_controls
     if not isinstance(forms, list) or not forms:
         raise ValueError('Choose settings to change before reviewing them.')
     if any(not isinstance(row, dict) or set(row) != {'section', 'values'}
@@ -265,6 +265,9 @@ def prepare_forms(service, name, forms, *, discovery=None, editor_private=None):
     identifiers = [row['section'] for row in forms]
     if len(set(identifiers)) != len(identifiers):
         raise ValueError('A settings section was supplied more than once. Review each section once.')
+    entered = search_credentials.private(search_private) if search_private is not None else {}
+    if any('search-provider:' + name not in identifiers for name in entered):
+        raise ValueError('Each entered Web Search key requires its own displayed provider section.')
     with operation_locks.sandbox(name, 'review settings for'):
         state, config = service.state / name, service.config(name)
         prepared = []
@@ -283,7 +286,10 @@ def prepare_forms(service, name, forms, *, discovery=None, editor_private=None):
             elif key.startswith('skills-candidates:'):
                 value = browser_features.prepare_import(config, discovery, row)
             else:
-                value = settings_controls.prepare(config, state, key, row['values'])
+                fields = row['values']
+                if key.startswith('search-provider:') and key.removeprefix('search-provider:') in entered:
+                    fields = {**fields, 'api_key': entered[key.removeprefix('search-provider:')]}
+                value = settings_controls.prepare(config, state, key, fields)
             prepared.append((key, value))
         plan = preview(service, name, compose(config, state, prepared))
         return {**plan, 'review_groups': grouped_review(plan['groups']), 'id': secrets.token_hex(16)}
@@ -489,17 +495,20 @@ def read_result(state, identifier):
 
 def execute(state, plan, revision, identifier, lock_fd, keys=None, *, manager_job=None, editor_private=None):
     if manager_job:
-        from . import manager_jobs
-        if keys or plan.get('manager_job') != manager_job or identifier != manager_job:
+        from . import manager_jobs, search_credentials
+        if plan.get('manager_job') != manager_job or identifier != manager_job:
             raise ValueError('The web settings execution does not match its independently admitted worker identity.')
         with manager_jobs.execution(state, manager_job, plan, revision) as (publish, binding):
             try:
-                return _execute(state, plan, revision, identifier, lock_fd, keys, publish=publish, manager_binding=binding, editor_private=editor_private)
+                effective = search_credentials.worker_keys(manager_jobs.Store(Path(state).parent), manager_job,
+                                                           {} if keys is None else keys)
+                return _execute(state, plan, revision, identifier, lock_fd, effective, publish=publish, manager_binding=binding, editor_private=editor_private)
             except Exception as error:
                 detail = str(error)
-                for secret in editor_private.values() if isinstance(editor_private, dict) else ():
-                    if isinstance(secret,str) and secret:
-                        detail = detail.replace(secret,'[redacted]')
+                for private in (editor_private, keys):
+                    for secret in private.values() if isinstance(private, dict) else ():
+                        if isinstance(secret, str) and secret:
+                            detail = detail.replace(secret, '[redacted]')
                 if detail != str(error):
                     raise ValueError(detail) from None
                 raise

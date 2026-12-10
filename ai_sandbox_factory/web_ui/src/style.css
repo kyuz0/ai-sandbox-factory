@@ -212,6 +212,14 @@
 	gap: 14px;
 	z-index: 2;
 }
+:where(
+	.main-content:has(> .navigation-notice, > .error, > .opening-status)
+		> .top-actions
+) {
+	position: static;
+	justify-content: flex-end;
+	margin-bottom: 16px;
+}
 :where(.requests-button) {
 	font-weight: 600;
 }

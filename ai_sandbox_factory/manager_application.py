@@ -167,6 +167,9 @@ class Application:
                 if fields[field].get('network_endpoint'):
                     from . import model_providers
                     model_providers.public_endpoint(value, fields[field]['label'])
+                if key.startswith('search-provider:') and field == 'endpoint':
+                    from . import web_access
+                    web_access.provider_settings(key.removeprefix('search-provider:'), {'endpoint':value})
                 if kind in ('select', 'multi') and choices and not (key == 'prompt' and field == 'prompt_choice'):
                     allowed = {choice[1] for choice in choices}
                     if any(item not in allowed for item in (value if kind == 'multi' else [value])):
@@ -202,26 +205,28 @@ class Application:
         return value
 
     def preview(self, name, body, session):
-        if not {'instance','sections'} <= body.keys() or body.keys() - {'instance','sections','editor_private'}:
+        if not {'instance','sections'} <= body.keys() or body.keys() - {'instance','sections','editor_private','search_private'}:
             raise ValueError('Review requires the sandbox instance and all changed sections.')
-        from . import editor_controls, manager_connections
+        from . import editor_controls, manager_connections, search_credentials
         private = editor_controls.private(body.get('editor_private'))
+        entered = search_credentials.private(body.get('search_private', {}))
         identifier(body['instance'])
         with self.sandbox(name, body['instance']) as (state, generation, config):
             sections = self.safe_sections(config, state, body['sections'])
             if not sections:
                 raise ValueError('Change at least one setting before reviewing it.')
-            plan = settings_batch.prepare_forms(self.service, name, sections, **({'editor_private':private} if private else {}))
+            plan = settings_batch.prepare_forms(self.service, name, sections, **({'editor_private':private} if private else {}),
+                                                **({'search_private':entered} if entered else {}))
             prepared_private = plan.pop('editor_private', {})
             if private and 'editor' not in plan:
                 raise ValueError('An editor password requires a reviewed editor change. The other draft fields were kept.')
-            if plan.get('web_keys'):
-                raise ValueError('Credential changes require the dedicated credential form; they cannot enter a saved settings review.')
+            effective_keys = plan.pop('web_keys', {})
             record = {'id': plan['id'], 'root': self.store.identity, 'name': name,
                       'instance': generation, 'revision': plan['revision'], 'plan': plan,
                       'session': manager_jobs.session_identity(session),
                       'operation_digest': manager_jobs.digest(manager_jobs.executable(plan)),
                       'created': time.time()}
+            search_credentials.record(self, record, effective_keys, entered)
             if prepared_private:
                 record['editor_commitment'] = manager_connections.commitment(
                     manager_connections.verifier(self, plan['id']), record['operation_digest'], prepared_private)
@@ -230,7 +235,7 @@ class Application:
 
     def apply(self, name, body, session):
         public_fields = {'review','invocation','instance'}
-        if not public_fields <= body.keys() or body.keys() - (public_fields | {'editor_private'}):
+        if not public_fields <= body.keys() or body.keys() - (public_fields | {'editor_private', 'search_private'}):
             raise ValueError('Apply requires the exact review, invocation and sandbox instance IDs.')
         for field in public_fields:
             identifier(body[field])
@@ -249,7 +254,7 @@ class Application:
                 settings_plan.check(state, saved['revision'])
                 if (state / 'profile-preparation').exists():
                     raise ValueError('Finish the interrupted profile replacement before applying these settings, then review them again.')
-                from . import editor_controls, manager_connections
+                from . import editor_controls, manager_connections, search_credentials
                 private = editor_controls.private(body.get('editor_private'))
                 envelope = dict(private)
                 if saved.get('editor_commitment') is not None:
@@ -259,15 +264,24 @@ class Application:
                     envelope['verifier'] = verifier.hex()
                 elif private:
                     raise ValueError('This review does not set an editor password. Review its password action again; no change was started.')
-                settings_batch.preview(self.service, name, {**saved['plan'], 'editor_private':private})
+                entered = search_credentials.private(body.get('search_private', {}))
+                search_verifier = manager_connections.verifier(self, review) if saved.get('search_commitment') else b''
+                keys = search_credentials.checked_keys(saved, entered, search_verifier)
+                search_handoff = {**entered, 'verifier':search_verifier.hex()} if search_verifier else {}
+                settings_batch.preview(self.service, name, {**saved['plan'], 'editor_private':private, 'web_keys':keys})
                 job, created = manager_jobs.admit(self.store, review, invocation, fingerprint, saved)
                 if not created:
                     return manager_jobs.public(job)
                 try:
                     settings_jobs.start_job(state, saved['plan'], lock_fd=slot, identifier=review, manager_job=review,
-                                            **({'editor_private':envelope} if envelope else {}))
+                                            **({'editor_private':envelope} if envelope else {}),
+                                            **({'search_handoff':search_handoff} if search_handoff else {}))
                 except Exception as error:
-                    manager_jobs.dispatch_error(self.store, review, error)
+                    diagnostic = str(error)
+                    for secret in (*search_handoff.values(), *envelope.values()):
+                        if secret:
+                            diagnostic = diagnostic.replace(secret, '[redacted]')
+                    manager_jobs.dispatch_error(self.store, review, diagnostic)
                 return manager_jobs.public(self.store.get('jobs', review))
 
     def request_status(self, name, key):

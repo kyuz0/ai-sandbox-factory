@@ -87,6 +87,10 @@ def check(output):
                     draft_id = rejected.request.post_data_json['id']
                     rejected.fulfill(status=503, json={'error': 'Synthetic draft storage unavailable'})
                     expect(page.get_by_role('status').filter(has_text='Navigation paused')).to_be_visible()
+                    notice = page.get_by_role('status').filter(has_text='Navigation paused').bounding_box()
+                    requests = page.get_by_role('button', name='Requests', exact=True).bounding_box()
+                    assert notice and requests and notice['width'] > 0 and requests['width'] > 0
+                    assert notice['y'] >= requests['y'] + requests['height'], 'Global feedback overlaps Requests'
                     expect(page.get_by_label('Memory limit', exact=True)).to_have_value('9g')
                     page.unroute('**/api/sandboxes/example/draft')
                     with page.expect_response(lambda response: response.request.method == 'POST' and response.url.endswith('/draft')

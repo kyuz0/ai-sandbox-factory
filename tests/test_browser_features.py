@@ -56,6 +56,20 @@ class Features(unittest.TestCase):
         self.assertEqual(replaced['changes'], {})
         self.assertEqual(replaced['web_keys'], {'brave':'replacement-secret'})
 
+    def test_key_review_names_the_effective_destination_for_new_and_existing_providers(self):
+        endpoint = 'https://search.example.test/v1/responses'
+        added = self.search('openai', dict(included=True, endpoint=endpoint, api_key='synthetic-destination-key'))
+        destination = [row for row in added['summary'] if row['label'] == 'Credential destination']
+        self.assertEqual([row['after'] for row in destination], [endpoint])
+        self.assertEqual([row['after'] for row in added['summary'] if row['label'] == 'API key'], ['Save'])
+        self.assertNotIn('synthetic-destination-key', json.dumps(added['summary']))
+        self.config['options'] = added['changes']['options']
+        rotated = self.search('openai', dict(api_key='synthetic-rotation'))
+        self.assertEqual([row['after'] for row in rotated['summary'] if row['label'] == 'Credential destination'], [endpoint])
+        self.assertEqual([row['after'] for row in rotated['summary'] if row['label'] == 'API key'], ['Replace'])
+        standard = self.search('brave', dict(included=True, api_key='synthetic-standard'))
+        self.assertEqual([row['after'] for row in standard['summary'] if row['label'] == 'Credential destination'], ['api.search.brave.com'])
+
     def test_endpoint_changes_clear_the_old_key_and_explicit_removal_is_supported(self):
         self.config['options']['web_access'] = features.web_access.settings(dict(enabled=True,mode='openai',providers={
             'openai':dict(endpoint='https://old.example/responses',has_key=True)}))

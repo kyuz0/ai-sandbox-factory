@@ -35,8 +35,9 @@ def web_search(config):
             fields.append(field('model', 'Search model', value=row['model']))
         if name != 'searxng':
             fields.append(field('api_key', 'API key', 'password',
+                                secret=True,
                                 placeholder='Key saved · leave empty to keep it' if row['has_key'] else '',
-                                help='Leave empty to keep the saved key for this endpoint.'))
+                                help='Leave empty to keep the saved key for this endpoint. Entered keys stay only in this tab until Apply and are not stored in drafts.'))
             if row['has_key']:
                 fields.append(field('remove_key', 'Remove saved API key', 'checkbox', False))
         child = dict(id='search-provider:' + name, label=label, icon='search', fields=fields,
@@ -123,8 +124,11 @@ def prepare_search(config, section, values):
                 if previous[key_name] != row[key_name]:
                     summary.append(dict(label=title,type='text',before=previous[key_name] or 'Default',after=row[key_name] or 'Default'))
         if keys or clear_keys:
+            if keys.get(name):
+                summary.append(dict(label='Credential destination', type='text', before='',
+                    after=row['endpoint'] or web_access.SERVICES[name][2].rsplit(':', 1)[0]))
             summary.append(dict(label='API key', type='text', before='Saved' if previous and previous['has_key'] else 'Not saved',
-                                after='Replace' if keys.get(name) else 'Remove'))
+                                after=('Replace' if previous and previous['has_key'] else 'Save') if keys.get(name) else 'Remove'))
         if previous and included and keys:
             # web-key owns credential status and refreshes the live gateway.
             # A key change alone needs no image or container replacement.

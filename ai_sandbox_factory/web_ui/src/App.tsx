@@ -25,6 +25,7 @@ import { ConnectionsView } from "./ConnectionsView";
 import { CreationView } from "./CreationView";
 import { DiagnosticsView } from "./DiagnosticsView";
 import { JobsView } from "./JobsView";
+import { KeepEditing } from "./LeavePasswords";
 import { LibraryView } from "./LibraryView";
 import { type LifecycleAction, LifecycleView } from "./LifecycleView";
 import { ModelsView } from "./ModelsView";
@@ -220,6 +221,7 @@ export function App() {
 			setNote("");
 		} catch (reason) {
 			if (owner !== selectionRequest.current) return;
+			if (reason instanceof KeepEditing) return;
 			const message = reason instanceof Error ? reason.message : String(reason);
 			if (phase === "load" && typeof next === "function") {
 				failedSelection.current = next;

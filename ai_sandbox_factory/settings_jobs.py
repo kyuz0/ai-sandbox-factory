@@ -91,7 +91,10 @@ def claim_slot(state):
         yield lock.fileno()
 
 
-def start_job(state, plan, *, lock_fd=None, identifier=None, request_binding=None, manager_job=None, editor_private=None):
+def start_job(state, plan, *, lock_fd=None, identifier=None, request_binding=None, manager_job=None, editor_private=None,
+              search_handoff=None):
+    if search_handoff is not None and (not manager_job or request_binding or plan.get('web_keys')):
+        raise ValueError('Private Web Search handoff requires its independently admitted settings job.')
     path = directory(state)
     with ExitStack() as scope:
         scope.enter_context(operation_locks.sandbox(Path(state).name, 'start the settings update for'))
@@ -143,7 +146,8 @@ def start_job(state, plan, *, lock_fd=None, identifier=None, request_binding=Non
                     raise
                 handoff = True
                 try:
-                    process.stdin.write(json.dumps({'keys':plan.get('web_keys', {}),'remove':plan.get('clear_keys',[]),
+                    process.stdin.write(json.dumps({'keys':plan.get('web_keys', {}) if search_handoff is None else search_handoff,
+                                                    'remove':plan.get('clear_keys',[]),
                                                     'editor_private':plan.get('editor_private',{}) if editor_private is None else editor_private}))
                 finally:
                     process.stdin.close()
@@ -254,12 +258,13 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=(), *, manager_job=N
             changes_file = path / 'changes.json'
             changes = json.loads(changes_file.read_text()) if request.get('operation', 'update') in ('update', 'batch') and changes_file.exists() else None
             if manager_job or request.get('manager_job'):
-                from . import manager_jobs
+                from . import manager_jobs, search_credentials
                 if (not manager_job or request.get('manager_job') != manager_job or job['id'] != manager_job
-                        or binding or job.get('request_id') or request.get('settings_request') or keys
+                        or binding or job.get('request_id') or request.get('settings_request')
                         or list(clear_keys) != request.get('clear_keys', [])):
                     raise ValueError('The web worker authority does not match its admitted job. Review the current settings before retrying.')
-                manager_jobs.verify(state, manager_job, {**request, 'changes': changes}, revision)
+                store = manager_jobs.verify(state, manager_job, {**request, 'changes': changes}, revision)
+                search_credentials.worker_keys(store, manager_job, keys)
             if binding or job.get('request_id') or request.get('settings_request'):
                 if editor_private:
                     raise ValueError('Settings-request authority cannot carry editor credentials. No changes were started.')

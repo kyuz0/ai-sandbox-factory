@@ -126,6 +126,33 @@ export function changedCategories(
 	);
 	return new Set(forms.map((form) => lookup.get(form.section) || ""));
 }
+
+/** Persist only the public provider choice for a key entered in this tab. */
+export function withSearchKeyForms(
+	controls: Control[],
+	forms: Form[],
+	providers: string[],
+): Form[] {
+	const result = forms.map((form) => ({ ...form, values: { ...form.values } }));
+	for (const provider of providers) {
+		const section = `search-provider:${provider}`;
+		const control = flatten(controls).find((row) => row.id === section);
+		if (!control?.fields.some((field) => field.key === "api_key")) continue;
+		const form = result.find((row) => row.section === section);
+		if (form) {
+			form.values = { included: true, ...form.values };
+		} else {
+			result.push({
+				section,
+				values: {
+					included: true,
+					settings_revision: control.settings_revision || "",
+				},
+			});
+		}
+	}
+	return result;
+}
 export function selectedMembers(
 	values: string[],
 	members: string[],

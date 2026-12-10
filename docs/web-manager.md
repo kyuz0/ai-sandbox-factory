@@ -154,6 +154,13 @@ home. A reviewed folder that changes location requires a fresh review.
 Open a sandbox’s **Settings**, edit any supported areas, then choose **Review all
 changes**. Switching areas keeps the draft. The review groups current and proposed
 values across every changed area, using the same compiler as terminal settings.
+
+Under **Network and Web Search**, enter a provider’s API key in its password
+field. Review shows the credential destination and whether the key will be saved,
+replaced or removed. Keys remain only in that tab until Apply; saved drafts,
+reviews and Jobs never contain them. Resuming another draft or leaving the form
+asks before clearing entered credentials. Reenter replacement keys when resuming
+a saved draft. Key-only changes keep the main sandbox running.
 **Back to editing** keeps the edits. **Apply all changes** starts one background
 settings job and opens Jobs. Closing the browser or stopping the web controller
 does not cancel that admitted job. Its result and confirmed steps remain under

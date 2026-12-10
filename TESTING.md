@@ -87,6 +87,20 @@ stale prompt reviews, partial completion, publication and restoration failures,
 and uncertain receipts without replay. The process regressions separately force
 cancellation, supervisor death, cleanup failure and late terminal publication.
 
+Web Search key controls use the native credential stages in the combined review:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_search_credentials test_browser_features test_settings_batch test_settings_requests test_manager_jobs
+.venv/bin/python tests/browser_manager_search_keys.py --output /tmp/factory-web-search-keys
+```
+
+Run both on minimum and latest supported Python. The browser fixture owns one
+disposable sandbox and checks combined settings/key Apply, key-only replacement
+and removal without container replacement, exact retry after a lost reply,
+distinct-endpoint draft recovery, private-input retention, and narrow layout.
+It verifies that public drafts, reviews and jobs contain no entered keys and
+removes its containers and private state. It sends no search or inference request.
+
 Advisor permission controls use the native companion schema:
 
 ```sh

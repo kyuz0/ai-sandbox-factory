@@ -2,7 +2,7 @@ import { ArrowLeft } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { APIError, api, newID } from "./api";
 import { DraftQueue } from "./draftQueue";
-import { LeavePasswords } from "./LeavePasswords";
+import { KeepEditing, LeavePasswords } from "./LeavePasswords";
 import { DiscardDialog } from "./SettingsView";
 import type { Draft, Job, Values } from "./types";
 import { useFooterSpace } from "./useFooterSpace";
@@ -174,8 +174,7 @@ export function ConnectionsView({
 				let resolve!: () => void, reject!: () => void;
 				const promise = new Promise<void>((yes, no) => {
 					resolve = yes;
-					reject = () =>
-						no(new Error("Your entered credentials remain in this form."));
+					reject = () => no(new KeepEditing());
 				});
 				leave.current = { promise, resolve, reject };
 				setLeaving(true);

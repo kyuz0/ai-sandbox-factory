@@ -5,6 +5,7 @@ import {
 	equal,
 	groupSummary,
 	selectedMembers,
+	withSearchKeyForms,
 } from "./forms";
 import type { Control, Field } from "./types";
 
@@ -70,6 +71,43 @@ it("collapsed groups describe toggles, rows and instructions without revealing p
 });
 
 describe("combined draft contract", () => {
+	it("records key-only provider intent without putting credentials in the draft", () => {
+		const provider: Control = {
+			id: "search-provider:brave",
+			label: "Brave",
+			category: "network-settings",
+			settings_revision: "shown-search",
+			fields: [
+				{ key: "included", label: "Include", type: "checkbox", value: true },
+				{
+					key: "api_key",
+					label: "API key",
+					type: "password",
+					secret: true,
+					value: "",
+				},
+			],
+		};
+		const original = changedForms([provider], {
+			[provider.id]: { api_key: "synthetic-private" },
+		});
+		expect(original).toEqual([]);
+		expect(withSearchKeyForms([provider], original, ["brave"])).toEqual([
+			{
+				section: provider.id,
+				values: { included: true, settings_revision: "shown-search" },
+			},
+		]);
+		expect(original).toEqual([]);
+		const removal = [
+			{
+				section: provider.id,
+				values: { included: false, settings_revision: "old" },
+			},
+		];
+		expect(withSearchKeyForms([provider], removal, ["brave"])).toEqual(removal);
+		expect(withSearchKeyForms([provider], [], ["unknown"])).toEqual([]);
+	});
 	it("Add provider stages its explicit membership even when the shared form defaults to included", () => {
 		const provider: Control = {
 			id: "search-provider:searxng",

@@ -3,8 +3,13 @@ import { type RefObject, useEffect, useRef, useState } from "react";
 import { api, newID } from "./api";
 import { DraftQueue } from "./draftQueue";
 import { ControlFields } from "./Fields";
-import { changedCategories, changedForms, display } from "./forms";
-import { LeavePasswords } from "./LeavePasswords";
+import {
+	changedCategories,
+	changedForms,
+	display,
+	withSearchKeyForms,
+} from "./forms";
+import { KeepEditing, LeavePasswords } from "./LeavePasswords";
 import type {
 	Draft,
 	Job,
@@ -81,7 +86,7 @@ export function DiscardDialog({
 				This removes the {kind} draft for {name}. Other drafts and saved sandbox
 				settings are kept.
 				{hasPrivatePassword
-					? " This also clears the new editor password from this form."
+					? " This also clears entered credentials from this form."
 					: ""}
 			</p>
 			{error ? (
@@ -140,12 +145,15 @@ export function SettingsView({
 	const [discardError, setDiscardError] = useState("");
 	const [password, setPassword] = useState("");
 	const privatePassword = useRef("");
+	const [searchKeys, setSearchKeys] = useState<Record<string, string>>({});
+	const privateSearch = useRef<Record<string, string>>({});
 	const submitted = useRef(false);
 	const [leaving, setLeaving] = useState(false);
 	const leave = useRef<{
 		promise: Promise<void>;
 		resolve: () => void;
 		reject: () => void;
+		scope: "all" | "editor";
 	} | null>(null);
 	const footer = useFooterSpace();
 	const [savedDrafts, setSavedDrafts] = useState(data.drafts);
@@ -171,7 +179,25 @@ export function SettingsView({
 			},
 		);
 	const writer = queue.current;
-	const forms = changedForms(data.controls, edits);
+	const forms = withSearchKeyForms(
+		data.controls,
+		changedForms(data.controls, edits),
+		Object.keys(searchKeys),
+	);
+	const displayEdits: Record<string, Values> = {
+		...edits,
+		editor: { ...edits.editor, password },
+	};
+	for (const [provider, key] of Object.entries(searchKeys)) {
+		const section = `search-provider:${provider}`;
+		displayEdits[section] = { ...edits[section], api_key: key };
+	}
+	const publicForms = () =>
+		withSearchKeyForms(
+			data.controls,
+			changedForms(data.controls, editSnapshot.current),
+			Object.keys(privateSearch.current),
+		);
 	const categories = changedCategories(data.controls, forms);
 	const changes = forms.reduce(
 		(sum, form) =>
@@ -182,20 +208,25 @@ export function SettingsView({
 	);
 	const active = data.categories.find((category) => category.id === area);
 	const controls = data.controls.filter((control) => control.category === area);
+	function confirmCredentials(scope: "all" | "editor") {
+		if (!leave.current) {
+			let resolve!: () => void, reject!: () => void;
+			const promise = new Promise<void>((yes, no) => {
+				resolve = yes;
+				reject = () => no(new KeepEditing());
+			});
+			leave.current = { promise, resolve, reject, scope };
+			setLeaving(true);
+		}
+		return leave.current.promise;
+	}
 	guard.current = async () => {
 		await writer.flush();
-		if (!submitted.current && privatePassword.current) {
-			if (!leave.current) {
-				let resolve!: () => void, reject!: () => void;
-				const promise = new Promise<void>((yes, no) => {
-					resolve = yes;
-					reject = () =>
-						no(new Error("Your editor password remains in this form."));
-				});
-				leave.current = { promise, resolve, reject };
-				setLeaving(true);
-			}
-			await leave.current.promise;
+		if (
+			!submitted.current &&
+			(privatePassword.current || Object.keys(privateSearch.current).length)
+		) {
+			await confirmCredentials("all");
 		}
 	};
 
@@ -205,7 +236,9 @@ export function SettingsView({
 			if (
 				writer.pending ||
 				writer.failure ||
-				(!submitted.current && privatePassword.current)
+				(!submitted.current &&
+					(privatePassword.current ||
+						Object.keys(privateSearch.current).length))
 			) {
 				event.preventDefault();
 				event.returnValue = "";
@@ -220,6 +253,17 @@ export function SettingsView({
 	}, [writer]);
 
 	function change(section: string, key: string, value: Value) {
+		if (section.startsWith("search-provider:") && key === "api_key") {
+			const provider = section.slice("search-provider:".length);
+			const next = { ...privateSearch.current };
+			if (value) next[provider] = String(value);
+			else delete next[provider];
+			privateSearch.current = next;
+			setSearchKeys(next);
+			editVersion.current += 1;
+			writer.queue(publicForms());
+			return;
+		}
 		if (section === "editor" && key === "password") {
 			privatePassword.current = String(value);
 			setPassword(String(value));
@@ -233,7 +277,7 @@ export function SettingsView({
 		editSnapshot.current = next;
 		editVersion.current += 1;
 		setEdits(next);
-		writer.queue(changedForms(data.controls, next));
+		writer.queue(publicForms());
 	}
 	function editorPrivate() {
 		const control = data.controls.find((control) => control.id === "editor");
@@ -256,6 +300,10 @@ export function SettingsView({
 		if (confirmed) {
 			privatePassword.current = "";
 			setPassword("");
+			if (current?.scope === "all") {
+				privateSearch.current = {};
+				setSearchKeys({});
+			}
 			current?.resolve();
 		} else current?.reject();
 	}
@@ -264,7 +312,8 @@ export function SettingsView({
 		const owner = ++action.current;
 		setBusy(true);
 		try {
-			await writer.flush();
+			await guard.current?.();
+			if (!mounted.current || owner !== action.current) return;
 			const saved = await api<Draft>(`/api/drafts/${id}`);
 			if (!mounted.current || owner !== action.current) return;
 			if (saved.instance !== data.instance)
@@ -279,6 +328,7 @@ export function SettingsView({
 			setEdits(values);
 			setError("");
 		} catch (reason) {
+			if (reason instanceof KeepEditing) return;
 			if (mounted.current && owner === action.current) setError(String(reason));
 		} finally {
 			if (mounted.current && owner === action.current) setBusy(false);
@@ -291,12 +341,15 @@ export function SettingsView({
 		try {
 			await writer.flush();
 			const version = editVersion.current;
-			const sections = changedForms(data.controls, editSnapshot.current);
+			const sections = publicForms();
 			const next = await api<Review>(
 				`/api/sandboxes/${encodeURIComponent(data.name)}/preview`,
 				{
 					instance: data.instance,
 					sections,
+					...(Object.keys(privateSearch.current).length
+						? { search_private: { ...privateSearch.current } }
+						: {}),
 					...(Object.keys(editorPrivate()).length
 						? { editor_private: editorPrivate() }
 						: {}),
@@ -329,8 +382,9 @@ export function SettingsView({
 		setSubmitting(true);
 		try {
 			if (privatePassword.current && !Object.keys(editorPrivate()).length) {
-				await guard.current?.();
+				await confirmCredentials("editor");
 			}
+			if (!mounted.current || owner !== action.current) return;
 			attempted = true;
 			const job = await api<Job>(
 				`/api/sandboxes/${encodeURIComponent(data.name)}/apply`,
@@ -338,6 +392,9 @@ export function SettingsView({
 					review: submission.review,
 					invocation: submission.id,
 					instance: data.instance,
+					...(Object.keys(privateSearch.current).length
+						? { search_private: { ...privateSearch.current } }
+						: {}),
 					...(Object.keys(editorPrivate()).length
 						? { editor_private: editorPrivate() }
 						: {}),
@@ -347,9 +404,12 @@ export function SettingsView({
 				submitted.current = true;
 				privatePassword.current = "";
 				setPassword("");
+				privateSearch.current = {};
+				setSearchKeys({});
 				onJob(job);
 			}
 		} catch (reason) {
+			if (reason instanceof KeepEditing) return;
 			if (mounted.current && owner === action.current)
 				setError(
 					`${reason instanceof Error ? reason.message : String(reason)} Your draft is kept.${attempted ? " Retrying this submission checks the same invocation; it does not start another copy. You can also check Jobs." : ""}`,
@@ -378,6 +438,8 @@ export function SettingsView({
 			setEdits({});
 			privatePassword.current = "";
 			setPassword("");
+			privateSearch.current = {};
+			setSearchKeys({});
 			setDiscard(false);
 		} catch (reason) {
 			if (mounted.current && owner === action.current)
@@ -517,7 +579,7 @@ export function SettingsView({
 									sandbox={{ name: data.name, instance: data.instance }}
 									key={control.id}
 									control={control}
-									edits={{ ...edits, editor: { ...edits.editor, password } }}
+									edits={displayEdits}
 									onChange={change}
 								/>
 							))
@@ -569,13 +631,15 @@ export function SettingsView({
 								) : (
 									<Check size={18} />
 								)}
-								{saving
-									? "Saving draft…"
-									: saveError
-										? "Draft save needs attention"
-										: draftInfo.revision
-											? "Draft saved on this computer"
-											: "Edits are saved on this computer"}
+								{Object.keys(searchKeys).length
+									? "API keys remain only in this tab"
+									: saving
+										? "Saving draft…"
+										: saveError
+											? "Draft save needs attention"
+											: draftInfo.revision
+												? "Draft saved on this computer"
+												: "Public edits are saved on this computer"}
 							</span>
 						</div>
 						<button
@@ -601,7 +665,9 @@ export function SettingsView({
 			</footer>
 			{discard ? (
 				<DiscardDialog
-					hasPrivatePassword={Boolean(password)}
+					hasPrivatePassword={Boolean(
+						password || Object.keys(searchKeys).length,
+					)}
 					name={data.name}
 					error={discardError}
 					busy={busy}
@@ -611,7 +677,21 @@ export function SettingsView({
 			) : null}
 			{leaving ? (
 				<LeavePasswords
-					description="Your editor password will be cleared from this form. Your saved settings draft is kept, and you can reenter the password later."
+					title={
+						leave.current?.scope === "editor"
+							? "Clear unused editor password?"
+							: undefined
+					}
+					confirmLabel={
+						leave.current?.scope === "editor"
+							? "Clear unused password and apply"
+							: undefined
+					}
+					description={
+						leave.current?.scope === "editor"
+							? "The editor password is not part of this review. Clear that unused password and apply the reviewed changes. Your reviewed Web Search keys are kept for Apply."
+							: "Entered editor passwords and Web Search API keys will be cleared from this form. Your saved nonsecret settings draft is kept, and you can reenter credentials later."
+					}
 					onKeep={() => finishLeave(false)}
 					onLeave={() => finishLeave(true)}
 				/>

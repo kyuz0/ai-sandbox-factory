@@ -1,13 +1,23 @@
 import { useEffect, useRef } from "react";
 
+export class KeepEditing extends Error {
+	constructor() {
+		super("Your entered credentials remain in this form.");
+	}
+}
+
 export function LeavePasswords({
 	onKeep,
 	onLeave,
 	description = "Your API key or AWS password fields will be cleared from this form. Your saved connection draft is kept, and you can reenter credentials later.",
+	title = "Leave entered credentials behind?",
+	confirmLabel = "Leave without passwords",
 }: {
 	onKeep: () => void;
 	onLeave: () => void;
 	description?: string;
+	title?: string;
+	confirmLabel?: string;
 }) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	useEffect(() => {
@@ -30,14 +40,14 @@ export function LeavePasswords({
 				onKeep();
 			}}
 		>
-			<h2 id="leave-passwords-title">Leave entered credentials behind?</h2>
+			<h2 id="leave-passwords-title">{title}</h2>
 			<p>{description}</p>
 			<div className="modal-actions">
 				<button type="button" onClick={onKeep}>
 					Keep editing
 				</button>
 				<button type="button" onClick={onLeave}>
-					Leave without passwords
+					{confirmLabel}
 				</button>
 			</div>
 		</dialog>
