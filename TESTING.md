@@ -34,6 +34,9 @@ and image-planning jobs run this same gate in fresh environments before their
 dependent test shards or image builds. Keep the environment until its checks
 finish, then remove only that disposable directory. Run the gate on the declared
 minimum and latest supported Python when changing test setup or the runner.
+Before pushing a release candidate, run the complete suite locally with
+`tests/check_button_heights.py` on both versions, using `--shard` if needed.
+Focused checks do not replace this final local run.
 
 These suites use fixtures without account credentials. For macOS, put fixtures
 under your home directory so Podman Machine can share them:

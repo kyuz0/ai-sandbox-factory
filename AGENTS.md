@@ -331,6 +331,10 @@ stop preflight before selected tests, test shards or image builds run. Correct
 the declared dependencies or fixture contract; do not weaken collection or add
 manual package installs to hide the failure. Only the owner's explicit permission
 can waive this gate. Reuse the existing preflight jobs; do not add CI jobs.
+Before pushing a release candidate, run the complete Python suite locally through
+the existing geometry runner on the declared minimum and latest Python, using
+the declared test setup. Focused checks do not replace this final suite. Remote
+CI confirms that candidate; it must not be the first execution of its Python tests.
 
 - Test runners must own their imports and default discovery independently of the
   caller's working directory or installed checkout. Empty discovery and empty

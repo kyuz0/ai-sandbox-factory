@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from ai_sandbox_factory import (activity, manager_jobs, prompt_controls, prompt_library,
-                                runtime_context, sandbox, settings_batch, settings_requests)
+                                runtime_context, sandbox, settings_batch, settings_jobs, settings_requests)
 from ai_sandbox_factory.sandbox_options import write_json
 import test_manager as fixture
 
@@ -127,21 +127,26 @@ class Prompts(unittest.TestCase):
             self.app.preview('example', {'instance': instance, 'sections': sections}, 'session')
         self.assertEqual(self.app.draft(draft['id'])['sections'], sections)
 
-    def admit(self, plan):
-        key = secrets.token_hex(16)
-        plan = {**plan, 'manager_job': key}
-        saved = {'name':'example', 'instance':self.app.settings('example')['instance'],
-                 'revision':plan['revision'], 'plan':plan,
-                 'operation_digest':manager_jobs.digest(manager_jobs.executable(plan))}
-        manager_jobs.admit(self.app.store, key, secrets.token_hex(16), 'synthetic-fingerprint', saved)
-        return key, plan
+    def admit(self, values, extra=()):
+        instance = self.app.settings('example')['instance']
+        sections = [{'section': 'prompt', 'values': values}, *extra]
+        review = self.app.preview('example', {'instance': instance, 'sections': sections}, 'session')
+        key = review['id']
+        body = {'instance': instance, 'review': key, 'invocation': secrets.token_hex(16)}
+        # The test invokes the admitted worker itself at the intended failure boundary.
+        with patch.object(settings_jobs, 'start_job', autospec=True) as start:
+            job = self.app.apply('example', body, 'session')
+        self.assertEqual(job['status'], 'admitted')
+        start.assert_called_once()
+        self.assertEqual(start.call_args.kwargs['identifier'], key)
+        self.assertEqual(start.call_args.kwargs['manager_job'], key)
+        return key, {**start.call_args.args[1], 'manager_job': key}
 
     def test_failed_prompt_restoration_is_uncertain_in_both_receipts_without_replay(self):
         prompt_library.assign(self.state, self.current)
         target = {'name':'New copy', 'text':'New instructions may be active.'}
-        plan = self.plan({'prompt_choice':'custom', 'prompt_name':target['name'], 'prompt_text':target['text']},
-                         [{'section':'resources', 'values':{'memory':'12g'}}])
-        key, plan = self.admit(plan)
+        key, plan = self.admit({'prompt_choice':'custom', 'prompt_name':target['name'], 'prompt_text':target['text']},
+                               [{'section':'resources', 'values':{'memory':'12g'}}])
         durable = prompt_library.durable_json
         def restore_failure(path, value):
             if value == self.current:
@@ -171,7 +176,7 @@ class Prompts(unittest.TestCase):
                 settings_batch.execute(self.state, plan, plan['revision'], key, 0, manager_job=key)
 
     def test_activity_failure_keeps_prompt_stage_completed_in_both_receipts(self):
-        key, plan = self.admit(self.plan({'prompt_choice':self.choice()}))
+        key, plan = self.admit({'prompt_choice':self.choice()})
         with patch.object(activity, 'record', side_effect=OSError('Synthetic activity timestamp write failure')):
             with self.assertRaisesRegex(ValueError, 'prompt add-on was saved'):
                 settings_batch.execute(self.state, plan, plan['revision'], key, 0, manager_job=key)
@@ -198,8 +203,8 @@ class Prompts(unittest.TestCase):
                         failed['reference'] = True
                         raise OSError('Synthetic reference restoration failure')
                     return write(path, text)
-                key, plan = self.admit(self.plan({'prompt_choice':'custom', 'prompt_name':'Rejected copy',
-                                                 'prompt_text':'These rejected instructions must not remain.'}))
+                key, plan = self.admit({'prompt_choice':'custom', 'prompt_name':'Rejected copy',
+                                        'prompt_text':'These rejected instructions must not remain.'})
                 with patch.object(runtime_context, 'write_text', side_effect=fail_publication), \
                      patch.object(context, 'write_text', side_effect=fail_publication):
                     with self.assertRaisesRegex((ValueError, prompt_library.AssignmentUncertain), 'state publication failure'):
@@ -215,7 +220,7 @@ class Prompts(unittest.TestCase):
                     self.assertIn('state publication failure', receipt['error'])
 
     def test_root_receipt_retry_cannot_downgrade_an_uncertain_stage(self):
-        key, plan = self.admit(self.plan({'prompt_choice':self.choice()}))
+        key, plan = self.admit({'prompt_choice':self.choice()})
         publish = manager_jobs.publish
         failed = []
         def transient(store, identifier, receipt, **kwargs):
@@ -237,7 +242,7 @@ class Prompts(unittest.TestCase):
             manager_jobs.verify(self.state, key, plan, plan['revision'])
 
     def test_first_assignment_rollback_sync_failure_is_uncertain_in_both_receipts(self):
-        key, plan = self.admit(self.plan({'prompt_choice':self.choice()}))
+        key, plan = self.admit({'prompt_choice':self.choice()})
         sync = os.fsync
         parent = self.state / 'runtime-config'
         parent.mkdir(exist_ok=True)
@@ -258,7 +263,7 @@ class Prompts(unittest.TestCase):
             self.assertIn('removed-prompt directory sync failure', receipt['error'])
 
     def test_failure_before_runtime_directory_creation_has_no_uncertain_effect(self):
-        key, plan = self.admit(self.plan({'prompt_choice':self.choice()}))
+        key, plan = self.admit({'prompt_choice':self.choice()})
         parent = self.state / 'runtime-config'
         self.assertFalse(parent.exists())
         with patch.object(prompt_library, 'durable_json', side_effect=OSError('Synthetic prompt staging failure before mkdir')):
