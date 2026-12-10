@@ -90,7 +90,7 @@ def check(output):
                 def result(job):
                     jobs.append(job['id'])
                     card = page.locator(f'[data-job-id="{job["id"]}"]')
-                    expect(card.locator('.job-status')).to_contain_text(re.compile(r'\b(Completed|Failed|Needs attention)\b'), timeout=600000)
+                    expect(card.locator('.job-status')).to_have_attribute('data-status', re.compile('^(succeeded|failed|uncertain)$'), timeout=600000)
                     application = manager_application.Application(state)
                     try:
                         saved = application.job(job['id'])

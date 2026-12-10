@@ -3,7 +3,7 @@ import copy
 import os
 from pathlib import Path
 
-from . import manager_jobs, manager_transfers, profile_services, sandbox, service_data
+from . import manager_jobs, profile_services, sandbox, service_data
 from .manager_store import identifier
 
 ACTIONS = {'service-data-export': 'Export saved service data',
@@ -42,6 +42,7 @@ def save_draft(application, name, body):
 
 
 def _destination(store, selected):
+    from . import manager_transfers
     leaf = selected['filename']
     if not leaf or Path(leaf).name != leaf or '\\' in leaf or Path(leaf).suffix.lower() != '.tar':
         raise ValueError('Choose a single new archive filename ending in .tar.')
@@ -100,6 +101,7 @@ def execute(plan, service, name, log):
     selected = plan['service_data']['values']
     args = [plan['action'], name, '--saved', selected['saved']]
     if plan['action'] == 'service-data-export':
+        from . import manager_transfers
         # Engine clients cannot use the manager worker's directory descriptor.
         # Export privately, then use the existing held-directory publisher.
         with manager_transfers._output(plan['service_data']['destination'], plan['action'], descriptor=False) as path:

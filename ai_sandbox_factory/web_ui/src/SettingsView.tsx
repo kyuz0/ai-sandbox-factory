@@ -105,19 +105,21 @@ export function DiscardDialog({
 					? "Discard these unsaved edits?"
 					: `Discard this ${kind} draft?`}
 			</h2>
-			<p>
-				{localOnly
-					? "This clears only unsaved edits in this form. Saved drafts and settings are kept."
-					: `This removes the ${kind} draft for ${name}. Other drafts and saved settings are kept.`}
-				{hasPrivatePassword
-					? " This also clears entered credentials from this form."
-					: ""}
-			</p>
-			{error ? (
-				<p role="alert" className="error">
-					{error}
+			<div className="modal-body">
+				<p>
+					{localOnly
+						? "This clears only unsaved edits in this form. Saved drafts and settings are kept."
+						: `This removes the ${kind} draft for ${name}. Other drafts and saved settings are kept.`}
+					{hasPrivatePassword
+						? " This also clears entered credentials from this form."
+						: ""}
 				</p>
-			) : null}
+				{error ? (
+					<p role="alert" className="error">
+						{error}
+					</p>
+				) : null}
+			</div>
 			<div className="modal-actions">
 				<button type="button" disabled={busy} onClick={onCancel}>
 					Keep editing

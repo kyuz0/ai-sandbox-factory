@@ -25,6 +25,7 @@ export interface Opening {
 	target?: BrowserOpenTarget;
 	instance?: string;
 	error?: string;
+	diagnosticInJobs?: boolean;
 	freshAllowed?: boolean;
 	ready?: boolean;
 }
@@ -41,6 +42,14 @@ function wait(signal: AbortSignal): Promise<void> {
 		signal.addEventListener("abort", cancel, { once: true });
 		if (signal.aborted) cancel();
 	});
+}
+
+function terminalKey(name: string, target?: BrowserOpenTarget): string {
+	return JSON.stringify([
+		name,
+		target?.action || "open",
+		target?.instance || "",
+	]);
 }
 
 /** Keep launch ownership at App level while the user moves between views. */
@@ -84,6 +93,7 @@ export function useSandboxOpen() {
 		target?: BrowserOpenTarget,
 		instance?: string,
 	) {
+		const key = terminalKey(name, target);
 		const update = (value: Opening) => {
 			if (attempts.current.get(name) === attempt)
 				report(name, { ...value, target, instance });
@@ -91,68 +101,77 @@ export function useSandboxOpen() {
 		let submission: OpenSubmission | null = null;
 		let admitting = false;
 		let delivered = false;
+		let finished = false;
+		let diagnosticInJobs = false;
 		const signal = attempt.controller.signal;
-		try {
-			submission = readOpenSubmission(name, target);
-			if (submission && instance && submission.body.instance !== instance)
-				throw new Error(
-					"The previous Open receipt belongs to an earlier sandbox instance. Check its job or retry that exact receipt before a fresh Open.",
-				);
-			if (!submission) {
-				const review = await api<{
-					id: string;
-					instance: string;
-					confirmation: string;
-					action: string;
-				}>(
-					`/api/sandboxes/${encodeURIComponent(name)}/lifecycle-review`,
-					target || { action: "open", ...(instance ? { instance } : {}) },
-					signal,
-				);
-				if (signal.aborted || !ownsEditorTab(attempt))
-					throw new Error(
-						"The editor tab was closed or changed. No Open operation was submitted.",
-					);
-				if (
-					review.action !== (target?.action || "open") ||
-					(target && review.instance !== target.instance) ||
-					(instance && review.instance !== instance) ||
-					review.confirmation !== "" ||
-					!/^[a-f0-9]{32}$/.test(review.id) ||
-					!/^[a-f0-9]{32}$/.test(review.instance)
-				)
-					throw new Error(
-						"Factory returned an invalid Open review. No operation was submitted.",
-					);
-				submission = {
-					name,
-					target,
-					body: {
-						review: review.id,
-						instance: review.instance,
-						invocation: newID(),
-						confirmation: "",
-					},
-				};
-				saveOpenSubmission(submission);
-			}
-			admitting = true;
-			let job = await api<Job>(
-				`/api/sandboxes/${encodeURIComponent(name)}/lifecycle-apply`,
-				submission.body,
+		async function prepare(): Promise<OpenSubmission> {
+			const review = await api<{
+				id: string;
+				instance: string;
+				confirmation: string;
+				action: string;
+			}>(
+				`/api/sandboxes/${encodeURIComponent(name)}/lifecycle-review`,
+				target || { action: "open", ...(instance ? { instance } : {}) },
 				signal,
 			);
-			if (signal.aborted || attempts.current.get(name) !== attempt) return;
+			if (signal.aborted || !ownsEditorTab(attempt))
+				throw new Error(
+					"The editor tab was closed. No new attempt was started.",
+				);
 			if (
-				job.id !== submission.body.review ||
-				job.invocation !== submission.body.invocation ||
+				review.action !== (target?.action || "open") ||
+				(target && review.instance !== target.instance) ||
+				(instance && review.instance !== instance) ||
+				review.confirmation !== "" ||
+				!/^[a-f0-9]{32}$/.test(review.id) ||
+				!/^[a-f0-9]{32}$/.test(review.instance)
+			)
+				throw new Error(
+					"Factory could not check this sandbox. No new attempt was started.",
+				);
+			const value: OpenSubmission = {
+				name,
+				target,
+				body: {
+					review: review.id,
+					instance: review.instance,
+					invocation: newID(),
+					confirmation: "",
+				},
+			};
+			saveOpenSubmission(value);
+			return value;
+		}
+		async function submit(value: OpenSubmission): Promise<Job | null> {
+			admitting = true;
+			const job = await api<Job>(
+				`/api/sandboxes/${encodeURIComponent(name)}/lifecycle-apply`,
+				value.body,
+				signal,
+			);
+			if (signal.aborted || attempts.current.get(name) !== attempt) return null;
+			if (
+				job.id !== value.body.review ||
+				job.invocation !== value.body.invocation ||
 				job.name !== name ||
 				job.kind !== "lifecycle"
 			)
 				throw new Error(
-					"Factory did not confirm this exact Open operation. Check Jobs before retrying.",
+					"Factory returned a different job. Check Jobs before trying again.",
 				);
 			admitting = false;
+			return job;
+		}
+		try {
+			submission = readOpenSubmission(name, target);
+			if (submission && instance && submission.body.instance !== instance)
+				throw new Error(
+					"This sandbox has changed. Check its previous job before opening the new sandbox.",
+				);
+			if (!submission) submission = await prepare();
+			let job = await submit(submission);
+			if (!job) return;
 			while (["admitted", "running"].includes(job.status)) {
 				update({
 					busy: true,
@@ -176,8 +195,9 @@ export function useSandboxOpen() {
 						"Factory returned another job’s status. Check Jobs; this Open receipt is kept.",
 					);
 			}
-			terminal.current.set(name, submission);
+			finished = true;
 			if (job.status !== "succeeded" || !job.editor_ready) {
+				diagnosticInJobs = Boolean(job.error);
 				throw new Error(
 					job.error ||
 						"The editor could not be prepared. Check Jobs for its diagnostic.",
@@ -198,7 +218,7 @@ export function useSandboxOpen() {
 				);
 			attempt.tab.location.replace(result.url);
 			delivered = true;
-			terminal.current.delete(name);
+			terminal.current.delete(key);
 			clearOpenSubmission(submission);
 			update({
 				busy: false,
@@ -206,6 +226,8 @@ export function useSandboxOpen() {
 				ready: true,
 			});
 		} catch (reason) {
+			if (finished && submission && attempts.current.get(name) === attempt)
+				terminal.current.set(key, submission);
 			let message = reason instanceof Error ? reason.message : String(reason);
 			if (
 				submission &&
@@ -223,10 +245,13 @@ export function useSandboxOpen() {
 				busy: false,
 				message: delivered
 					? "Editor opened in a new tab."
-					: "Could not open the editor.",
+					: diagnosticInJobs
+						? "The last attempt didn’t open the editor."
+						: "The editor didn’t open.",
 				error: message,
+				diagnosticInJobs,
 				freshAllowed:
-					terminal.current.get(name)?.body.invocation ===
+					terminal.current.get(key)?.body.invocation ===
 						submission?.body.invocation && Boolean(submission),
 			});
 		} finally {
@@ -241,6 +266,7 @@ export function useSandboxOpen() {
 		instance?: string,
 		reserved?: EditorTab,
 	) {
+		const key = terminalKey(name, target);
 		if (attempts.current.has(name)) {
 			if (reserved) closeEditorTab(reserved);
 			return;
@@ -265,7 +291,7 @@ export function useSandboxOpen() {
 				return;
 			}
 			if (fresh) {
-				const previous = terminal.current.get(name);
+				const previous = terminal.current.get(key);
 				if (
 					!previous ||
 					previous.target?.action !== target?.action ||
@@ -275,7 +301,7 @@ export function useSandboxOpen() {
 						"Check the previous operation in Jobs before starting a new Open.",
 					);
 				clearOpenSubmission(previous);
-				terminal.current.delete(name);
+				terminal.current.delete(key);
 			}
 		} catch (error) {
 			if (attempt) closeEditorTab(attempt);
@@ -293,7 +319,7 @@ export function useSandboxOpen() {
 		void run(name, attempt, target, instance);
 	}
 	function openDefault(row: Sandbox) {
-		if (attempts.current.has(row.name)) return;
+		if (attempts.current.has(row.name) || row.client_busy) return;
 		if (row.default_client === "pi" && row.instance) {
 			setHandoff({ name: row.name, instance: row.instance });
 		} else if (row.client_error) {
@@ -303,11 +329,25 @@ export function useSandboxOpen() {
 				error: row.client_error,
 			});
 		} else {
-			open(row.name, false, undefined, row.instance);
+			// Only a terminal result already observed by this caller permits a
+			// fresh attempt. An unconfirmed receipt must recover its exact job.
+			open(
+				row.name,
+				terminal.current.has(terminalKey(row.name)),
+				undefined,
+				row.instance,
+			);
 		}
 	}
 	return {
 		openings,
+		dismiss: (name: string) => {
+			setOpenings((current) => {
+				const next = { ...current };
+				delete next[name];
+				return next;
+			});
+		},
 		open,
 		openDefault,
 		handoff,

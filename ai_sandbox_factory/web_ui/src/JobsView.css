@@ -63,20 +63,11 @@
 .job-detail {
 	min-width: 0;
 }
-.job-detail-heading,
 .job-detail-meta {
 	display: flex;
 	align-items: center;
 	gap: 12px;
 	flex-wrap: wrap;
-}
-.job-detail-heading {
-	justify-content: space-between;
-}
-.job-detail-heading h2 {
-	min-width: 0;
-	overflow-wrap: anywhere;
-	margin: 0;
 }
 .job-detail-meta {
 	font-size: 14px;

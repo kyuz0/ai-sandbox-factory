@@ -150,6 +150,8 @@ class Application:
                             from .manager_lifecycle import validate_config
                             validate_config(current, name)
                             client = {'instance': self.instance(self.state(name))}
+                except operation_locks.LockBusy:
+                    client = {'client_busy': True}
                 except (ValueError, OSError) as error:
                     client = {'client_error': str(error)}
             elif config.get('engine') in ('podman', 'docker') and not row.get('creation'):
@@ -157,6 +159,8 @@ class Application:
                     with operation_locks.sandbox(name, 'read the selected client for'):
                         state = self.state(name)
                         client = {'default_client': editor_settings.load(state)['mode'], 'instance': self.instance(state)}
+                except operation_locks.LockBusy:
+                    client = {'client_busy': True}
                 except (ValueError, OSError) as error:
                     client = {'client_error': str(error)}
             result.append({'name': name, **client, 'workspace': row.get('workspace', ''),

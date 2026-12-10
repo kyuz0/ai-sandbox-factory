@@ -116,7 +116,7 @@ def check(output, *, followups_only=False):
             assert response.value.ok, response.value.text()
             job_id = response.value.json()['id']
             row = page.locator(f'[data-job-id="{job_id}"]')
-            expect(row.locator('.job-status')).to_contain_text(re.compile('Completed|Failed|Needs attention|Cancelled'),timeout=600000)
+            expect(row.locator('.job-status')).to_have_attribute('data-status', re.compile('^(succeeded|failed|uncertain|cancelled)$'),timeout=600000)
             job = store.get('jobs', job_id)
             assert job['status'] == 'succeeded', job.get('error')
             assert job['name'] == name

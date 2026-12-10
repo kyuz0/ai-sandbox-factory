@@ -29,6 +29,50 @@ class Lifecycle(TestCase):
         return review, {'review': review['id'], 'instance': review['instance'],
                         'invocation': secrets.token_hex(16), 'confirmation': 'example' if action == 'delete' else ''}
 
+    def test_actual_fresh_worker_validates_handoff_and_admission_without_import_order_help(self):
+        name = 'fresh-worker-' + secrets.token_hex(6)
+        self.state = self.state.rename(self.root / name)
+        config = {**self.config, 'name': name}
+        original = json.dumps(config)
+        (self.state / 'config.json').write_text(original)
+        kept = self.state / 'retained-work.txt'
+        kept.write_text('Keep this interrupted work.')
+        self.runtime = [['synthetic-container', name, 'running']]
+        review = self.app.lifecycle_review(name, {'action': 'stop'}, self.session)
+        body = {'review': review['id'], 'instance': review['instance'],
+                'invocation': secrets.token_hex(16), 'confirmation': ''}
+        with patch.object(manager_lifecycle, 'launch') as launch:
+            admitted = self.app.lifecycle_apply(name, body, self.session)
+        launch.assert_called_once()
+        self.assertEqual(admitted['status'], 'admitted')
+        foreign = self.root / 'foreign'
+        (foreign / 'ai_sandbox_factory').mkdir(parents=True)
+        (foreign / 'ai_sandbox_factory/__init__.py').write_text('raise RuntimeError("Wrong worker package")')
+
+        def worker(handoff):
+            with manager_lifecycle.claim(self.app.store, admitted['id']) as fd:
+                return subprocess.run(host_platform.python_command('ai_sandbox_factory.manager_lifecycle',
+                    str(self.root), admitted['id'], str(fd)), input=handoff, text=True, capture_output=True,
+                    cwd=foreign, env={**os.environ, 'PYTHONPATH': str(foreign)}, pass_fds=(fd,), timeout=30)
+
+        refused = worker('untrusted\n')
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn('trusted startup handoff', refused.stderr)
+        self.assertNotIn('Traceback', refused.stderr)
+        self.assertEqual(self.app.store.get('jobs', admitted['id'])['status'], 'admitted')
+        # A real inherited descriptor and trusted marker must reach admission
+        # validation in a fresh interpreter, before any engine effects.
+        (self.state / '.manager-instance').write_text(json.dumps(secrets.token_hex(16)))
+        stale = worker('run\n')
+        self.assertEqual(stale.returncode, 1, stale.stdout + stale.stderr)
+        self.assertIn('lifecycle admission or sandbox instance changed', stale.stderr)
+        self.assertNotIn('Traceback', stale.stderr)
+        result = self.app.store.get('jobs', admitted['id'])
+        self.assertEqual(result['status'], 'failed', result)
+        self.assertEqual(result['steps'], [])
+        self.assertEqual((self.state / 'config.json').read_text(), original)
+        self.assertEqual(kept.read_text(), 'Keep this interrupted work.')
+
     def test_finite_review_wrong_session_and_changed_container_id_refuse_effects(self):
         with self.assertRaisesRegex(ValueError, 'Choose Start'):
             self.app.lifecycle_review('example', {'action': 'shell'}, self.session)

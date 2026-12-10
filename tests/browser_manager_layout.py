@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import socket
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -17,7 +18,7 @@ import uvicorn
 from playwright.sync_api import expect, sync_playwright
 from ai_sandbox_factory import manager_http, prompt_library, registry, sandbox, settings_catalog, settings_plan, web_access
 from ai_sandbox_factory.sandbox_options import write_json
-from manager_geometry import assert_action_groups, assert_page_width, settle_disclosures
+from manager_geometry import assert_action_groups, assert_modal_actions, assert_page_width, settle_disclosures
 from test_manager import ManagerFixture
 
 
@@ -45,10 +46,10 @@ def check(output):
             (source / 'profile.md').write_text('Use synthetic fixtures.')
             (source / 'Dockerfile').write_text('ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\n')
             registry.add('profile', 'long-profile-name-for-layout', str(source))
-            prompt_text = 'Keep complete reusable instructions. ' * 20 + 'Distinct final instruction.'
+            prompt_text = 'Keep complete reusable instructions. ' * 200 + 'Distinct final instruction.'
             prompt_library.save('Complete add-on', prompt_text)
             skill_rows = [{'id': f'skill-{index:02}', 'name': f'fixture-skill-{index:02}',
-                'description': 'A complete long skill description. ' * 12,
+                'description': 'A complete long skill description. ' * (220 if index == 0 else 12),
                 'source': f'https://example.test/skills/{index:02}', 'folder': f'skills/fixture-{index:02}',
                 'ref': 'main', 'commit': 'a' * 40, 'digest': 'b' * 64, 'context_digest': 'c' * 64,
                 **({'error': 'Synthetic source needs correction.'} if index == 0 else {})}
@@ -216,6 +217,19 @@ def check(output):
                             page.screenshot(path=str(output / f'accordion-panels-{width}.png'))
                         page.set_viewport_size({'width': 1536, 'height': 1024})
                         folders = page.locator('details.creation-group').filter(has=page.get_by_role('heading', name='Folders', exact=True))
+                        browse = folders.get_by_role('button', name='Browse for Workspace folder', exact=True)
+                        directory = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix='factory-layout-projects-')))
+                        for number in range(50):
+                            (directory / f'example-project-with-a-long-name-{number:02}').mkdir()
+                        folders.get_by_label('Workspace folder', exact=True).fill(str(directory))
+                        with page.expect_response(lambda r: r.url.endswith('/api/folders/list')):
+                            browse.press('Enter')
+                        chooser = page.get_by_role('dialog', name='Choose a folder', exact=True)
+                        expect(chooser.get_by_text('example-project-with-a-long-name-00', exact=True)).to_be_visible()
+                        assert_modal_actions(page, chooser, chooser.get_by_role('button', name='Cancel', exact=True),
+                                             scroll=chooser.locator('.directory-list'), output=output / 'folder-picker', require_scroll=True)
+                        page.keyboard.press('Escape')
+                        expect(browse).to_be_focused()
                         folders.locator(':scope > summary').click()
                         expect(folders).not_to_have_attribute('open', '')
                         settle_disclosures(page)
@@ -289,6 +303,7 @@ def check(output):
                         expect(details).to_contain_text('skills/fixture-00')
                         expect(details).to_contain_text('a' * 40)
                         expect(details).to_contain_text('Synthetic source needs correction.')
+                        assert_modal_actions(page, details, details.get_by_role('button', name='Close details'), output=output / 'skill-detail', require_scroll=True)
                         page.screenshot(path=str(output / 'skill-details-desktop.png'))
                         page.set_viewport_size({'width': 390, 'height': 844})
                         assert_page_width(page)
@@ -337,7 +352,19 @@ def check(output):
                         page.get_by_role('button', name='Complete add-on, view details', exact=True).click()
                         prompt_details = page.get_by_role('dialog', name='Complete add-on', exact=True)
                         expect(prompt_details).to_contain_text(prompt_text)
-                        prompt_details.get_by_role('button', name='Close details', exact=True).click()
+                        close_prompt = prompt_details.get_by_role('button', name='Close details', exact=True)
+                        assert_modal_actions(page, prompt_details, close_prompt, output=output / 'prompt-detail', require_scroll=True)
+                        expect(close_prompt).to_be_focused()
+                        page.keyboard.press('Tab')
+                        expect(prompt_details.get_by_role('region', name='Item details')).to_be_focused()
+                        page.keyboard.press('End')
+                        prompt_scroll = prompt_details.get_by_role('region', name='Item details')
+                        deadline = time.monotonic() + 5
+                        while not prompt_scroll.evaluate('node => node.scrollTop > 0'):
+                            assert time.monotonic() < deadline, 'End did not scroll the focused dialog body'
+                            page.wait_for_timeout(10)
+                        close_prompt.click()
+                        expect(page.get_by_role('button', name='Complete add-on, view details', exact=True)).to_be_focused()
                         page.set_viewport_size({'width': 1536, 'height': 1024})
                         navigation.get_by_role('button', name='Sandboxes', exact=True).click()
                         row.get_by_role('button', name='Settings', exact=True).click()
@@ -362,6 +389,27 @@ def check(output):
                         with page.expect_response(lambda response: response.request.method == 'POST' and response.url.endswith('/draft')) as saved:
                             endpoint.fill('https://search.example.test')
                         assert saved.value.status == 200, saved.value.text()
+                        discard = page.get_by_role('button', name='Discard draft', exact=True)
+                        expect(discard).to_be_enabled()
+                        discard.click()
+                        confirmation = page.get_by_role('dialog', name='Discard this settings draft?')
+                        keep = confirmation.get_by_role('button', name='Keep editing', exact=True)
+                        expect(keep).to_be_focused()
+                        assert_modal_actions(page, confirmation, keep, output=output / 'discard-confirmation')
+                        page.keyboard.press('Escape')
+                        expect(discard).to_be_focused()
+                        key = exa.get_by_label('API key', exact=True)
+                        key.fill('synthetic-key-for-dismissal')
+                        library = navigation.get_by_role('button', name='Library', exact=True)
+                        library.press('Enter')
+                        leave = page.get_by_role('dialog')
+                        keep = leave.get_by_role('button', name='Keep editing', exact=True)
+                        expect(keep).to_be_focused()
+                        assert_modal_actions(page, leave, keep, output=output / 'credential-confirmation')
+                        page.keyboard.press('Escape')
+                        expect(library).to_be_focused()
+                        expect(key).to_have_value('synthetic-key-for-dismissal')
+                        key.fill('')
                         areas = page.get_by_role('navigation', name='Settings areas')
                         areas.get_by_role('button', name='Resources & environment', exact=False).click()
                         areas.get_by_role('button', name='Network and Web Search', exact=False).click()
@@ -411,6 +459,28 @@ def check(output):
                             assert_action_groups(page)
                             page.screenshot(path=str(output / f'advanced-panel-{width}.png'))
                         expect(navigation.get_by_role('button', name='Browser access', exact=True)).to_have_count(0)
+                        navigation.get_by_role('button', name='Sandboxes', exact=True).click()
+                        trigger.click()
+                        menu.get_by_role('menuitem', name='Troubleshooting', exact=True).click()
+                        cleanup.enter_context(patch('ai_sandbox_factory.manager_maintenance.workspace_status', autospec=True,
+                            return_value={'status': 'running', 'container_id': 'synthetic-workspace'}))
+                        cleanup.enter_context(patch('ai_sandbox_factory.manager_maintenance.container_updates.plan', autospec=True,
+                            return_value={'status': 'current', 'changes': []}))
+                        page.get_by_role('tab', name='Maintenance', exact=True).click()
+                        shell = page.get_by_role('button', name='Container shell', exact=True)
+                        def long_handoff(route):
+                            response = route.fetch()
+                            assert response.ok, response.text()
+                            data = response.json()
+                            data['explanation'] += (' Verify the selected workspace path before running the command.' * 160)
+                            route.fulfill(response=response, json=data)
+                        page.route('**/terminal-handoff', long_handoff)
+                        shell.press('Enter')
+                        handoff = page.get_by_role('dialog', name='Container shell', exact=True)
+                        expect(handoff.locator('pre')).to_contain_text('shell')
+                        assert_modal_actions(page, handoff, handoff.get_by_role('button', name='Close', exact=True), output=output / 'terminal-command', require_scroll=True)
+                        page.keyboard.press('Escape')
+                        expect(shell).to_be_focused()
                         assert not errors, errors
                         report.write_text(json.dumps({'status': 'passed', 'browser': 'Chromium; Browser plugin not available',
                             'viewports': [1536, 1920, 1024, 390], 'checks': ['menu containment and unchanged row', 'keyboard and outside dismissal',
@@ -419,6 +489,7 @@ def check(output):
                             'table/footer action containment', 'compact typography', 'accordion draft retention', 'provider Add action and keyboard focus',
                             'manual keyboard tabs and attached panels', '61 skill pagination and metadata search',
                             'visible item errors, complete details, refresh/removal reconciliation and focus recovery',
+                            'modal body scroll, persistent dismissal, focus containment/return across six entry points',
                             'independent package searches', 'native update command notice',
                             'provider navigation retention and actual serialized review', 'no redundant browser access screen'],
                             'limits': 'Native draft/compiler/review; runtime-effect measurement simulated, no settings Apply or containers.', 'errors': errors}, indent=2))

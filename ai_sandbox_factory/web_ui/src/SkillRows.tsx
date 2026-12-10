@@ -287,44 +287,53 @@ export function SkillRows({
 						setDetailId(null);
 					}}
 				>
-					<h2 id={`${uid}-title`}>{detail.name}</h2>
-					{detail.description && <p>{detail.description}</p>}
-					{detail.error && <p className="error">{detail.error}</p>}
-					<dl>
-						{[
-							["Source", detail.source || source],
-							["Folder", detail.folder],
-							["Git ref", detail.ref || gitRef || "Default"],
-							["Commit", detail.commit === "local" ? "" : detail.commit],
-							["File digest", detail.digest],
-							["Snapshot digest", detail.context_digest],
-							[
-								"Current version",
-								before && (previous ? version(previous) : "Not installed"),
-							],
-							[
-								"Current revision",
-								previous &&
-									(previous.commit === "local"
-										? previous.context_digest || previous.digest
-										: previous.commit),
-							],
-							[
-								removing ? "Removing" : "Proposed version",
-								before && version(detail),
-							],
-						]
-							.filter(([, value]) => value)
-							.map(([label, value]) => (
-								<div key={label}>
-									<dt>{label}</dt>
-									<dd>{value}</dd>
-								</div>
-							))}
-					</dl>
-					<button type="button" onClick={() => setDetailId(null)}>
-						Close details
-					</button>
+					<header className="modal-heading">
+						<h2 id={`${uid}-title`}>{detail.name}</h2>
+						<button type="button" onClick={() => setDetailId(null)}>
+							Close details
+						</button>
+					</header>
+					<section
+						className="modal-body"
+						aria-label="Item details"
+						// biome-ignore lint/a11y/noNoninteractiveTabindex: The scrollable details must be keyboard accessible.
+						tabIndex={0}
+					>
+						{detail.description && <p>{detail.description}</p>}
+						{detail.error && <p className="error">{detail.error}</p>}
+						<dl>
+							{[
+								["Source", detail.source || source],
+								["Folder", detail.folder],
+								["Git ref", detail.ref || gitRef || "Default"],
+								["Commit", detail.commit === "local" ? "" : detail.commit],
+								["File digest", detail.digest],
+								["Snapshot digest", detail.context_digest],
+								[
+									"Current version",
+									before && (previous ? version(previous) : "Not installed"),
+								],
+								[
+									"Current revision",
+									previous &&
+										(previous.commit === "local"
+											? previous.context_digest || previous.digest
+											: previous.commit),
+								],
+								[
+									removing ? "Removing" : "Proposed version",
+									before && version(detail),
+								],
+							]
+								.filter(([, value]) => value)
+								.map(([label, value]) => (
+									<div key={label}>
+										<dt>{label}</dt>
+										<dd>{value}</dd>
+									</div>
+								))}
+						</dl>
+					</section>
 				</dialog>
 			)}
 		</>

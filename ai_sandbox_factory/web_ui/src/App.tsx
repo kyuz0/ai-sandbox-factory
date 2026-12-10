@@ -10,6 +10,7 @@ import {
 	RefreshCw,
 	Search,
 	Settings2,
+	X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionMenu } from "./ActionMenu";
@@ -89,6 +90,20 @@ const running = (row: Sandbox) => row.status === "running";
 
 export function App() {
 	const sandboxOpen = useSandboxOpen();
+	const [dismissedOpening, setDismissedOpening] = useState<string | null>(null);
+	useEffect(() => {
+		if (!dismissedOpening || sandboxOpen.openings[dismissedOpening]) return;
+		const trigger = Array.from(
+			document.querySelectorAll<HTMLButtonElement>("[data-open-sandbox]"),
+		).find((button) => button.dataset.openSandbox === dismissedOpening);
+		(
+			trigger ||
+			document.querySelector<HTMLButtonElement>(
+				'nav[aria-label="Main navigation"] button[aria-current="page"], .requests-button',
+			)
+		)?.focus();
+		setDismissedOpening(null);
+	}, [dismissedOpening, sandboxOpen.openings]);
 	const [cleanupTarget, setCleanupTarget] = useState<CleanupTarget | null>(
 		null,
 	);
@@ -110,6 +125,34 @@ export function App() {
 	const [query, setQuery] = useState("");
 	const [filter, setFilter] = useState("all");
 	const [error, setError] = useState("");
+	const [dismissedNotices, setDismissedNotices] = useState<
+		Record<string, string>
+	>({});
+	const [noticeFocus, setNoticeFocus] = useState(false);
+	useEffect(() => {
+		if (!noticeFocus) return;
+		document
+			.querySelector<HTMLButtonElement>(
+				'nav[aria-label="Main navigation"] button[aria-current="page"], .requests-button',
+			)
+			?.focus();
+		setNoticeFocus(false);
+	}, [noticeFocus]);
+	function noticeClose(key: string, identity: string, label: string) {
+		return (
+			<button
+				type="button"
+				className="dismiss-notice"
+				aria-label={label}
+				onClick={() => {
+					setDismissedNotices((current) => ({ ...current, [key]: identity }));
+					setNoticeFocus(true);
+				}}
+			>
+				<X size={18} aria-hidden="true" />
+			</button>
+		);
+	}
 	const [loading, setLoading] = useState(true);
 	const [note, setNote] = useState("");
 	const guard = useRef<(() => Promise<void>) | null>(null);
@@ -194,7 +237,9 @@ export function App() {
 		}
 	}
 
-	const refresh = useCallback(async () => {
+	const refresh = useCallback(async (manual = false) => {
+		if (manual)
+			setDismissedNotices((current) => ({ ...current, inventory: "" }));
 		const identity = ++request.current;
 		setLoading(true);
 		try {
@@ -202,6 +247,9 @@ export function App() {
 			if (identity === request.current) {
 				setInventory(value);
 				setError("");
+				setDismissedNotices((current) =>
+					current.inventory ? { ...current, inventory: "" } : current,
+				);
 				try {
 					setCreationSubmission(readCreationSubmission());
 					setCreationRecoveryError("");
@@ -456,11 +504,12 @@ export function App() {
 						onResult={() => void refresh()}
 					/>
 				) : null}
-				{error ? (
-					<div className="error" role="alert">
+				{error && dismissedNotices.inventory !== error ? (
+					<div className="error dismissible-notice" role="alert">
+						{noticeClose("inventory", error, "Dismiss inventory error")}
 						<Info size={22} />
 						<span>{error}</span>
-						<button type="button" onClick={refresh}>
+						<button type="button" onClick={() => void refresh(true)}>
 							Retry
 						</button>
 					</div>
@@ -478,48 +527,60 @@ export function App() {
 							) : null}
 							<strong>{name}</strong>
 							<span>{opening.message}</span>
+							<button
+								type="button"
+								className="dismiss-opening"
+								aria-label={`Dismiss Open notice for ${name}`}
+								onClick={() => {
+									sandboxOpen.dismiss(name);
+									setDismissedOpening(name);
+								}}
+							>
+								<X size={18} aria-hidden="true" />
+							</button>
 							{opening.error ? (
 								<>
 									<p className="error" role="alert">
-										{opening.error}
+										{opening.diagnosticInJobs
+											? "See Jobs for details."
+											: opening.error}
 									</p>
-									<button
-										type="button"
-										onClick={() =>
-											sandboxOpen.open(
-												name,
-												false,
-												opening.target,
-												opening.instance,
-											)
-										}
-									>
-										Retry Open
-									</button>
-									{opening.freshAllowed ? (
+									<div className="opening-actions">
+										<button type="button" onClick={() => void navigate("jobs")}>
+											Check Jobs
+										</button>
 										<button
 											type="button"
+											className="primary"
 											onClick={() =>
-												sandboxOpen.open(name, true, opening.target)
+												sandboxOpen.open(
+													name,
+													!!opening.freshAllowed,
+													opening.target,
+													opening.instance,
+												)
 											}
 										>
-											New Open attempt
+											Try again
 										</button>
-									) : null}
-									<button type="button" onClick={() => void navigate("jobs")}>
-										Check Jobs
-									</button>
+									</div>
 								</>
 							) : null}
 						</section>
 					))}
 				{view.kind === "page" &&
 				view.page === "sandboxes" &&
-				creationSubmission ? (
+				creationSubmission &&
+				dismissedNotices.creation !== JSON.stringify(creationSubmission) ? (
 					<section
-						className="notice navigation-notice"
+						className="notice navigation-notice dismissible-notice"
 						aria-label="Unconfirmed creation submission"
 					>
+						{noticeClose(
+							"creation",
+							JSON.stringify(creationSubmission),
+							"Dismiss creation notice",
+						)}
 						<span>
 							Creation of <strong>{creationSubmission.name}</strong> is not yet
 							confirmed. Your saved draft is kept.
@@ -534,16 +595,28 @@ export function App() {
 						</div>
 					</section>
 				) : null}
-				{creationRecoveryError ? (
-					<p className="error" role="alert">
+				{creationRecoveryError &&
+				dismissedNotices.creationRecovery !== creationRecoveryError ? (
+					<p className="error dismissible-notice" role="alert">
+						{noticeClose(
+							"creationRecovery",
+							creationRecoveryError,
+							"Dismiss creation recovery notice",
+						)}
 						{creationRecoveryError}
 					</p>
 				) : null}
-				{librarySubmission ? (
+				{librarySubmission &&
+				dismissedNotices.library !== JSON.stringify(librarySubmission) ? (
 					<section
-						className="notice"
+						className="notice dismissible-notice"
 						aria-label="Unconfirmed Library submission"
 					>
+						{noticeClose(
+							"library",
+							JSON.stringify(librarySubmission),
+							"Dismiss Library notice",
+						)}
 						<p>
 							<strong>Library submission not yet confirmed</strong>
 						</p>
@@ -567,8 +640,14 @@ export function App() {
 						</div>
 					</section>
 				) : null}
-				{libraryRecoveryError ? (
-					<p className="error" role="alert">
+				{libraryRecoveryError &&
+				dismissedNotices.libraryRecovery !== libraryRecoveryError ? (
+					<p className="error dismissible-notice" role="alert">
+						{noticeClose(
+							"libraryRecovery",
+							libraryRecoveryError,
+							"Dismiss Library recovery notice",
+						)}
 						{libraryRecoveryError}
 					</p>
 				) : null}
@@ -801,7 +880,11 @@ export function App() {
 										<option value="running">Running</option>
 										<option value="stopped">Stopped</option>
 									</select>
-									<button type="button" onClick={refresh} disabled={loading}>
+									<button
+										type="button"
+										onClick={() => void refresh(true)}
+										disabled={loading}
+									>
 										<RefreshCw size={20} className={loading ? "spin" : ""} />
 										Refresh
 									</button>
@@ -855,6 +938,9 @@ export function App() {
 																			? "Saved only"
 																			: row.status}
 														</span>
+														{row.client_busy ? (
+															<small role="status">Working…</small>
+														) : null}
 													</td>
 													<td>
 														<div className="row-actions">
@@ -903,9 +989,11 @@ export function App() {
 																	<button
 																		type="button"
 																		disabled={
-																			sandboxOpen.openings[row.name]?.busy
+																			sandboxOpen.openings[row.name]?.busy ||
+																			row.client_busy
 																		}
 																		onClick={() => sandboxOpen.openDefault(row)}
+																		data-open-sandbox={row.name}
 																	>
 																		{sandboxOpen.openings[row.name]?.busy
 																			? "Opening…"
@@ -913,6 +1001,7 @@ export function App() {
 																	</button>
 																	<button
 																		type="button"
+																		disabled={row.client_busy}
 																		onClick={() =>
 																			void openLifecycle({
 																				name: row.name,
@@ -925,6 +1014,7 @@ export function App() {
 																	<button
 																		type="button"
 																		onClick={() => openSettings(row)}
+																		disabled={row.client_busy}
 																	>
 																		Settings
 																	</button>

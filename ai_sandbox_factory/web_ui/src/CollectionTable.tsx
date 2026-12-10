@@ -202,27 +202,36 @@ export function CollectionTable({
 						setDetails(null);
 					}}
 				>
-					<h2 id={`${id}-details-title`}>{details.name}</h2>
-					{!currentDetails ? (
-						<p role="status">
-							This item is no longer in the current collection. These are its
-							previously loaded details.
-						</p>
-					) : null}
-					<p>{details.description}</p>
-					<dl>
-						{details.details
-							.filter(([, value]) => value)
-							.map(([key, value]) => (
-								<div key={key}>
-									<dt>{key}</dt>
-									<dd>{value}</dd>
-								</div>
-							))}
-					</dl>
-					<button type="button" onClick={() => setDetails(null)}>
-						Close details
-					</button>
+					<header className="modal-heading">
+						<h2 id={`${id}-details-title`}>{details.name}</h2>
+						<button type="button" onClick={() => setDetails(null)}>
+							Close details
+						</button>
+					</header>
+					<section
+						className="modal-body"
+						aria-label="Item details"
+						// biome-ignore lint/a11y/noNoninteractiveTabindex: The scrollable details must be keyboard accessible.
+						tabIndex={0}
+					>
+						{!currentDetails ? (
+							<p role="status">
+								This item is no longer in the current collection. These are its
+								previously loaded details.
+							</p>
+						) : null}
+						<p>{details.description}</p>
+						<dl>
+							{details.details
+								.filter(([, value]) => value)
+								.map(([key, value]) => (
+									<div key={key}>
+										<dt>{key}</dt>
+										<dd>{value}</dd>
+									</div>
+								))}
+						</dl>
+					</section>
 				</dialog>
 			) : null}
 		</>

@@ -82,9 +82,9 @@ def check(image, output):
                 deadline = time.monotonic() + 600
                 while True:
                     receipt = details.inner_text()
-                    outcome = details.locator('.job-detail-meta .job-status').inner_text()
-                    assert outcome not in ('Failed', 'Needs attention', 'Cancelled') and 'not confirmed' not in receipt, receipt
-                    if outcome == 'Completed' and 'delivered' in receipt:
+                    outcome = details.locator('.job-detail-meta .job-status').get_attribute('data-status')
+                    assert outcome not in ('failed', 'uncertain', 'cancelled') and 'not confirmed' not in receipt, receipt
+                    if outcome == 'succeeded' and 'delivered' in receipt:
                         break
                     if time.monotonic() >= deadline:
                         log = state / 'browser-controls/job.log'

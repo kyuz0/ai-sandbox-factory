@@ -25,7 +25,7 @@ const statuses = {
 	running: { label: "Running", icon: LoaderCircle },
 	succeeded: { label: "Completed", icon: CircleCheck },
 	failed: { label: "Failed", icon: CircleX },
-	uncertain: { label: "Needs attention", icon: TriangleAlert },
+	uncertain: { label: "Failed", icon: TriangleAlert },
 	cancelled: { label: "Cancelled", icon: Ban },
 };
 function statusInfo(status: string) {
@@ -36,7 +36,11 @@ function statusInfo(status: string) {
 export function JobStatus({ status }: { status: string }) {
 	const { label, icon: Icon } = statusInfo(status);
 	return (
-		<span className="job-status" data-status={status}>
+		<span
+			className="job-status"
+			data-status={status}
+			title={status === "uncertain" ? "Check what changed" : undefined}
+		>
 			<Icon
 				aria-hidden="true"
 				size={16}
@@ -198,143 +202,148 @@ function JobDetails({
 				close();
 			}}
 		>
-			<header className="job-detail-heading">
+			<header className="modal-heading">
 				<h2 id="job-detail-title">{job.title}</h2>
 				<button type="button" onClick={close}>
 					Close details
 				</button>
 			</header>
-			<p className="job-detail-meta">
-				<JobStatus status={job.status} /> <span>{job.name || "—"}</span>{" "}
-				<span>Updated {updated(job)}</span>
-			</p>
-			{stale && (
-				<p role="status">
-					This job is no longer in the current list. Its last known details are
-					shown.
+			<div className="modal-body">
+				<p className="job-detail-meta">
+					<JobStatus status={job.status} /> <span>{job.name || "—"}</span>{" "}
+					<span>Updated {updated(job)}</span>
 				</p>
-			)}
-			<fieldset
-				className="job-detail-body"
-				aria-label="Job result and actions"
-				disabled={stale}
-			>
-				{job.status === "succeeded" ? (
-					<p>{job.completion || "All reviewed changes completed."}</p>
-				) : null}
-				{job.status === "succeeded" &&
-					Boolean(job.creation_followups?.length) && (
-						<CreationFollowups
-							job={job}
-							stale={stale}
-							onSetup={(target) => {
-								close();
-								onCreationSetup(target);
-							}}
-						/>
-					)}
-				{job.status === "succeeded" && job.transfer_result && (
-					<TransferResult result={job.transfer_result} />
-				)}
-				{job.status === "succeeded" && job.editor_ready ? (
-					<EditorLink job={job.id} />
-				) : null}
-				{job.skill_discovery ? (
-					<button
-						type="button"
-						onClick={() => onSkillDiscovery(job.skill_discovery || "")}
-					>
-						View found skills
-					</button>
-				) : null}
-				{job.skill_discovery_error ? (
-					<p className="error">{job.skill_discovery_error}</p>
-				) : null}
-				{job.status === "admitted" || job.status === "running" ? (
+				{stale && (
 					<p role="status">
-						<LoaderCircle className="spin" size={18} />{" "}
-						{job.status === "admitted"
-							? job.decision === "reject"
-								? "Waiting for the request receiver to acknowledge rejection…"
-								: "Starting the admitted worker…"
-							: "The worker is carrying out this reviewed operation…"}
+						This job is no longer in the current list. Its last known details
+						are shown.
 					</p>
-				) : null}
-				{job.kind === "request" ? (
-					<p className="notice">
-						Agent notification:{" "}
-						{job.delivery === "delivered"
-							? "delivered"
-							: job.delivery === "unknown" || job.delivery === "unconfirmed"
-								? "not confirmed; refresh the request status"
-								: "awaiting delivery after completion"}
-						.
-					</p>
-				) : null}
-				{job.progress && job.status === "running" ? (
-					<p role="status">{job.progress.label}</p>
-				) : null}
-				{(job.kind === "creation" || job.package_install) &&
-				(job.status === "admitted" || job.status === "running") ? (
-					<CancelCreation
-						job={job}
-						cancellation={cancellation}
-						cancel={cancel}
-					/>
-				) : null}
-				{job.delivery_error ? (
-					<p className="error">{job.delivery_error}</p>
-				) : null}
-				{job.request_id ? (
-					<button
-						type="button"
-						onClick={() => onRequest(job.name, job.request_id || "")}
-					>
-						View request
-					</button>
-				) : null}
-				{job.error ? (
-					<p className="error">
-						<Info size={20} />
-						{job.error}
-					</p>
-				) : null}
-				{job.dispatch_warning ? (
-					<p className="notice">{job.dispatch_warning}</p>
-				) : null}
-				{job.recording_error ? (
-					<p className="notice">{job.recording_error}</p>
-				) : null}
-				{job.output ? (
+				)}
+				<fieldset
+					className="job-detail-body"
+					aria-label="Job result and actions"
+					disabled={stale}
+				>
+					{job.status === "uncertain" && (
+						<p>The job stopped. Some changes may already have been made.</p>
+					)}
+					{job.status === "succeeded" ? (
+						<p>{job.completion || "All reviewed changes completed."}</p>
+					) : null}
+					{job.status === "succeeded" &&
+						Boolean(job.creation_followups?.length) && (
+							<CreationFollowups
+								job={job}
+								stale={stale}
+								onSetup={(target) => {
+									close();
+									onCreationSetup(target);
+								}}
+							/>
+						)}
+					{job.status === "succeeded" && job.transfer_result && (
+						<TransferResult result={job.transfer_result} />
+					)}
+					{job.status === "succeeded" && job.editor_ready ? (
+						<EditorLink job={job.id} />
+					) : null}
+					{job.skill_discovery ? (
+						<button
+							type="button"
+							onClick={() => onSkillDiscovery(job.skill_discovery || "")}
+						>
+							View found skills
+						</button>
+					) : null}
+					{job.skill_discovery_error ? (
+						<p className="error">{job.skill_discovery_error}</p>
+					) : null}
+					{job.status === "admitted" || job.status === "running" ? (
+						<p role="status">
+							<LoaderCircle className="spin" size={18} />{" "}
+							{job.status === "admitted"
+								? job.decision === "reject"
+									? "Waiting for the request receiver to acknowledge rejection…"
+									: "Starting the admitted worker…"
+								: "The worker is carrying out this reviewed operation…"}
+						</p>
+					) : null}
+					{job.kind === "request" ? (
+						<p className="notice">
+							Agent notification:{" "}
+							{job.delivery === "delivered"
+								? "delivered"
+								: job.delivery === "unknown" || job.delivery === "unconfirmed"
+									? "not confirmed; refresh the request status"
+									: "awaiting delivery after completion"}
+							.
+						</p>
+					) : null}
+					{job.progress && job.status === "running" ? (
+						<p role="status">{job.progress.label}</p>
+					) : null}
+					{(job.kind === "creation" || job.package_install) &&
+					(job.status === "admitted" || job.status === "running") ? (
+						<CancelCreation
+							job={job}
+							cancellation={cancellation}
+							cancel={cancel}
+						/>
+					) : null}
+					{job.delivery_error ? (
+						<p className="error">{job.delivery_error}</p>
+					) : null}
+					{job.request_id ? (
+						<button
+							type="button"
+							onClick={() => onRequest(job.name, job.request_id || "")}
+						>
+							View request
+						</button>
+					) : null}
+					{job.error ? (
+						<p className="error">
+							<Info size={20} />
+							{job.error}
+						</p>
+					) : null}
+					{job.dispatch_warning ? (
+						<p className="notice">{job.dispatch_warning}</p>
+					) : null}
+					{job.recording_error ? (
+						<p className="notice">{job.recording_error}</p>
+					) : null}
+					{job.output ? (
+						<details className="explanation">
+							<summary>Worker diagnostic</summary>
+							<pre className="worker-diagnostic">{job.output}</pre>
+						</details>
+					) : null}
+					{job.steps?.length ? (
+						<ol className="job-steps">
+							{job.steps.map((step) => (
+								<li key={step.id}>
+									<strong>{step.label}</strong>
+									<JobStatus
+										status={
+											step.status === "completed"
+												? "succeeded"
+												: step.status === "pending"
+													? "admitted"
+													: step.status
+										}
+									/>
+									{step.error ? <p className="error">{step.error}</p> : null}
+								</li>
+							))}
+						</ol>
+					) : null}
 					<details className="explanation">
-						<summary>Worker diagnostic</summary>
-						<pre className="worker-diagnostic">{job.output}</pre>
+						<summary>Job reference</summary>
+						<code>{job.id}</code>
 					</details>
-				) : null}
-				{job.steps?.length ? (
-					<ol className="job-steps">
-						{job.steps.map((step) => (
-							<li key={step.id}>
-								<strong>{step.label}</strong>
-								<JobStatus
-									status={
-										step.status === "completed"
-											? "succeeded"
-											: step.status === "pending"
-												? "admitted"
-												: step.status
-									}
-								/>
-								{step.error ? <p className="error">{step.error}</p> : null}
-							</li>
-						))}
-					</ol>
-				) : null}
-				<details className="explanation">
-					<summary>Job reference</summary>
-					<code>{job.id}</code>
-				</details>
-			</fieldset>
+				</fieldset>
+			</div>
 		</dialog>
 	);
 }
@@ -458,7 +467,7 @@ export function JobsView({
 						<option value="">All statuses</option>
 						{Object.entries(statuses).map(([value, info]) => (
 							<option key={value} value={value}>
-								{info.label}
+								{value === "uncertain" ? "Failed (check changes)" : info.label}
 							</option>
 						))}
 					</select>

@@ -119,36 +119,38 @@ export function TerminalDialog({
 			}}
 		>
 			<h2 id={id}>{data?.title || "Open a terminal session"}</h2>
-			{data ? (
-				<>
-					<p>{data.explanation}</p>
-					<pre>{data.command}</pre>
-					<div className="maintenance-buttons">
-						<button type="button" onClick={() => void copy()}>
-							Copy command
-						</button>
-						<button
-							type="button"
-							disabled={busy}
-							onClick={() => void checkStatus()}
-						>
-							{busy ? "Checking status…" : "Check sandbox status"}
-						</button>
-					</div>
-				</>
-			) : error ? (
-				<button type="button" onClick={() => setRequest((n) => n + 1)}>
-					Retry command
-				</button>
-			) : (
-				<p role="status">Reading the terminal command…</p>
-			)}
-			{status ? <p role="status">{status}</p> : null}
-			{error ? (
-				<p className="error" role="alert">
-					{error}
-				</p>
-			) : null}
+			<div className="modal-body">
+				{data ? (
+					<>
+						<p>{data.explanation}</p>
+						<pre>{data.command}</pre>
+						<div className="maintenance-buttons">
+							<button type="button" onClick={() => void copy()}>
+								Copy command
+							</button>
+							<button
+								type="button"
+								disabled={busy}
+								onClick={() => void checkStatus()}
+							>
+								{busy ? "Checking status…" : "Check sandbox status"}
+							</button>
+						</div>
+					</>
+				) : error ? (
+					<button type="button" onClick={() => setRequest((n) => n + 1)}>
+						Retry command
+					</button>
+				) : (
+					<p role="status">Reading the terminal command…</p>
+				)}
+				{status ? <p role="status">{status}</p> : null}
+				{error ? (
+					<p className="error" role="alert">
+						{error}
+					</p>
+				) : null}
+			</div>
 			<div className="modal-actions">
 				<button type="button" onClick={onClose}>
 					Close

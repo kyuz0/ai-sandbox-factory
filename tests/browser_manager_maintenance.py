@@ -134,7 +134,7 @@ def check(image, archive, output):
                 else:
                     jobs.append(ident)
                 card = page.locator(f'[data-job-id="{ident}"]')
-                expect(card.locator('.job-status')).to_contain_text(re.compile(r'\b(Completed|Failed|Needs attention|Cancelled)\b'), timeout=timeout)
+                expect(card.locator('.job-status')).to_have_attribute('data-status', re.compile('^(succeeded|failed|uncertain|cancelled)$'), timeout=timeout)
                 terminal = store.get('jobs',ident)
                 assert terminal['status'] == 'succeeded', terminal.get('error')
                 idle()

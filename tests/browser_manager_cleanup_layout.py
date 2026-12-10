@@ -16,7 +16,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
 import uvicorn
 from playwright.sync_api import expect, sync_playwright
 from ai_sandbox_factory import manager_http
-from manager_geometry import assert_action_groups, assert_page_width, stub_application_update
+from manager_geometry import assert_action_groups, assert_modal_actions, assert_page_width, stub_application_update
 from test_manager import ManagerFixture
 
 
@@ -125,6 +125,7 @@ def check(output):
                     held.pop().fulfill(json=review)
                     expect(dialog.get_by_role('heading', name=review['title'])).to_be_visible()
                     expect(dialog.get_by_role('button', name='Delete listed resources', exact=True)).to_be_disabled()
+                    assert_modal_actions(page, dialog, dialog.get_by_role('button', name='Back', exact=True), output=output / 'cleanup-review', require_scroll=True)
                     for width in (1440, 820, 390):
                         page.set_viewport_size({'width': width, 'height': 900})
                         for kind in ('containers', 'volumes', 'networks'):

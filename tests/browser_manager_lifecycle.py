@@ -13,7 +13,7 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 from playwright.sync_api import Error as PlaywrightError, expect, sync_playwright
-from ai_sandbox_factory import manager, manager_store, sandbox
+from ai_sandbox_factory import editor_settings, manager, manager_store, sandbox
 from ai_sandbox_factory.sandbox_options import write_json
 from browser_manager_runtime import engine
 
@@ -96,8 +96,13 @@ def check(image, output, open_editor=False):
                 instance = json.loads((state / '.manager-instance').read_text())
                 draft = store.save_draft(secrets.token_hex(16), name=name, instance=instance,
                     revision=0, sections=[{'section': 'resources', 'values': {'memory': '8g'}}])
-                opened = None
+                opened = running_opened = settings_saved = None
                 if open_editor:
+                    # Open owns starting this saved browser client; verify its
+                    # actual fresh worker from an owned stopped container.
+                    cli('down', name)
+                    assert engine('inspect', '--format', '{{.State.Running}}', container) == 'false'
+                    assert editor_settings.load(state)['mode'] == 'browser'
                     inventory()
                     links = []
                     page.on('request', lambda request: links.append(request.url) if request.url.endswith('/editor-link') else None)
@@ -114,6 +119,11 @@ def check(image, output, open_editor=False):
                     assert admission.value.status == 200, admission.value.text()
                     opened = store.get('jobs', admission.value.json()['id'])
                     assert opened['status'] == 'succeeded', opened
+                    assert [(step['id'], step['status']) for step in opened['steps']] == [('start', 'completed'), ('editor', 'completed')]
+                    assert engine('inspect', '--format', '{{.State.Running}}', container) == 'true'
+                    assert engine('inspect', '--format', '{{.Id}}', container) == original
+                    assert editor_settings.load(state)['mode'] == 'browser'
+                    assert engine('exec', container, 'cat', '/home/node/preserved-home.txt') == 'Synthetic saved home'
                     expect(page.get_by_role('heading', name='Sandboxes', exact=True)).to_be_visible()
                     expect(page.get_by_role('heading', name='What will happen', exact=True)).to_have_count(0)
                     editor = popup.value
@@ -178,6 +188,53 @@ def check(image, output, open_editor=False):
                     assert retry.value.evaluate('window.opener === null')
                     retry.value.close()
                     details.get_by_role('button', name='Close details').click()
+                    inventory()
+                    with page.expect_response(lambda response: response.url.endswith('/lifecycle-apply')) as admission, page.expect_response(lambda response: response.url.endswith('/editor-link'), timeout=180000), page.expect_popup() as current_popup:
+                        row().get_by_role('button', name='Open', exact=True).click()
+                    assert admission.value.status == 200, admission.value.text()
+                    running_opened = store.get('jobs', admission.value.json()['id'])
+                    assert running_opened['status'] == 'succeeded', running_opened
+                    assert [(step['id'], step['status']) for step in running_opened['steps']] == [('start', 'completed'), ('editor', 'completed')]
+                    expect(current_popup.value.frame_locator('#editor').locator('.monaco-workbench')).to_be_visible(timeout=90000)
+                    assert current_popup.value.evaluate('window.opener === null')
+                    current_popup.value.close()
+                    assert engine('inspect', '--format', '{{.Id}}', container) == original
+                    assert editor_settings.load(state)['mode'] == 'browser'
+                    row().get_by_role('button', name='Settings', exact=True).click()
+                    expect(page.get_by_role('heading', name='Sandbox settings', exact=True)).to_be_visible()
+                    page.get_by_role('navigation', name='Settings areas').get_by_role('button', name='Connectors', exact=False).click()
+                    page.get_by_text('Git commit identity · not set', exact=True).click()
+                    page.get_by_label('Set Git commit identity', exact=True).check()
+                    page.get_by_label('Commit author name', exact=True).fill('Lifecycle Fixture')
+                    page.get_by_label('Commit author email', exact=True).fill('lifecycle@example.test')
+                    review_settings = page.get_by_role('button', name='Review all changes', exact=True)
+                    expect(review_settings).to_be_enabled()
+                    with page.expect_response(lambda response: response.url.endswith('/preview')) as settings_preview:
+                        review_settings.click()
+                    assert settings_preview.value.status == 200, settings_preview.value.text()
+                    reviewed = settings_preview.value.json()
+                    assert reviewed['runtime_effect'] == 'replace', reviewed
+                    expect(page.get_by_role('heading', name='Review changes', exact=True)).to_be_visible()
+                    for note in reviewed['notes']:
+                        expect(page.get_by_text(note, exact=True)).to_be_visible()
+                    with page.expect_response(lambda response: response.url.endswith('/apply')) as applied:
+                        page.get_by_role('button', name='Apply all changes', exact=True).click()
+                    assert applied.value.status == 200, applied.value.text()
+                    settings_id = applied.value.json()['id']
+                    settings_row = page.locator(f'[data-job-id="{settings_id}"]')
+                    expect(settings_row.locator('.job-status')).to_contain_text('Completed', timeout=180000)
+                    settings_saved = store.get('jobs', settings_id)
+                    assert settings_saved['status'] == 'succeeded', settings_saved
+                    saved = json.loads((state / 'config.json').read_text())
+                    assert saved['options']['git_identity'] == {'name': 'Lifecycle Fixture', 'email': 'lifecycle@example.test'}
+                    assert engine('exec', '--env', 'HOME=/home/node', container, 'git', 'config', 'user.email') == 'lifecycle@example.test'
+                    replaced = engine('inspect', '--format', '{{.Id}}', container)
+                    assert replaced != original, 'Reviewed settings replacement did not replace the container'
+                    assert engine('exec', container, 'cat', '/home/node/preserved-home.txt') == 'Synthetic saved home'
+                    assert sentinel.read_text() == 'Keep the synthetic project.\n'
+                    original = replaced
+                    assert editor_settings.load(state)['mode'] == 'browser'
+                    page.screenshot(path=str(output / 'settings-completed.png'), full_page=True)
                 inventory()
                 stopped = submit('stop')
                 assert engine('inspect', '--format', '{{.State.Running}}', container) == 'false'
@@ -195,10 +252,10 @@ def check(image, output, open_editor=False):
                 assert not engine('ps', '-a', '--filter', f'label={sandbox.LABEL}={name}', '--format', '{{.Names}}')
                 assert not engine('volume', 'ls', '--filter', 'name=' + container, '--format', '{{.Name}}')
                 assert not errors, errors
-                report.write_text(json.dumps({'status': 'passed', 'jobs': [value['id'] for value in (started, stopped, resumed, deleted)],
+                report.write_text(json.dumps({'status': 'passed', 'jobs': [value['id'] for value in (started, opened, running_opened, settings_saved, stopped, resumed, deleted) if value],
                     'editor_opened': bool(opened),
                     'flows': ['actual CLI saved configuration', 'browser Start', 'actual readiness', 'browser Stop',
-                              *(['one-click Open without review', 'blocked Open submits nothing', 'real toolbar and FrostPi home/composer', 'one tab without opener', 'Jobs Open retry', 'unpaired navigation denied'] if opened else []),
+                              *(['Open stopped saved browser client', 'Open running saved browser client', 'save Settings through native worker', 'one-click Open without review', 'blocked Open submits nothing', 'real toolbar and FrostPi home/composer', 'one tab without opener', 'Jobs Open retry', 'unpaired navigation denied'] if opened else []),
                               'same-container resume', 'private home preserved', 'named deletion confirmation',
                               'workspace and drafts kept', 'terminal result after deletion', 'owned resources removed'],
                     'model_calls': 0, 'console_errors': errors}, indent=2) + '\n')

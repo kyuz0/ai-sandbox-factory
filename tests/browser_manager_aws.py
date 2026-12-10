@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from manager_geometry import assert_action_groups, stub_application_update
+from manager_geometry import check_recovery_notice_dismissal, assert_action_groups, stub_application_update
 from playwright.sync_api import expect, sync_playwright
 from ai_sandbox_factory import aws_profiles, manager, manager_application, sandbox
 from ai_sandbox_factory.sandbox_options import SANDBOX_NAME, write_json
@@ -115,7 +115,8 @@ def check(output):
                         lost.value.finished()
                         page.unroute('**/api/library/apply')
                         expect(page.get_by_role('button', name='Install provider…', exact=True)).to_be_visible()
-                        areas.get_by_role('tab', name='AWS access', exact=True).click()
+                        check_recovery_notice_dismissal(page, 'Library', output)
+                        profiles()
                         page.get_by_role('button', name='New AWS profile…', exact=True).click()
                         page.get_by_label('Profile name', exact=True).fill('Newer typed work')
                         notice = page.get_by_role('region', name='Unconfirmed Library submission')

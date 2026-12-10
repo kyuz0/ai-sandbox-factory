@@ -29,6 +29,8 @@ def check(output):
         fixture.setUp()
         editor_settings.save(fixture.state, {'mode': 'browser'})
         launches = []
+        terminal_attempts = {}
+        running_workers = {}
         outcome = {'status': 'succeeded'}
         container = {'Id': 'synthetic-container', 'State': {'Running': True}}
         with ExitStack() as cleanup:
@@ -38,6 +40,11 @@ def check(output):
                 'dev': 'running', 'settings_request': {}}]))
             def launch(store, job, fd, *, private_input=None):
                 launches.append((job['id'], job['invocation']))
+                if outcome['status'] == 'running':
+                    running_workers[job['id']] = cleanup.enter_context(os.fdopen(os.dup(fd), 'rb'))
+                    manager_jobs.publish(store, job['id'], {'status': 'running', 'steps': [
+                        {'id': 'open', 'label': 'Prepare editor', 'status': 'running'}]})
+                    return
                 manager_jobs.publish(store, job['id'], {'status': outcome['status'], 'editor_ready': outcome['status'] == 'succeeded',
                     'editor_container': container['Id'], 'error': 'Synthetic interrupted Open' if outcome['status'] == 'uncertain' else '',
                     'steps': [{'id': 'open', 'label': 'Prepare editor', 'status': 'completed' if outcome['status'] == 'succeeded' else 'uncertain'}]})
@@ -111,6 +118,35 @@ def check(output):
                                 route.fulfill(response=response)
                             except PlaywrightError as error:
                                 assert any(word in str(error).lower() for word in ('closed', 'invalid interception', 'invalidinterception', 'already handled', 'canceled', 'cancelled')), str(error)
+                        # A real lifecycle owner is ordinary progress, not a client error.
+                        with manager_lifecycle.operation_locks.sandbox('example', 'hold the native fixture operation for'):
+                            with page.expect_response(lambda r: r.url.endswith('/api/inventory')) as busy:
+                                page.get_by_role('button', name='Refresh', exact=True).click()
+                            record = busy.value.json()['sandboxes'][0]
+                            assert record['client_busy'] is True and 'client_error' not in record
+                            row = page.get_by_role('row').filter(has=page.get_by_text('example',exact=True))
+                            expect(row.get_by_role('status')).to_have_text('Working…')
+                            expect(row.locator('.row-error')).to_have_count(0)
+                            for label in ('Open', 'Stop', 'Settings'):
+                                expect(row.get_by_role('button', name=label, exact=True)).to_be_disabled()
+                        refresh_instance()
+                        expect(open_button()).to_be_enabled()
+
+                        # A dismissed polling error stays hidden until a new user attempt.
+                        page.route('**/api/inventory', lambda route: route.fulfill(status=503, json={'error':'Synthetic inventory failure'}))
+                        with page.expect_response(lambda r: r.url.endswith('/api/inventory')):
+                            page.get_by_role('button', name='Refresh', exact=True).click()
+                        expect(page.get_by_role('alert')).to_contain_text('Synthetic inventory failure')
+                        page.get_by_role('button', name='Dismiss inventory error', exact=True).click()
+                        with page.expect_response(lambda r: r.url.endswith('/api/inventory'), timeout=15000):
+                            pass
+                        expect(page.get_by_role('alert')).to_have_count(0)
+                        with page.expect_response(lambda r: r.url.endswith('/api/inventory')):
+                            page.get_by_role('button', name='Refresh', exact=True).click()
+                        expect(page.get_by_role('alert')).to_contain_text('Synthetic inventory failure')
+                        page.unroute('**/api/inventory')
+                        refresh_instance()
+
                         page.evaluate('() => { window.fixtureOpen = window.open; window.open = () => null; }')
                         open_button().click()
                         expect(page.get_by_role('alert')).to_contain_text('Allow popups')
@@ -129,7 +165,7 @@ def check(output):
                         earlier = fixture.app.instance(fixture.state)
                         (fixture.state / '.manager-instance').write_text(json.dumps(secrets.token_hex(16)))
                         with page.expect_request(lambda r: r.url.endswith('/lifecycle-review')) as retry:
-                            popup = start(page.get_by_role('button', name='Retry Open', exact=True))
+                            popup = start(page.get_by_role('button', name='Try again', exact=True))
                         assert retry.value.post_data_json == {'action':'open', 'instance':earlier}
                         expect(page.get_by_role('alert')).to_contain_text('recreated')
                         assert popup.is_closed() and not launches
@@ -176,13 +212,64 @@ def check(output):
                         page.route('**/lifecycle-apply', lose_admission)
                         popup = start()
                         expect(page.get_by_role('alert')).to_contain_text('Synthetic lost admission reply')
-                        expect(page.get_by_role('button', name='New Open attempt', exact=True)).to_have_count(0)
+                        expect(page.locator('.opening-status .primary')).to_have_count(1)
                         assert popup.is_closed()
                         before = len(launches)
                         page.unroute('**/lifecycle-apply', lose_admission)
-                        popup = start(page.get_by_role('button', name='Retry Open', exact=True))
+                        popup = start(page.get_by_role('button', name='Try again', exact=True))
                         proof(popup)
                         assert len(launches) == before, 'Retry repeated the accepted native Open'
+
+                        # The worker finishes after the admission reply is lost. The first
+                        # retry must show that outcome before a fresh Open can be requested.
+                        outcome['status'] = 'running'
+                        page.route('**/lifecycle-apply', lose_admission, times=1)
+                        with page.expect_request(lambda r: r.url.endswith('/lifecycle-apply')) as unknown:
+                            popup = start()
+                        expect(page.get_by_role('alert')).to_contain_text('Synthetic lost admission reply')
+                        assert popup.is_closed()
+                        original = unknown.value.post_data_json
+                        job_id = original['review']
+                        assert fixture.app.store.get('jobs', job_id)['status'] == 'running'
+                        manager_jobs.publish(fixture.app.store, job_id, {'status': 'uncertain',
+                            'error': 'Synthetic worker stopped after admission.', 'steps': [
+                                {'id': 'open', 'label': 'Prepare editor', 'status': 'uncertain'}]})
+                        running_workers.pop(job_id).close()
+                        terminal_attempts[job_id] = fixture.app.store.get('jobs', job_id)
+                        before = len(launches)
+                        outcome['status'] = 'succeeded'
+                        notice = page.get_by_role('region', name='Open example', exact=True)
+                        with page.expect_response(lambda r: r.url.endswith('/lifecycle-apply')) as recovered:
+                            popup = start(notice.get_by_role('button', name='Try again', exact=True))
+                        assert recovered.value.request.post_data_json == original
+                        assert recovered.value.json()['status'] == 'uncertain'
+                        expect(notice.get_by_role('alert')).to_have_text('See Jobs for details.')
+                        assert popup.is_closed() and len(launches) == before
+                        notice.get_by_role('button', name='Dismiss Open notice for example').click()
+                        popup = start()
+                        proof(popup)
+                        assert len(launches) == before + 1 and launches[-1][0] != job_id
+                        assert fixture.app.store.get('jobs', job_id) == terminal_attempts[job_id]
+
+                        # Dismissal hides presentation, not an uncertain admission.
+                        page.route('**/lifecycle-apply', lose_admission, times=1)
+                        popup = start()
+                        expect(page.get_by_role('alert')).to_contain_text('Synthetic lost admission reply')
+                        assert popup.is_closed()
+                        before = len(launches)
+                        receipts = page.evaluate('JSON.stringify(Object.entries(sessionStorage).filter(([key]) => key.startsWith("factory-manager-open-v1:")))')
+                        assert json.loads(receipts), 'Dismissal fixture has no accepted Open receipt'
+                        jobs_before = fixture.app.store.list('jobs')
+                        close_notice = page.get_by_role('button', name='Dismiss Open notice for example', exact=True)
+                        close_notice.focus()
+                        close_notice.press('Enter')
+                        expect(page.get_by_role('region', name='Open example', exact=True)).to_have_count(0)
+                        expect(open_button()).to_be_focused()
+                        assert page.evaluate('JSON.stringify(Object.entries(sessionStorage).filter(([key]) => key.startsWith("factory-manager-open-v1:")))') == receipts
+                        assert fixture.app.store.list('jobs') == jobs_before
+                        popup = start()
+                        proof(popup)
+                        assert len(launches) == before, 'Dismissing the notice discarded its accepted receipt'
 
                         # An uncertain default Open keeps its own receipt while
                         # an explicit browser override targets the selected instance.
@@ -207,6 +294,34 @@ def check(output):
                         proof(popup)
                         assert len(launches) == before + 1, 'The explicit override consumed the original default Open receipt'
 
+                        row.get_by_label('More actions for example', exact=True).click()
+                        page.get_by_role('menuitem', name='Troubleshooting', exact=True).click()
+                        page.get_by_role('tab', name='Maintenance', exact=True).click()
+                        outcome['status'] = 'failed'
+                        popup = start(explicit)
+                        override_notice = page.get_by_role('region', name='Open example', exact=True)
+                        expect(override_notice.get_by_role('alert')).to_be_visible()
+                        assert popup.is_closed()
+                        override_id = launches[-1][0]
+                        override = fixture.app.store.get('jobs', override_id)
+                        terminal_attempts[override_id] = override
+                        key, saved = page.evaluate('''instance => {
+                            const key = Object.keys(sessionStorage).find(key => key.startsWith('factory-manager-open-v1:')
+                                && key.endsWith(':example:open-browser:' + instance));
+                            return [key, sessionStorage.getItem(key)];
+                        }''', override['instance'])
+                        assert key and json.loads(saved)['body']['review'] == override_id
+                        inventory()
+                        before = len(launches)
+                        outcome['status'] = 'succeeded'
+                        with page.expect_request(lambda r: r.url.endswith('/lifecycle-review')) as default_review:
+                            popup = start()
+                        assert default_review.value.post_data_json == {'action': 'open', 'instance': override['instance']}
+                        proof(popup)
+                        assert len(launches) == before + 1 and launches[-1][0] != override_id
+                        assert page.evaluate('key => sessionStorage.getItem(key)', key) == saved
+                        assert fixture.app.store.get('jobs', override_id) == override
+
                         page.route('**/editor-link', hold)
                         popup = start()
                         wait_held()
@@ -220,29 +335,62 @@ def check(output):
                         page.unroute('**/editor-link', hold)
                         before = len(launches)
                         (fixture.state / '.manager-instance').write_text(json.dumps(secrets.token_hex(16)))
-                        popup = start(page.get_by_role('button', name='Retry Open', exact=True))
+                        popup = start()
                         expect(page.get_by_role('alert')).to_contain_text('recreated')
                         assert popup.is_closed() and len(launches) == before
-                        popup = start(page.get_by_role('button', name='New Open attempt', exact=True))
+                        refresh_instance()
+                        popup = start()
                         proof(popup)
                         assert len(launches) == before + 1
 
                         # A recreated sandbox has a new Open target. Wait for
                         # its authoritative inventory row before the next click.
                         refresh_instance()
-                        outcome['status'] = 'uncertain'
+                        for failed_status in ('failed', 'uncertain'):
+                            outcome['status'] = failed_status
+                            popup = start()
+                            expect(page.get_by_role('alert')).to_be_visible()
+                            assert popup.is_closed()
+                            previous_id = launches[-1][0]
+                            previous = fixture.app.store.get('jobs', previous_id)
+                            assert previous['status'] == failed_status
+                            terminal_attempts[previous_id] = previous
+                            before = len(launches)
+                            with page.expect_response(lambda r: r.url.endswith('/api/inventory')):
+                                page.get_by_role('button', name='Refresh', exact=True).click()
+                            assert len(launches) == before, 'Polling retried the finished operation'
+                            error_geometry()
+                            outcome['status'] = 'succeeded'
+                            popup = start()
+                            proof(popup)
+                            assert len(launches) == before + 1, 'A new Open click did not make exactly one new attempt'
+                            assert launches[-1][0] != previous_id
+                            assert fixture.app.store.get('jobs', previous_id) == previous, 'Retry replaced the old result'
+
+                        outcome['status'] = 'failed'
                         popup = start()
-                        expect(page.get_by_role('alert')).to_contain_text('Synthetic interrupted Open')
-                        error_geometry()
+                        stale_notice = page.get_by_role('region', name='Open example', exact=True)
+                        expect(stale_notice.get_by_role('alert')).to_be_visible()
                         assert popup.is_closed()
+                        job_id = launches[-1][0]
+                        terminal_attempts[job_id] = fixture.app.store.get('jobs', job_id)
+                        old_instance = terminal_attempts[job_id]['instance']
+                        new_instance = secrets.token_hex(16)
+                        (fixture.state / '.manager-instance').write_text(json.dumps(new_instance))
+                        refresh_instance()
                         before = len(launches)
-                        popup = start(page.get_by_role('button', name='Retry Open', exact=True))
-                        expect(page.get_by_role('alert')).to_contain_text('Synthetic interrupted Open')
-                        assert popup.is_closed() and len(launches) == before
                         outcome['status'] = 'succeeded'
-                        popup = start(page.get_by_role('button', name='New Open attempt', exact=True))
+                        with page.expect_request(lambda r: r.url.endswith('/lifecycle-review')) as stale_retry:
+                            popup = start(stale_notice.get_by_role('button', name='Try again', exact=True))
+                        assert stale_retry.value.post_data_json == {'action': 'open', 'instance': old_instance}
+                        expect(stale_notice.get_by_role('alert')).to_contain_text('recreated')
+                        assert popup.is_closed() and len(launches) == before
+                        with page.expect_request(lambda r: r.url.endswith('/lifecycle-review')) as replacement:
+                            popup = start()
+                        assert replacement.value.post_data_json == {'action': 'open', 'instance': new_instance}
                         proof(popup)
                         assert len(launches) == before + 1
+                        assert fixture.app.store.get('jobs', job_id) == terminal_attempts[job_id]
 
                         page.route('**/editor-link', hold)
                         popup = start()
@@ -280,12 +428,17 @@ def check(output):
                             page.close(run_before_unload=True)
                         release()
                         assert popup.is_closed(), 'Closing the manager left an authorized placeholder alive'
-                        assert all(job['status'] in ('succeeded', 'uncertain') for job in fixture.app.store.list('jobs'))
+                        for job in fixture.app.store.list('jobs'):
+                            if job['id'] in terminal_attempts:
+                                assert job == terminal_attempts[job['id']], 'A later Open changed a retained failure'
+                            else:
+                                assert job['status'] in ('succeeded', 'uncertain'), job['status']
                         report.write_text(json.dumps({'status': 'passed', 'native_admissions': len(launches),
                             'checks': ['one click; no review page', 'styled pending editor with visible spinner', 'blocked popup submits nothing', 'no copied manager session',
                             'pre-admission retry keeps the original instance', 'navigation continues delivery',
-                            'lost admission exact retry', 'explicit browser override keeps the default Open receipt', 'replacement Document preserved',
-                            'same-name recreation and explicit new Open', 'terminal uncertainty never auto-replays',
+                            'lost admission exact retry', 'lost admission followed by worker uncertainty requires distinct recovery and fresh actions',
+                            'failed-instance notice cannot target a same-name replacement', 'failed override cannot consume or block ordinary Open', 'dismissal keeps receipt and job with keyboard focus return', 'explicit browser override keeps the default Open receipt', 'replacement Document preserved',
+                            'same-name recreation and explicit new Open', 'terminal uncertainty never auto-replays', 'explicit Open retries completed failures once and keeps the prior job', 'ordinary native ownership is a busy state', 'dismissed polling errors stay hidden until explicit retry',
                             'cached-page exact recovery', 'reload exact recovery', 'closing the manager invalidates delivery'],
                             'limits': 'Actual HTTP, native review/admission and editor-link validation; synthetic prepared-editor effects, no containers or external requests.',
                             'errors': errors}, indent=2))

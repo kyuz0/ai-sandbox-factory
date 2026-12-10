@@ -41,7 +41,9 @@ export function LeavePasswords({
 			}}
 		>
 			<h2 id="leave-passwords-title">{title}</h2>
-			<p>{description}</p>
+			<div className="modal-body">
+				<p>{description}</p>
+			</div>
 			<div className="modal-actions">
 				<button type="button" onClick={onKeep}>
 					Keep editing

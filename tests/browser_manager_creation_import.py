@@ -136,7 +136,7 @@ def check(output):
             assert response.value.ok, response.value.text()
             job = response.value.json()
             row = page.locator(f'[data-job-id="{job["id"]}"]')
-            expect(row.locator('.job-status')).to_contain_text(re.compile(r'\b(Completed|Failed|Cancelled|Needs attention)\b'), timeout=900000)
+            expect(row.locator('.job-status')).to_have_attribute('data-status', re.compile('^(succeeded|failed|cancelled|uncertain)$'), timeout=900000)
             final = receipt.get('jobs', job['id'])
             assert final['status'] == 'succeeded' and all(step['status'] == 'completed' for step in final['steps']), final
             cfg = service.config(target)

@@ -91,6 +91,7 @@ export interface Sandbox {
 	instance?: string;
 	default_client?: "pi" | "browser";
 	client_error?: string;
+	client_busy?: boolean;
 	workspace: string;
 	agent: string;
 	profile: string;

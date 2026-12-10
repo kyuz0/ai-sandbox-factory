@@ -60,3 +60,109 @@ def stub_application_update(page):
     """Unrelated browser fixtures must not contact the release service."""
     page.route('**/api/application-update', lambda route: route.fulfill(json={
         'installed':'0.0.0+fixture', 'available':None, 'command':['pipx','upgrade','ai-sandbox-factory'], 'pipx':False}))
+
+
+def assert_modal_actions(page, dialog, dismiss, *, output, scroll=None, require_scroll=False):
+    """Hit-test the fixed heading and exit at the top, middle and end of each surface."""
+    viewport = page.viewport_size
+    heading = dialog.get_by_role('heading', level=2).first
+    body = dialog.locator(':scope > .modal-body')
+    scroll = scroll if scroll is not None else body
+
+    def fixed_rect(element):
+        return element.evaluate('''node => {
+            const r = node.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+            if (r.width <= 0 || r.height <= 0 || r.left < 0 || r.top < 0 ||
+                r.right > innerWidth + 1 || r.bottom > innerHeight + 1 || !node.contains(hit))
+                throw Error("Clipped or covered dialog control: " + node.textContent);
+            return [r.x, r.y, r.width, r.height];
+        }''')
+
+    assert dialog.evaluate('''node => {
+        const outside = document.querySelector('nav[aria-label="Main navigation"] button');
+        if (!outside || !node.contains(document.activeElement)) return false;
+        outside.focus({preventScroll: true});
+        return node.contains(document.activeElement);
+    }'''), 'Focus escaped the native modal'
+
+    try:
+        for width, height in ((1440, 900), (820, 700), (390, 650)):
+            page.set_viewport_size({'width': width, 'height': height})
+            assert_page_width(page)
+            scroll.evaluate('e => { e.scrollTop = 0; }')
+            initial = [fixed_rect(heading), fixed_rect(dismiss)]
+            assert dialog.evaluate('e => e.scrollHeight <= e.clientHeight + 1 && e.scrollWidth <= e.clientWidth + 1'), 'Dialog frame scrolls'
+            actions = dialog.locator(':scope > .modal-actions, :scope > .cleanup-actions')
+            if actions.count() and actions.get_by_role('button').count() > 1:
+                assert actions.evaluate('''group => {
+                    const bounds = group.getBoundingClientRect(), buttons = group.querySelectorAll('button');
+                    return Math.abs(buttons[0].getBoundingClientRect().left - bounds.left) <= 1 &&
+                        Math.abs(buttons[buttons.length - 1].getBoundingClientRect().right - bounds.right) <= 1;
+                }'''), 'The secondary and primary dialog actions are not aligned to the footer edges'
+            assert scroll.evaluate('e => e.scrollWidth <= e.clientWidth + 1'), 'Dialog contents require horizontal scrolling'
+            room = scroll.evaluate('e => e.scrollHeight - e.clientHeight')
+            if require_scroll:
+                assert room > 1, f'Long content did not overflow at {width}px'
+            if room > 1:
+                scroll.hover()
+                for target in (room // 2, room):
+                    position = scroll.evaluate('e => e.scrollTop')
+                    page.mouse.wheel(0, target - position)
+                    scroll.evaluate('''async (node, target) => {
+                        const deadline = performance.now() + 5000;
+                        while (Math.abs(node.scrollTop - target) > 1) {
+                            if (performance.now() > deadline) throw Error("Wheel failed to reach " + target + "; actual " + node.scrollTop);
+                            await new Promise(requestAnimationFrame);
+                        }
+                    }''', target)
+                    assert [fixed_rect(heading), fixed_rect(dismiss)] == initial, 'Scrolling moved the dialog heading or dismissal action'
+                    assert dialog.evaluate('e => e.scrollTop === 0')
+            page.screenshot(path=str(output.with_name(f'{output.name}-{width}.png')))
+            scroll.evaluate('e => { e.scrollTop = 0; }')
+    finally:
+        page.set_viewport_size(viewport)
+
+
+def check_recovery_notice_dismissal(page, kind, output):
+    """Dismiss a real pending submission and an unreadable receipt without consuming either."""
+    from playwright.sync_api import expect
+
+    prefix = f'factory-manager-{kind.lower()}-submission-v1:'
+    receipt = page.evaluate('''prefix => {
+        const keys = Object.keys(sessionStorage).filter(k => k.startsWith(prefix));
+        if (keys.length !== 1) throw Error("Expected one receipt for this fixture");
+        return [keys[0], sessionStorage.getItem(keys[0])];
+    }''', prefix)
+    key, original = receipt
+    viewport = page.viewport_size
+
+    def dismiss(label, saved):
+        close = page.get_by_role('button', name=label, exact=True)
+        expect(close).to_be_visible()
+        for width in (1440, 820, 390):
+            page.set_viewport_size({'width': width, 'height': 850})
+            close.scroll_into_view_if_needed()
+            assert close.evaluate('''button => {
+                const box=button.getBoundingClientRect(), parent=button.parentElement.getBoundingClientRect();
+                return box.width>0 && box.height>0 && box.left>=0 && box.right<=innerWidth &&
+                    box.left>=parent.left && box.right<=parent.right && box.top>=parent.top && box.bottom<=parent.bottom &&
+                    button.contains(document.elementFromPoint(box.x + box.width/2, box.y + box.height/2));
+            }'''), f'{label} is clipped or covered at {width}px'
+        page.screenshot(path=str(output / f'{label.replace(" ", "-").lower()}-390.png'))
+        close.focus()
+        close.press('Enter')
+        expect(close).to_have_count(0)
+        assert page.evaluate('key => sessionStorage.getItem(key)', key) == saved
+        assert page.evaluate('document.activeElement.matches(\'nav[aria-label="Main navigation"] button[aria-current="page"], .requests-button\')')
+
+    try:
+        dismiss(f'Dismiss {kind} notice', original)
+        page.evaluate('key => sessionStorage.setItem(key, "{")', key)
+        page.reload()
+        dismiss(f'Dismiss {kind} recovery notice', '{')
+    finally:
+        page.evaluate('([key,value]) => sessionStorage.setItem(key,value)', receipt)
+        page.set_viewport_size(viewport)
+    page.reload()
+    expect(page.get_by_role('button', name=f'Dismiss {kind} notice', exact=True)).to_be_visible()

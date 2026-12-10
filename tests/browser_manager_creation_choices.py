@@ -83,7 +83,7 @@ def check(output):
                     assert applied.value.ok, applied.value.text()
                     key = applied.value.json()['id']
                     row = page.locator(f'[data-job-id="{key}"]')
-                    expect(row.locator('.job-status')).to_contain_text(re.compile('Completed|Failed|Needs attention|Cancelled'),timeout=600000)
+                    expect(row.locator('.job-status')).to_have_attribute('data-status', re.compile('^(succeeded|failed|uncertain|cancelled)$'),timeout=600000)
                     job = store.get('jobs',key)
                     assert job['status'] == 'succeeded', job.get('error')
                     return json.loads((state/name/'config.json').read_text())
@@ -101,9 +101,22 @@ def check(output):
                 network.get_by_role('button',name='Add Brave Search',exact=True).click()
                 provider = network.locator('[data-control="search-provider:brave"]')
                 key_field = provider.get_by_label('API key',exact=True)
-                key_field.fill(secret)
+                def draft_with_key_intent(response):
+                    return response.url.endswith('/api/creation/draft') and any(
+                        row['section'] == 'search-provider:brave' and row['values'].get('replace_key') is True
+                        for row in response.request.post_data_json.get('sections', []))
+                with page.expect_response(draft_with_key_intent) as saved_key:
+                    key_field.fill(secret)
+                assert saved_key.value.ok, saved_key.value.text()
                 expect(page.get_by_text('Draft saved on this computer',exact=True)).to_be_visible()
-                original = next(row for row in store.list('drafts') if row['sections'][0]['values']['name']==names[0])
+                original = store.get('drafts', saved_key.value.json()['id'])
+                agent.select_option('codex')
+                page.get_by_role('dialog').get_by_role('button',name='Keep editing',exact=True).click()
+                expect(agent).to_have_value('pi')
+                expect(key_field).to_have_value(secret)
+                editor = category('editor-settings').get_by_role('combobox',name='Editor',exact=True)
+                original_editor = editor.input_value()
+                changed_editor = 'pi' if original_editor == 'browser' else 'browser'
                 first = []
                 def delayed(route):
                     if not first:
@@ -112,14 +125,28 @@ def check(output):
                         route.continue_()
                 page.route('**/api/creation/choices',delayed)
                 page.route('**/api/creation/draft',lambda route:route.fulfill(status=409,json={'error':'Synthetic draft conflict.'}),times=1)
-                agent.select_option('codex')
+                # Editor changes reload controls and keep entered credentials until a fork is confirmed.
+                with page.expect_response(lambda r: r.url.endswith('/api/creation/draft') and
+                        r.request.post_data_json['values']['editor'] == changed_editor and r.status == 409):
+                    editor.select_option(changed_editor)
                 button('Save as new draft').click()
-                button('Keep editing').click()
+                page.get_by_role('dialog').get_by_role('button',name='Keep editing',exact=True).click()
                 button('Save as new draft').click()
-                button('Leave without passwords').click()
-                expect(category('primary-approvals').get_by_label(settings_catalog.CONTROL_LABELS['native_approval'],exact=True)).to_be_enabled()
-                first[0].fulfill(status=409,json={'error':'Superseded fork response.'})
+                with page.expect_response(lambda r: r.url.endswith('/api/creation/choices') and
+                        r.request.post_data_json['values']['editor'] == changed_editor and r.ok):
+                    page.get_by_role('dialog').get_by_role('button',name='Leave without passwords',exact=True).click()
+                expect(key_field).to_have_value('')
+                expect(button('Review sandbox')).to_be_enabled()
+                assert len(first) == 1
+                with page.expect_response(lambda r: r.url.endswith('/api/creation/choices') and r.status == 409):
+                    first[0].fulfill(status=409,json={'error':'Superseded fork response.'})
                 page.unroute('**/api/creation/choices',delayed)
+                expect(button('Review sandbox')).to_be_enabled()
+                with page.expect_response(lambda r: r.url.endswith('/api/creation/choices') and
+                        r.request.post_data_json['values']['editor'] == original_editor and r.ok):
+                    editor.select_option(original_editor)
+                agent.select_option('codex')
+                expect(category('primary-approvals').get_by_label(settings_catalog.CONTROL_LABELS['native_approval'],exact=True)).to_be_enabled()
                 agent.select_option('pi')
                 expect(key_field).to_have_value('')
                 expect(button('Review sandbox')).to_be_enabled()
@@ -173,8 +200,13 @@ def check(output):
                 assert service.search_status(names[0])['brave']
                 nav = page.get_by_role('navigation', name='Main navigation')
                 nav.get_by_role('button',name='Sandboxes',exact=True).click()
-                page.get_by_role('row').filter(has=page.get_by_text(names[0],exact=True)).get_by_label('More actions for '+names[0]).click()
-                page.get_by_role('menuitem',name='Copy settings',exact=True).click()
+                source_row = page.get_by_role('row').filter(has=page.get_by_text(names[0],exact=True))
+                # Jobs can finish before inventory replaces the incomplete-creation actions.
+                expect(source_row.get_by_role('button', name='Settings', exact=True)).to_be_visible(timeout=30000)
+                source_row.get_by_role('button', name='More actions for '+names[0], exact=True).click()
+                source_menu = page.get_by_role('menu', name='Actions for '+names[0], exact=True)
+                source_menu.get_by_role('menuitem',name='Copy settings',exact=True).click()
+                expect(page.get_by_role('heading', name='Copy sandbox settings', exact=True)).to_be_visible()
                 form(names[1],work[1])
                 network = category('network-settings')
                 copy = network.get_by_label('Include matching Web Search API keys from the source sandbox',exact=True)

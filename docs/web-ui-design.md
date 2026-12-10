@@ -34,7 +34,9 @@ cannot authorize a bypass. Fix a failed gate; do not weaken its assertion.
 - [ ] **Make status immediately clear.** Each job and step shows a distinct icon
   and plain-language label, with color as additional information: green check
   **Completed**, progress **Running**, clock **Queued**, red cross **Failed**,
-  amber warning **Needs attention**, and distinct **Cancelled**. Unknown status
+  amber warning **Failed** when effects are unknown, and distinct **Cancelled**.
+  Preserve the uncertain internal outcome, distinct warning icon/filter and a
+  plain explanation in Details; never replay it on polling. Unknown status
   must never look successful. A status indicator is not an editable checkbox.
 - [ ] **Keep the default view compact.** Use 14–16 px body text and 24–32 px page
   titles. Ordinary desktop collection rows target 48–56 px, with at most 12 px
@@ -46,6 +48,16 @@ cannot authorize a bypass. Fix a failed gate; do not weaken its assertion.
   and source locations stay in a user-opened details view. Preserve every native
   result and action there. Opening or polling a list must not open every record,
   move focus, initiate actions or repeat uncertain operations.
+- [ ] **Keep dialog exits visible.** Use a bounded dialog with a persistent title
+  and Close or Cancel control outside its independently scrolling body. Never
+  require scrolling back to find the only exit. Check long content at top, middle
+  and bottom, keyboard dismissal, focus containment and return, and all supported
+  widths. Native dialog semantics alone do not establish a usable layout.
+- [ ] **Make notifications dismissible.** Nonblocking operation/error notices
+  have a visible, accessible Close control and a concise next action. Dismissal
+  hides presentation without deleting saved results, diagnostics, drafts or retry
+  receipts, acknowledging success, cancelling work or replaying an operation.
+  Polling must not restore an unchanged dismissed notice.
 - [ ] **Support collections that grow.** Provide search, useful filters, result
   counts and bounded pages. Filtering and refreshing preserve drafts, selections
   and pending operations. Empty, loading, failed and stale states are distinct;
@@ -120,7 +132,9 @@ until it is finished and tested or the owner explicitly changes the scope.
   Reuse the footer's existing markup as well as its class: responsive
   `lifecycle-actions` rules expect direct button children. An extra wrapper must
   not bypass button wrapping or minimum-width rules.
-- **Open** uses the saved client. A browser editor opens directly, starting it if
+- **Open** uses the saved client. A deliberate new click after a finished failed
+  attempt starts a new attempt; an active job or a lost reply is reconciled with
+  its original receipt, and background polling never retries an operation. A browser editor opens directly, starting it if
   needed; a terminal client shows its exact native launch command.
   Show progress on the initiating control and actionable errors nearby. Keep
   diagnostics in Troubleshooting and completed operations in Jobs.
@@ -144,3 +158,11 @@ for scanning resources, search, pagination and progressive disclosure.
 Statuses follow [Carbon's icon and label guidance](https://www.carbondesignsystem.com/building-blocks/core/patterns/status-indicators)
 and the [GOV.UK task list's explicit status presentation](https://design-system.service.gov.uk/components/task-list/).
 Factory retains its own typography, colors and application layout.
+
+Dialog interaction follows [WAI's modal-dialog pattern](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/)
+and [Carbon's dialog structure](https://www.carbondesignsystem.com/building-blocks/core/components/modal/guidelines).
+Keep the title and exit controls outside the scrolling body while retaining
+Factory's compact type and spacing. Action feedback follows
+[Carbon's notification guidance](https://www.carbondesignsystem.com/building-blocks/core/components/notification/guidelines):
+use concise messages, an explicit next action and a dismissal control; retain
+full operation details in Jobs.

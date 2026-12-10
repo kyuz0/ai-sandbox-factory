@@ -3346,17 +3346,21 @@ For the native browser lifecycle and its owned worker boundaries:
   --output /tmp/factory-manager-lifecycle-check
 ```
 
-The focused suite forces supervisor death while a finite child retains the
-lifecycle lock, lost startup acknowledgement, terminal-result write failure,
-stale review rejection and diagnostic redaction. The browser fixture creates a
+The focused suite checks the actual fresh worker command and inherited ownership
+descriptor, supervisor death while a finite child retains the lifecycle lock,
+lost startup acknowledgement, terminal-result write failure, stale review rejection
+and diagnostic redaction. The browser fixture creates a
 fresh saved configuration and selects the supplied prepared image through its
 saved image-reference field. Actual Start reaches readiness; Stop/resume retain
 container identity and a private-home file. Named deletion removes the owned
 containers and volumes while keeping the project, web draft and root job result.
 The fixture also checks the narrow deletion review and cleans its own resources.
 It uses no accounts or model requests. Creation is not covered by it.
-Add `--open-editor` to exercise the existing toolbar, installed browser editor
-and FrostPi composer or empty-session home. This checks a blocked popup without
+Add `--open-editor` to open the saved browser client from both stopped and running
+sandboxes through their actual workers, then save a Git commit identity in Settings
+and verify it after the reviewed container replacement preserves the private home
+and project. It exercises the existing toolbar,
+installed browser editor and FrostPi composer or empty-session home. This checks a blocked popup without
 minting a code, exactly one intended tab with no opener, and an unpaired public
 navigation that cannot obtain the editor frame. Stop immediately afterward must
 finish without a leaked daemon lifecycle lock. Pairing codes must not appear in

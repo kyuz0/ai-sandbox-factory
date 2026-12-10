@@ -172,6 +172,67 @@ class ManagerTests(ManagerFixture, unittest.TestCase):
         self.assertNotIn('synthetic-secret', json.dumps(result))
         self.assertNotIn('config', result['sandboxes'][0])
 
+    def test_inventory_marks_owned_client_lookup_busy_without_reading_unowned_settings(self):
+        from ai_sandbox_factory import editor_settings, manager_creation_cleanup
+        entered, release = threading.Event(), threading.Event()
+        def operation():
+            with operation_locks.sandbox('example', 'hold a native operation for'):
+                entered.set()
+                release.wait()
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            owner = executor.submit(operation)
+            try:
+                self.assertTrue(entered.wait(5), 'native operation never acquired ownership')
+                for creation in (None, 'interrupted'):
+                    row = {'name': 'example', 'config': self.config, 'dev': 'running', 'creation': creation}
+                    with self.subTest(creation=creation), \
+                            patch.object(self.app.service, 'inventory', return_value=[row]), \
+                            patch.object(editor_settings, 'load', autospec=True) as client, \
+                            patch.object(self.app, 'instance', autospec=True) as instance, \
+                            patch.object(manager_creation_cleanup, 'incomplete_instance', autospec=True) as incomplete:
+                        result = self.app.inventory()['sandboxes'][0]
+                        self.assertIs(result['client_busy'], True)
+                        for key in ('client_error', 'default_client', 'instance', 'creation_instance'):
+                            self.assertNotIn(key, result)
+                        client.assert_not_called()
+                        instance.assert_not_called()
+                        incomplete.assert_not_called()
+            finally:
+                release.set()
+                owner.result(5)
+        with patch.object(self.app.service, 'inventory', return_value=[{**row, 'creation': None}]):
+            result = self.app.inventory()['sandboxes'][0]
+        self.assertNotIn('client_busy', result)
+        self.assertNotIn('client_error', result)
+        self.assertEqual(result['default_client'], editor_settings.load(self.state)['mode'])
+        self.assertEqual(result['instance'], manager_store.sandbox_instance(self.state))
+
+    def test_inventory_retains_unsafe_lock_and_inherited_descriptor_diagnostics_as_errors(self):
+        lock = operation_locks._path('sandbox:example')
+        original = (self.state / 'config.json').read_bytes()
+        for creation in (None, 'interrupted'):
+            row = {'name': 'example', 'config': self.config, 'creation': creation}
+            with self.subTest(creation=creation), patch.object(self.app.service, 'inventory', return_value=[row]):
+                lock.symlink_to(self.state / 'config.json')
+                try:
+                    result = self.app.inventory()['sandboxes'][0]
+                    self.assertIn(str(lock), result['client_error'])
+                    self.assertNotIn('client_busy', result)
+                finally:
+                    lock.unlink()
+                lock.touch(mode=0o600)
+                try:
+                    with (self.state / 'config.json').open('rb') as unrelated, \
+                            patch.object(operation_locks, '_inherited', ['example', unrelated.fileno()]):
+                        result = self.app.inventory()['sandboxes'][0]
+                    self.assertIn('inherited descriptor does not refer to the sandbox lock file', result['client_error'])
+                    self.assertNotIn('client_busy', result)
+                finally:
+                    lock.unlink()
+                for key in ('default_client', 'instance', 'creation_instance'):
+                    self.assertNotIn(key, result)
+        self.assertEqual((self.state / 'config.json').read_bytes(), original)
+
     def test_observation_only_request_snapshot_does_not_settle_live_request(self):
         from ai_sandbox_factory import request_feed, settings_requests
         with patch.object(request_feed.Feed, 'snapshot', return_value={'state': 'applying', 'id': 'synthetic-request'}), patch.object(settings_requests.Requests, 'show') as recover:

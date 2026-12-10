@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 from unittest.mock import patch
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -15,9 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
 from playwright.sync_api import expect, sync_playwright
 
-from ai_sandbox_factory import creation_defaults, manager, operations
+from ai_sandbox_factory import creation_defaults, manager, manager_jobs, manager_lifecycle, operation_locks, operations
 from ai_sandbox_factory.manager_store import Store
-from manager_geometry import assert_action_groups, assert_page_width, stub_application_update
+from manager_geometry import check_recovery_notice_dismissal, assert_action_groups, assert_page_width, stub_application_update
 
 
 def check(output):
@@ -39,6 +40,18 @@ def check(output):
         url = manager.start(state)
 
         def remove_fixture():
+            for job in store.list('jobs'):
+                if job.get('kind') != 'creation' or job.get('name') != name:
+                    continue
+                while manager_jobs.observe(store, job['id'])['status'] not in manager_jobs.TERMINAL:
+                    time.sleep(.1)
+                # A worker publishes its terminal receipt before releasing its ownership.
+                while True:
+                    try:
+                        with manager_lifecycle.claim(store, job['id']):
+                            break
+                    except operation_locks.LockBusy:
+                        time.sleep(.1)
             if (state / name).is_dir():
                 subprocess.run([sys.executable, '-m', 'ai_sandbox_factory', '--state-dir', str(state),
                                 'delete', name], cwd=ROOT, check=True)
@@ -133,6 +146,7 @@ def check(output):
                 page.reload()
                 notice = page.get_by_role('region', name='Unconfirmed creation submission')
                 expect(notice).to_contain_text(name)
+                check_recovery_notice_dismissal(page, 'creation', output)
                 notice.get_by_role('button', name='Check creation submission').click()
                 expect(page.get_by_role('heading', name='Check creation submission')).to_be_visible()
                 expect(page.get_by_text(name, exact=False).first).to_be_visible()

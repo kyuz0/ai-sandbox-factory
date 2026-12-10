@@ -125,7 +125,7 @@ export function CleanupReview({
 				{review?.title ||
 					(review?.available ? "No conflicting resources" : "Review cleanup")}
 			</h2>
-			<div className="cleanup-content" ref={content}>
+			<div className="modal-body cleanup-content" ref={content}>
 				{loading && (
 					<p role="status">
 						<LoaderCircle size={16} className="spin" /> Reading the exact

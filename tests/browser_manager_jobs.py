@@ -2,6 +2,7 @@
 import argparse
 from contextlib import ExitStack
 import json
+import re
 from pathlib import Path
 import secrets
 import sys
@@ -13,7 +14,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
 from playwright.sync_api import expect, sync_playwright
 from ai_sandbox_factory import manager, manager_jobs, manager_lifecycle, manager_packages, updating
 from ai_sandbox_factory.manager_store import Store
-from manager_geometry import assert_page_width, stub_application_update
+from manager_geometry import assert_modal_actions, assert_page_width, stub_application_update
 
 
 def check(output):
@@ -55,7 +56,7 @@ def check(output):
         # Active receipts keep their real native job ownership throughout reads.
         # No underlying worker, container or account is created.
         states = ['succeeded', 'running', 'admitted', 'failed', 'uncertain', 'cancelled']
-        labels = ['Completed', 'Running', 'Queued', 'Failed', 'Needs attention', 'Cancelled']
+        labels = ['Completed', 'Running', 'Queued', 'Failed', 'Failed', 'Cancelled']
         rows = []
         now = time.time()
         for i in range(32):
@@ -65,6 +66,8 @@ def check(output):
                    'created': now - 1000, 'updated': now - i, 'status': status,
                    'steps': [{'id': 'settings', 'label': 'Save reviewed configuration',
                               'status': 'completed' if status == 'succeeded' else 'pending'}]}
+            if i == 3:
+                job['steps'] = [{'id': f'check-{n}', 'label': f'Check reviewed settings for fixture item {n}', 'status': 'completed'} for n in range(45)]
             if i == 0:
                 job['editor_ready'] = True
             if i == 1:
@@ -122,6 +125,7 @@ def check(output):
         for i, label in enumerate(labels):
             marker = row(i).locator('.job-status')
             expect(marker).to_have_text(label)
+            expect(marker).to_have_attribute('data-status', states[i])
             expect(marker.locator('svg[aria-hidden="true"]')).to_have_count(1)
         expect(row(12).locator('.job-status')).to_have_text('Unknown')
         for index, expected in ((13, ('/tmp/example settings.zip', 'a'*64, 'Unapplied container profile edits')),
@@ -170,9 +174,18 @@ def check(output):
         expect(details(11)).to_contain_text('Workstation defaults')
         page.keyboard.press('Escape')
         search.fill('')
-        status_filter.select_option('uncertain')
+        status_filter.select_option(label='Failed (check changes)')
         expect(body).to_have_count(1)
-        expect(row(4).locator('.job-status')).to_have_text('Needs attention')
+        expect(row(4).locator('.job-status')).to_have_text('Failed')
+        expect(row(4).locator('.job-status')).to_have_attribute('title', 'Check what changed')
+        expect(row(4).locator('.job-status svg')).to_have_class(re.compile('lucide-triangle-alert'))
+        expect(show(4)).to_contain_text('The job stopped. Some changes may already have been made.')
+        page.keyboard.press('Escape')
+        status_filter.select_option(label='Failed')
+        expect(body).to_have_count(1)
+        expect(row(3).locator('.job-status svg')).to_have_class(re.compile('lucide-circle-x'))
+        expect(show(3)).not_to_contain_text('Some changes may already have been made.')
+        page.keyboard.press('Escape')
         status_filter.select_option('')
         page.get_by_role('button', name='Next page').click()
         expect(page.locator('.job-count')).to_have_text('26–32 of 32 jobs')
@@ -193,6 +206,7 @@ def check(output):
         diagnostic = detail.get_by_text('Worker diagnostic', exact=True)
         diagnostic.click()
         expect(detail.get_by_text('Synthetic worker diagnostic')).to_be_visible()
+        assert_modal_actions(page, detail, detail.get_by_role('button', name='Close details', exact=True), output=output / 'job-detail', require_scroll=True)
         diagnostic.focus()
         store.put('jobs', rows[3]['id'], {**rows[3], 'updated': now + 60, 'error': 'New detail from native status'})
         expect(detail.get_by_text('New detail from native status')).to_be_visible(timeout=10000)

@@ -6,6 +6,17 @@ Read `README.md` and `TESTING.md`. For package work, use `docs/profiles.md`,
 
 ## Task completion
 
+HARD GATE — no commit or push before the basic user workflows have passed
+locally through their actual entry points. Exercise New, Start, Open from both
+stopped and running states with the saved client, save Settings, Stop and Delete
+using owned disposable fixtures. Test the shipped browser controls and fresh
+worker subprocesses with their real startup, admission and result handoffs.
+Direct calls to already-imported worker functions, mocked lifecycle operations,
+module imports, builds and remote CI do not satisfy this gate. Preserve user
+sandboxes and data; never use them as disposable test fixtures. Record the exact
+source and completed results before committing. Only the owner's explicit prior
+permission naming this gate and scope can waive it; no agent may bypass it.
+
 HARD GATE — finish the complete assigned scope. Feedback, corrections and new
 questions steer ongoing work; they never authorize abandoning, silently
 deferring or marking unfinished implementation or verification complete. Keep
@@ -117,6 +128,18 @@ control it explains; the next setting must not appear attached to that help text
 Preserve these boundaries in collapsed and expanded views, and check rendered
 layouts at the supported terminal sizes.
 
+HARD GATE — apply established accessible interaction patterns to every browser
+component and consult the relevant primary design-system guidance before editing
+it. Dialog titles and Close or Cancel controls must remain visible while long
+content scrolls independently. Scrolling the whole dialog so its only exit leaves
+the viewport is forbidden. Exercise top, middle and bottom scroll positions,
+keyboard dismissal and focus return at desktop, tablet and narrow widths.
+Nonblocking action/error notifications must have an accessible dismiss control.
+Dismissal hides the notice only: retain jobs, diagnostics, drafts, receipts and
+uncertain-operation safeguards. Do not revive a dismissed unchanged notice on
+polling. No commit or push may contain these forbidden patterns; only the owner's
+explicit prior permission naming this gate and scope may authorize an exception.
+
 HARD GATE — browser interfaces must use compact, consistent typography and
 content-sized controls. Use the shared type scale (14–16 px body text and
 24–32 px page titles), bounded short inputs and responsive columns for related
@@ -126,7 +149,11 @@ itself. Secondary actions belong in a bounded, keyboard-accessible popover,
 never an inline expansion that changes table geometry. Action groups must fit
 their row, details view or footer; secondary actions align left and the main
 action right.
-Status text must not strand buttons between those groups. Open should open the
+Status text must not strand buttons between those groups. Use plain language
+for messages. Label unsuccessful stopped jobs Failed; preserve uncertain effects
+in the native outcome and explain them in Details. An explicit Open click after
+a finished failure starts a new attempt; active or unconfirmed submissions keep
+their exact identity, and polling never repeats an operation. Open should open the
 saved client directly, with progress and actionable errors. Reserve confirmation
 and full consequence reviews for decisions that require them; keep container
 identifiers and diagnostics in Troubleshooting.
