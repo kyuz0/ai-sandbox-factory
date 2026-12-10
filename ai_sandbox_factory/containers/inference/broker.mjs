@@ -3,9 +3,12 @@ import https from 'node:https';
 import fs from 'node:fs';
 import {pipeline} from 'node:stream';
 import {randomUUID} from 'node:crypto';
+import {createRequire} from 'node:module';
 import {SignatureV4} from '@smithy/signature-v4';
-import {Sha256} from '@aws-crypto/sha256-js';
 import {checkCredential, localGatewayOptions, readCredentials} from './credentials.mjs';
+
+// Use the package's supported CommonJS export: its ESM entry has extensionless imports.
+const {Sha256} = createRequire(import.meta.url)('@aws-crypto/sha256-js');
 
 const requestHeaders = ['content-type', 'accept', 'anthropic-version', 'anthropic-beta'];
 const responseHeaders = ['content-type', 'content-encoding', 'retry-after'];
