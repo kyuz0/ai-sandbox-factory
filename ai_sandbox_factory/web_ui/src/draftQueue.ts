@@ -11,8 +11,8 @@ export interface DraftStatus {
 }
 
 /** One owned writer: coalesce unsent edits and pause after any failed save. */
-export class DraftQueue {
-	private latest: Form[] | null = null;
+export class DraftQueue<Content = Form[]> {
+	private latest: Content | null = null;
 	private running: Promise<void> | null = null;
 	private error = "";
 
@@ -20,7 +20,7 @@ export class DraftQueue {
 		public identity: DraftIdentity,
 		private readonly send: (
 			identity: DraftIdentity,
-			sections: Form[],
+			sections: Content,
 		) => Promise<Draft>,
 		private readonly changed: (status: DraftStatus) => void,
 	) {}
@@ -33,7 +33,7 @@ export class DraftQueue {
 		});
 	}
 
-	queue(sections: Form[]) {
+	queue(sections: Content) {
 		this.latest = structuredClone(sections);
 		this.start();
 	}
@@ -91,6 +91,17 @@ export class DraftQueue {
 			throw new Error("Finish saving the current draft before replacing it.");
 		this.identity = { ...identity };
 		this.error = "";
+		this.notify();
+	}
+
+	discardLocal(identity: DraftIdentity) {
+		if (this.running)
+			throw new Error(
+				"Wait for the current save before discarding local edits.",
+			);
+		this.latest = null;
+		this.error = "";
+		this.identity = { ...identity };
 		this.notify();
 	}
 

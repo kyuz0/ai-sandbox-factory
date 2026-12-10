@@ -9,6 +9,7 @@ import {
 	Plus,
 	RefreshCw,
 	Search,
+	Settings2,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionMenu } from "./ActionMenu";
@@ -16,38 +17,50 @@ import { ApplicationUpdate } from "./ApplicationUpdate";
 import {
 	APIError,
 	api,
+	type CreationSubmission,
 	type LibrarySubmission,
 	pair,
+	readCreationSubmission,
 	readLibrarySubmission,
 	saveLibrarySubmission,
 } from "./api";
 import { ConnectionsView } from "./ConnectionsView";
 import { CreationView } from "./CreationView";
+import { DefaultsView } from "./DefaultsView";
 import { DiagnosticsView } from "./DiagnosticsView";
 import { JobsView } from "./JobsView";
 import { KeepEditing } from "./LeavePasswords";
 import { LibraryView } from "./LibraryView";
 import { type LifecycleAction, LifecycleView } from "./LifecycleView";
+import { TerminalDialog } from "./MaintenanceActions";
 import { ModelsView } from "./ModelsView";
 import { RequestView } from "./RequestView";
+import { ServiceSetupView, type ServiceTab } from "./ServiceSetupView";
 import { SettingsView } from "./SettingsView";
 import type { Inventory, Job, Sandbox, SettingsData } from "./types";
 import { useSandboxOpen } from "./useSandboxOpen";
 
-type Page = "sandboxes" | "library" | "jobs" | "requests";
+type Page = "sandboxes" | "library" | "defaults" | "jobs" | "requests";
 type View =
 	| { kind: "page"; page: Page; skillDiscovery?: string }
 	| { kind: "request"; name: string; id: string }
 	| { kind: "settings"; data: SettingsData }
+	| { kind: "service-setup"; data: SettingsData; tab: ServiceTab }
 	| { kind: "creation"; source: string }
 	| { kind: "diagnostics"; name: string }
 	| { kind: "models"; name: string }
 	| { kind: "connections"; name: string; mode: "hosted" | "keys" }
-	| { kind: "lifecycle"; name: string; action: LifecycleAction };
+	| {
+			kind: "lifecycle";
+			name: string;
+			action: LifecycleAction;
+			instance?: string;
+	  };
 
 const navigation = [
 	{ id: "sandboxes", label: "Sandboxes", icon: Boxes },
 	{ id: "library", label: "Library", icon: BookOpen },
+	{ id: "defaults", label: "Defaults", icon: Settings2 },
 	{ id: "jobs", label: "Jobs", icon: ListTodo },
 ] as const;
 const running = (row: Sandbox) => row.status === "running";
@@ -83,6 +96,9 @@ export function App() {
 	const pendingLibrary = useRef<LibrarySubmission | null>(null);
 	const [retryingLibrary, setRetryingLibrary] = useState(false);
 	const [libraryRecoveryError, setLibraryRecoveryError] = useState("");
+	const [creationSubmission, setCreationSubmission] =
+		useState<CreationSubmission | null>(null);
+	const [creationRecoveryError, setCreationRecoveryError] = useState("");
 	function rememberLibrary(value: LibrarySubmission | null) {
 		saveLibrarySubmission(value);
 		pendingLibrary.current = value;
@@ -161,6 +177,12 @@ export function App() {
 			if (identity === request.current) {
 				setInventory(value);
 				setError("");
+				try {
+					setCreationSubmission(readCreationSubmission());
+					setCreationRecoveryError("");
+				} catch (reason) {
+					setCreationRecoveryError(String(reason));
+				}
 			}
 		} catch (reason) {
 			if (identity === request.current)
@@ -254,7 +276,11 @@ export function App() {
 			),
 		}));
 	}
-	function openLifecycle(value: { name: string; action: LifecycleAction }) {
+	function openLifecycle(value: {
+		name: string;
+		action: LifecycleAction;
+		instance?: string;
+	}) {
 		return transition({ kind: "lifecycle", ...value });
 	}
 	function openRequest(value: { name: string; id: string }) {
@@ -394,13 +420,25 @@ export function App() {
 									<p className="error" role="alert">
 										{opening.error}
 									</p>
-									<button type="button" onClick={() => sandboxOpen.open(name)}>
+									<button
+										type="button"
+										onClick={() =>
+											sandboxOpen.open(
+												name,
+												false,
+												opening.target,
+												opening.instance,
+											)
+										}
+									>
 										Retry Open
 									</button>
 									{opening.freshAllowed ? (
 										<button
 											type="button"
-											onClick={() => sandboxOpen.open(name, true)}
+											onClick={() =>
+												sandboxOpen.open(name, true, opening.target)
+											}
 										>
 											New Open attempt
 										</button>
@@ -412,6 +450,32 @@ export function App() {
 							) : null}
 						</section>
 					))}
+				{view.kind === "page" &&
+				view.page === "sandboxes" &&
+				creationSubmission ? (
+					<section
+						className="notice navigation-notice"
+						aria-label="Unconfirmed creation submission"
+					>
+						<span>
+							Creation of <strong>{creationSubmission.name}</strong> is not yet
+							confirmed. Your saved draft is kept.
+						</span>
+						<div className="notice-actions">
+							<button type="button" onClick={() => void openCreation()}>
+								Check creation submission
+							</button>
+							<button type="button" onClick={() => void navigate("jobs")}>
+								Check Jobs
+							</button>
+						</div>
+					</section>
+				) : null}
+				{creationRecoveryError ? (
+					<p className="error" role="alert">
+						{creationRecoveryError}
+					</p>
+				) : null}
 				{librarySubmission ? (
 					<section
 						className="notice"
@@ -473,12 +537,49 @@ export function App() {
 						</div>
 					</div>
 				) : null}
-				{view.kind === "diagnostics" ? (
+				{view.kind === "page" && view.page === "defaults" ? (
+					<DefaultsView
+						guard={guard}
+						onBack={() => void navigate("sandboxes")}
+						onJob={showJob}
+					/>
+				) : view.kind === "service-setup" ? (
+					<ServiceSetupView
+						key={`${view.data.name}:${view.data.instance}`}
+						name={view.data.name}
+						instance={view.data.instance}
+						initialTab={view.tab}
+						guard={guard}
+						onBack={() =>
+							void transition(async () => {
+								const data = await api<SettingsData>(
+									`/api/sandboxes/${encodeURIComponent(view.data.name)}/settings`,
+								);
+								if (data.instance !== view.data.instance)
+									throw new Error(
+										"This sandbox was replaced. Open its current Settings from Sandboxes; the previous draft is kept.",
+									);
+								return { kind: "settings", data };
+							})
+						}
+						onJob={() => void navigate("jobs")}
+					/>
+				) : view.kind === "diagnostics" ? (
 					<DiagnosticsView
 						key={view.name}
 						name={view.name}
+						onOpenBrowser={(instance) =>
+							sandboxOpen.open(view.name, false, {
+								action: "open-browser",
+								instance,
+							})
+						}
+						opening={sandboxOpen.openings[view.name]}
 						onBack={() => void navigate("sandboxes")}
 						onRequest={(id) => void openRequest({ name: view.name, id })}
+						onLifecycle={(action, instance) =>
+							void openLifecycle({ name: view.name, action, instance })
+						}
 					/>
 				) : connectionsName ? (
 					<ConnectionsView
@@ -517,6 +618,7 @@ export function App() {
 						key={`${lifecycle.name}-${lifecycle.action}`}
 						name={lifecycle.name}
 						action={lifecycle.action}
+						instance={lifecycle.instance}
 						onBack={() => void navigate("sandboxes")}
 						onJob={showJob}
 					/>
@@ -527,6 +629,9 @@ export function App() {
 						data={selected}
 						onModels={() => void openModels(selected.name)}
 						onConnections={() => void openConnections(selected.name)}
+						onServiceSetup={(tab) =>
+							void transition({ kind: "service-setup", data: selected, tab })
+						}
 						guard={guard}
 						onBack={() => navigate("sandboxes")}
 					/>
@@ -633,7 +738,7 @@ export function App() {
 															<button
 																type="button"
 																disabled={sandboxOpen.openings[row.name]?.busy}
-																onClick={() => sandboxOpen.open(row.name)}
+																onClick={() => sandboxOpen.openDefault(row)}
 															>
 																{sandboxOpen.openings[row.name]?.busy
 																	? "Opening…"
@@ -784,7 +889,9 @@ export function App() {
 						) : null}
 					</>
 				)}
-				{!selected && inventory?.preview ? (
+				{view.kind === "page" &&
+				view.page === "sandboxes" &&
+				inventory?.preview ? (
 					<div className="prototype-note">
 						<Info size={18} />
 						<span>
@@ -794,6 +901,14 @@ export function App() {
 					</div>
 				) : null}
 			</main>
+			{sandboxOpen.handoff ? (
+				<TerminalDialog
+					base={`/api/sandboxes/${encodeURIComponent(sandboxOpen.handoff.name)}`}
+					instance={sandboxOpen.handoff.instance}
+					action="saved-cli"
+					onClose={sandboxOpen.dismissHandoff}
+				/>
+			) : null}
 		</div>
 	);
 }

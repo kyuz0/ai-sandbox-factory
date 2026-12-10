@@ -8,6 +8,12 @@ consumed by `settings_catalog.py` and the browser. Creation may begin with the
 Sandbox identity fields; its available categories and review retain the terminal
 order. Keep Editor controls separate from the agent's browser tools.
 
+Before implementing a form, inspect the native producer, validator and receiving
+operation. Record the accepted fields and the owner of its saved baseline,
+private input and background result. Review the normal, pending, failed and
+interrupted states before adding controls. Reuse the native operation rather
+than translating plausible field names or duplicating its settings compiler.
+
 - Use buttons with verbs for actions. **Add provider…** opens a choice of
   providers and then their editable controls. Move focus into the new group and
   preserve its draft when navigating. A disclosure reveals content; it must not
@@ -28,6 +34,9 @@ order. Keep Editor controls separate from the agent's browser tools.
 - Keep controls, their status and help in one semantic group. Use space between
   groups and padding within a group. A separator may distinguish independent
   sections or destructive menu actions; it must not cut through related help.
+  Use the shared `settings-panel` surface for setup and review groups that are
+  not disclosures. A `form-section` alone provides no panel styling. Style
+  definition lists explicitly so labels and values remain distinct.
 - Use the shared compact type scale: 14–16 px body text and 24–32 px page titles.
   Size short fields for their expected contents. Keep related desktop fields on
   one row and stack them at narrow widths. Long descriptions and paths wrap.
@@ -43,10 +52,16 @@ order. Keep Editor controls separate from the agent's browser tools.
   actions together at the left and the primary action at the right. Status text
   sits alongside them on desktop and above them when space is limited. Reserve
   enough scroll space for the actual footer height.
-- **Open** opens the saved browser editor directly, starting it if needed.
+  Reuse the footer's existing markup as well as its class: responsive
+  `lifecycle-actions` rules expect direct button children. An extra wrapper must
+  not bypass button wrapping or minimum-width rules.
+- **Open** uses the saved client. A browser editor opens directly, starting it if
+  needed; a terminal client shows its exact native launch command.
   Show progress on the initiating control and actionable errors nearby. Keep
   diagnostics in Troubleshooting and completed operations in Jobs.
 
+Review the code before running focused boundary checks. Reuse retained evidence
+for unchanged native behavior; run integrated checks against the final candidate.
 Use the real entry point for rendered checks, with long names and descriptions,
 multiple records, keyboard use, desktop/tablet/narrow widths and affected pending
 or failed states. `tests/manager_geometry.py` checks current action rectangles,

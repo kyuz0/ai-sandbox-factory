@@ -1,6 +1,14 @@
 import { ArrowLeft, LoaderCircle } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
-import { APIError, api, newID } from "./api";
+import {
+	APIError,
+	api,
+	type CreationSubmission,
+	clearCreationSubmission,
+	newID,
+	readCreationSubmission,
+	saveCreationSubmission,
+} from "./api";
 import { DraftQueue } from "./draftQueue";
 import { ControlFields } from "./Fields";
 import { groupSummary } from "./forms";
@@ -19,13 +27,28 @@ interface Metadata {
 	profiles: Profile[];
 	agents: [string, string][];
 	drafts: { id: string; revision: number; label: string; source: string }[];
-	prompt: Control;
+	prompt?: Control;
 }
 interface Review {
 	id: string;
 	name: string;
 	groups: { label: string; rows: { label: string; value: string }[] }[];
 	notes: string[];
+}
+
+async function choices(source: string): Promise<Metadata> {
+	if (!source) return api<Metadata>("/api/creation");
+	const copied = await api<Metadata & { profile: Profile }>(
+		"/api/creation/template",
+		{ source },
+	);
+	return {
+		...copied,
+		profiles: [
+			...copied.profiles.filter((p) => p.id !== copied.profile.id),
+			copied.profile,
+		],
+	};
 }
 
 export function CreationView({
@@ -49,7 +72,9 @@ export function CreationView({
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [review, setReview] = useState<Review | null>(null);
-	const [submitted, setSubmitted] = useState(false);
+	const [submission, setSubmission] = useState<CreationSubmission | null>(null);
+	const [stale, setStale] = useState(false);
+	const [sourceIssue, setSourceIssue] = useState("");
 	const admissionPending = useRef(false);
 	const [discard, setDiscard] = useState(false);
 	const [expanded, setExpanded] = useState<Record<string, boolean>>({
@@ -82,32 +107,18 @@ export function CreationView({
 	useEffect(() => {
 		live.current = true;
 		let active = true;
-		void Promise.all([
-			api<Metadata>("/api/creation"),
-			source
-				? api<{ values: Values; profile: Profile; prompt: Control }>(
-						"/api/creation/template",
-						{
-							source,
-						},
-					)
-				: null,
-		])
-			.then(([data, copied]) => {
+		try {
+			const prior = readCreationSubmission();
+			setSubmission(prior);
+			admissionPending.current = !!prior;
+		} catch (reason) {
+			setError(String(reason));
+		}
+		void choices(source)
+			.then((data) => {
 				if (!active) return;
-				setMetadata(
-					copied
-						? {
-								...data,
-								prompt: copied.prompt,
-								profiles: [
-									...data.profiles.filter((p) => p.id !== copied.profile.id),
-									copied.profile,
-								],
-							}
-						: data,
-				);
-				const initial = copied?.values || data.values;
+				setMetadata(data);
+				const initial = data.values;
 				snapshot.current = initial;
 				initialValues.current = initial;
 				setValues(initial);
@@ -149,9 +160,69 @@ export function CreationView({
 				throw new Error(
 					"This saved item does not contain a creation form. Its contents are kept; choose an available creation draft.",
 				);
+			const savedValues = saved.sections[0].values;
+			const savedSource = String(savedValues.source || "");
+			let fresh: Metadata;
+			let issue = "";
+			try {
+				fresh = await choices(savedSource);
+				if (
+					savedSource &&
+					(fresh.values.source_instance !== savedValues.source_instance ||
+						fresh.values.source_revision !== savedValues.source_revision)
+				)
+					throw new Error(
+						"The saved source sandbox or its applied settings changed.",
+					);
+			} catch (reason) {
+				if (!savedSource || !metadata) throw reason;
+				// Identity choices and the draft index are shared. The selected
+				// profile and prompt descriptors belong to the exact source.
+				fresh = {
+					agents: metadata.agents,
+					drafts: metadata.drafts,
+					values: savedValues,
+					profiles: [],
+				};
+				issue = `Could not verify the saved Copy source ${savedSource}. ${reason} Your public edits are kept. Restore the original source to review this copy.`;
+			}
+			if (!live.current) return;
+			setMetadata(fresh);
+			setSourceIssue(issue);
+			initialValues.current = fresh.values;
+			setStale(
+				!savedSource &&
+					savedValues.defaults_receipt !== fresh.values.defaults_receipt,
+			);
 			writer.adopt({ id: saved.id, revision: saved.revision });
-			snapshot.current = saved.sections[0].values;
+			snapshot.current = savedValues;
 			setValues(snapshot.current);
+		} catch (reason) {
+			if (live.current) setError(String(reason));
+		} finally {
+			if (live.current) setBusy(false);
+		}
+	}
+	async function cloneDraft() {
+		setBusy(true);
+		setError("");
+		try {
+			await writer.flush();
+			const fresh = await choices("");
+			if (!live.current) return;
+			const next = {
+				...fresh.values,
+				...snapshot.current,
+				defaults_receipt: fresh.values.defaults_receipt,
+			};
+			writer.adopt({ id: newID(), revision: 0 });
+			snapshot.current = next;
+			initialValues.current = fresh.values;
+			setValues(next);
+			setMetadata(fresh);
+			setStale(false);
+			writer.queue([{ section: "creation", values: next }]);
+			await writer.flush();
 		} catch (reason) {
 			if (live.current) setError(String(reason));
 		} finally {
@@ -174,7 +245,23 @@ export function CreationView({
 				invocation.current = newID();
 			}
 		} catch (reason) {
-			if (live.current) setError(String(reason));
+			if (live.current) {
+				setError(String(reason));
+				if (reason instanceof APIError && !snapshot.current.source) {
+					// Distinguish a changed baseline from an ordinary validation error,
+					// including changes since opening this form.
+					try {
+						const fresh = await choices("");
+						if (live.current)
+							setStale(
+								snapshot.current.defaults_receipt !==
+									fresh.values.defaults_receipt,
+							);
+					} catch {
+						// Keep the original review diagnostic and draft.
+					}
+				}
+			}
 		} finally {
 			if (live.current) setBusy(false);
 		}
@@ -191,8 +278,14 @@ export function CreationView({
 				});
 			if (!live.current) return;
 			writer.adopt({ id: newID(), revision: 0 });
+			if (sourceIssue) {
+				setDiscard(false);
+				onBack();
+				return;
+			}
 			snapshot.current = initialValues.current;
 			setValues(initialValues.current);
+			setStale(false);
 			setMetadata((data) =>
 				data
 					? {
@@ -209,26 +302,57 @@ export function CreationView({
 		}
 	}
 	async function apply() {
-		if (!review) return;
+		const exact =
+			submission ||
+			(review && {
+				name: review.name,
+				body: { review: review.id, invocation: invocation.current },
+			});
+		if (!exact) return;
 		setBusy(true);
-		setSubmitted(true);
-		admissionPending.current = true;
 		setError("");
 		try {
-			const job = await api<Job>("/api/creation/apply", {
-				review: review.id,
-				invocation: invocation.current,
-			});
-			admissionPending.current = false;
-			if (live.current) onJob(job);
+			saveCreationSubmission(exact);
 		} catch (reason) {
+			setError(
+				`Could not save the creation receipt. ${reason} Your review and draft are kept.`,
+			);
+			setBusy(false);
+			return;
+		}
+		setSubmission(exact);
+		admissionPending.current = true;
+		try {
+			const job = await api<Job>("/api/creation/apply", exact.body);
+			if (
+				job.id !== exact.body.review ||
+				job.invocation !== exact.body.invocation ||
+				job.name !== exact.name ||
+				job.kind !== "creation"
+			)
+				throw new Error(
+					"Factory returned a different job. Check Jobs before retrying this submission.",
+				);
+			clearCreationSubmission(exact);
+			admissionPending.current = false;
+			if (live.current) {
+				setSubmission(null);
+				onJob(job);
+			}
+		} catch (reason) {
+			let detail = String(reason);
 			if (reason instanceof APIError && reason.admission === "not-admitted") {
-				admissionPending.current = false;
-				if (live.current) setSubmitted(false);
+				try {
+					clearCreationSubmission(exact);
+					admissionPending.current = false;
+					if (live.current) setSubmission(null);
+				} catch (storageError) {
+					detail = String(storageError);
+				}
 			}
 			if (live.current)
 				setError(
-					`${reason} Check Jobs or retry this exact submission. Creation is never repeated automatically.`,
+					`${detail} Check Jobs or retry this exact submission. Creation is never repeated automatically.`,
 				);
 		} finally {
 			if (live.current) setBusy(false);
@@ -441,7 +565,9 @@ export function CreationView({
 							},
 						]
 					: []),
-				{ ...metadata.prompt, id: "system-prompt" },
+				...(metadata.prompt
+					? [{ ...metadata.prompt, id: "system-prompt" }]
+					: []),
 			]
 		: [];
 	const groups = orderCreationGroups(
@@ -459,18 +585,22 @@ export function CreationView({
 				<ArrowLeft size={20} /> Sandboxes
 			</button>
 			<h1>
-				{review
-					? "Review new sandbox"
-					: values.source
-						? "Copy sandbox settings"
-						: "New sandbox"}
+				{submission && !review
+					? "Check creation submission"
+					: review
+						? "Review new sandbox"
+						: values.source
+							? "Copy sandbox settings"
+							: "New sandbox"}
 			</h1>
 			<p className="subtitle">
-				{review
-					? "Check every section below, then create this sandbox. Your draft is kept."
-					: values.source
-						? `Copying settings from ${values.source}. Choose a new name and workspace. Private home files, saved chats and credentials are not copied.`
-						: "Choose your workspace, coding agent and container setup."}
+				{submission && !review
+					? `Factory may already be creating ${submission.name}. Retry the saved submission to open its job.`
+					: review
+						? "Check every section below, then create this sandbox. Your draft is kept."
+						: values.source
+							? `Copying settings from ${values.source}. Choose a new name and workspace. Private home files, saved chats and credentials are not copied.`
+							: "Choose your workspace, coding agent and container setup."}
 			</p>
 			{error ? (
 				<p role="alert" className="error">
@@ -513,8 +643,35 @@ export function CreationView({
 						))}
 					</section>
 				</>
-			) : (
+			) : submission ? null : (
 				<>
+					{sourceIssue ? (
+						<div className="form-section" role="alert">
+							<p>{sourceIssue}</p>
+							<button
+								type="button"
+								disabled={busy || !!saveError}
+								onClick={() => void recover(identity.id)}
+							>
+								Recheck Copy source
+							</button>
+						</div>
+					) : null}
+					{stale ? (
+						<div className="form-section" role="status">
+							<p>
+								This draft needs the current workstation defaults before review.
+								Its saved version stays available.
+							</p>
+							<button
+								type="button"
+								disabled={busy || !!saveError}
+								onClick={() => void cloneDraft()}
+							>
+								Copy edits into current defaults
+							</button>
+						</div>
+					) : null}
 					{metadata?.drafts.length ? (
 						<details className="form-section">
 							<summary>Saved creation drafts</summary>
@@ -571,13 +728,15 @@ export function CreationView({
 			)}
 			<footer ref={footer} className="draft-footer lifecycle-actions">
 				<span>
-					{saving
-						? "Saving draft…"
-						: identity.revision
-							? "Draft saved on this computer"
-							: "Edits save as you type"}
+					{submission
+						? "Creation submission saved in this browser"
+						: saving
+							? "Saving draft…"
+							: identity.revision
+								? "Draft saved on this computer"
+								: "Edits save as you type"}
 				</span>
-				{!review && identity.revision ? (
+				{!review && !submission && identity.revision ? (
 					<button
 						type="button"
 						disabled={busy}
@@ -590,7 +749,7 @@ export function CreationView({
 					type="button"
 					disabled={busy}
 					onClick={
-						review && !submitted
+						review && !submission
 							? () => {
 									setReview(null);
 									setError("");
@@ -598,20 +757,24 @@ export function CreationView({
 							: onBack
 					}
 				>
-					{review && !submitted ? "Back to editing" : "Back"}
+					{review && !submission ? "Back to editing" : "Back"}
 				</button>
 				<button
 					type="button"
 					className="primary"
-					disabled={busy || !metadata || !!saveError}
-					onClick={() => void (review ? apply() : preview())}
+					disabled={
+						busy ||
+						(!submission &&
+							(!metadata || !!saveError || stale || !!sourceIssue))
+					}
+					onClick={() => void (review || submission ? apply() : preview())}
 				>
 					{busy ? <LoaderCircle className="spin" size={18} /> : null}
-					{review
-						? submitted
-							? "Retry same submission"
-							: "Create and start sandbox"
-						: "Review sandbox"}
+					{submission
+						? "Retry same submission"
+						: review
+							? "Create and start sandbox"
+							: "Review sandbox"}
 				</button>
 			</footer>
 			{discard ? (

@@ -292,15 +292,23 @@ def prepare_forms(service, name, forms, *, discovery=None, editor_private=None, 
                 value = settings_controls.prepare(config, state, key, fields)
             prepared.append((key, value))
         plan = preview(service, name, compose(config, state, prepared))
-        return {**plan, 'review_groups': grouped_review(plan['groups']), 'id': secrets.token_hex(16)}
+        return {**plan, 'review_groups': grouped_review(plan['groups'], profile=plan.get('profile')), 'id': secrets.token_hex(16)}
 
 
-def grouped_review(groups):
+def grouped_review(groups, *, profile=None):
     """Preserve parent categories when several provider or connector forms change."""
     from . import settings_catalog, web_access
     result, categories = [], {}
     for group in groups:
         identifier = group['id']
+        if identifier == 'profile' and profile and profile['operation'] == 'profile-apply':
+            rows = [{'label': label, 'type': 'text', 'before': '', 'after': profile[key]}
+                    for key, label in (('changes', 'Changed files'), ('added_services', 'Services to add'),
+                                       ('replaced_services', 'Services to replace'), ('removed_services', 'Services to remove'),
+                                       ('retained_volumes', 'Retained service volumes'), ('shared_with', 'Other sandboxes sharing this folder'))
+                    if profile[key]]
+            result.append({**group, 'changes': rows, 'file_diff': profile['diff']})
+            continue
         category = ('web-search' if identifier == 'web-search' or identifier.startswith('search-provider:') else
                     'models' if identifier in ('models', 'provider-destinations') or identifier.startswith('model-provider:') else
                     'connectors' if identifier.startswith('connector:') else
@@ -390,10 +398,14 @@ def preview(service, name, plan):
         if effect == 'none':
             effect = 'prompt'
     if plan.get('profile'):
+        from . import profile_edit
         profile = plan['profile']
+        mount_config = {**config, **changes}
         if profile['operation'] == 'profile-apply':
-            from . import profile_edit
+            profile_edit._folder(config[profile_edit.EDIT]['path'], mount_config, state)
             profile_edit.prepare_apply(config, state, profile['profile_revision'])
+        elif profile['operation'] == 'profile-fork':
+            profile_edit.fork_destination(mount_config, state, profile['destination'], reviewed=True)
         if profile['runtime_effect'] != 'none':
             effect = 'replace'
         notes.extend(profile.get('notes', []))
@@ -432,7 +444,7 @@ def apply_configuration(config, state, plan, *, apply_gate=None):
     base, pending = config, None
     if profile:
         if profile['operation'] == 'profile-fork':
-            base, pending, _ = profile_edit.prepare_fork(config, state, profile['destination'])
+            base, pending, _ = profile_edit.prepare_fork(config, state, profile['destination'], reviewed=True)
         elif profile['operation'] == 'profile-apply':
             base, _ = profile_edit.prepare_apply(config, state, profile['profile_revision'])
         else:

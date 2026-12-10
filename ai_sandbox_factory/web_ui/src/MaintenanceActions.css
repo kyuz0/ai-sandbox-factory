@@ -1,0 +1,45 @@
+.maintenance-actions {
+	display: grid;
+	gap: 28px;
+}
+.maintenance-actions h2 {
+	margin: 0;
+}
+.maintenance-actions p {
+	overflow-wrap: anywhere;
+}
+.maintenance-buttons {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 10px;
+}
+.terminal-handoff pre,
+.maintenance-mcp pre {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	border: var(--brand-border);
+	border-radius: 6px;
+	padding: 12px;
+}
+.maintenance-mcp summary {
+	cursor: pointer;
+	font-weight: 600;
+}
+
+.diagnostics-view .page-heading {
+	flex-wrap: wrap;
+	align-items: start;
+}
+.diagnostics-view .page-heading h1 {
+	padding-right: 0;
+}
+.diagnostics-view .page-heading > button {
+	margin-top: 0;
+}
+
+@media (max-width: 780px) {
+	.diagnostics-view .content-tabs {
+		flex-wrap: wrap;
+	}
+}

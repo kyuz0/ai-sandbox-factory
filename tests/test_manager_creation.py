@@ -12,7 +12,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from ai_sandbox_factory import creation, host_platform, manager_creation, manager_lifecycle, manager_store, operation_locks, operations, prompt_controls, prompt_library, registry, sandbox, settings_catalog, web_access
+from ai_sandbox_factory import creation, creation_defaults, host_platform, manager_creation, manager_lifecycle, manager_store, operation_locks, operations, prompt_controls, prompt_library, registry, sandbox, settings_catalog, web_access
 from ai_sandbox_factory.manager_store import sandbox_instance
 from ai_sandbox_factory.sandbox_options import write_json
 import test_manager as fixture
@@ -32,10 +32,14 @@ class Creation(unittest.TestCase):
                        'memory': '4g', 'engine': 'podman', 'image_source': 'prebuilt',
                        'editor': 'browser', 'local_model_ports': '', 'browser': False,
                        'source': '', 'source_instance': '', 'source_revision': ''}
+        self.refresh_baseline()
         probe = patch.object(operations.Service, 'check_creation',
                              return_value=creation.ResourceConflicts('podman', None, (), ()))
         probe.start()
         self.addCleanup(probe.stop)
+
+    def refresh_baseline(self):
+        self.values['defaults_receipt'] = self.app.creation_metadata()['values']['defaults_receipt']
 
     def reviewed(self, values=None):
         saved = self.app.creation_draft({'id': secrets.token_hex(16), 'revision': 0,
@@ -50,6 +54,52 @@ class Creation(unittest.TestCase):
             self.app.creation_review({'draft': saved['id'], 'revision': 1}, 'session')
         launched.assert_not_called()
         self.assertEqual(self.app.draft(saved['id'])['sections'][0]['values'], value)
+        self.assertEqual(self.app.store.list('jobs'), [])
+
+    def test_stale_and_legacy_forms_keep_original_baseline_through_autosave_and_clone(self):
+        legacy = dict(self.values)
+        del legacy['defaults_receipt']
+        operations.save_defaults({'memory': '12g'})
+        current = self.app.creation_metadata()['values']['defaults_receipt']
+        self.assertNotEqual(current, self.values['defaults_receipt'])
+        for old in (self.values, legacy):
+            saved = self.app.creation_draft({'id': secrets.token_hex(16), 'revision': 0, 'values': old})
+            edited = {**old, 'name': 'retained-edit'}
+            self.app.creation_draft({'id': saved['id'], 'revision': 1, 'values': edited})
+            with self.assertRaises(creation_defaults.DefaultsChanged):
+                self.app.creation_review({'draft': saved['id'], 'revision': 2}, 'session')
+            rebased = {**edited, 'defaults_receipt': current}
+            with self.assertRaisesRegex(ValueError, 'saved creation baseline'):
+                self.app.creation_draft({'id': saved['id'], 'revision': 2, 'values': rebased})
+            clone, _, _ = self.reviewed(rebased)
+            self.assertNotEqual(saved['id'], clone['id'])
+            self.assertEqual(self.app.draft(saved['id'])['sections'][0]['values'], edited)
+
+    def test_only_the_canonical_native_receipt_is_valid_and_copy_never_accepts_it(self):
+        receipt = json.loads(self.values['defaults_receipt'])
+        for bad in (receipt, '', '{}', manager_creation.receipt_text({**receipt, 'revision': 'invalid'}),
+                    manager_creation.receipt_text({**receipt, 'path': 'relative'}),
+                    manager_creation.receipt_text({**receipt, 'key': 'surplus'})):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, 'defaults receipt'):
+                manager_creation.safe_values({**self.values, 'defaults_receipt': bad})
+        with self.assertRaisesRegex(ValueError, 'defaults receipt'):
+            manager_creation.safe_values({**self.values, 'source': 'example'})
+
+    def test_preview_uses_keys_and_values_from_the_same_snapshot_when_host_changes(self):
+        search = self.search_defaults()
+        original = creation_defaults.snapshot
+        def rotated(**options):
+            baseline = original(**options)
+            web_access.save_keys(operations.search_keys_path(), search, {'openai': 'synthetic-later'})
+            return baseline
+        with patch.object(creation_defaults, 'snapshot', autospec=True, side_effect=rotated) as capture, \
+                patch.object(creation_defaults, 'search_snapshot', side_effect=AssertionError('Read changed keys during review')):
+            _, review, body = self.reviewed()
+        capture.assert_called_once_with(include_search_keys=True)
+        saved = self.app.store.get('reviews', review['id'])
+        self.assertIn('credential_commitment', saved)
+        with self.assertRaisesRegex(ValueError, 'keys changed'):
+            self.app.creation_apply(body, 'session')
         self.assertEqual(self.app.store.list('jobs'), [])
 
     def test_credentials_and_non_text_fields_never_enter_creation_drafts(self):
@@ -87,6 +137,7 @@ class Creation(unittest.TestCase):
         defaults = operations.load_defaults()
         defaults['options'].update(approval='manual', scheduling=False)
         write_json(operations.defaults_path(), defaults)
+        self.refresh_baseline()
         _, review, body = self.reviewed()
         draft = self.app.store.get('reviews', review['id'])['plan']['draft']
         self.assertEqual(draft['options']['approval'], 'manual')
@@ -107,6 +158,7 @@ class Creation(unittest.TestCase):
         defaults = operations.load_defaults()
         defaults['options']['approval'] = 'manual'
         write_json(operations.defaults_path(), defaults)
+        self.refresh_baseline()
         config = {**self.config, 'profile': sandbox.load_profile('base'),
                   'workspace': str(self.workspace), 'options': {'approval': 'automatic'}}
         write_json(self.state / 'config.json', config)
@@ -120,6 +172,7 @@ class Creation(unittest.TestCase):
         defaults.update(local_model_ports='18080', model_providers={'local': {}},
                         env_file=str(self.root / 'removed.env'), pi_config=str(self.root / 'removed-seed'))
         write_json(operations.defaults_path(), defaults)
+        self.refresh_baseline()
         for network in ('allowlist', 'unrestricted'):
             with self.subTest(network=network):
                 _, review, _ = self.reviewed({**self.values, 'network': network, 'env_file': '', 'pi_config': ''})
@@ -134,6 +187,7 @@ class Creation(unittest.TestCase):
         defaults = operations.load_defaults()
         defaults.update(subagents=True, local_model_ports='18080', model_providers={'local': {}})
         write_json(operations.defaults_path(), defaults)
+        self.refresh_baseline()
         _, review, _ = self.reviewed({**self.values, 'primary_agent': 'codex'})
         draft = self.app.store.get('reviews', review['id'])['plan']['draft']
         self.assertFalse(draft['subagents'])
@@ -145,6 +199,7 @@ class Creation(unittest.TestCase):
         search = {'enabled': False, 'mode': 'openai', 'providers': {
             'openai': {'endpoint': 'https://search.fixture.test/v1', 'has_key': True}}}
         operations.save_defaults_with_search(defaults, search, {'openai': 'synthetic-search-credential'})
+        self.refresh_baseline()
         return search
 
     def test_search_key_rotation_requires_review_before_admission_and_keeps_draft(self):
@@ -161,6 +216,7 @@ class Creation(unittest.TestCase):
     def test_search_key_endpoint_mismatch_clears_readiness_without_private_handoff(self):
         self.search_defaults()
         write_json(operations.search_keys_path(), {'openai': {'endpoint': 'https://other.fixture.test/v1', 'key': 'synthetic-search-credential'}})
+        self.refresh_baseline()
         _, review, _ = self.reviewed()
         saved = self.app.store.get('reviews', review['id'])
         self.assertFalse(saved['plan']['draft']['options']['web_access']['providers']['openai']['has_key'])
@@ -189,9 +245,10 @@ class Creation(unittest.TestCase):
         self.search_defaults()
         config = {**self.config, 'profile': sandbox.load_profile('base'), 'workspace': str(self.workspace)}
         write_json(self.state / 'config.json', config)
-        values = self.app.creation_template({'source': 'example'})['values']
-        values.update(name='copied', workspace=str(self.workspace))
-        with patch.object(web_access, 'saved_keys', side_effect=AssertionError('Read workstation keys outside Pi New')):
+        with patch.object(creation_defaults, '_decode_keys', side_effect=AssertionError('Decoded workstation keys outside Pi New')):
+            values = self.app.creation_template({'source': 'example'})['values']
+            self.assertNotIn('defaults_receipt', values)
+            values.update(name='copied', workspace=str(self.workspace))
             for candidate in (values, {**self.values, 'primary_agent': 'codex'}):
                 self.reviewed(candidate)
 
@@ -200,6 +257,7 @@ class Creation(unittest.TestCase):
         defaults['options'].update(voice_input=True, voice_input_source='local',
                                    voice_input_port='8021', voice_input_model='synthetic-speech')
         write_json(operations.defaults_path(), defaults)
+        self.refresh_baseline()
         for ports in ('', '18080'):
             with self.subTest(chat_ports=ports):
                 _, review, _ = self.reviewed({**self.values, 'local_model_ports': ports})
@@ -214,6 +272,7 @@ class Creation(unittest.TestCase):
         defaults = operations.load_defaults()
         defaults.update(local_model_ports='18080', model_providers={'local': {}})
         write_json(operations.defaults_path(), defaults)
+        self.refresh_baseline()
         _, review, _ = self.reviewed({**self.values, 'local_model_ports': '18080'})
         draft = self.app.store.get('reviews', review['id'])['plan']['draft']
         self.assertIn('local', draft['model_providers'])
@@ -243,6 +302,7 @@ class Creation(unittest.TestCase):
                 defaults = json.loads(json.dumps(baseline))
                 defaults.update(inherited)
                 write_json(operations.defaults_path(), defaults)
+                self.refresh_baseline()
                 with self.subTest(field=next(iter(inherited))), self.assertRaises(ValueError) as raised:
                     self.reviewed()
                 self.assertNotIn('synthetic-private-value', str(raised.exception))
@@ -252,6 +312,7 @@ class Creation(unittest.TestCase):
             permitted = json.loads(json.dumps(baseline))
             permitted['model_providers'] = {'fixture': {'endpoint': 'https://models.fixture.test/v1'}}
             write_json(operations.defaults_path(), permitted)
+            self.refresh_baseline()
             _, review, _ = self.reviewed()
             draft = self.app.store.get('reviews', review['id'])['plan']['draft']
             self.assertIn(('models.fixture.test', 443), sandbox.parse_rules(draft['allowlist']))

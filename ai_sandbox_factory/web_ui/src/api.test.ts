@@ -3,12 +3,16 @@ import {
 	APIError,
 	api,
 	clearCopiedManagerSession,
+	clearLibrarySubmission,
 	clearOpenSubmission,
+	clearServiceSubmission,
 	pair,
 	readLibrarySubmission,
 	readOpenSubmission,
+	readServiceSubmission,
 	saveLibrarySubmission,
 	saveOpenSubmission,
+	saveServiceSubmission,
 } from "./api";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -61,6 +65,34 @@ test("Open retries stay bound to their root and sandbox and retain uncertain rec
 	expect(readOpenSubmission("first")).toBeNull();
 	await connect("root-a");
 	expect(readOpenSubmission("first")).toEqual(receipt);
+	const target = {
+		action: "open-browser" as const,
+		instance: receipt.body.instance,
+	};
+	const alternative = {
+		...receipt,
+		target,
+		body: { ...receipt.body, invocation: "e".repeat(32) },
+	};
+	saveOpenSubmission(alternative);
+	expect(readOpenSubmission("first", target)).toEqual(alternative);
+	expect(
+		readOpenSubmission("first", { ...target, instance: "1".repeat(32) }),
+	).toBeNull();
+	expect(readOpenSubmission("first")).toEqual(receipt);
+	const alternativeKey = `factory-manager-open-v1:root-a:first:open-browser:${target.instance}`;
+	records.set(
+		alternativeKey,
+		JSON.stringify({
+			...alternative,
+			body: { ...alternative.body, instance: "2".repeat(32) },
+		}),
+	);
+	expect(() => readOpenSubmission("first", target)).toThrow();
+	expect(() => clearOpenSubmission(alternative)).toThrow();
+	saveOpenSubmission(alternative);
+	clearOpenSubmission(alternative);
+	expect(readOpenSubmission("first")).toEqual(receipt);
 	const newer = {
 		...receipt,
 		body: { ...receipt.body, invocation: "d".repeat(32) },
@@ -72,6 +104,7 @@ test("Open retries stay bound to their root and sandbox and retain uncertain rec
 	for (const malformed of [
 		"{incomplete",
 		JSON.stringify({ ...receipt, name: "wrong" }),
+		JSON.stringify({ ...receipt, target: {} }),
 		JSON.stringify({ ...receipt, body: null }),
 	]) {
 		records.set(key, malformed);
@@ -96,68 +129,81 @@ test("Open retries stay bound to their root and sandbox and retain uncertain rec
 	);
 });
 
-test("uncertain Library submissions survive root changes without sharing retry bodies", async () => {
-	const records = new Map<string, string>();
-	vi.stubGlobal("sessionStorage", {
-		getItem: (key: string) => records.get(key) ?? null,
-		setItem: (key: string, value: string) => records.set(key, value),
-		removeItem: (key: string) => records.delete(key),
-	});
-	vi.stubGlobal("history", { replaceState: vi.fn() });
-	vi.stubGlobal("location", {
-		hash: "#pair=synthetic",
-		pathname: "/",
-		search: "",
-	});
-	const connect = async (root: string) => {
-		vi.stubGlobal(
-			"fetch",
-			vi
-				.fn()
-				.mockResolvedValue(
-					new Response(
-						JSON.stringify({ root, token: "synthetic", build: "fixture" }),
+test.each(["library", "defaults"] as const)(
+	"uncertain %s submissions survive root changes without sharing retry bodies",
+	async (kind) => {
+		const records = new Map<string, string>();
+		vi.stubGlobal("sessionStorage", {
+			getItem: (key: string) => records.get(key) ?? null,
+			setItem: (key: string, value: string) => records.set(key, value),
+			removeItem: (key: string) => records.delete(key),
+		});
+		vi.stubGlobal("history", { replaceState: vi.fn() });
+		vi.stubGlobal("location", {
+			hash: "#pair=synthetic",
+			pathname: "/",
+			search: "",
+		});
+		const connect = async (root: string) => {
+			vi.stubGlobal(
+				"fetch",
+				vi
+					.fn()
+					.mockResolvedValue(
+						new Response(
+							JSON.stringify({ root, token: "synthetic", build: "fixture" }),
+						),
 					),
-				),
-		);
-		await pair();
-	};
-	const first = {
-		body: {
-			review: "a".repeat(32),
-			invocation: "b".repeat(32),
-			confirmation: "First entry",
-		},
-		title: "Remove first entry",
-	};
-	const second = {
-		body: {
-			review: "c".repeat(32),
-			invocation: "d".repeat(32),
-			confirmation: "",
-		},
-		title: "Find second source",
-	};
-	await connect("first-root");
-	saveLibrarySubmission(first);
-	await connect("second-root");
-	expect(readLibrarySubmission()).toBeNull();
-	saveLibrarySubmission(second);
-	await connect("first-root");
-	expect(readLibrarySubmission()).toMatchObject(first);
-	saveLibrarySubmission(null);
-	await connect("second-root");
-	expect(readLibrarySubmission()).toMatchObject(second);
-	const recordKey = "factory-manager-library-submission-v1:second-root";
-	for (const malformed of [
-		"{incomplete",
-		JSON.stringify({ root: "second-root", body: null, title: "Invalid" }),
-	]) {
-		records.set(recordKey, malformed);
-		expect(() => readLibrarySubmission()).toThrow();
-		expect(records.get(recordKey)).toBe(malformed);
-	}
-});
+			);
+			await pair();
+		};
+		const first = {
+			body: {
+				review: "a".repeat(32),
+				invocation: "b".repeat(32),
+				confirmation: "First entry",
+			},
+			title: "Remove first entry",
+		};
+		const second = {
+			body: {
+				review: "c".repeat(32),
+				invocation: "d".repeat(32),
+				confirmation: "",
+			},
+			title: "Find second source",
+		};
+		await connect("first-root");
+		saveLibrarySubmission(first, kind);
+		const otherKind = kind === "library" ? "defaults" : "library";
+		expect(readLibrarySubmission(otherKind)).toBeNull();
+		saveLibrarySubmission(second, kind);
+		clearLibrarySubmission(first, kind);
+		expect(readLibrarySubmission(kind)).toMatchObject(second);
+		saveLibrarySubmission(first, kind);
+		await connect("second-root");
+		expect(readLibrarySubmission(kind)).toBeNull();
+		saveLibrarySubmission(second, kind);
+		await connect("first-root");
+		expect(readLibrarySubmission(kind)).toMatchObject(first);
+		clearLibrarySubmission(first, kind);
+		expect(readLibrarySubmission(kind)).toBeNull();
+		await connect("second-root");
+		expect(readLibrarySubmission(kind)).toMatchObject(second);
+		const recordKey = `factory-manager-${kind}-submission-v1:second-root`;
+		for (const malformed of [
+			"{incomplete",
+			JSON.stringify({ root: "second-root", body: null, title: "Invalid" }),
+		]) {
+			records.set(recordKey, malformed);
+			expect(() => readLibrarySubmission(kind)).toThrow(
+				kind === "defaults" ? "workstation defaults" : "Library",
+			);
+			expect(() => clearLibrarySubmission(second, kind)).toThrow();
+			expect(records.get(recordKey)).toBe(malformed);
+		}
+	},
+);
 
 test("only an explicit pre-admission refusal allows editing the review", async () => {
 	vi.stubGlobal(
@@ -248,4 +294,65 @@ test("a non-JSON server failure retains HTTP status, cause and uncertainty", asy
 	await expect(result).rejects.toThrow(
 		"HTTP 503 without a JSON control reply: Upstream control transport reset",
 	);
+});
+
+test("service retries persist only exact public identifiers and keep malformed or newer receipts", async () => {
+	const records = new Map<string, string>();
+	vi.stubGlobal("sessionStorage", {
+		getItem: (k: string) => records.get(k) ?? null,
+		setItem: (k: string, v: string) => records.set(k, v),
+		removeItem: (k: string) => records.delete(k),
+	});
+	vi.stubGlobal("location", {
+		hash: "#pair=synthetic",
+		pathname: "/",
+		search: "",
+	});
+	vi.stubGlobal("history", { replaceState: vi.fn() });
+	const connect = async (root: string) => {
+		vi.stubGlobal(
+			"fetch",
+			vi
+				.fn()
+				.mockResolvedValue(
+					new Response(
+						JSON.stringify({ root, token: "synthetic", build: "fixture" }),
+					),
+				),
+		);
+		await pair();
+	};
+	const receipt = {
+		name: "example",
+		instance: "a".repeat(32),
+		review: "b".repeat(32),
+		invocation: "c".repeat(32),
+	};
+	const supplied = { ...receipt, credentials: { token: "synthetic-private" } };
+	await connect("first-root");
+	saveServiceSubmission(supplied);
+	expect(readServiceSubmission(receipt.name, receipt.instance)).toEqual(
+		receipt,
+	);
+	expect([...records.values()].join(" ")).not.toContain("synthetic-private");
+	expect(readServiceSubmission(receipt.name, "e".repeat(32))).toBeNull();
+	expect(readServiceSubmission("another", receipt.instance)).toBeNull();
+	await connect("second-root");
+	expect(readServiceSubmission(receipt.name, receipt.instance)).toBeNull();
+	await connect("first-root");
+	const newer = { ...receipt, invocation: "e".repeat(32) };
+	expect(() => saveServiceSubmission(newer)).toThrow();
+	clearServiceSubmission(receipt);
+	saveServiceSubmission(newer);
+	clearServiceSubmission(receipt);
+	expect(readServiceSubmission(receipt.name, receipt.instance)).toEqual(newer);
+	const key = [...records.keys()].find((k) =>
+		k.startsWith("factory-manager-service-setup-v1:"),
+	);
+	expect(key).toBeDefined();
+	if (!key) throw new Error("Missing test receipt");
+	records.set(key, "broken");
+	expect(() => saveServiceSubmission(receipt)).toThrow();
+	expect(() => clearServiceSubmission(newer)).toThrow();
+	expect(records.get(key)).toBe("broken");
 });

@@ -39,6 +39,58 @@ delivery after a terminal form is covered or dismissed.
 
 The local web manager uses its existing shared owners for settings and lifecycle.
 
+Workstation defaults use private disposable host configuration:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_defaults test_creation_defaults
+.venv/bin/python tests/browser_manager_defaults.py --output /tmp/factory-web-defaults
+```
+
+Run the changed harness on minimum and latest supported Python. It exercises
+stale-baseline recovery, explicit draft copying, current controls after Resume,
+key reentry, local-save failure and lost Apply replies through the actual root
+worker. Public drafts, browser storage and Jobs must exclude entered keys.
+
+Maintenance checks use prepared local image inputs:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_maintenance
+.venv/bin/python tests/browser_manager_maintenance.py --image IMAGE --editor-archive ARCHIVE --output /tmp/factory-web-maintenance
+```
+
+The browser applies a selective container update, checks the saved terminal
+client and explicit browser launch, stops only the editor, and applies Rebuild.
+It verifies actual container identities, retained workspace and private-home
+files, stopped-state preservation, and recovery of the same job after a lost
+reply. The fixture removes only its own disposable resources.
+
+Private service setup uses synthetic credentials and local status checks:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_service_keys test_repository_store test_repository_access
+.venv/bin/python tests/browser_manager_service_keys.py --output /tmp/factory-web-service-keys
+```
+
+The browser enters setup through Settings, keeps its peer settings draft on
+return, checks private-input retention and stale responses, and recovers the
+original job after a lost reply and reload. It verifies Slack token changes,
+project-bound repository tokens, SSH public keys and advisor setup using its own
+disposable companions. It checks credential exclusion from drafts and Jobs and
+removes its synthetic resources. Run the changed harness on both supported
+Python endpoints.
+
+Editable profile checks use a disposable Podman sandbox and the built browser manager.
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_profiles test_settings_batch
+.venv/bin/python tests/browser_manager_profiles.py --output /tmp/factory-web-profiles
+```
+
+The browser forks a profile alongside a memory change, resumes its saved draft,
+reviews unchanged and modified files, and rebuilds from a fresh review after a
+stale one. It checks the applied profile, workspace and private home. The owner
+tests force a build failure and verify the editable source survives a retry.
+
 Shared browser layout and one-click Open regressions use disposable local state:
 
 ```sh
@@ -72,6 +124,7 @@ npm run lint --prefix ai_sandbox_factory/web_ui
 npm run test --prefix ai_sandbox_factory/web_ui
 npm run build --prefix ai_sandbox_factory/web_ui
 .venv/bin/python tests/browser_manager_creation.py --output /tmp/factory-web-creation-check
+.venv/bin/python tests/browser_manager_creation_recovery.py --output /tmp/factory-web-creation-recovery
 ```
 
 The browser check creates two uniquely named disposable Pi sandboxes using current
@@ -86,6 +139,12 @@ No external inference or account credentials are used. Owner regressions force
 stale prompt reviews, partial completion, publication and restoration failures,
 and uncertain receipts without replay. The process regressions separately force
 cancellation, supervisor death, cleanup failure and late terminal publication.
+
+The recovery fixture changes workstation defaults after opening and reviewing a
+New form, preserves stale and legacy drafts through explicit cloning, and forces
+a storage failure before submission. After a lost reply and cold reload, the
+same review and invocation recover one actual creation. Both interpreter runs
+check the retained project and remove their own sandbox.
 
 Web Search key controls use the native credential stages in the combined review:
 

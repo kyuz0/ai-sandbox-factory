@@ -3,13 +3,15 @@ from contextlib import ExitStack
 import copy
 import hmac
 import json
+from pathlib import Path
+import re
 import secrets
 import sys
 import threading
 import time
 from types import SimpleNamespace
 
-from . import (cli_lifecycle, creation, editor_settings, folders, manager_jobs, manager_lifecycle,
+from . import (cli_lifecycle, creation, creation_defaults, editor_settings, folders, manager_jobs, manager_lifecycle,
                operations, operation_locks, primary_workspace, prompt_controls, registry, sandbox, settings_catalog)
 from .manager_store import atomic_json, identifier, sandbox_instance
 from .sandbox_options import SANDBOX_NAME, SANDBOX_NAME_ERROR, options
@@ -31,11 +33,27 @@ REVIEW_OPTIONS = {
 }
 
 
+def receipt_text(receipt):
+    # A creation form contains scalar fields and row lists. Keep the native
+    # receipt intact as one canonical text field, including both target paths.
+    return json.dumps(receipt, sort_keys=True, separators=(',', ':'))
+
+
 def safe_values(value):
-    if not isinstance(value, dict) or set(value) - (TEXT_FIELDS | BOOL_FIELDS | {'extra_folders'}):
+    if not isinstance(value, dict) or set(value) - (TEXT_FIELDS | BOOL_FIELDS | {'extra_folders', 'defaults_receipt'}):
         raise ValueError('Creation drafts accept only the displayed non-credential sandbox fields. Enter credentials through their dedicated setup controls.')
     result = copy.deepcopy(value)
     for key, item in value.items():
+        if key == 'defaults_receipt':
+            try:
+                receipt = json.loads(item) if isinstance(item, str) else None
+            except ValueError:
+                receipt = None
+            if (value.get('source') or not isinstance(receipt, dict) or set(receipt) != {'path','keys_path','revision'}
+                    or not all(isinstance(v, str) for v in receipt.values())
+                    or not all(Path(receipt[k]).is_absolute() for k in ('path','keys_path'))
+                    or not re.fullmatch(r'[0-9a-f]{64}', receipt['revision']) or receipt_text(receipt) != item):
+                raise ValueError('Use the workstation defaults receipt supplied for this New sandbox form.')
         if key == 'extra_folders':
             result[key] = folders.draft_rows(item)
         if (key in TEXT_FIELDS and not isinstance(item, str)) or (key in BOOL_FIELDS and type(item) is not bool):
@@ -54,9 +72,7 @@ def project(draft):
         'source': '', 'source_instance': '', 'source_revision': ''}
 
 
-def metadata(application):
-    defaults = operations.load_defaults()
-    values = project({**defaults, 'name': '', 'workspace': '', 'primary_agent': 'pi', 'primary_auth': 'login'})
+def form_choices(application):
     profiles = []
     for name, description in registry.choices('profile').items():
         data = registry.manifest('profile', registry.resolve('profile', name))
@@ -68,8 +84,15 @@ def metadata(application):
             fields = row['sections'][0]['values']
             drafts.append({key: row[key] for key in ('id', 'revision', 'updated')} | {
                 'label': fields.get('name') or 'Untitled sandbox', 'source': fields.get('source', '')})
-    return {'values': values, 'profiles': profiles, 'agents': list(primary_workspace.AGENTS.items()), 'drafts': drafts,
-            'prompt': prompt_controls.describe(defaults.get('system_prompt'))}
+    return {'profiles': profiles, 'agents': list(primary_workspace.AGENTS.items()), 'drafts': drafts}
+
+
+def metadata(application):
+    snapshot = creation_defaults.snapshot(search_status=True)
+    defaults = snapshot['values']
+    values = project({**defaults, 'name': '', 'workspace': '', 'primary_agent': 'pi', 'primary_auth': 'login'})
+    values['defaults_receipt'] = receipt_text(snapshot['receipt'])
+    return {**form_choices(application), 'values': values, 'prompt': prompt_controls.describe(defaults.get('system_prompt'))}
 
 
 def template(application, name):
@@ -80,7 +103,7 @@ def template(application, name):
         values = project(draft)
         values.update(name='', workspace='', source=name, source_instance=instance,
                       source_revision=operations.copy_revision({'name': name, 'config': config}, application.store.root))
-        return {'values': values, 'prompt': prompt_controls.describe(draft.get('system_prompt')), 'profile': {'id': values['profile'],
+        return {**form_choices(application), 'values': values, 'prompt': prompt_controls.describe(draft.get('system_prompt')), 'profile': {'id': values['profile'],
             'label': 'Applied profile · ' + config['profile']['name'],
             'agents': config['profile'].get('agents', list(primary_workspace.AGENTS) if config['profile']['name'] == 'base' else ['pi'])}}
 
@@ -89,8 +112,16 @@ def save_draft(application, body):
     if set(body) != {'id', 'revision', 'values'}:
         raise ValueError('Save a creation draft with its ID, saved revision and displayed field values.')
     values = safe_values(body['values'])
-    return application.store.save_draft(body['id'], name=NAMESPACE, instance=application.store.identity,
-        revision=body['revision'], sections=[{'section': 'creation', 'values': values}])
+    store = application.store
+    with store.locked():
+        old = store.get('drafts', body['id'])
+        if old and old['name'] == NAMESPACE:
+            baseline = old['sections'][0]['values']
+            if any(baseline.get(field) != values.get(field)
+                   for field in ('defaults_receipt', 'source', 'source_instance', 'source_revision')):
+                raise ValueError('Keep the saved creation baseline. Copy edits into a new draft to use current defaults.')
+        return store.save_draft(body['id'], name=NAMESPACE, instance=store.identity,
+            revision=body['revision'], sections=[{'section': 'creation', 'values': values}])
 
 
 def draft_record(application, key, revision):
@@ -107,6 +138,7 @@ def compile_draft(application, values):
     if not SANDBOX_NAME.fullmatch(name):
         raise ValueError(SANDBOX_NAME_ERROR)
     source = values.get('source', '')
+    keys = {}
     if source:
         with application.sandbox(source, values.get('source_instance')) as (state, instance, config):
             manager_lifecycle.check_recovery(state)
@@ -119,7 +151,11 @@ def compile_draft(application, values):
             draft['_reuse_instance'] = instance
             draft['_reuse_state_revision'] = values['source_revision']
     else:
-        defaults = operations.load_defaults()
+        snapshot = creation_defaults.snapshot(include_search_keys=primary_workspace.agent(values) == 'pi')
+        if values.get('defaults_receipt') != receipt_text(snapshot['receipt']):
+            raise creation_defaults.DefaultsChanged('Workstation defaults changed or this draft predates defaults receipts. Copy the saved edits into a new draft to review them with current defaults.')
+        defaults = snapshot['values']
+        keys = private_keys(snapshot.get('keys', {}))
         initial = {key: item for key, item in values.items()
             if key in cli_lifecycle.REQUEST_FIELDS and key not in ('memory', 'editor', 'local_model_ports','env_file','pi_config')}
         # These displayed fields are normalized below. Suppress inherited paths
@@ -198,7 +234,7 @@ def compile_draft(application, values):
     draft['_profile_digest'] = profile['digest']
     draft['_common_digest'] = sandbox.common_profile()['digest']
     cli_lifecycle.validate_draft(draft, application.store.root)
-    return draft, profile
+    return draft, profile, keys
 
 
 def review_groups(draft, profile):
@@ -282,8 +318,7 @@ def preview(application, body, session):
     if set(body) != {'draft', 'revision'}:
         raise ValueError('Review the exact saved creation draft and revision.')
     row = draft_record(application, body['draft'], body['revision'])
-    draft, profile = compile_draft(application, row['sections'][0]['values'])
-    keys = search_keys(draft)
+    draft, profile, keys = compile_draft(application, row['sections'][0]['values'])
     search = draft['options']['web_access']
     for provider, value in search['providers'].items():
         value['has_key'] = bool(keys.get(provider))

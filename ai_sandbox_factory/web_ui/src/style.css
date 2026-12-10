@@ -882,6 +882,17 @@
 :where(.review-group .review-group) {
 	margin-left: 16px;
 }
+:where(.settings-panel) {
+	margin-block: 20px;
+	padding: 16px;
+	background: #25292e;
+	border: var(--brand-border);
+	border-radius: 6px;
+	min-width: 0;
+}
+:where(.settings-panel > h2, .settings-panel > h3) {
+	margin: 0 0 12px;
+}
 :where(.proposed) {
 	color: #f7cd7d;
 	font-weight: 600;

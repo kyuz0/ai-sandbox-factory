@@ -53,7 +53,7 @@ def describe(config):
             'groups':[{'id':'claude-options','label':'Claude model preferences','collapsed':True},
                       {'id':'agy-options','label':'Antigravity model preferences','collapsed':True},
                       {'id':'advisor-limits','label':'Usage and network','collapsed':True}],
-            'help':'Apply first, then use the terminal manager to sign in or check an advisor. Enabling an advisor does not establish that its account can authenticate.'}
+            'help':'Apply first, then set up or check the selected advisor’s sign-in separately. Enabling an advisor does not establish that its account can authenticate.'}
 
 
 def prepare(config,values):

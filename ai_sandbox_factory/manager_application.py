@@ -21,7 +21,7 @@ SECTION_CATEGORY = {
     'communications': 'communications',
 }
 PUBLIC_REVIEW = ('id', 'title', 'operation', 'notes', 'runtime_effect', 'summary', 'packages',
-                 'groups', 'review_groups', 'sections', 'information')
+                 'groups', 'review_groups', 'sections', 'information', 'can_apply')
 
 
 class Application:
@@ -39,9 +39,43 @@ class Application:
         from . import manager_folders
         return manager_folders.listing(self.store.root, body)
 
+    def defaults_metadata(self):
+        from . import manager_defaults
+        return manager_defaults.metadata(self)
+
+    def defaults_draft(self, body):
+        from . import manager_defaults
+        return manager_defaults.save_draft(self, body)
+
+    def defaults_review(self, body, session):
+        from . import manager_defaults
+        return manager_defaults.preview(self, body, session)
+
+    def defaults_apply(self, body, session):
+        from . import manager_defaults
+        return manager_defaults.apply(self, body, session)
+
     def diagnostics(self, name):
         from . import manager_diagnostics
         return manager_diagnostics.metadata(self, name)
+
+    def maintenance(self, name, body):
+        from . import manager_maintenance
+        if set(body) != {'instance'}:
+            raise ValueError('Choose the sandbox instance whose maintenance actions you want to view.')
+        return manager_maintenance.metadata(self, name, identifier(body['instance']))
+
+    def terminal_handoff(self, name, body):
+        from . import manager_maintenance
+        return manager_maintenance.handoff(self, name, body)
+
+    def maintenance_status(self, name, body):
+        from . import manager_maintenance
+        return manager_maintenance.status(self, name, body)
+
+    async def mcp_connections(self, name, body):
+        from . import manager_maintenance
+        return await manager_maintenance.read_mcp(self, name, body)
 
     async def container_logs(self, name, body):
         from . import manager_diagnostics
@@ -97,12 +131,21 @@ class Application:
             yield state, generation, config
 
     def inventory(self):
+        from . import editor_settings
         result = []
         for row in self.service.inventory(recover_requests=False):
             config = row.get('config', {})
             name = row['name']
             request = row.get('settings_request') or {}
-            result.append({'name': name, 'workspace': row.get('workspace', ''),
+            client = {}
+            if config.get('engine') in ('podman', 'docker') and not row.get('creation'):
+                try:
+                    with operation_locks.sandbox(name, 'read the selected client for'):
+                        state = self.state(name)
+                        client = {'default_client': editor_settings.load(state)['mode'], 'instance': self.instance(state)}
+                except (ValueError, OSError) as error:
+                    client = {'client_error': str(error)}
+            result.append({'name': name, **client, 'workspace': row.get('workspace', ''),
                            'engine': row.get('engine', config.get('engine', 'Unknown')),
                            'agent': primary_workspace.agent(config), 'profile': row.get('profile', ''),
                            'status': row.get('dev', 'unknown'), 'creation': row.get('creation'),
@@ -144,7 +187,13 @@ class Application:
                 raise ValueError('Each draft section must be an available form, listed once.')
             seen.add(key)
             if key == 'profile':
-                raise ValueError('Profile review is not enabled in this prototype because it can recover an interrupted replacement. Use the terminal manager.')
+                action = described[key]['action']
+                required = {'operation', 'destination'} if action == 'profile-fork' else {'operation'}
+                if (values.keys() != required or values.get('operation') != action
+                        or not isinstance(values.get('destination', ''), str)):
+                    raise ValueError('Choose the current Container profile action and its displayed fields before reviewing.')
+                result.append({'section': key, 'values': dict(values)})
+                continue
             fields = {field['key']: field for field in described[key].get('fields', [])
                       if (field.get('type') in ('checkbox', 'text', 'textarea', 'select', 'multi')
                           or key == 'directory' and field['key'] == 'extra_folders' and field.get('row_kind') == 'folders'
@@ -215,9 +264,23 @@ class Application:
             sections = self.safe_sections(config, state, body['sections'])
             if not sections:
                 raise ValueError('Change at least one setting before reviewing it.')
+            for section in sections:
+                if section['section'] == 'profile':
+                    if (state / 'profile-preparation').exists():
+                        raise ValueError('Finish the interrupted profile replacement before reviewing this profile. Your draft is kept.')
+                    # The advertised action binds the draft to fork or apply.
+                    # The native compiler accepts only the fields of that action.
+                    section['values'].pop('operation')
             plan = settings_batch.prepare_forms(self.service, name, sections, **({'editor_private':private} if private else {}),
                                                 **({'search_private':entered} if entered else {}))
             prepared_private = plan.pop('editor_private', {})
+            if profile := plan.get('profile'):
+                # The worker needs the frozen revision or fork destination.
+                # File contents belong in the profile review, not its job request.
+                plan['profile'] = {key: profile[key] for key in
+                    ('operation', 'runtime_effect', 'notes', 'destination', 'profile_revision') if key in profile}
+                if not any(plan['section_steps'].values()) and not plan['changes']:
+                    plan['can_apply'] = False
             if private and 'editor' not in plan:
                 raise ValueError('An editor password requires a reviewed editor change. The other draft fields were kept.')
             effective_keys = plan.pop('web_keys', {})
@@ -252,6 +315,8 @@ class Application:
                         or saved['session'] != manager_jobs.session_identity(session)):
                     raise ValueError('This settings review belongs to another browser session, root or sandbox instance. Review all changes again; your draft is kept.')
                 settings_plan.check(state, saved['revision'])
+                if saved['plan'].get('can_apply') is False:
+                    raise ValueError('The editable files match the applied profile and this review contains no other changes.')
                 if (state / 'profile-preparation').exists():
                     raise ValueError('Finish the interrupted profile replacement before applying these settings, then review them again.')
                 from . import editor_controls, manager_connections, search_credentials
@@ -374,6 +439,30 @@ class Application:
     def model_apply(self, name, body, session):
         from . import manager_models
         return manager_models.apply(self, name, body, session)
+
+    def service_setup_metadata(self, name):
+        from . import manager_service_keys
+        return manager_service_keys.metadata(self, name)
+
+    def service_setup_status(self, name, body):
+        from . import manager_service_keys
+        return manager_service_keys.status(self, name, body)
+
+    def service_setup_handoff(self, name, body):
+        from . import manager_service_keys
+        return manager_service_keys.handoff(self, name, body)
+
+    def service_setup_draft(self, name, body):
+        from . import manager_service_keys
+        return manager_service_keys.save_draft(self, name, body)
+
+    def service_setup_review(self, name, body, session):
+        from . import manager_service_keys
+        return manager_service_keys.preview(self, name, body, session)
+
+    def service_setup_apply(self, name, body, session):
+        from . import manager_service_keys
+        return manager_service_keys.apply(self, name, body, session)
 
     def connection_metadata(self, name):
         from . import manager_connections

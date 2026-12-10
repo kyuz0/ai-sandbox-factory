@@ -2488,6 +2488,9 @@ def main(*, startup_notice=''):
         if args.command == 'create' and args.open:
             open_selected(json.loads((state / 'config.json').read_text()), state)
         return
+    if args.command in ('advisor-import', 'advisor-login') or (args.command == 'communication-key' and not args.status):
+        with operation_locks.sandbox(args.name, args.command):
+            return sandbox_command(args, state, parser)
     if args.command == 'web-key' and not (args.status or args.export_keys):
         with operation_locks.sandbox(args.name, 'update web search'), runtime_context.applied(state):
             return sandbox_command(args, state, parser)

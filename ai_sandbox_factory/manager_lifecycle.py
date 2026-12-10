@@ -12,15 +12,17 @@ import sys
 import time
 from urllib.parse import urlsplit
 
-from . import browser_editor, browser_shell, cli_support, editor_settings, host_platform, manager_jobs, operation_locks, operations, sandbox, settings_plan
+from . import browser_editor, browser_shell, cli_support, editor_settings, host_platform, manager_jobs, manager_maintenance, operation_locks, operations, primary_workspace, sandbox, settings_plan
 from .manager_store import Store, identifier, sandbox_instance
 
-ACTIONS = {'start': 'Start sandbox', 'stop': 'Stop sandbox', 'delete': 'Delete sandbox', 'open': 'Open editor'}
+ACTIONS = {'start': 'Start sandbox', 'stop': 'Stop sandbox', 'delete': 'Delete sandbox', 'open': 'Open editor',
+           'open-browser': 'Open with browser editor', **manager_maintenance.ACTIONS}
+EDITOR_ACTIONS = ('open', 'open-browser')
 DIAGNOSTIC_BYTES = 65536
 
 
 def digest(plan):
-    return manager_jobs.digest({key: plan[key] for key in ('action', 'containers', 'editor_revision') if key in plan})
+    return manager_jobs.digest({key: plan[key] for key in ('action', 'containers', 'editor_revision', 'maintenance') if key in plan})
 
 
 def diagnostic(text):
@@ -30,11 +32,12 @@ def diagnostic(text):
 
 
 def check_editor(state, plan):
-    if plan['action'] == 'open' and manager_jobs.digest(editor_settings.load(state)) != plan['editor_revision']:
+    if plan['action'] in EDITOR_ACTIONS and manager_jobs.digest(editor_settings.load(state)) != plan['editor_revision']:
         raise ValueError('Editor preferences changed after review. Review Open again; the saved client choice was not overridden.')
 
 
 def containers(config):
+    host_platform.check_engine(config['engine'], config.get('podman_connection'), full=False)
     result = sandbox.run([config['engine'], 'ps', '-a', '--no-trunc', '--filter',
         f'label={sandbox.LABEL}={config["name"]}', '--format', '{{.ID}}\t{{.Names}}\t{{.State}}'], capture=True)
     rows = []
@@ -96,35 +99,44 @@ def claim(store, key, inherited=None):
 
 
 def preview(application, name, body, session):
-    if set(body) != {'action'} or not isinstance(body['action'], str) or body['action'] not in ACTIONS:
-        raise ValueError('Choose Start, Stop, Open or Delete for a listed sandbox. Other lifecycle actions are not enabled yet.')
+    if (set(body) not in ({'action'}, {'action', 'instance'}) or not isinstance(body['action'], str)
+            or body['action'] not in ACTIONS):
+        raise ValueError('Choose Start, Stop, Open, Delete or a listed maintenance action for this sandbox.')
     action = body['action']
-    with application.sandbox(name) as (state, generation, config):
+    expected = identifier(body['instance']) if 'instance' in body else None
+    with application.sandbox(name, expected) as (state, generation, config):
         validate_config(config, name)
         check_recovery(state)
         runtime = containers(config)
         plan = {'action': action, 'containers': runtime}
-        if action == 'open':
+        title = ACTIONS[action]
+        if action in EDITOR_ACTIONS:
             preferences = editor_settings.load(state)
-            if preferences['mode'] != 'browser':
-                raise ValueError(f'Sandbox {name!r} uses a terminal client. Open it from the terminal manager, or select Browser in its Editor settings before reviewing web Open. Its saved preference was kept.')
+            if action == 'open' and preferences['mode'] != 'browser':
+                raise ValueError(f'Sandbox {name!r} uses a terminal client. Refresh Sandboxes and choose Open to get its terminal command.')
+            if action == 'open-browser':
+                if config['engine'] != 'podman' or 'browser' not in editor_settings.modes(primary_workspace.agent(config)):
+                    raise ValueError('The browser editor requires a supported agent and rootless Podman.')
+                editor_settings.validate({**preferences, 'mode': 'browser'})
             plan['editor_revision'] = manager_jobs.digest(preferences)
         key = secrets.token_hex(16)
-        summary = ([f'Start {name} if needed and prepare its saved browser editor. The editor will open in a separate tab.'] if action == 'open' else
+        summary = ([f'Start {name} if needed and prepare its browser editor. The editor will open in a separate tab.'] if action in EDITOR_ACTIONS else
                    [f'Start {name} using its saved configuration. Missing images may need preparation.'] if action == 'start' else
                    [f'Stop {name}, including its active agent tasks, terminals and browser processes.'] if action == 'stop' else
                    [f'Delete {name}: its containers, private home, saved conversations, service data and saved configuration.'])
+        if action in manager_maintenance.ACTIONS:
+            plan['maintenance'], title, summary = manager_maintenance.reviewed(action, config, state)
         kept = ['Host workspace files are kept.', 'Web drafts and saved job results are kept.']
         if action != 'delete':
             kept.insert(0, 'Private home, saved conversations and service data are kept.')
         record = {'id': key, 'kind': 'lifecycle', 'root': application.store.identity,
                   'name': name, 'instance': generation, 'session': manager_jobs.session_identity(session),
                   'revision': settings_plan.revision(state), 'operation_digest': digest(plan),
-                  'plan': {**plan, 'title': ACTIONS[action], 'completion': f'{ACTIONS[action]} completed for {name}.'},
+                  'plan': {**plan, 'title': title, 'completion': f'{title} completed for {name}.'},
                   'created': time.time()}
         application.store.put('reviews', key, record)
         return {'id': key, 'instance': generation, 'name': name, 'action': action,
-                'title': ACTIONS[action], 'summary': summary, 'kept': kept,
+                'title': title, 'summary': summary, 'kept': kept,
                 'containers': [{'id': row[0], 'name': row[1], 'state': row[2]} for row in runtime],
                 'confirmation': name if action == 'delete' else ''}
 
@@ -132,9 +144,9 @@ def preview(application, name, body, session):
 def launch(store, job, lock_fd, *, private_input=None):
     process, handoff = None, False
     try:
-        if private_input is not None and (job.get('kind') not in ('connection', 'creation') or not isinstance(private_input, str)):
-            raise ValueError('Private input can be sent only to its designated credential or creation worker.')
-        child = {} if job.get('kind') == 'library' else operation_locks.factory_child(job['name'])
+        if private_input is not None and (job.get('kind') not in ('connection', 'service-key', 'creation', 'defaults') or not isinstance(private_input, str)):
+            raise ValueError('Private input can be sent only to its designated credential, creation or defaults worker.')
+        child = {} if job.get('kind') in ('library', 'defaults') else operation_locks.factory_child(job['name'])
         child['pass_fds'] = tuple(dict.fromkeys((*child.get('pass_fds', ()), lock_fd)))
         path = store.path / 'jobs' / f'{job["id"]}.log'
         with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600), 'w') as log:
@@ -144,6 +156,8 @@ def launch(store, job, lock_fd, *, private_input=None):
             log.truncate(0)
             module = {'creation': 'ai_sandbox_factory.manager_creation', 'models': 'ai_sandbox_factory.manager_models',
                       'connection': 'ai_sandbox_factory.manager_connections',
+                      'service-key': 'ai_sandbox_factory.manager_service_keys',
+                      'defaults': 'ai_sandbox_factory.manager_defaults',
                       'library': 'ai_sandbox_factory.manager_library'}.get(job.get('kind'), 'ai_sandbox_factory.manager_lifecycle')
             process = subprocess.Popen(host_platform.python_command(module,
                 str(store.root), job['id'], str(lock_fd)), stdin=subprocess.PIPE,
@@ -195,6 +209,9 @@ def apply(application, name, body, session):
                 raise ValueError(f'Type the exact sandbox name {name!r} to confirm deletion of its private data. No deletion was started.')
             settings_plan.check(state, saved['revision'])
             check_editor(state, plan)
+            if digest(plan) != saved['operation_digest']:
+                raise ValueError('The saved lifecycle review changed. Review the current action again.')
+            manager_maintenance.check(plan, config, state)
             if containers(config) != plan['containers']:
                 raise ValueError('The sandbox containers changed after review. Review their current identities and state again; no operation was started.')
             fd = ownership.enter_context(claim(application.store, body['review']))
@@ -234,7 +251,9 @@ def execute(root, key, fd):
             service = operations.Service(store.root)
             try:
                 if (job['status'] != 'admitted' or not saved or saved.get('kind') != 'lifecycle'
+                        or saved['root'] != store.identity or saved['name'] != job['name']
                         or sandbox_instance(state) != job['instance'] or saved['instance'] != job['instance']
+                        or saved['revision'] != job['revision']
                         or saved['operation_digest'] != job['operation_digest']
                         or digest(saved['plan']) != job['operation_digest']):
                     raise ValueError('The lifecycle admission or sandbox instance changed. No effects were started; review current state.')
@@ -243,17 +262,18 @@ def execute(root, key, fd):
                 check_editor(state, saved['plan'])
                 config = service.config(job['name'])
                 validate_config(config, job['name'])
+                manager_maintenance.check(saved['plan'], config, state)
                 if containers(config) != saved['plan']['containers']:
                     raise ValueError('The reviewed containers changed before the lifecycle worker began. No effects were started; review current state.')
                 action = saved['plan']['action']
                 steps = ([{'id': 'start', 'label': 'Start sandbox if needed', 'status': 'running'},
-                          {'id': 'editor', 'label': 'Prepare browser editor', 'status': 'pending'}] if action == 'open' else
+                          {'id': 'editor', 'label': 'Prepare browser editor', 'status': 'pending'}] if action in EDITOR_ACTIONS else
                          [{'id': 'lifecycle', 'label': job['title'], 'status': 'running'}])
                 manager_jobs.publish(store, key, {'status': 'running', 'steps': steps})
                 result = {}
-                if action in ('start', 'open'):
+                if action == 'start' or action in EDITOR_ACTIONS:
                     service.start(job['name'], lambda line: print(line, flush=True))
-                    if action == 'open':
+                    if action in EDITOR_ACTIONS:
                         steps[0]['status'] = 'completed'
                         steps[1]['status'] = 'running'
                         manager_jobs.publish(store, key, {'status': 'running', 'steps': steps})
@@ -277,6 +297,8 @@ def execute(root, key, fd):
                         result = {'editor_ready': True, 'editor_container': current['Id']}
                 elif action in ('stop', 'delete'):
                     service.run(['down' if action == 'stop' else 'delete', job['name']], lambda line: print(line, flush=True))
+                elif action in manager_maintenance.ACTIONS:
+                    manager_maintenance.execute(saved['plan'], service, job['name'], lambda line: print(diagnostic(line), flush=True))
                 else:
                     raise ValueError(f'The lifecycle action {action!r} is not supported. No operation was started.')
                 steps[-1]['status'] = 'completed'
@@ -306,8 +328,15 @@ def editor_link(application, key):
         raise ValueError('This job has no ready browser editor. Review Open for the current sandbox first.')
     with application.sandbox(job['name'], job['instance']) as (state, _, config):
         validate_config(config, job['name'])
-        if editor_settings.load(state)['mode'] != 'browser':
-            raise ValueError('This sandbox now uses a terminal client. Its saved choice was kept; open it from the terminal manager or select Browser in Editor settings.')
+        review = application.store.get('reviews', job['review'])
+        if (not review or review.get('kind') != 'lifecycle' or review['root'] != job['root']
+                or review['name'] != job['name'] or review['instance'] != job['instance']
+                or digest(review['plan']) != job['operation_digest'] or review['plan']['action'] not in EDITOR_ACTIONS):
+            raise ValueError('The saved Open review no longer matches this editor job. Review Open again.')
+        if review['plan']['action'] == 'open' and editor_settings.load(state)['mode'] != 'browser':
+            raise ValueError('This sandbox now uses a terminal client. Refresh Sandboxes and choose Open to get its terminal command.')
+        if review['plan']['action'] == 'open-browser':
+            check_editor(state, review['plan'])
         current = sandbox.inspect(config, sandbox.names(config)[0])
         ready = browser_editor.runtime(state)
         if (not current or not current['State']['Running'] or current['Id'] != job.get('editor_container')

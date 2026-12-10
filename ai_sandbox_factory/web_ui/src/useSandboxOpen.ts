@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
 	APIError,
 	api,
+	type BrowserOpenTarget,
 	clearOpenSubmission,
 	newID,
 	type OpenSubmission,
@@ -16,13 +17,16 @@ import {
 	releaseEditorTab,
 	reserveEditorTab,
 } from "./editorTab";
-import type { Job } from "./types";
+import type { Job, Sandbox } from "./types";
 
-interface Opening {
+export interface Opening {
 	message: string;
 	busy: boolean;
+	target?: BrowserOpenTarget;
+	instance?: string;
 	error?: string;
 	freshAllowed?: boolean;
+	ready?: boolean;
 }
 function wait(signal: AbortSignal): Promise<void> {
 	return new Promise((resolve, reject) => {
@@ -42,6 +46,10 @@ function wait(signal: AbortSignal): Promise<void> {
 /** Keep launch ownership at App level while the user moves between views. */
 export function useSandboxOpen() {
 	const [openings, setOpenings] = useState<Record<string, Opening>>({});
+	const [handoff, setHandoff] = useState<{
+		name: string;
+		instance: string;
+	} | null>(null);
 	const attempts = useRef(new Map<string, EditorTab>());
 	const live = useRef(true);
 	const terminal = useRef(new Map<string, OpenSubmission>());
@@ -70,16 +78,26 @@ export function useSandboxOpen() {
 	function report(name: string, value: Opening) {
 		if (live.current) setOpenings((current) => ({ ...current, [name]: value }));
 	}
-	async function run(name: string, attempt: EditorTab) {
+	async function run(
+		name: string,
+		attempt: EditorTab,
+		target?: BrowserOpenTarget,
+		instance?: string,
+	) {
 		const update = (value: Opening) => {
-			if (attempts.current.get(name) === attempt) report(name, value);
+			if (attempts.current.get(name) === attempt)
+				report(name, { ...value, target, instance });
 		};
 		let submission: OpenSubmission | null = null;
 		let admitting = false;
 		let delivered = false;
 		const signal = attempt.controller.signal;
 		try {
-			submission = readOpenSubmission(name);
+			submission = readOpenSubmission(name, target);
+			if (submission && instance && submission.body.instance !== instance)
+				throw new Error(
+					"The previous Open receipt belongs to an earlier sandbox instance. Check its job or retry that exact receipt before a fresh Open.",
+				);
 			if (!submission) {
 				const review = await api<{
 					id: string;
@@ -88,7 +106,7 @@ export function useSandboxOpen() {
 					action: string;
 				}>(
 					`/api/sandboxes/${encodeURIComponent(name)}/lifecycle-review`,
-					{ action: "open" },
+					target || { action: "open", ...(instance ? { instance } : {}) },
 					signal,
 				);
 				if (signal.aborted || !ownsEditorTab(attempt))
@@ -96,7 +114,9 @@ export function useSandboxOpen() {
 						"The editor tab was closed or changed. No Open operation was submitted.",
 					);
 				if (
-					review.action !== "open" ||
+					review.action !== (target?.action || "open") ||
+					(target && review.instance !== target.instance) ||
+					(instance && review.instance !== instance) ||
 					review.confirmation !== "" ||
 					!/^[a-f0-9]{32}$/.test(review.id) ||
 					!/^[a-f0-9]{32}$/.test(review.instance)
@@ -106,6 +126,7 @@ export function useSandboxOpen() {
 					);
 				submission = {
 					name,
+					target,
 					body: {
 						review: review.id,
 						instance: review.instance,
@@ -179,7 +200,11 @@ export function useSandboxOpen() {
 			delivered = true;
 			terminal.current.delete(name);
 			clearOpenSubmission(submission);
-			update({ busy: false, message: "Editor opened in a new tab." });
+			update({
+				busy: false,
+				message: "Editor opened in a new tab.",
+				ready: true,
+			});
 		} catch (reason) {
 			let message = reason instanceof Error ? reason.message : String(reason);
 			if (
@@ -200,20 +225,29 @@ export function useSandboxOpen() {
 					? "Editor opened in a new tab."
 					: "Could not open the editor.",
 				error: message,
-				freshAllowed: terminal.current.has(name),
+				freshAllowed:
+					terminal.current.get(name)?.body.invocation ===
+						submission?.body.invocation && Boolean(submission),
 			});
 		} finally {
 			releaseEditorTab(attempt);
 			if (attempts.current.get(name) === attempt) attempts.current.delete(name);
 		}
 	}
-	function open(name: string, fresh = false) {
+	function open(
+		name: string,
+		fresh = false,
+		target?: BrowserOpenTarget,
+		instance?: string,
+	) {
 		if (attempts.current.has(name)) return;
 		let attempt: EditorTab | null = null;
 		try {
 			attempt = reserveEditorTab();
 			if (!attempt) {
 				report(name, {
+					target,
+					instance,
 					busy: false,
 					message: "The browser blocked the editor tab.",
 					error:
@@ -223,7 +257,11 @@ export function useSandboxOpen() {
 			}
 			if (fresh) {
 				const previous = terminal.current.get(name);
-				if (!previous)
+				if (
+					!previous ||
+					previous.target?.action !== target?.action ||
+					previous.target?.instance !== target?.instance
+				)
 					throw new Error(
 						"Check the previous operation in Jobs before starting a new Open.",
 					);
@@ -235,6 +273,8 @@ export function useSandboxOpen() {
 		} catch (error) {
 			if (attempt) closeEditorTab(attempt);
 			report(name, {
+				target,
+				instance,
 				busy: false,
 				message: "Could not open an editor tab.",
 				error: String(error),
@@ -242,8 +282,28 @@ export function useSandboxOpen() {
 			return;
 		}
 		attempts.current.set(name, attempt);
-		report(name, { busy: true, message: "Opening editor…" });
-		void run(name, attempt);
+		report(name, { busy: true, message: "Opening editor…", target, instance });
+		void run(name, attempt, target, instance);
 	}
-	return { openings, open };
+	function openDefault(row: Sandbox) {
+		if (attempts.current.has(row.name)) return;
+		if (row.default_client === "pi" && row.instance) {
+			setHandoff({ name: row.name, instance: row.instance });
+		} else if (row.client_error) {
+			report(row.name, {
+				busy: false,
+				message: "Could not read the saved client.",
+				error: row.client_error,
+			});
+		} else {
+			open(row.name, false, undefined, row.instance);
+		}
+	}
+	return {
+		openings,
+		open,
+		openDefault,
+		handoff,
+		dismissHandoff: () => setHandoff(null),
+	};
 }

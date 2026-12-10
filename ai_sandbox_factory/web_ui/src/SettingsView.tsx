@@ -10,6 +10,7 @@ import {
 	withSearchKeyForms,
 } from "./forms";
 import { KeepEditing, LeavePasswords } from "./LeavePasswords";
+import type { ServiceTab } from "./ServiceSetupView";
 import type {
 	Draft,
 	Job,
@@ -21,7 +22,7 @@ import type {
 } from "./types";
 import { useFooterSpace } from "./useFooterSpace";
 
-function ReviewRows({ groups }: { groups: ReviewGroup[] }) {
+export function ReviewRows({ groups }: { groups: ReviewGroup[] }) {
 	return (
 		<>
 			{groups.map((group) => (
@@ -37,6 +38,12 @@ function ReviewRows({ groups }: { groups: ReviewGroup[] }) {
 						</div>
 					))}
 					{group.children ? <ReviewRows groups={group.children} /> : null}
+					{group.file_diff ? (
+						<details className="explanation">
+							<summary>View profile diff</summary>
+							<pre className="worker-diagnostic">{group.file_diff}</pre>
+						</details>
+					) : null}
 				</section>
 			))}
 		</>
@@ -51,14 +58,23 @@ export function DiscardDialog({
 	error,
 	kind = "settings",
 	hasPrivatePassword = false,
+	localOnly = false,
 }: {
 	name: string;
 	busy: boolean;
 	onCancel: () => void;
 	onDiscard: () => void;
 	error: string;
-	kind?: "settings" | "creation" | "model" | "connection" | "library";
+	kind?:
+		| "settings"
+		| "creation"
+		| "model"
+		| "connection"
+		| "library"
+		| "service setup"
+		| "defaults";
 	hasPrivatePassword?: boolean;
+	localOnly?: boolean;
 }) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	useEffect(() => {
@@ -81,10 +97,15 @@ export function DiscardDialog({
 				if (!busy) onCancel();
 			}}
 		>
-			<h2 id="discard-title">Discard this {kind} draft?</h2>
+			<h2 id="discard-title">
+				{localOnly
+					? "Discard these unsaved edits?"
+					: `Discard this ${kind} draft?`}
+			</h2>
 			<p>
-				This removes the {kind} draft for {name}. Other drafts and saved sandbox
-				settings are kept.
+				{localOnly
+					? "This clears only unsaved edits in this form. Saved drafts and settings are kept."
+					: `This removes the ${kind} draft for ${name}. Other drafts and saved settings are kept.`}
 				{hasPrivatePassword
 					? " This also clears entered credentials from this form."
 					: ""}
@@ -104,7 +125,11 @@ export function DiscardDialog({
 					className="danger"
 					onClick={onDiscard}
 				>
-					{busy ? "Discarding…" : "Discard this draft"}
+					{busy
+						? "Discarding…"
+						: localOnly
+							? "Discard unsaved edits"
+							: "Discard this draft"}
 				</button>
 			</div>
 		</dialog>
@@ -118,6 +143,7 @@ export function SettingsView({
 	guard,
 	onModels,
 	onConnections,
+	onServiceSetup,
 }: {
 	data: SettingsData;
 	onBack: () => void;
@@ -125,6 +151,7 @@ export function SettingsView({
 	guard: RefObject<(() => Promise<void>) | null>;
 	onModels?: () => void;
 	onConnections?: () => void;
+	onServiceSetup?: (tab: ServiceTab) => void;
 }) {
 	const [area, setArea] = useState("network-settings");
 	const [edits, setEdits] = useState<Record<string, Values>>({});
@@ -592,6 +619,54 @@ export function SettingsView({
 								</p>
 							</div>
 						)}
+						{onServiceSetup &&
+						["communications", "connectors", "advisors"].includes(area) ? (
+							<section
+								className="settings-panel"
+								aria-label="Service sign-in and keys"
+							>
+								<h3>Service sign-in and keys</h3>
+								<p>
+									Set up access for this sandbox’s saved permissions. Apply
+									permission changes first; your settings draft is kept when you
+									open setup.
+								</p>
+								<div className="model-draft-row">
+									{area === "communications" ? (
+										<button
+											type="button"
+											onClick={() => onServiceSetup("slack")}
+										>
+											Manage Slack tokens
+										</button>
+									) : null}
+									{area === "connectors" ? (
+										<>
+											<button
+												type="button"
+												onClick={() => onServiceSetup("ssh")}
+											>
+												Manage SSH key
+											</button>
+											<button
+												type="button"
+												onClick={() => onServiceSetup("repositories")}
+											>
+												Manage repository tokens
+											</button>
+										</>
+									) : null}
+									{area === "advisors" ? (
+										<button
+											type="button"
+											onClick={() => onServiceSetup("advisor")}
+										>
+											Manage advisor sign-ins
+										</button>
+									) : null}
+								</div>
+							</section>
+						) : null}
 					</fieldset>
 				</div>
 			)}
@@ -609,7 +684,7 @@ export function SettingsView({
 						<button
 							type="button"
 							className="primary"
-							disabled={submitting}
+							disabled={submitting || review.can_apply === false}
 							onClick={applyReview}
 						>
 							{submitting ? "Submitting…" : "Apply all changes"}

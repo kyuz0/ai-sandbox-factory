@@ -113,32 +113,36 @@ async def logs(application, name, body):
                 'lookup_truncated': warning_truncated or warning_partial,
                 'display_bytes': manager_lifecycle.DIAGNOSTIC_BYTES}
     finally:
-        # create_subprocess_exec may already have created its child when its
-        # caller is cancelled. Keep the creation task until the handle exists.
-        while not spawn.done():
+        await finish_read(spawn, process, stderr, complete)
+
+
+async def finish_read(spawn, process, stderr, complete):
+    # create_subprocess_exec may already have created its child when its
+    # caller is cancelled. Keep the creation task until the handle exists.
+    while not spawn.done():
+        try:
+            await asyncio.shield(spawn)
+        except asyncio.CancelledError:
+            continue
+    if process is None and not spawn.cancelled():
+        process = spawn.result()
+    if process is not None and stderr is None:
+        stderr = asyncio.create_task(window(process.stderr))
+    if process is not None and not complete:
+        cleanup = asyncio.create_task(reap(process))
+        while not cleanup.done():
             try:
-                await asyncio.shield(spawn)
+                await asyncio.shield(cleanup)
             except asyncio.CancelledError:
                 continue
-        if process is None and not spawn.cancelled():
-            process = spawn.result()
-        if process is not None and stderr is None:
-            stderr = asyncio.create_task(window(process.stderr))
-        if process is not None and not complete:
-            cleanup = asyncio.create_task(reap(process))
-            while not cleanup.done():
-                try:
-                    await asyncio.shield(cleanup)
-                except asyncio.CancelledError:
-                    continue
-            await cleanup
-        if stderr is not None:
-            while not stderr.done():
-                try:
-                    await asyncio.shield(stderr)
-                except asyncio.CancelledError:
-                    continue
-            stderr.result()
+        await cleanup
+    if stderr is not None:
+        while not stderr.done():
+            try:
+                await asyncio.shield(stderr)
+            except asyncio.CancelledError:
+                continue
+        stderr.result()
 
 
 async def window(stream):

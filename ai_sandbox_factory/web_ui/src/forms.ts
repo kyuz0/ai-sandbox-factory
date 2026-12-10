@@ -97,6 +97,18 @@ export function changedForms(
 	edits: Record<string, Values>,
 ): Form[] {
 	return flatten(controls).flatMap((control) => {
+		if (control.id === "profile") {
+			const operation = edits.profile?.operation;
+			if (!operation) return [];
+			const values: Values = { operation };
+			if (operation === "profile-fork") {
+				values.destination =
+					edits.profile?.destination ??
+					control.fields.find((field) => field.key === "destination")?.value ??
+					"";
+			}
+			return [{ section: control.id, values }];
+		}
 		const values = Object.fromEntries(
 			control.fields
 				.filter(

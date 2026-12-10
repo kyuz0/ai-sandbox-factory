@@ -64,6 +64,11 @@ export interface Control {
 	description?: string;
 	status?: string;
 	action?: string;
+	action_label?: string;
+	folder?: string;
+	profile_name?: string;
+	services?: string[];
+	facts?: { label: string; value: string }[];
 	groups?: {
 		id: string;
 		label: string;
@@ -82,6 +87,9 @@ export interface RequestSummary {
 }
 export interface Sandbox {
 	name: string;
+	instance?: string;
+	default_client?: "pi" | "browser";
+	client_error?: string;
 	workspace: string;
 	agent: string;
 	profile: string;
@@ -151,6 +159,7 @@ export interface ReviewGroup {
 	label: string;
 	changes?: Difference[];
 	children?: ReviewGroup[];
+	file_diff?: string;
 }
 export interface Review {
 	id: string;
@@ -160,6 +169,7 @@ export interface Review {
 	review_groups?: ReviewGroup[];
 	groups?: ReviewGroup[];
 	information?: string[];
+	can_apply?: boolean;
 }
 
 export interface RequestGroup {

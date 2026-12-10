@@ -4,7 +4,15 @@ import { APIError, api, newID } from "./api";
 import type { Job } from "./types";
 import { useFooterSpace } from "./useFooterSpace";
 
-export type LifecycleAction = "start" | "stop" | "delete" | "open";
+export type LifecycleAction =
+	| "start"
+	| "stop"
+	| "delete"
+	| "open"
+	| "open-browser"
+	| "rebuild"
+	| "container-updates"
+	| "stop-editor";
 interface Review {
 	id: string;
 	instance: string;
@@ -19,11 +27,13 @@ interface Review {
 export function LifecycleView({
 	name,
 	action,
+	instance,
 	onBack,
 	onJob,
 }: {
 	name: string;
 	action: LifecycleAction;
+	instance?: string;
 	onBack: () => void;
 	onJob: (job: Job) => void;
 }) {
@@ -32,15 +42,24 @@ export function LifecycleView({
 	const [confirmation, setConfirmation] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [unconfirmed, setUnconfirmed] = useState(false);
+	const [version, setVersion] = useState(0);
+	const [refused, setRefused] = useState(false);
 	const invocation = useRef(newID());
 	const live = useRef(true);
 	const footer = useFooterSpace();
 	useEffect(() => {
 		let active = true;
 		live.current = true;
+		if (version > 0) {
+			setReview(null);
+			setError("");
+			setConfirmation("");
+			setRefused(false);
+			invocation.current = newID();
+		}
 		void api<Review>(
 			`/api/sandboxes/${encodeURIComponent(name)}/lifecycle-review`,
-			{ action },
+			{ action, ...(instance ? { instance } : {}) },
 		)
 			.then((value) => {
 				if (active) setReview(value);
@@ -53,7 +72,7 @@ export function LifecycleView({
 			active = false;
 			live.current = false;
 		};
-	}, [name, action]);
+	}, [name, action, instance, version]);
 	async function apply() {
 		if (!review || busy) return;
 		setBusy(true);
@@ -71,16 +90,15 @@ export function LifecycleView({
 			);
 			if (live.current) onJob(job);
 		} catch (reason) {
-			if (
-				live.current &&
-				reason instanceof APIError &&
-				reason.admission === "not-admitted"
-			)
+			if (!live.current) return;
+			const message = reason instanceof Error ? reason.message : String(reason);
+			if (reason instanceof APIError && reason.admission === "not-admitted") {
 				setUnconfirmed(false);
-			if (live.current)
-				setError(
-					`${reason instanceof Error ? reason.message : String(reason)} Check Jobs or retry this exact submission; the operation is not repeated automatically.`,
-				);
+				setRefused(true);
+				setError(message);
+			} else {
+				setError(`${message} Check Jobs or retry this exact submission.`);
+			}
 		} finally {
 			if (live.current) setBusy(false);
 		}
@@ -93,9 +111,17 @@ export function LifecycleView({
 			<h1>{review?.title || "Review sandbox action"}</h1>
 			<p className="subtitle">{name}</p>
 			{error ? (
-				<p role="alert" className="error">
+				<div role="alert" className="error">
 					{error}
-				</p>
+					{refused || !review ? (
+						<button
+							type="button"
+							onClick={() => setVersion((value) => value + 1)}
+						>
+							Review current state
+						</button>
+					) : null}
+				</div>
 			) : null}
 			{!review && !error ? (
 				<p role="status">
@@ -162,7 +188,9 @@ export function LifecycleView({
 					type="button"
 					className={action === "delete" ? "danger" : "primary"}
 					onClick={() => void apply()}
-					disabled={busy || !review || confirmation !== review.confirmation}
+					disabled={
+						busy || refused || !review || confirmation !== review.confirmation
+					}
 				>
 					{busy ? <LoaderCircle className="spin" size={18} /> : null}
 					{unconfirmed && !busy

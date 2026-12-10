@@ -13,6 +13,7 @@ import { FolderGrants } from "./FolderGrants";
 import {
 	editable,
 	equal,
+	flatten,
 	folderRows,
 	selectedMembers,
 	settingsRows,
@@ -338,6 +339,22 @@ export function ControlFields({
 	onChange: (section: string, key: string, value: Value) => void;
 	showHeading?: boolean;
 }) {
+	const searchModes =
+		control.id === "web-search"
+			? ([
+					["Automatic fallback", "auto"],
+					...flatten(control.children || [])
+						.filter(
+							(child) =>
+								child.id.startsWith("search-provider:") &&
+								(edits[child.id]?.included ?? !child.action),
+						)
+						.map((child) => [
+							`Only ${child.label}`,
+							child.id.slice("search-provider:".length),
+						]),
+				] as [string, string][])
+			: undefined;
 	const values: Values = Object.fromEntries(
 		control.fields.map((field) => [
 			field.key,
@@ -367,7 +384,11 @@ export function ControlFields({
 		items.map((field) => (
 			<Fragment key={field.key}>
 				<FieldInput
-					field={field}
+					field={
+						field.key === "search_mode" && searchModes
+							? { ...field, choices: searchModes }
+							: field
+					}
 					value={values[field.key]}
 					values={values}
 					onChange={(value) => onChange(control.id, field.key, value)}
@@ -485,12 +506,59 @@ export function ControlFields({
 			{control.description ? (
 				<p className="field-help">{control.description}</p>
 			) : null}
-			{control.action ? (
+			{control.id === "profile" && control.action ? (
+				<>
+					{control.profile_name ? <p>{control.profile_name}</p> : null}
+					{control.folder ? (
+						<p className="worker-diagnostic">
+							Editable folder · {control.folder}
+						</p>
+					) : null}
+					<details className="explanation">
+						<summary>Applied profile details</summary>
+						<dl className="worker-diagnostic">
+							{control.facts
+								?.filter((fact) => fact.value)
+								.map((fact) => (
+									<Fragment key={fact.label}>
+										<dt>{fact.label}</dt>
+										<dd>{fact.value}</dd>
+									</Fragment>
+								))}
+							{control.services?.length ? (
+								<>
+									<dt>Services</dt>
+									<dd>{control.services.join(", ")}</dd>
+								</>
+							) : null}
+						</dl>
+					</details>
+					<button
+						type="button"
+						aria-pressed={Boolean(edits.profile?.operation)}
+						onClick={() =>
+							onChange(
+								"profile",
+								"operation",
+								edits.profile?.operation ? "" : control.action || "",
+							)
+						}
+					>
+						{edits.profile?.operation
+							? "Remove profile from review"
+							: control.action_label}
+					</button>
+					{edits.profile?.operation === control.action ? (
+						<>
+							{fields(control.fields)}
+							<p className="field-help">Included in Review all changes.</p>
+						</>
+					) : null}
+				</>
+			) : control.action ? (
 				<p className="notice">
-					{control.action.startsWith("profile-")
-						? "Profile editing"
-						: `Setup for ${control.label}`}{" "}
-					is available in the terminal manager in this prototype.
+					Setup for {control.label} is available in the terminal manager in this
+					prototype.
 				</p>
 			) : (
 				<>

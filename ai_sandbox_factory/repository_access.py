@@ -148,9 +148,9 @@ def private_operation(config, state, payload):
             down(config)
 
 
-def login(config, state, url, *, forget=False, token=None):
+def login(config, state, url, *, forge=None, forget=False, token=None):
     from .cli_support import prompt_secret, remember_secret
-    match = repositories.find(config, url)
+    match = repositories.find(config, url, forge=forge)
     identifier = repositories.identifier(match)
     if forget:
         private_operation(config, state, {'operation': 'forget-token', 'repository': identifier})

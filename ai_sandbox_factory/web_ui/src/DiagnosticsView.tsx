@@ -1,7 +1,10 @@
 import { ArrowLeft, LoaderCircle, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import type { LifecycleAction } from "./LifecycleView";
+import { MaintenanceActions } from "./MaintenanceActions";
 import { Tabs } from "./Tabs";
+import type { Opening } from "./useSandboxOpen";
 
 interface Container {
 	name: string;
@@ -43,17 +46,29 @@ interface LogResult {
 	lookup_truncated?: boolean;
 	output: string;
 }
-const areas = ["Containers", "Logs", "Profile", "Alerts"] as const;
+const areas = [
+	"Containers",
+	"Logs",
+	"Profile",
+	"Alerts",
+	"Maintenance",
+] as const;
 type Area = (typeof areas)[number];
 
 export function DiagnosticsView({
 	name,
 	onBack,
 	onRequest,
+	onLifecycle,
+	onOpenBrowser,
+	opening,
 }: {
 	name: string;
 	onBack: () => void;
 	onRequest: (id: string) => void;
+	onLifecycle: (action: LifecycleAction, instance: string) => void;
+	onOpenBrowser: (instance: string) => void;
+	opening?: Opening;
 }) {
 	const base = `/api/sandboxes/${encodeURIComponent(name)}`;
 	const [data, setData] = useState<Diagnostics | null>(null);
@@ -325,6 +340,15 @@ export function DiagnosticsView({
 									</section>
 								) : null}
 							</>
+						) : area === "Maintenance" ? (
+							<MaintenanceActions
+								key={data.instance}
+								name={name}
+								instance={data.instance}
+								onLifecycle={onLifecycle}
+								onOpenBrowser={onOpenBrowser}
+								opening={opening}
+							/>
 						) : area === "Profile" ? (
 							<>
 								<h2>{data.profile.name || "Container profile"}</h2>

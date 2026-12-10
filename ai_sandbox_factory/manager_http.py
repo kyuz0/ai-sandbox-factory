@@ -122,12 +122,15 @@ class HTTP:
         task.add_done_callback(completed)
         return await asyncio.shield(task)
 
-    async def container_logs(self, request, name, body):
+    async def container_logs(self, request, name, body, *, mcp=False):
+        label = 'MCP connection read' if mcp else 'log read'
         if self.stopping_reads:
-            raise ValueError('The manager is stopping. Reopen it before reading container logs.')
+            raise ValueError(f'The manager is stopping. Reopen it before starting another {label}.')
         guard = self.log_guards.setdefault(name, asyncio.Lock())
         async def read():
             async with guard:
+                if mcp:
+                    return await self.application.mcp_connections(name, body)
                 return await self.application.container_logs(name, body)
         task = asyncio.create_task(read())
         self.log_tasks.add(task)
@@ -148,7 +151,7 @@ class HTTP:
             return task.result()
         except asyncio.CancelledError:
             if self.stopping_reads:
-                raise ValueError('The manager stopped this log read. Reopen the manager before reading logs again.') from None
+                raise ValueError(f'The manager stopped this {label}. Reopen it before reading again.') from None
             raise
         finally:
             if not task.done():
@@ -216,6 +219,14 @@ class HTTP:
                         value = await self.application_update()
                     elif request.method == 'POST' and path == '/api/folders/list':
                         value = await asyncio.to_thread(self.application.folders, body)
+                    elif request.method == 'GET' and path == '/api/defaults':
+                        value = await asyncio.to_thread(self.application.defaults_metadata)
+                    elif request.method == 'POST' and path == '/api/defaults/draft':
+                        value = await asyncio.to_thread(self.application.defaults_draft, body)
+                    elif request.method == 'POST' and path == '/api/defaults/review':
+                        value = await asyncio.to_thread(self.application.defaults_review, body, session)
+                    elif request.method == 'POST' and path == '/api/defaults/apply':
+                        value = await asyncio.to_thread(self.application.defaults_apply, body, session)
                     elif request.method == 'GET' and path == '/api/library':
                         value = await asyncio.to_thread(self.application.library)
                     elif request.method == 'GET' and path == '/api/library/aws':
@@ -261,6 +272,22 @@ class HTTP:
                             raise ValueError('Discard requires the exact saved draft revision.')
                         await asyncio.to_thread(self.application.store.discard_draft, parts[2], body['revision'])
                         value = {'discarded': True}
+                    elif len(parts) in (4, 5) and parts[:2] == ['api', 'sandboxes'] and parts[3] == 'service-setup':
+                        name = parts[2]
+                        if request.method == 'GET' and len(parts) == 4:
+                            value = await asyncio.to_thread(self.application.service_setup_metadata, name)
+                        elif request.method == 'POST' and len(parts) == 5:
+                            handlers = {'status': self.application.service_setup_status,
+                                        'handoff': self.application.service_setup_handoff,
+                                        'draft': self.application.service_setup_draft,
+                                        'review': self.application.service_setup_review,
+                                        'apply': self.application.service_setup_apply}
+                            if parts[4] not in handlers:
+                                raise ValueError('Choose a displayed service setup action.')
+                            args = (name, body, session) if parts[4] in ('review', 'apply') else (name, body)
+                            value = await asyncio.to_thread(handlers[parts[4]], *args)
+                        else:
+                            raise ValueError('Choose a displayed service setup action.')
                     elif len(parts) in (4, 5) and parts[:2] == ['api', 'sandboxes'] and parts[3] == 'connections':
                         name = parts[2]
                         if request.method == 'GET' and len(parts) == 4:
@@ -311,6 +338,14 @@ class HTTP:
                         name, action = parts[2:]
                         if request.method == 'GET' and action == 'diagnostics':
                             value = await self.diagnostic_read(self.application.diagnostics, name)
+                        elif request.method == 'POST' and action == 'maintenance':
+                            value = await self.diagnostic_read(self.application.maintenance, name, body)
+                        elif request.method == 'POST' and action == 'terminal-handoff':
+                            value = await asyncio.to_thread(self.application.terminal_handoff, name, body)
+                        elif request.method == 'POST' and action == 'maintenance-status':
+                            value = await self.diagnostic_read(self.application.maintenance_status, name, body)
+                        elif request.method == 'POST' and action == 'mcp-list':
+                            value = await self.container_logs(request, name, body, mcp=True)
                         elif request.method == 'POST' and action == 'logs':
                             value = await self.container_logs(request, name, body)
                         elif request.method == 'POST' and action == 'embedding-catalogue':

@@ -15,6 +15,96 @@ const saved = (id: string, revision: number, sections: Form[]): Draft => ({
 });
 
 describe("owned draft writer failure and interruption boundaries", () => {
+	it("keeps a defaults baseline and key intent with each coalesced public snapshot", async () => {
+		type Content = {
+			receipt: string;
+			sections: Form[];
+			search_key_providers: string[];
+		};
+		let release: () => void = () => {};
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const calls: { revision: number; content: Content }[] = [];
+		const queue = new DraftQueue<Content>(
+			{ id: "defaults", revision: 0 },
+			async (identity, content) => {
+				calls.push({ revision: identity.revision, content });
+				if (calls.length === 1) await gate;
+				return saved(identity.id, identity.revision + 1, content.sections);
+			},
+			() => {},
+		);
+		queue.queue({
+			receipt: "baseline-a",
+			sections: forms("8g"),
+			search_key_providers: [],
+		});
+		const latest = {
+			receipt: "baseline-a",
+			sections: forms("12g"),
+			search_key_providers: ["brave"],
+		};
+		queue.queue(latest);
+		latest.receipt = "unrelated-baseline";
+		latest.sections[0].values.memory = "24g";
+		latest.search_key_providers.length = 0;
+		release();
+		await queue.flush();
+		expect(calls).toEqual([
+			{
+				revision: 0,
+				content: {
+					receipt: "baseline-a",
+					sections: forms("8g"),
+					search_key_providers: [],
+				},
+			},
+			{
+				revision: 1,
+				content: {
+					receipt: "baseline-a",
+					sections: forms("12g"),
+					search_key_providers: ["brave"],
+				},
+			},
+		]);
+	});
+
+	it("discards failed local edits only after the active writer finishes, without retrying them", async () => {
+		let rejectSave: (error: Error) => void = () => {};
+		const gate = new Promise<never>((_, reject) => {
+			rejectSave = reject;
+		});
+		const calls: { id: string; sections: Form[] }[] = [];
+		const queue = new DraftQueue(
+			{ id: "old", revision: 0 },
+			async (identity, sections) => {
+				calls.push({ id: identity.id, sections });
+				if (identity.id === "old") await gate;
+				return saved(identity.id, identity.revision + 1, sections);
+			},
+			() => {},
+		);
+		queue.queue(forms("8g"));
+		queue.queue(forms("10g"));
+		expect(() => queue.discardLocal({ id: "new", revision: 0 })).toThrow(
+			"current save",
+		);
+		expect(queue.identity.id).toBe("old");
+		rejectSave(new Error("Save failed"));
+		await expect(queue.flush()).rejects.toThrow("Save failed");
+		queue.discardLocal({ id: "new", revision: 0 });
+		expect(queue.pending).toBe(false);
+		expect(queue.failure).toBe("");
+		queue.retry();
+		await queue.flush();
+		expect(calls).toEqual([{ id: "old", sections: forms("8g") }]);
+		queue.queue(forms("16g"));
+		await queue.flush();
+		expect(calls.at(-1)).toEqual({ id: "new", sections: forms("16g") });
+		expect(queue.identity).toEqual({ id: "new", revision: 1 });
+	});
 	it("serializes writes and coalesces only unsent snapshots while preserving latest edits", async () => {
 		let release: (() => void) | undefined;
 		const gate = new Promise<void>((resolve) => {

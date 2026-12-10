@@ -1090,7 +1090,8 @@ class Service:
         remember_secret(token)
         with self.changing(name, 'set up repository access in'):
             config = self.config(name)
-            return repository_access.login(config, self.state / name, repository['url'], forget=forget, token=token)
+            return repository_access.login(config, self.state / name, repository['url'], forge=repository['forge'],
+                                           forget=forget, token=token)
 
     def repository_token_status(self, name):
         from . import repository_access, sandbox

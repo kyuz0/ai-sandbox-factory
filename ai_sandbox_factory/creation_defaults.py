@@ -154,11 +154,21 @@ def _receipt(paths, contents=None):
     return {'path': str(paths[0]), 'keys_path': str(paths[1]), 'revision': digest.hexdigest()}
 
 
-def snapshot():
+def snapshot(*, search_status=False, include_search_keys=False):
+    """Read one defaults revision. Optional private keys match its config and receipt."""
     from . import operations
     with _owned(read=True) as paths:
         contents = [_bytes(path) for path in paths]
-        return {'values': operations._decode_defaults(contents[0], paths[0]), 'receipt': _receipt(paths, contents)}
+        values = operations._decode_defaults(contents[0], paths[0])
+        result = {'values': values, 'receipt': _receipt(paths, contents)}
+        if search_status or include_search_keys:
+            search = values['options']['web_access']
+            matched = web_access.matching_keys(_decode_keys(contents[1], paths[1]), search)
+            for provider, row in search['providers'].items():
+                row['has_key'] = provider in matched
+            if include_search_keys:
+                result['keys'] = matched
+        return result
 
 
 def values():

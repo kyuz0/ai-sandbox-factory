@@ -74,6 +74,12 @@ def check(output):
                         def inventory():
                             navigation.get_by_role('button', name='Sandboxes', exact=True).click()
                             expect(page.get_by_role('heading', name='Sandboxes', exact=True)).to_be_visible()
+                        def refresh_instance():
+                            button = page.get_by_role('button', name='Refresh', exact=True)
+                            with page.expect_response(lambda r: r.url.endswith('/api/inventory')) as refreshed:
+                                button.click()
+                            assert refreshed.value.json()['sandboxes'][0]['instance'] == fixture.app.instance(fixture.state)
+                            expect(button).to_be_enabled()
                         def open_button():
                             return page.get_by_role('row').filter(has=page.get_by_text('example', exact=True)).get_by_role('button', name='Open', exact=True)
                         def start(button=None):
@@ -113,6 +119,22 @@ def check(output):
                         page.evaluate('() => { window.open = window.fixtureOpen; delete window.fixtureOpen; }')
                         assert len(context.pages) == 1
 
+                        # No receipt exists when preparing Open fails. Retry
+                        # still belongs to the instance originally selected.
+                        page.route('**/lifecycle-review', lambda route: route.fulfill(
+                            status=503, json={'error': 'Synthetic interrupted review'}), times=1)
+                        popup = start()
+                        expect(page.get_by_role('alert')).to_contain_text('Synthetic interrupted review')
+                        assert popup.is_closed() and not launches
+                        earlier = fixture.app.instance(fixture.state)
+                        (fixture.state / '.manager-instance').write_text(json.dumps(secrets.token_hex(16)))
+                        with page.expect_request(lambda r: r.url.endswith('/lifecycle-review')) as retry:
+                            popup = start(page.get_by_role('button', name='Retry Open', exact=True))
+                        assert retry.value.post_data_json == {'action':'open', 'instance':earlier}
+                        expect(page.get_by_role('alert')).to_contain_text('recreated')
+                        assert popup.is_closed() and not launches
+                        refresh_instance()
+
                         page.route('**/editor-link', hold)
                         popup = start()
                         wait_held()
@@ -141,6 +163,29 @@ def check(output):
                         proof(popup)
                         assert len(launches) == before, 'Retry repeated the accepted native Open'
 
+                        # An uncertain default Open keeps its own receipt while
+                        # an explicit browser override targets the selected instance.
+                        page.route('**/lifecycle-apply', lose_admission, times=1)
+                        popup = start()
+                        expect(page.get_by_role('alert')).to_contain_text('Synthetic lost admission reply')
+                        assert popup.is_closed()
+                        before = len(launches)
+                        row = page.get_by_role('row').filter(has=page.get_by_text('example',exact=True))
+                        row.get_by_label('More actions for example',exact=True).click()
+                        page.get_by_role('menuitem',name='Troubleshooting',exact=True).click()
+                        page.get_by_role('tab',name='Maintenance',exact=True).click()
+                        explicit = page.get_by_role('button',name='Open with browser editor',exact=True)
+                        with page.expect_response(lambda r: r.url.endswith('/lifecycle-review')) as response:
+                            popup = start(explicit)
+                        proof(popup)
+                        received = response.value.json()
+                        assert received['action'] == 'open-browser' and received['instance'] == fixture.app.instance(fixture.state)
+                        assert len(launches) == before + 1
+                        inventory()
+                        popup = start()
+                        proof(popup)
+                        assert len(launches) == before + 1, 'The explicit override consumed the original default Open receipt'
+
                         page.route('**/editor-link', hold)
                         popup = start()
                         wait_held()
@@ -161,6 +206,9 @@ def check(output):
                         proof(popup)
                         assert len(launches) == before + 1
 
+                        # A recreated sandbox has a new Open target. Wait for
+                        # its authoritative inventory row before the next click.
+                        refresh_instance()
                         outcome['status'] = 'uncertain'
                         popup = start()
                         expect(page.get_by_role('alert')).to_contain_text('Synthetic interrupted Open')
@@ -214,7 +262,8 @@ def check(output):
                         assert all(job['status'] in ('succeeded', 'uncertain') for job in fixture.app.store.list('jobs'))
                         report.write_text(json.dumps({'status': 'passed', 'native_admissions': len(launches),
                             'checks': ['one click; no review page', 'blocked popup submits nothing', 'no copied manager session',
-                            'navigation continues delivery', 'lost admission exact retry', 'replacement Document preserved',
+                            'pre-admission retry keeps the original instance', 'navigation continues delivery',
+                            'lost admission exact retry', 'explicit browser override keeps the default Open receipt', 'replacement Document preserved',
                             'same-name recreation and explicit new Open', 'terminal uncertainty never auto-replays',
                             'cached-page exact recovery', 'reload exact recovery', 'closing the manager invalidates delivery'],
                             'limits': 'Actual HTTP, native review/admission and editor-link validation; synthetic prepared-editor effects, no containers or external requests.',

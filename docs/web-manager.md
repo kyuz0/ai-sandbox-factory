@@ -11,8 +11,9 @@ and guides, and current alerts.
 Starting the web manager does not start
 or stop any sandbox.
 
-Choose **Open** beside a sandbox to start its saved browser editor if needed and
-open it in a new tab. Allow popups for Factory. Progress appears on the button;
+Choose **Open** beside a sandbox to use its saved client. A browser editor starts
+if needed and opens in a new tab; a terminal client shows the exact command to
+run. Allow popups for Factory. Progress appears on the button;
 errors offer a retry and a link to Jobs. A retry recovers the same accepted job.
 After a confirmed terminal result, **New Open attempt** explicitly prepares the
 editor again. Closing or navigating the manager keeps accepted jobs in Jobs.
@@ -36,6 +37,14 @@ ai-sandbox-factory logs SANDBOX --container CONTAINER --follow
 **Profile** shows the applied profile’s recorded information and optional guide.
 **Alerts** shows native Factory notices and links an active settings request to
 its review.
+
+**Maintenance** offers **Container updates**, **Rebuild**, and **Stop editor**.
+Review the affected containers before applying an update or rebuild. These
+actions keep workspace files and the sandbox’s private home. Stopping the editor
+keeps the workspace container running. **Open with browser editor** uses the
+browser for this launch and keeps the saved client choice. Terminal actions show
+the native command for opening the CLI client or a shell. Pi’s **MCP connections**
+section checks configured connections when expanded and requested.
 
 ## Open and stop
 
@@ -86,6 +95,9 @@ agent, profile, resources, networking and editor. Resources also accepts an opti
 environment file and, for Pi, a settings folder used to seed its private home.
 New starts from your saved workstation defaults. The review includes retained
 choices, including independent local speech settings and skill sources.
+If defaults change while the form is open, **Copy edits into current defaults**
+creates a separate draft for a fresh review and keeps the original. Older New
+drafts without a recorded baseline use the same explicit step.
 Named sections show their current choices and expand to edit. Collapsing a
 section keeps its draft.
 The Pi folder needs a valid `models.json` for restricted networking. These host paths
@@ -93,13 +105,17 @@ are left empty when copying a sandbox; file-upload permission is retained.
 Choose a Library prompt add-on,
 write custom instructions, or keep the agent’s usual prompt. Pi can connect to the listed
 host-local model ports. After creation, use **Model connections** to configure
-a hosted provider. Other dedicated connection forms still use the terminal manager.
+a hosted provider or manage an existing connection.
 
 **Review sandbox** shows the configuration under its settings categories before
 **Create and start sandbox** starts a background job. Edits save as you type;
 **Saved creation drafts** resumes an acknowledged draft. **Back to editing**
 keeps it. **Discard draft…** asks before removing that exact draft. Creation
 and settings drafts remain separate.
+
+Before Apply, the browser saves the exact submission receipt. After a lost reply
+or reload, **Check creation submission** recovers that job without starting a
+second creation. If the browser cannot save the receipt, no submission is sent.
 
 For a new Pi sandbox, selected saved Web Search keys are reused only for matching
 providers and endpoints. They travel privately to the creation worker. If a selected
@@ -119,6 +135,18 @@ A request arriving after creation finishes does not undo the completed sandbox.
 If a worker stops without confirming its result or cleanup, Jobs retains the
 uncertainty and its diagnostic. Inspect that exact partial sandbox before deleting
 it or choosing another name; Factory never automatically repeats the creation.
+
+## Workstation defaults
+
+Choose **Defaults** in the navigation to edit reusable choices for new sandboxes.
+Sections follow the terminal manager’s order. Review the combined changes before
+**Save defaults**. Existing sandboxes keep their saved configurations.
+
+Defaults have separate saved drafts and Jobs. If the workstation settings change
+while a form is open, the old draft is kept. **Copy saved edits into a new draft**
+uses the current baseline and keeps the original draft available. Entered Web
+Search keys stay in the current form; resumed drafts require key reentry. A lost
+Apply reply keeps an exact retry receipt so retrying recovers the original job.
 
 ## Choose host folders
 
@@ -149,11 +177,41 @@ The review shows the resolved host paths, mount names and access modes. Applying
 changed mounts replaces sandbox processes while keeping the workspace and saved
 home. A reviewed folder that changes location requires a fresh review.
 
+## Private service setup
+
+**Manage Slack tokens**, **Manage SSH key**, **Manage repository tokens** and
+**Manage advisor sign-ins** open private setup from their corresponding Settings
+section. Apply permission
+changes before setting up access; leaving for setup saves the separate settings
+draft. Returning to Settings lists that draft so it can be resumed.
+
+Setup shows the saved credential’s presence when its companion can be checked.
+Unavailable status does not mean the credential is absent. Token reviews name
+the sandbox and destination, including the repository’s hosting service and
+project. Entered tokens stay in the current form and require reentry after
+reloading or resuming a public setup draft. A lost submission reply can recover
+only that exact accepted job.
+
+SSH key generation displays the public key after completion. **Unlock in
+terminal** and **Sign in in terminal** show the native commands for interactive
+authentication; **Check status after returning** reads the current companion
+state. Advisor credential presence does not verify the remote account.
+
 ## Settings drafts
 
 Open a sandbox’s **Settings**, edit any supported areas, then choose **Review all
 changes**. Switching areas keeps the draft. The review groups current and proposed
 values across every changed area, using the same compiler as terminal settings.
+
+Under **Resources & environment → Container profile**, choose **Create editable
+copy**, enter a new or empty host folder, then choose **Review all changes**.
+Apply attaches the folder at `/opt/sandbox/profile`. After editing its files,
+choose **Review profile changes** and review the changed files, diff and
+affected services. You can apply profile edits and other settings together in
+one replacement. The review identifies interrupted processes and retained data.
+If the source changes before Apply, review it again to include the latest edits.
+An unchanged profile has no rebuild to apply. Failed preparation keeps the
+editable folder and draft for recovery.
 
 Under **Network and Web Search**, enter a provider’s API key in its password
 field. Review shows the credential destination and whether the key will be saved,
@@ -175,9 +233,9 @@ with the same name does not give it the old instance’s draft. Explicit discard
 asks for confirmation and checks the saved revision. Conflicting or failed saves
 keep the in-memory edits, pause autosaving and offer retry or a separate new draft.
 
-Credential fields are excluded from drafts. Dedicated setup forms that are not
-implemented in the browser direct you to the terminal manager. Profile review is
-also unavailable because that workflow can recover an interrupted replacement.
+Credential fields are excluded from drafts. Use private service setup for tokens
+and sign-ins. Interactive authentication and existing SSH private-key import use
+the displayed terminal commands.
 
 ## Connector grants
 
@@ -190,15 +248,17 @@ read-only grants exclude issue writes when reviewed and applied.
 
 SSH destinations need an alias, username, exact hostname and port. Factory reads
 trusted host keys from the selected `known_hosts` file for new destinations.
-Unchanged destinations keep their pinned keys. Apply destinations before importing
-or generating a key through the terminal manager. Tokens and private keys stay out
-of these draft forms; paste an HTTPS project URL without credentials or query strings.
+Unchanged destinations keep their pinned keys. Apply destinations before opening
+**Manage SSH key** to generate or show a key. Importing an existing private key
+uses the terminal command. Tokens and private keys stay out of these draft
+forms; paste an HTTPS project URL without credentials or query strings.
 
 **AWS** selects an existing access profile or a host AWS profile, IAM role, region
 and explicit action/resource rows for this sandbox. These grants join repository,
-SSH and other settings in one combined review and Apply. Host sign-in, repository
-token setup and SSH key setup still use their existing terminal commands. The
-browser grant form does not perform authentication or test live service access.
+SSH and other settings in one combined review and Apply. **Manage repository tokens**
+opens project-bound token setup; **Manage SSH key** opens key setup. AWS host sign-in
+uses its existing terminal command. The browser grant form does not perform
+authentication or test live service access.
 
 ## Communications
 
@@ -207,7 +267,7 @@ search messages, download files and send replies through the configured Slack
 account. This permission joins the same global review as other settings.
 
 Enabling access does not copy tokens or verify a Slack sign-in. Configure tokens
-separately in the terminal manager after Apply. Disabling access removes the
+separately through **Manage Slack tokens** after Apply. Disabling access removes the
 managed Slack extension while retaining the sandbox’s saved credentials and files.
 
 ## Pi advisors
@@ -225,8 +285,9 @@ Advisor permissions join the global review and Apply, which restarts sandbox
 processes while preserving project files and the private home.
 
 Enabling an advisor does not copy host credentials or verify its account. Apply
-first, then sign in and check the advisor through the terminal manager. Sign-in
-setup remains separate from saved permission and model preferences. These controls
+first, then open **Manage advisor sign-ins** to copy the selected host sign-in or
+get its interactive sign-in command. Sign-in setup remains separate from saved
+permission and model preferences. These controls
 are available only for Pi in the host web manager and terminal settings.
 
 ## Document search

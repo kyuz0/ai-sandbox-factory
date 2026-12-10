@@ -168,7 +168,7 @@ def describe_host(config, state):
         'fields': [{'key': 'slack', 'label': 'Enable Slack tools', 'type': 'checkbox',
                     'value': options(config.get('options'))['communications']['slack'],
                     'help': 'Lets Pi read channels and threads, search messages, download files and send replies using its configured Slack account.'}],
-        'help': 'Changing this permission joins the global review and restarts sandbox processes. Tokens are configured separately in the terminal manager after Apply; enabling Slack does not copy credentials or verify sign-in.'}]
+        'help': 'Changing this permission joins the global review and restarts sandbox processes. Configure tokens separately after Apply; enabling Slack does not copy credentials or verify sign-in.'}]
         if primary_workspace.agent(config) == 'pi' else [])
     return [*describe(config,state), *([advisor] if advisor else []),
             *([documents] if documents else []),
