@@ -1,6 +1,7 @@
 # Native web application implementation plan
 
-Status: implementation in progress; the local checkpoint is described below.
+This document records the design target and acceptance boundaries. See
+[web manager usage](web-manager.md) for implemented workflows and launch behavior.
 The existing sandbox browser toolbar remains a separate, supported interface.
 
 ## Outcome and boundaries
@@ -305,26 +306,19 @@ must explicitly disable the web server unless it is under test, or own and stop
 their controller in cleanup. Retain a positive real executable TUI launch and
 a failing-bind case; do not weaken the product default to keep tests quiet.
 
-## Local prototype checkpoint
+## Implemented workflows
 
-The first prototype implements a paired loopback controller, inventory projection,
-shared settings categories, private host drafts with revision checks and recovery,
-the shared combined-settings preview, and admitted background settings Apply
-with canonical job outcomes. Model requests support grouped review, approval,
-rejection and separate execution/delivery status through the existing request owner.
-It includes packaged browser assets;
-Node is needed only when rebuilding the frontend. See [prototype usage](web-manager.md).
+The browser manager uses the shared native owners for creation, settings,
+requests, lifecycle, models, credentials, connectors, Library packages,
+maintenance and transfers. Its [usage guide](web-manager.md) describes the
+available controls, terminal continuations, draft recovery and retained jobs.
+Production assets ship with the package; Node is needed only to rebuild them.
 
-Reviewed Start, Stop, browser Open and Delete use detached existing operation owners with
-root-owned results. New/Copy, model catalogues and selection, hosted connections,
-private provider keys, shared provider settings, custom-adapter setup and Library
-profile/provider operations now have native workflows. Terminal-client handoffs,
-remaining dedicated setup and transfer forms, other Library areas, installation
-updates and default TUI startup remain unfinished. The visible controls identify
-these limits. No complete runtime parity or general-release claim follows
-from this checkpoint. Additional mutating workflows must pass their own durable-job and interruption
-gates before activation. Frontend maintenance/build-drift integration
-and the full installation/platform/release matrix also remain release gates.
+Normal terminal startup remains unchanged. Use `--web-ui` or `web` to open the
+browser manager. Application update notices provide the native CLI command.
+Default browser startup and coordinated installation self-update remain later
+phases of this design. Required checks for the implemented workflows and
+distribution assets are documented in [TESTING.md](../TESTING.md).
 
 ## Completion and release gate
 
