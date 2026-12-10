@@ -1,6 +1,6 @@
-FROM docker.io/library/node:24-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143 AS cli-tools
+FROM docker.io/library/node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 AS cli-tools
 # Refresh OS packages when applying a tested maintenance update, including local builds.
-ARG FACTORY_APT_REFRESH=47348271919-1
+ARG FACTORY_APT_REFRESH=2026-12-10T14:26:42.267193+00:00
 ARG NPM_VERSION=12.2.3
 COPY cli-tools/ /opt/cli-tools/
 COPY shared/ /opt/cli-tools/
@@ -10,7 +10,7 @@ USER node
 RUN python3 /opt/cli-tools/check.py
 USER root
 
-FROM docker.io/library/node:24-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143 AS frostpi-build
+FROM docker.io/library/node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 AS frostpi-build
 WORKDIR /src
 COPY --from=frostpi / ./
 RUN set -eu; \
@@ -23,7 +23,7 @@ RUN set -eu; \
     && /bin/sh -c 'set -- artifacts/FrostPi-*.vsix; test "$#" = 1 && cp "$1" /frostpi.vsix'
 
 FROM cli-tools
-ARG PI_VERSION=1.8.0
+ARG PI_VERSION=1.9.0
 ARG USER_UID=1000
 ARG USER_GID=1000
 RUN if [ "$USER_GID" != 1000 ]; then groupmod -g "$USER_GID" node; fi \

@@ -61,6 +61,10 @@ class LocalModelCommands(CliCase):
             import fs from 'node:fs';
             import path from 'node:path';
             export const SettingsManager = { create(cwd, dir) { return {
+                getGlobalSettings() {
+                    const file = path.join(dir, 'settings.json');
+                    return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file)) : {};
+                },
                 setDefaultModelAndProvider(defaultProvider, defaultModel) {
                     fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({defaultProvider, defaultModel}));
                 },
@@ -74,8 +78,9 @@ class LocalModelCommands(CliCase):
         self.assertNotIn('--user', command)
         lock = (sandbox.ROOT / 'providers/provider-lock.mjs').as_uri()
         script = command[-1].replace("'/opt/sandbox/provider-lock.mjs'", repr(lock))
+        inherited = kwargs.pop('env', os.environ)
         return self.node_run(['node', '--input-type=module', '-e', script], **kwargs,
-                             env={**os.environ, 'PI_CODING_AGENT_DIR': str(self.agent_dir),
+                             env={**inherited, 'PI_CODING_AGENT_DIR': str(self.agent_dir),
                                   'FACTORY_PI_RUNTIME': str(self.runtime)})
 
     def test_list_reports_runtime_metadata_and_selects_the_owned_id(self):
@@ -97,6 +102,28 @@ class LocalModelCommands(CliCase):
         self.assertIn('Choose a model', self.fails('models', 'select', 'demo', '--local', '--provider',
                                                    self.provider, '--model', 'missing-model'))
         self.assertFalse((self.agent_dir / 'settings.json').exists())
+
+    def test_reviewed_model_selection_reads_current_value_and_rejects_stale_choice(self):
+        from ai_sandbox_factory import operations
+        service = operations.Service(self.state)
+        self.addCleanup(service.close)
+        self.assertEqual(service.current_model('demo'), {'provider': '', 'model': ''})
+        first = {'provider': '', 'model': ''}
+        answer = service.local_select('demo', self.provider, self.model['id'], expected_selection=first)
+        self.assertEqual(service.current_model('demo'), answer)
+        with self.assertRaisesRegex(ValueError, 'default chat model changed after review'):
+            service.local_select('demo', self.provider, self.model['id'], expected_selection=first)
+        self.assertEqual(service.current_model('demo'), answer)
+        models = json.loads((self.agent_dir / 'models.json').read_text())
+        next_model = {**self.model, 'id': 'second:model', 'name': 'Second model'}
+        models['providers'][self.provider]['models'].append(next_model)
+        (self.agent_dir / 'models.json').write_text(json.dumps(models))
+        manifest = json.loads(self.manifest.read_text())
+        manifest['entries'][self.provider]['generated'] = models['providers'][self.provider]
+        self.manifest.write_text(json.dumps(manifest))
+        result = service.local_select('demo', self.provider, next_model['id'], expected_selection=answer)
+        self.assertEqual(result, {'provider': self.provider, 'model': next_model['id']})
+        self.assertEqual(service.current_model('demo'), result)
 
     def test_missing_and_unreadable_ownership_manifest(self):
         self.manifest.unlink()

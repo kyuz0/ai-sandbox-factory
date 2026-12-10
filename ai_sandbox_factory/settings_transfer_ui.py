@@ -1,5 +1,4 @@
 """Portable settings dialogs and the existing creation form's imported draft."""
-import copy
 from pathlib import Path
 
 from textual import on, work
@@ -7,35 +6,10 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Label, Static
 
-from . import connector_settings, editor_settings, host_platform, settings_archive, settings_transfer
+from . import host_platform, settings_archive
 from .file_browser import PathField
-from .operations import DEFAULT_SETTINGS
-from .sandbox_options import options
+from .settings_transfer import imported_draft
 from .tui_widgets import Feedback, live_ui_owner
-
-
-def imported_draft(opened, path):
-    settings_transfer.inspect(opened)
-    draft = copy.deepcopy(DEFAULT_SETTINGS)
-    draft.update(copy.deepcopy(opened.settings))
-    draft.update(profile=opened.inputs['profile']['path'], reused_profile=copy.deepcopy(opened.inputs['profile']),
-                 workspace_parent='', workspace='', name='', _frozen_inputs=copy.deepcopy(opened.inputs),
-                 _settings_archive={'path': str(path), 'sha256': opened.digest, 'settings': copy.deepcopy(opened.settings)},
-                 _import_requirements=copy.deepcopy(opened.requirements),
-                 extra_skills=copy.deepcopy(opened.inputs['extra_skills']),
-                 website_groups=copy.deepcopy(opened.inputs['website_groups']),
-                 model_providers=copy.deepcopy(opened.inputs['model_providers']))
-    draft['options'] = options(draft['options'])
-    draft['editor'] = editor_settings.validate(draft['editor'])
-    draft['extra_folders'] = [dict(row, source='') for row in opened.requirements.get('extra_folders', [])]
-    hosted = draft.pop('hosted_connections', {})
-    draft['_hosted_changes'] = {name: dict(value, provider=name) for name, value in hosted.items()}
-    ids, _ = connector_settings.parse_cli_grants(draft.pop('connectors', []))
-    review = draft.pop('connector_review', {})
-    draft.update(connector_ids=ids, connector_operations=review.get('operations', {}),
-                 _connector_routes=review.get('routes', {}),
-                 _connector_instructions=review.get('agent_instructions', {}))
-    return draft
 
 
 class SettingsTransfer(ModalScreen):

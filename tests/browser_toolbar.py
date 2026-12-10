@@ -206,7 +206,10 @@ def exercise(state, output, *, headed=False, connectors_only=False, features_onl
                 page.set_viewport_size({'width':390,'height':844})
                 page.screenshot(path=str(output/'live-repositories-narrow.png'))
                 page.set_viewport_size({'width':1440,'height':900})
-                page.get_by_role('button',name='Remove repository',exact=True).click()
+                repository = page.locator('#repositories .data-row')
+                expect(repository).to_have_count(1)
+                expect(repository.locator('[data-column=url]')).to_have_value('https://github.com/example/project')
+                repository.get_by_role('button',name='Remove Repository',exact=True).click()
                 apply('SSH & Git updated.')
                 saved = json.loads((state/'config.json').read_text())
                 assert saved['repositories'] == []

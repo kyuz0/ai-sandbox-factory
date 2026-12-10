@@ -1,6 +1,7 @@
 """Portable applied settings, with verified, privately owned package staging."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 import copy
 import errno
 import hashlib
@@ -354,13 +355,13 @@ def _restore_mode(path, mode):
                          'Use a temporary directory on a filesystem supporting these permissions and retry.')
 
 
-def open_settings(path, expected_digest=None):
+def open_settings(path, expected_digest=None, *, source=None):
     """Verify a private archive copy and return context-managed package staging."""
     temporary = tempfile.TemporaryDirectory(prefix='factory-settings-')
     root = Path(temporary.name)
     try:
-        with open(path, 'rb') as source, (root / 'input.zip').open('xb') as target:
-            digest = _copy(source, target)
+        with (open(path, 'rb') if source is None else nullcontext(source)) as stream, (root / 'input.zip').open('xb') as target:
+            digest = _copy(stream, target)
         os.chmod(root / 'input.zip', 0o400)
         if expected_digest is not None and digest != expected_digest:
             raise ValueError(f'Settings archive {path} changed since review (expected SHA256 {expected_digest}, read {digest}). Review the current file before creating the sandbox.')

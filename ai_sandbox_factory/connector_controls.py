@@ -88,11 +88,21 @@ def prepare(config, state, identifier, values):
         check_revision(plugin.title, revision, descriptor['settings_revision'])
         return adapter.browser_prepare(config, state, values, expected_revision=revision)
 
+    return prepare_external(config, plugin, values, expected_revision=revision)
+
+
+def prepare_external(config, plugin, values, *, expected_revision, new_connection=False, token_pending=False, require_token=True):
+    """Compile a reviewed service grant for saved settings or a new sandbox."""
+    if not plugin.external or not isinstance(values, dict):
+        raise ValueError('Choose the displayed settings for an external service.')
+    if type(new_connection) is not bool or type(token_pending) is not bool or type(require_token) is not bool:
+        raise ValueError('Service setup requires an explicit connection and token decision.')
+
     descriptor = _external(plugin, config)
     fields = {field['key']:field for field in descriptor['fields']}
     if extra := values.keys() - fields.keys():
         raise ValueError(f'{plugin.title} accepts only its displayed settings. Remove {", ".join(sorted(extra))}.')
-    check_revision(plugin.title, revision, descriptor['settings_revision'])
+    check_revision(plugin.title, expected_revision, descriptor['settings_revision'])
     enabled = values.get('enabled', fields['enabled']['value'])
     if type(enabled) is not bool:
         raise ValueError(f'Enable {plugin.title} must be on or off.')
@@ -107,15 +117,15 @@ def prepare(config, state, identifier, values):
         if not plugin.routes:
             raise ValueError(f'The saved manifest for {plugin.title} is unreadable. Restore the saved manifest or disconnect this connector.')
         selected = list(dict(connectors.permitted_routes(plugin, {'connector_operations':{plugin.id:selected}})))
+        if require_token and (not active or new_connection) and not token_pending and not connectors.has_token(plugin):
+            raise ValueError(f'Run ai-sandbox-factory connector-login {plugin.id} on this computer to save a service token for {plugin.title}, then review again.')
     plan = {'operation':'update', 'title':plugin.title, 'summary':[], 'changes':{}}
-    if active == enabled and (not enabled or selected == original):
+    if active == enabled and (not enabled or selected == original) and not (enabled and new_connection):
         return plan
     chosen = list(old)
     grants = dict(prior)
     if enabled:
         if not active:
-            if not connectors.has_token(plugin):
-                raise ValueError(f'Run ai-sandbox-factory connector-login {plugin.id} on this computer to save a service token for {plugin.title}, then review again.')
             chosen.append(plugin.id)
         grants[plugin.id] = selected
     else:

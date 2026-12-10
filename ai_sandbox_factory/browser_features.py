@@ -35,8 +35,9 @@ def web_search(config):
             fields.append(field('model', 'Search model', value=row['model']))
         if name != 'searxng':
             fields.append(field('api_key', 'API key', 'password',
+                                secret=True,
                                 placeholder='Key saved · leave empty to keep it' if row['has_key'] else '',
-                                help='Leave empty to keep the saved key for this endpoint.'))
+                                help='Leave empty to keep the saved key for this endpoint. Entered keys stay only in this tab until Apply and are not stored in drafts.'))
             if row['has_key']:
                 fields.append(field('remove_key', 'Remove saved API key', 'checkbox', False))
         child = dict(id='search-provider:' + name, label=label, icon='search', fields=fields,
@@ -123,8 +124,11 @@ def prepare_search(config, section, values):
                 if previous[key_name] != row[key_name]:
                     summary.append(dict(label=title,type='text',before=previous[key_name] or 'Default',after=row[key_name] or 'Default'))
         if keys or clear_keys:
+            if keys.get(name):
+                summary.append(dict(label='Credential destination', type='text', before='',
+                    after=row['endpoint'] or web_access.SERVICES[name][2].rsplit(':', 1)[0]))
             summary.append(dict(label='API key', type='text', before='Saved' if previous and previous['has_key'] else 'Not saved',
-                                after='Replace' if keys.get(name) else 'Remove'))
+                                after=('Replace' if previous and previous['has_key'] else 'Save') if keys.get(name) else 'Remove'))
         if previous and included and keys:
             # web-key owns credential status and refreshes the live gateway.
             # A key change alone needs no image or container replacement.
@@ -148,7 +152,7 @@ def skills(config):
     library = skill_library.entries()
     choices = [(f"{row['name']} · saved sandbox copy", 'saved:' + row['name']) for row in existing]
     choices += [(f"{row['name']} · library version", 'library:' + key) for key, row in library.items()
-                if not any(old.get('library_id') == key and old['digest'] == row['digest'] for old in existing)]
+                if not any(old.get('library_id') == key and skill_library.selection_revision(old) == skill_library.selection_revision(row) for old in existing)]
     fields = [{**field('selected', 'Selected skills', 'multi', ['saved:' + row['name'] for row in existing]),
                'choices':choices, 'empty_label':'No skills installed or saved in the library yet.'}]
     builtins = PROFILE_SKILLS.get(config.get('profile', {}).get('name'), [])
@@ -189,7 +193,7 @@ def prepare_skills(config, values):
     removed = sorted(row['name'] for row in config.get('extra_skills', []) if row['name'] not in retained)
     changes = dict(library_skills=library, remove_skills=removed) if library or removed else {}
     if library:
-        changes['expected_library_skills'] = {row['id']:row['digest'] for row in rows}
+        changes['expected_library_skills'] = {row['id']:skill_library.selection_revision(row) for row in rows}
     summary = [dict(label='Selected skills', type='multi', before=[label for label,key in fields['selected']['choices'] if key in fields['selected']['value']],
                     after=[allowed[key] for key in selected])] if changes else []
     if 'builtins' in values:
@@ -207,35 +211,22 @@ def prepare_skills(config, values):
     return dict(operation='update', title='Skills', changes=changes, summary=summary, completion='Skills updated.')
 
 
-def discover_skills(source, ref=''):
+def discover_skills(source, ref='', *, expected_source=None):
     if not isinstance(source, str) or not source.strip() or not isinstance(ref, str):
         raise ValueError('Enter a Git repository URL or an existing skill folder; the revision must be text.')
     with tempfile.TemporaryDirectory(prefix='factory-browser-skills-') as temp:
-        rows = skill_library.discover(source.strip(), Path(temp) / 'source', ref.strip() or None)
+        rows = skill_library.discover(source.strip(), Path(temp) / 'source', ref.strip() or None,
+            **({'expected_source': expected_source} if expected_source is not None else {}))
         return public_skills(rows)
 
 
 def public_skills(rows):
-    return [{key:row[key] for key in ('id','name','description','folder','commit','digest','error','repository','source_root') if key in row} for row in rows]
+    return [{key:row[key] for key in ('id','name','description','folder','commit','digest','context_digest','error','repository','source_root') if key in row} for row in rows]
 
 
 def import_skills(request):
     """Revalidate the reviewed source before changing the shared library."""
-    expected = request['rows']
-    commit = expected[0]['commit']
-    ref = commit if commit != 'local' else request.get('ref') or None
-    with tempfile.TemporaryDirectory(prefix='factory-browser-skills-') as temp:
-        first = expected[0]
-        resolved = (first['repository'], ref, first['source_root'])
-        rows = skill_library.discover(request['source'], Path(temp) / 'source', request.get('ref') or None, resolved=resolved)
-        selected = []
-        for reviewed in expected:
-            row = next((row for row in rows if row['id'] == reviewed['id']), None)
-            if not row or row.get('error') or row['digest'] != reviewed['digest'] or row['name'] != reviewed['name']:
-                raise ValueError(f"Skill {reviewed['name']} changed after review. Find skills again before importing.")
-            selected.append(row)
-        skill_library.install(selected)
-    return [row['id'] for row in selected]
+    return skill_library.import_reviewed(request['source'], request.get('ref') or '', request['rows'])
 
 
 def prepare_import(config, reviewed, body):

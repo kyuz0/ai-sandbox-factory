@@ -151,7 +151,7 @@ def secrets(args, value=None):
     return value
 
 
-def complete_draft(value, args, *, staged_inputs=None):
+def complete_draft(value, args, *, staged_inputs=None, defaults=None, workspace_receipt=None):
     if not isinstance(value, dict) or set(value) - REQUEST_FIELDS:
         invalid = sorted(set(value) - REQUEST_FIELDS) if isinstance(value, dict) else ['not an object']
         raise ValueError(f'Unknown creation fields: {", ".join(invalid)}. Use the documented CLI creation fields.')
@@ -173,7 +173,8 @@ def complete_draft(value, args, *, staged_inputs=None):
         raise ValueError('Creation field profile must be an installed profile name or folder path.')
     if 'credential_refs' in value and any(not isinstance(ref, str) for ref in value['credential_refs'].values()):
         raise ValueError('credential_refs must map provider IDs to saved key reference strings.')
-    baseline = operations.load_defaults() if getattr(args, 'use_defaults', False) else copy.deepcopy(operations.DEFAULT_SETTINGS)
+    baseline = (copy.deepcopy(defaults) if defaults is not None else
+                operations.load_defaults() if getattr(args, 'use_defaults', False) else copy.deepcopy(operations.DEFAULT_SETTINGS))
     if not getattr(args, 'use_defaults', False):
         baseline.update(memory=None, primary_agent='pi', primary_auth=primary_workspace.DEFAULT_AUTH,
                         library_skills=[], open_editor=False, editor={**editor_settings.DEFAULTS})
@@ -244,7 +245,12 @@ def complete_draft(value, args, *, staged_inputs=None):
     if not draft.get('workspace'):
         raise ValueError('A workspace is required. Use --workspace PATH or set workspace in --config.')
     try:
-        draft['workspace'] = str(host_platform.resolve_path(draft['workspace'], strict=True))
+        if workspace_receipt is not None:
+            from . import creation_workspace
+            creation_workspace.check(draft['workspace'], workspace_receipt)
+            draft['_new_workspace'] = workspace_receipt
+        else:
+            draft['workspace'] = str(host_platform.resolve_path(draft['workspace'], strict=True))
     except FileNotFoundError as error:
         raise ValueError(f'Workspace {draft["workspace"]!r} does not exist. Choose an existing project folder.') from error
     if draft.get('env_file'):
@@ -288,7 +294,13 @@ def validate_draft(draft, state_root=None):
         raise ValueError('subagents must be true or false.')
     if draft['network'] == 'unrestricted' and draft.get('allowlist', '').strip():
         raise ValueError('Unrestricted networking cannot include an allowlist. Remove the destinations or use allowlist networking.')
-    draft['workspace'] = str(sandbox.directory(draft['workspace']))
+    if receipt := draft.get('_new_workspace'):
+        from . import creation_workspace
+        creation_workspace.check(draft['workspace'], receipt)
+        if draft.get('working_directory', '.') != '.':
+            raise ValueError('A new workspace starts in its root folder. Choose an existing workspace for another starting folder.')
+    else:
+        draft['workspace'] = str(sandbox.directory(draft['workspace']))
     if primary_workspace.agent(draft) != 'pi' and any(draft.get(field) for field in
             ('model_providers', 'local_model_ports', 'pi_config', 'advisors', 'subagents',
              '_hosted_changes', '_provider_credential_choices')):
@@ -299,16 +311,17 @@ def validate_draft(draft, state_root=None):
     if host_platform.comparison_path(workspace) in (Path('/'), host_platform.comparison_path(Path.home())):
         raise ValueError('Choose a project directory, not / or your home directory.')
     shared = sandbox.directory(draft['pi_config']) if draft.get('pi_config') else None
-    pairs = [(workspace, Path(state_root) / draft['name'])]
+    pairs = [(workspace, Path(state_root))]
     if shared:
-        pairs += [(workspace, shared), (shared, Path(state_root) / draft['name'])]
+        pairs += [(workspace, shared), (shared, Path(state_root))]
     if any(folders.overlaps(first, second) for first, second in pairs):
-        raise ValueError('Workspace, shared Pi config, and sandbox state must be separate, non-nested directories.')
-    folders.working_directory(workspace, draft.get('working_directory', '.'))
-    folders.validate_config(draft, state_root)
+        raise ValueError('Workspace, shared Pi config, and the entire Factory state root must be separate, non-nested directories. Choose a project folder outside Factory’s private state.')
+    if not draft.get('_new_workspace'):
+        folders.working_directory(workspace, draft.get('working_directory', '.'))
+    folders.validate_config(draft, state_root, saved=bool(draft.get('_reviewed_folders')))
     if primary_workspace.agent(draft) != 'pi':
         primary_workspace.validate_mounts(draft, state_root)
-    sandbox.validate_env(draft.get('env_file'))
+    sandbox.validate_env(draft.get('env_file'), state_root=state_root, canonical=bool(draft.get('_reviewed_folders')))
     from . import repositories
     repositories.settings(draft.get('repositories'))
     if draft.get('ssh'):
@@ -318,6 +331,8 @@ def validate_draft(draft, state_root=None):
     if draft.get('aws_access'):
         aws_access.settings(draft['aws_access'])
     rules = sandbox.parse_rules(draft.get('allowlist', ''))
+    if shared and draft.get('network') == 'allowlist':
+        sandbox.validate_models(shared, rules, strict=False)
     sandbox.configure_local_gateway(dict(draft), draft.get('local_model_ports'), rules)
     staged = draft.get('_frozen_inputs', {}).get('profile')
     profile = staged if staged and draft['profile'] == staged['path'] else sandbox.load_profile(draft['profile'])
@@ -476,7 +491,7 @@ def start_creation(args, draft, secret_values=None):
         settings_transfer.check_start(draft, archive['path'])
     validate_draft(draft, manager.state)
     if getattr(args, 'use_defaults', False) and primary_workspace.agent(draft) == 'pi':
-        defaults_keys = web_access.saved_keys(operations.search_keys_path(), draft['options']['web_access'])
+        defaults_keys = operations.default_search_keys(draft['options']['web_access'])
         keys = {**defaults_keys, **(keys or {})}
     if primary_workspace.agent(draft) == 'pi':
         for provider, row in draft['options']['web_access']['providers'].items():

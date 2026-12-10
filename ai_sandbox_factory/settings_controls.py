@@ -35,9 +35,17 @@ class Field:
             value = image_sources.mode(config)
         elif self.key == 'working_directory':
             value = config.get(self.key, '.')
+        elif self.key == 'extra_folders':
+            value = folders.draft_rows([] if value is None else value)
         visibility = {'visible_when': {'voice_input_source': 'local' if self.key == 'voice_input_port' else 'custom'}} if self.key in ('voice_input_port', 'voice_input_url') else {}
-        return {**visibility, 'key': self.key, 'label': self.label, 'type': self.kind,
-                'value': bool(value) if self.kind == 'checkbox' else (value or [] if self.kind == 'multi' else value or ''),
+        browsing = {'browse': {'within': config['workspace']}} if self.key == 'working_directory' and config.get('workspace') else {}
+        rows = {'row_kind': 'folders', 'add_label': 'Add host folder', 'columns': [
+            {'key': 'source', 'label': 'Folder on your computer', 'type': 'text', 'default': '', 'browse': {}},
+            {'key': 'name', 'label': 'Name under /mnt', 'type': 'text', 'default': ''},
+            {'key': 'read_only', 'label': 'Read-only', 'type': 'checkbox', 'default': True},
+        ]} if self.key == 'extra_folders' else {}
+        return {**visibility, **browsing, **rows, 'key': self.key, 'label': self.label, 'type': self.kind,
+                'value': bool(value) if self.kind == 'checkbox' else (value or [] if self.kind in ('multi', 'rows') else value or ''),
                 'choices': self.choices, 'help': self.help, 'depends': self.depends,
                 'groups': self.choice_groups}
 
@@ -89,6 +97,8 @@ def groups(config):
     if selected == 'pi':
         result['features'] = (settings_catalog.PI_FEATURES_LABEL, FEATURES)
         result['models'] = (settings_catalog.CATEGORIES['models'].label, (
+            Field('local_model_ports', 'Host-local model ports', 'text',
+                  help='Enter ports or ranges, for example 8000,8081 or 8000-8003. Leave empty to turn off local chat-model discovery. Factory adds the required model-gateway destinations; other network rules are kept.'),
             Field('voice_input', 'Enable voice input in FrostPi', option=True),
             Field('voice_input_source', 'Speech service', 'select', True, voice_input.SOURCES, depends='voice_input'),
             Field('voice_input_url', 'Transcription API base URL', 'text', True, depends='voice_input'),
@@ -102,7 +112,9 @@ def groups(config):
         result['browser'] = ('Browser', (Field('browser', settings_catalog.CONTROL_LABELS['native_browser'], option=True),))
     result['resources'] = ('Resources', RESOURCES)
     result['directory'] = ('Starting directory', (Field('working_directory', 'Starting directory', 'text',
-        help='Relative to /workspace. Applies to the next client or terminal launch.'),))
+        help='Relative to /workspace. Applies to the next client or terminal launch.'),
+        Field('extra_folders', 'Additional host folders', 'rows',
+              help='Folders are mounted separately under /mnt. New grants are read-only. Removing a grant keeps its files on the host. Separately mounted filesystems inside an added folder are not included.')))
     result['packages'] = ('Install system packages', (Field('packages', 'Debian package names', 'text',
         help='Separate names with spaces or commas, for example jq ripgrep.'),))
     return result
@@ -113,12 +125,15 @@ def describe(config, state):
     controls = [{'id': key, 'label': label, 'fields': [field.describe(config,state) for field in fields]}
             for key,(label,fields) in groups(config).items()]
     if primary_workspace.agent(config) == 'pi':
+        from . import provider_controls
         models = next(row for row in controls if row['id'] == 'models')
         models['status'] = ''
-        models['groups'] = [{'id': 'voice-input', 'label': settings_catalog.VOICE_INPUT.label,
+        models['groups'] = [{'id': 'local-models', 'label': settings_catalog.LOCAL_MODELS_LABEL, 'collapsed': False},
+                           {'id': 'voice-input', 'label': settings_catalog.VOICE_INPUT.label,
                              'state_field': 'voice_input', 'collapsed': True}]
         for field in models['fields']:
-            field['group'] = 'voice-input'
+            field['group'] = 'local-models' if field['key'] == 'local_model_ports' else 'voice-input'
+        controls.insert(controls.index(models) + 1, provider_controls.describe(config))
         index = next(index for index,row in enumerate(controls) if row['id'] == 'approvals')
         controls.insert(index,browser_features.web_search(config))
     index = next(index for index,row in enumerate(controls) if row['id'] == 'resources')
@@ -139,12 +154,76 @@ def describe(config, state):
                      'services': sorted(profile_services.selected(config)),
                      'fields': [] if editable else [{**field.describe(config, state), 'value': str(destination)}]})
     controls.append(connector_controls.describe(config, state))
+    from . import prompt_controls, prompt_library
+    controls.append(prompt_controls.describe(prompt_library.selection(state)))
     return controls
+
+
+def describe_host(config, state):
+    """Host-only preferences never enter the embedded sandbox toolbar."""
+    from . import editor_controls, advisor_controls, document_search_controls
+    advisor = advisor_controls.describe(config)
+    documents = document_search_controls.describe(config)
+    channels = ([{'id': 'communications', 'label': 'Slack access',
+        'fields': [{'key': 'slack', 'label': 'Enable Slack tools', 'type': 'checkbox',
+                    'value': options(config.get('options'))['communications']['slack'],
+                    'help': 'Lets Pi read channels and threads, search messages, download files and send replies using its configured Slack account.'}],
+        'help': 'Changing this permission joins the global review and restarts sandbox processes. Configure tokens separately after Apply; enabling Slack does not copy credentials or verify sign-in.'}]
+        if primary_workspace.agent(config) == 'pi' else [])
+    return [*describe(config,state), *([advisor] if advisor else []),
+            *([documents] if documents else []),
+            *channels,
+            {'id':'environment','label':'Environment file','fields':[
+                {'key':'env_file','label':'Environment file on this computer','type':'text','value':config.get('env_file') or '', 'browse':{'mode':'file'},
+                 'help':'Optional file of literal UPPERCASE_NAME=value entries. Values are read on container start and are not shown in review. Leave empty to disconnect the file.'}]},
+            editor_controls.describe(config,state)]
+
+
+def prepare_environment(config, state, values):
+    from . import host_platform, sandbox
+    if not isinstance(values,dict) or values.keys() - {'env_file'} or not isinstance(values.get('env_file',''),str):
+        raise ValueError('Environment settings accept only the selected file path. Enter its path; file contents are never included in this form.')
+    raw = values.get('env_file',config.get('env_file') or '')
+    try:
+        selected = str(host_platform.resolve_path(raw,strict=True)) if raw else ''
+        if selected and (Path(selected) == Path(state).parent.resolve() or Path(state).parent.resolve() in Path(selected).parents):
+            raise ValueError('Factory private state cannot be exposed as an environment file')
+        sandbox.validate_env(selected)
+    except (OSError,ValueError) as error:
+        raise ValueError(f'Cannot use environment file {raw!r}: {error}. Select a readable file of literal UPPERCASE_NAME=value entries, or leave the path empty.') from error
+    previous = config.get('env_file') or ''
+    return {'operation':'update','title':'Environment file',
+            'changes':{'env_file':selected} if selected != previous else {},
+            'summary':[{'label':'Environment file','type':'text','before':previous,'after':selected}] if selected != previous else []}
 
 
 def prepare(config, state, section, values):
     """Translate one form into existing CLI inputs, rejecting hidden/unknown keys."""
     from . import browser_features
+    if section == 'communications':
+        from . import communications
+        if primary_workspace.agent(config) != 'pi':
+            raise ValueError('Slack tools apply only to Pi sandboxes.')
+        if not isinstance(values, dict):
+            raise ValueError('Slack access accepts only its displayed permission fields.')
+        before = options(config.get('options'))
+        after = communications.settings({**before['communications'], **values})
+        return {'operation': 'update', 'title': 'Slack access',
+            'changes': {'options': {**before, 'communications': after}} if after != before['communications'] else {},
+            'summary': [{'label': 'Enable Slack tools', 'type': 'checkbox', 'before': before['communications']['slack'], 'after': after['slack']}]
+                       if after != before['communications'] else []}
+    if section == 'editor':
+        from . import editor_controls
+        return editor_controls.prepare(config, state, values)
+    if section == 'prompt':
+        from . import prompt_controls
+        return prompt_controls.prepare(state, values)
+    if section == 'document-search':
+        from . import document_search_controls
+        return document_search_controls.prepare(config, values)
+    if section.startswith('model-provider:'):
+        from . import provider_controls
+        return provider_controls.prepare(config, section, values)
     if section == 'skills':
         return browser_features.prepare_skills(config, values)
     if section == 'web-search' and primary_workspace.agent(config) == 'pi' or section.startswith('search-provider:'):
@@ -169,8 +248,13 @@ def prepare(config, state, section, values):
             raise ValueError(f'{field.label} must be on or off.')
         if field.kind == 'multi' and (not isinstance(value,list) or any(not isinstance(item,str) for item in value)):
             raise ValueError(f'{field.label} must contain a list of its options.')
-        if field.kind not in ('checkbox','multi') and not isinstance(value, str):
+        if field.kind not in ('checkbox','multi','rows') and not isinstance(value, str):
             raise ValueError(f'{field.label} must be text.')
+        if key == 'extra_folders':
+            value = folders.prepare_rows(value, config['workspace'], Path(state).parent,
+                                         private_paths=[config.get('pi_config')])
+        if key == 'local_model_ports':
+            value = value.strip()
         selected = value if field.kind == 'multi' else [value]
         if field.choices and any(item not in {value for _,value in field.choices} for item in selected):
             raise ValueError(f'Choose {field.label} from its listed options.')
@@ -190,9 +274,12 @@ def prepare(config, state, section, values):
         option_changes = {key:value for key,value in changed.items() if allowed[key].option}
         if option_changes:
             changes['options'] = {**selected_options, **option_changes}
+    if 'extra_folders' in changed:
+        changes['expected_extra_folders'] = changed['extra_folders']
     return {'operation':'update', 'changes':changes, 'title':title,
-            'summary':[{'label':allowed[key].label, 'before':allowed[key].describe(config,state)['value'],
-                        'after':value, 'type':allowed[key].kind, 'choices':allowed[key].choices}
+            'summary':[{'label':allowed[key].label, 'before':folders.captions(allowed[key].describe(config,state)['value']) if key == 'extra_folders' else allowed[key].describe(config,state)['value'],
+                        'after':folders.captions(value) if key == 'extra_folders' else value,
+                        'type':'textarea' if key == 'extra_folders' else allowed[key].kind, 'choices':allowed[key].choices}
                        for key,value in changed.items()]}
 
 # New settings must have fields above, a connector adapter declaration, or an
@@ -206,10 +293,8 @@ DEDICATED_OPTIONS = {
     'communications':'Channel setup and private credentials.',
 }
 DEDICATED_SETTINGS = {
-    'extra_folders':'Host folder selection and mount grants.',
     'advisors':'Advisor selection and sign-in.',
     'env_file':'Host credential environment file selection.',
-    'local_model_ports':'Local model setup and connection checks.',
     'model_providers':'Provider setup, discovery and private credentials.',
     'curlie_list':'Website-list download and version selection.',
 }

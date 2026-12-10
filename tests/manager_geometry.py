@@ -1,0 +1,184 @@
+"""Rendered layout checks shared by native manager browser fixtures."""
+
+
+def settle_disclosures(page):
+    """Finish real header transitions before measuring or capturing a disclosure."""
+    page.locator('details > summary').evaluate_all('''async elements => {
+        await Promise.allSettled(elements.flatMap(element =>
+            element.getAnimations({subtree:true}).map(animation => animation.finished)));
+    }''')
+
+
+def assert_action_groups(page):
+    """Actions must fit their semantic surface and remain separate hit targets."""
+    groups = page.locator('.library-package .group-actions, .creation-detail .group-actions, .collection-row-actions, .draft-footer, .cleanup-actions, .action-menu, .opening-status')
+    for group in groups.all():
+        if not group.is_visible():
+            continue
+        surface = group.bounding_box()
+        assert surface and surface['width'] > 0 and surface['height'] > 0, 'Visible action surface has no geometry'
+        card = group.locator('xpath=ancestor::*[contains(concat(" ",normalize-space(@class)," ")," library-package ")][1]')
+        boundary = card.bounding_box() if card.count() else surface
+        assert boundary and boundary['width'] > 0 and boundary['height'] > 0
+        rectangles = []
+        for button in group.get_by_role('button').all() + group.get_by_role('menuitem').all():
+            if not button.is_visible():
+                continue
+            rect = button.bounding_box()
+            assert rect and rect['width'] > 0 and rect['height'] > 0, 'Visible action has no current geometry'
+            label = button.inner_text() or button.get_attribute('aria-label')
+            assert rect['x'] >= boundary['x'] - 1 and rect['x'] + rect['width'] <= boundary['x'] + boundary['width'] + 1, f'Action escapes its group: {label}'
+            assert rect['y'] >= boundary['y'] - 1 and rect['y'] + rect['height'] <= boundary['y'] + boundary['height'] + 1, f'Action escapes its group vertically: {label}'
+            for other in rectangles:
+                overlap_x = min(rect['x'] + rect['width'], other['x'] + other['width']) - max(rect['x'], other['x'])
+                overlap_y = min(rect['y'] + rect['height'], other['y'] + other['height']) - max(rect['y'], other['y'])
+                assert overlap_x <= 1 or overlap_y <= 1, f'Action hit targets overlap: {label}'
+            rectangles.append(rect)
+        classes = (group.get_attribute('class') or '').split()
+        if any(name in classes for name in ('draft-footer', 'cleanup-actions')) and len(rectangles) > 1:
+            secondary = group.get_by_role('button').first.bounding_box()
+            assert secondary and secondary['width'] > 0 and secondary['x'] - surface['x'] <= 24, 'Secondary footer action is stranded away from the left edge'
+            primary = group.get_by_role('button').last.bounding_box()
+            assert primary and primary['width'] > 0 and surface['x'] + surface['width'] - primary['x'] - primary['width'] <= 24, f'Primary footer action is stranded away from the right edge: surface={surface}, primary={primary}'
+
+
+def assert_page_width(page):
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), 'The page spills horizontally; intentional table scrolling must stay inside its wrapper'
+
+
+def assert_action_error_revealed(page, error):
+    """An explicit failed action must reveal its current error without manual scrolling."""
+    from playwright.sync_api import expect
+    expect(error).to_be_focused()
+    assert error.evaluate('''node => {
+        const box = node.getBoundingClientRect();
+        const footer = document.querySelector('.draft-footer');
+        const bottom = footer ? Math.min(innerHeight, footer.getBoundingClientRect().top) : innerHeight;
+        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return box.width > 0 && box.height > 0 && box.top >= 0 && box.bottom <= bottom && node.contains(hit);
+    }'''), 'The focused action error is clipped, covered or below the visible form'
+
+
+def expand_creation_sections(page):
+    """Use the real disclosure controls before exercising optional creation fields."""
+    from playwright.sync_api import expect
+    groups = page.locator('details.creation-group')
+    expect(groups.first).to_be_visible()
+    for group in groups.all():
+        if group.get_attribute('open') is None:
+            group.locator(':scope > summary').click()
+    for local in page.locator('details[data-local-model-server]').all():
+        if local.get_attribute('open') is None:
+            local.locator(':scope > summary').click()
+
+
+def stub_application_update(page):
+    """Unrelated browser fixtures must not contact the release service."""
+    page.route('**/api/application-update', lambda route: route.fulfill(json={
+        'installed':'0.0.0+fixture', 'available':None, 'command':['pipx','upgrade','ai-sandbox-factory'], 'pipx':False}))
+
+
+def assert_modal_actions(page, dialog, dismiss, *, output, scroll=None, require_scroll=False):
+    """Hit-test the fixed heading and exit at the top, middle and end of each surface."""
+    viewport = page.viewport_size
+    heading = dialog.get_by_role('heading', level=2).first
+    body = dialog.locator(':scope > .modal-body')
+    scroll = scroll if scroll is not None else body
+
+    def fixed_rect(element):
+        return element.evaluate('''node => {
+            const r = node.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+            if (r.width <= 0 || r.height <= 0 || r.left < 0 || r.top < 0 ||
+                r.right > innerWidth + 1 || r.bottom > innerHeight + 1 || !node.contains(hit))
+                throw Error("Clipped or covered dialog control: " + node.textContent);
+            return [r.x, r.y, r.width, r.height];
+        }''')
+
+    assert dialog.evaluate('''node => {
+        const outside = document.querySelector('nav[aria-label="Main navigation"] button');
+        if (!outside || !node.contains(document.activeElement)) return false;
+        outside.focus({preventScroll: true});
+        return node.contains(document.activeElement);
+    }'''), 'Focus escaped the native modal'
+
+    try:
+        for width, height in ((1440, 900), (820, 700), (390, 650)):
+            page.set_viewport_size({'width': width, 'height': height})
+            assert_page_width(page)
+            scroll.evaluate('e => { e.scrollTop = 0; }')
+            initial = [fixed_rect(heading), fixed_rect(dismiss)]
+            assert dialog.evaluate('e => e.scrollHeight <= e.clientHeight + 1 && e.scrollWidth <= e.clientWidth + 1'), 'Dialog frame scrolls'
+            actions = dialog.locator(':scope > .modal-actions, :scope > .cleanup-actions')
+            if actions.count() and actions.get_by_role('button').count() > 1:
+                assert actions.evaluate('''group => {
+                    const bounds = group.getBoundingClientRect(), buttons = group.querySelectorAll('button');
+                    return Math.abs(buttons[0].getBoundingClientRect().left - bounds.left) <= 1 &&
+                        Math.abs(buttons[buttons.length - 1].getBoundingClientRect().right - bounds.right) <= 1;
+                }'''), 'The secondary and primary dialog actions are not aligned to the footer edges'
+            assert scroll.evaluate('e => e.scrollWidth <= e.clientWidth + 1'), 'Dialog contents require horizontal scrolling'
+            room = scroll.evaluate('e => e.scrollHeight - e.clientHeight')
+            if require_scroll:
+                assert room > 1, f'Long content did not overflow at {width}px'
+            if room > 1:
+                scroll.hover()
+                for target in (room // 2, room):
+                    position = scroll.evaluate('e => e.scrollTop')
+                    page.mouse.wheel(0, target - position)
+                    scroll.evaluate('''async (node, target) => {
+                        const deadline = performance.now() + 5000;
+                        while (Math.abs(node.scrollTop - target) > 1) {
+                            if (performance.now() > deadline) throw Error("Wheel failed to reach " + target + "; actual " + node.scrollTop);
+                            await new Promise(requestAnimationFrame);
+                        }
+                    }''', target)
+                    assert [fixed_rect(heading), fixed_rect(dismiss)] == initial, 'Scrolling moved the dialog heading or dismissal action'
+                    assert dialog.evaluate('e => e.scrollTop === 0')
+            page.screenshot(path=str(output.with_name(f'{output.name}-{width}.png')))
+            scroll.evaluate('e => { e.scrollTop = 0; }')
+    finally:
+        page.set_viewport_size(viewport)
+
+
+def check_recovery_notice_dismissal(page, kind, output):
+    """Dismiss a real pending submission and an unreadable receipt without consuming either."""
+    from playwright.sync_api import expect
+
+    prefix = f'factory-manager-{kind.lower()}-submission-v1:'
+    receipt = page.evaluate('''prefix => {
+        const keys = Object.keys(sessionStorage).filter(k => k.startsWith(prefix));
+        if (keys.length !== 1) throw Error("Expected one receipt for this fixture");
+        return [keys[0], sessionStorage.getItem(keys[0])];
+    }''', prefix)
+    key, original = receipt
+    viewport = page.viewport_size
+
+    def dismiss(label, saved):
+        close = page.get_by_role('button', name=label, exact=True)
+        expect(close).to_be_visible()
+        for width in (1440, 820, 390):
+            page.set_viewport_size({'width': width, 'height': 850})
+            close.scroll_into_view_if_needed()
+            assert close.evaluate('''button => {
+                const box=button.getBoundingClientRect(), parent=button.parentElement.getBoundingClientRect();
+                return box.width>0 && box.height>0 && box.left>=0 && box.right<=innerWidth &&
+                    box.left>=parent.left && box.right<=parent.right && box.top>=parent.top && box.bottom<=parent.bottom &&
+                    button.contains(document.elementFromPoint(box.x + box.width/2, box.y + box.height/2));
+            }'''), f'{label} is clipped or covered at {width}px'
+        page.screenshot(path=str(output / f'{label.replace(" ", "-").lower()}-390.png'))
+        close.focus()
+        close.press('Enter')
+        expect(close).to_have_count(0)
+        assert page.evaluate('key => sessionStorage.getItem(key)', key) == saved
+        assert page.evaluate('document.activeElement.matches(\'nav[aria-label="Main navigation"] button[aria-current="page"], .requests-button\')')
+
+    try:
+        dismiss(f'Dismiss {kind} notice', original)
+        page.evaluate('key => sessionStorage.setItem(key, "{")', key)
+        page.reload()
+        dismiss(f'Dismiss {kind} recovery notice', '{')
+    finally:
+        page.evaluate('([key,value]) => sessionStorage.setItem(key,value)', receipt)
+        page.set_viewport_size(viewport)
+    page.reload()
+    expect(page.get_by_role('button', name=f'Dismiss {kind} notice', exact=True)).to_be_visible()

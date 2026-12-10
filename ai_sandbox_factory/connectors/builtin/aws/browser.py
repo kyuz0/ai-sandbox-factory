@@ -37,7 +37,7 @@ def describe(config, state, *, library=None):
                                 for resource in aws_access.permission_values(grant['Resource'])],
                          columns=[{'key': 'action', 'label': 'AWS action', 'type': 'text'},
                                   {'key': 'resource', 'label': 'Resource', 'type': 'text'}],
-                         add_label='Add permission')
+                         add_label='Add permission', row_label='Permission')
     return {'fields': described, 'settings_revision': settings_revision(access, library),
             'facts': ([{'label': 'Current IAM role', 'value': access['role']},
                        {'label': 'Current AWS region', 'value': access['region']},

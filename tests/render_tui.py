@@ -82,7 +82,7 @@ async def capture(size):
         if aws_only:
             record['workspace'] = '/home/example/projects/demo'
         variables = {'SANDBOX_REGISTRY_DIR': str(root / 'library')} if research_only or prompts_only or aws_only or no_model_only or copy_agent_only else {}
-        with patch.dict(os.environ, variables), patch.object(cli_recipes, 'command', return_value=('ai-sandbox-factory',)), patch('ai_sandbox_factory.sandbox_tui.load_defaults', side_effect=lambda: copy.deepcopy(DEFAULT_SETTINGS)), patch('ai_sandbox_factory.sandbox_tui.search_keys_path', return_value=root / 'keys.json'), patch('ai_sandbox_factory.updates.available_update', return_value=None), patch('ai_sandbox_factory.chat_history.backup_folder', return_value=Path('/home/sam/.local/share/ai-sandbox-factory/chat-backups')):
+        with patch.dict(os.environ, variables), patch.object(cli_recipes, 'command', return_value=('ai-sandbox-factory',)), patch('ai_sandbox_factory.sandbox_tui.load_defaults', side_effect=lambda: copy.deepcopy(DEFAULT_SETTINGS)), patch('ai_sandbox_factory.operations.defaults_path', return_value=root / 'cockpit.json'), patch('ai_sandbox_factory.updates.available_update', return_value=None), patch('ai_sandbox_factory.chat_history.backup_folder', return_value=Path('/home/sam/.local/share/ai-sandbox-factory/chat-backups')):
             app = Cockpit(root, ReviewService([record]), startup_notice=('Pi Sandbox Factory is now AI Sandbox Factory. Use ai-sandbox-factory next time; pi-sandbox-factory still works.' if args.only and 'home-renamed' in args.only else ''))
             async with app.run_test(size=size, notifications=app.startup_notice) as pilot:
                 await pilot.pause()

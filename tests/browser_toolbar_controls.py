@@ -4,6 +4,7 @@ import asyncio
 import copy
 import json
 from pathlib import Path
+import re
 import tempfile
 from unittest.mock import patch
 
@@ -31,7 +32,38 @@ async def check(output):
             errors=[]
             page.on('pageerror',lambda error: errors.append(str(error)))
             try:
-                await page.goto(shell.pair())
+                pairing = shell.pair()
+                unavailable = await browser.new_page()
+                await unavailable.add_init_script("""{
+                    Object.defineProperty(crypto, 'randomUUID', {value: undefined});
+                    Object.defineProperty(crypto, 'getRandomValues', {value() { throw Error('No fixture entropy'); }});
+                }""")
+                await unavailable.goto(pairing)
+                await expect(unavailable.locator('#status')).to_contain_text('No fixture entropy')
+                assert shell.pair_code is not None, 'Pairing code was consumed before a window binding existed'
+                await unavailable.close()
+
+                await page.context.add_init_script("Object.defineProperty(crypto, 'randomUUID', {value: undefined});")
+                async with page.expect_response(lambda response: response.url == shell.url + '/state') as state_reply:
+                    await page.goto(pairing)
+                assert (await state_reply.value).status == 200
+                binding = await page.evaluate('window.name')
+                assert re.fullmatch(r'factory-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}', binding)
+                assert await page.evaluate("sessionStorage.getItem('factory-window') === window.name")
+                # A new tab may inherit the session storage, but it has its own window name.
+                async with page.expect_popup() as opened:
+                    await page.evaluate("() => { window.open('about:blank', '_blank'); }")
+                popup = await opened.value
+                assert await popup.evaluate("Boolean(sessionStorage.getItem('factory-control'))")
+                await popup.goto(shell.url)
+                await expect(popup.locator('#status')).to_contain_text('not connected')
+                assert await popup.evaluate("sessionStorage.getItem('factory-control') === null")
+                await popup.close()
+                async with page.expect_response(lambda response: response.url == shell.url + '/state') as state_reply:
+                    await page.reload()
+                assert (await state_reply.value).status == 200
+                assert await page.evaluate('window.name') == binding
+                print('PASS cryptographic window binding before pairing, retained on reload and isolated from a copied tab',flush=True)
                 await page.locator('#handle').click()
                 await page.locator('#settings').click()
                 for agent in ('pi','codex','claude','agy'):

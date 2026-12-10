@@ -1,7 +1,6 @@
 """A hidden job refreshes its open settings without changing a later choice."""
 import asyncio
 from contextlib import asynccontextmanager
-import json
 import os
 from pathlib import Path
 import tempfile
@@ -163,34 +162,44 @@ class CompletionRefreshTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(selected.value, other['profile_id'])
 
     async def test_removal_refreshes_skill_rows_and_an_old_followup_preserves_the_view(self):
-        self.registry.mkdir()
         index = self.registry / 'skills.json'
-        rows = {name: dict(name=name, description='Synthetic skill', source='fixture', commit='1' * 40,
-                           folder='.', digest='2' * 16) for name in ('first', 'second')}
-        write_json(index, rows)
+        source = self.root / 'source'
+        for name in ('first', 'second'):
+            folder = source / name
+            folder.mkdir(parents=True)
+            (folder / 'SKILL.md').write_text(f'---\nname: {name}\ndescription: Synthetic skill\n---\n')
+        candidates = skill_library.discover(str(source), self.root / 'fetched')
+        skill_library.install(candidates)
+        installed = {row['name']: row for row in skill_library.entries().values()}
+        first = '#remove-' + installed['first']['id']
+        second = '#remove-' + installed['second']['id']
         remove = skill_library.remove
         app = self.app
         async with app.run_test() as pilot:
             page = PackagesScreen(initial='skills')
             await app.push_screen(page)
             library = page.query_one(SkillLibrary)
-            await wait_for(pilot, lambda: bool(library.query('#remove-first')))
+            await wait_for(pilot, lambda: bool(library.query(first)))
             await pilot.pause()
-            await self.confirm(pilot, library, '#remove-first')
+            await self.confirm(pilot, library, first)
             async with self.hidden_job(pilot, page, skill_library, 'remove', remove) as job:
                 cover = Screen()
                 await app.push_screen(cover)
-            self.assertEqual(job.result, 'Complete')
-            self.assertEqual(set(json.loads(index.read_text())), {'second'})
+            self.assertEqual(job.result, 'Complete', job.error)
+            self.assertEqual(skill_library.entries(), {installed['second']['id']: installed['second']})
+            self.assertFalse(Path(installed['first']['path']).exists())
+            remaining_snapshot = Path(installed['second']['path']) / 'SKILL.md'
+            self.assertEqual(remaining_snapshot.read_bytes(), (source / 'second' / 'SKILL.md').read_bytes())
+            remaining_index = index.read_bytes()
             self.assertIs(app.screen, cover)
-            self.assertFalse(library.query('#remove-first'))
-            retained = library.query_one('#remove-second', Button)
+            self.assertFalse(library.query(first))
+            retained = library.query_one(second, Button)
             await self.followup(pilot, job)
             self.assertIs(app.screen, cover)
-            self.assertIs(library.query_one('#remove-second', Button), retained)
+            self.assertIs(library.query_one(second, Button), retained)
             await app.pop_screen()
             await pilot.pause()
-            await self.confirm(pilot, library, '#remove-second')
+            await self.confirm(pilot, library, second)
 
             def corrupt(key):
                 index.write_text('{')
@@ -201,7 +210,7 @@ class CompletionRefreshTests(unittest.IsolatedAsyncioTestCase):
                 await app.push_screen(cover)
             self.assertEqual(failed.result, 'Failed')
             self.assertIs(app.screen, cover)
-            self.assertTrue(library.query('#remove-second'))
+            self.assertTrue(library.query(second))
             self.assertTrue(library.query_one('#library-list').disabled)
             feedback = library.query_one('#library-error')
             self.assertIn('Expecting property name', str(feedback.render()))
@@ -209,17 +218,19 @@ class CompletionRefreshTests(unittest.IsolatedAsyncioTestCase):
             await app.pop_screen()
             await pilot.pause()
             self.assertTrue(page.query_one('#skills .package-pane').content_region.contains_region(feedback.region))
-            write_json(index, {'second': rows['second']})
+            self.assertTrue(remaining_snapshot.is_file())
+            index.write_bytes(remaining_index)
             tabs = page.query_one(TabbedContent)
             tabs.active = 'aws-profiles'
             await pilot.pause()
             tabs.active = 'skills'
             await wait_for(pilot, lambda: not library.query_one('#library-list').disabled)
             await pilot.pause()
-            await self.confirm(pilot, library, '#remove-second')
+            await self.confirm(pilot, library, second)
             async with self.hidden_job(pilot, page, skill_library, 'remove', remove) as retry:
                 pass
-            self.assertEqual(retry.result, 'Complete')
-            self.assertFalse(library.query('#remove-second'))
+            self.assertEqual(retry.result, 'Complete', retry.error)
+            self.assertFalse(remaining_snapshot.exists())
+            self.assertFalse(library.query(second))
             self.assertFalse(library.query_one('#library-list').disabled)
             self.assertFalse(library.query_one('#library-error').display)

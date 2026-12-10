@@ -391,6 +391,10 @@ again.
 `defaults set --settings-file FILE` changes the defaults for sandboxes you create
 later. It takes the fields that `defaults show` prints. To save Web Search keys
 with the defaults, add `--secrets-stdin` and pipe `{"web_keys":{"exa":"…"}}`.
+Settings and reusable search keys are saved together. An interrupted save is
+recovered before Factory reads the defaults again. If another operation changes
+the defaults while a form is open, Factory keeps the draft and asks you to reopen
+the current defaults before saving.
 
 `self-update` upgrades a pipx installation and asks for confirmation. In a
 script, add `--yes`. Running sandboxes keep running.

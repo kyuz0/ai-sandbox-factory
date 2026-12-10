@@ -9,19 +9,8 @@ from textual.widgets import Button, Label, Select, Static
 
 from . import primary_workspace, session_transfer
 from .chat_history_ui import transfer_error
+from .session_transfer import conversion_change
 from .tui_widgets import Feedback, active_ui_owner, live_ui_owner
-
-
-def conversion_change(key, count):
-    kind, _, reason = key.partition(':')
-    names = {'thinking': 'Thinking traces', 'opaque': 'Other agent data',
-             'context': 'Attached content', 'compaction': 'Compaction data',
-             'tool_call': 'Tool calls', 'tool_result': 'Tool results',
-             'session': 'Chat details', 'message': 'Messages', 'timestamp': 'Timestamps'}
-    explanation = {'unsupported': 'cannot carry over', 'boundary_metadata': 'rewritten for the destination',
-                   'namespace': 'tool names adjusted', 'image': 'image content changed or omitted',
-                   'ui_only_projection': 'display-only content omitted'}
-    return f'{names.get(kind, kind.replace("_", " ").capitalize())} · {count} · {explanation.get(reason, reason.replace("_", " "))}'
 
 
 @dataclass

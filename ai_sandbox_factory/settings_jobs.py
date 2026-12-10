@@ -12,6 +12,10 @@ from . import browser_features, host_platform, operation_locks, operations, sett
 from .sandbox_options import write_json
 
 
+class DispatchUncertain(ValueError):
+    """A spawned worker may have accepted its input; its effects need inspection."""
+
+
 def directory(state):
     path = Path(state) / 'browser-controls'
     path.mkdir(mode=0o700, exist_ok=True)
@@ -48,7 +52,7 @@ def job_status(state):
         result = settings_batch.read_result(state, job['id'])
         if result:
             job['steps'] = result['steps']
-            if not running and job['status'] == 'interrupted' and result.get('status') in ('succeeded', 'failed'):
+            if not running and job['status'] == 'interrupted' and result.get('status') in ('succeeded', 'failed', 'uncertain'):
                 job.update(status=result['status'], exit_code=0 if result['status'] == 'succeeded' else 1)
                 if result['status'] == 'succeeded':
                     job.pop('error', None)
@@ -58,9 +62,9 @@ def job_status(state):
                 for step in job['steps']:
                     if step['status'] == 'running':
                         step['status'] = 'uncertain'
-    if job.get('status') == 'failed' and operation_locks.in_use(Path(state).name):
+    if job.get('status') in ('failed', 'uncertain') and operation_locks.in_use(Path(state).name):
         job['error'] += ' Factory is still finishing an operation for this sandbox. Wait for it before retrying.'
-    if job['status'] in ('failed','interrupted'):
+    if job['status'] in ('failed','interrupted','uncertain'):
         job['output'] = diagnostic_output(state)
     return job
 
@@ -87,7 +91,10 @@ def claim_slot(state):
         yield lock.fileno()
 
 
-def start_job(state, plan, *, lock_fd=None, identifier=None, request_binding=None):
+def start_job(state, plan, *, lock_fd=None, identifier=None, request_binding=None, manager_job=None, editor_private=None,
+              search_handoff=None):
+    if search_handoff is not None and (not manager_job or request_binding or plan.get('web_keys')):
+        raise ValueError('Private Web Search handoff requires its independently admitted settings job.')
     path = directory(state)
     with ExitStack() as scope:
         scope.enter_context(operation_locks.sandbox(Path(state).name, 'start the settings update for'))
@@ -99,35 +106,60 @@ def start_job(state, plan, *, lock_fd=None, identifier=None, request_binding=Non
         if plan.get('operation', 'update') in ('update', 'batch'):
             write_json(path / 'changes.json', plan.get('changes', {}))
         request = {key:plan[key] for key in ('operation','packages','destination','profile_revision','skill_import',
-                                             'profile','groups','sections','clear_keys') if key in plan}
+                                             'profile','groups','sections','clear_keys','prompt','editor') if key in plan}
+        if request_binding and manager_job:
+            raise ValueError('A settings job cannot use both model-request and web-review authority.')
+        if manager_job:
+            from .manager_store import identifier as valid_identifier
+            request['manager_job'] = valid_identifier(manager_job)
         if request_binding:
             request['settings_request'] = request_binding
         write_json(path / 'request.json', request)
-        write_json(path / 'job.json', {'id': identifier, 'status': 'running',
+        job = {'id': identifier, 'status': 'running',
             'operation': plan.get('operation', 'update'),
             **({'request_id': request_binding['id']} if request_binding else {}),
             'network_before': json.loads((Path(state) / 'config.json').read_text()).get('network', 'allowlist'),
             'controls_before': settings_controls.describe(json.loads((Path(state) / 'config.json').read_text()),state),
             'title': plan.get('title','Settings'), 'effect': 'replace' if replaces_editor else plan['runtime_effect'],
-            'completion': plan.get('completion','Settings updated.')})
+            'completion': plan.get('completion','Settings updated.')}
+        write_json(path / 'job.json', job)
+        process, handoff = None, False
         try:
             with (path / 'job.log').open('w') as log:
                 child = operation_locks.factory_child(Path(state).name)
                 child['pass_fds'] = tuple(dict.fromkeys((*child.get('pass_fds', ()), lock_fd)))
                 process = subprocess.Popen(host_platform.python_command('ai_sandbox_factory.browser_shell',
-                    'apply', str(state), plan['revision'], str(lock_fd)),
+                    'apply', str(state), plan['revision'], str(lock_fd), *([manager_job] if manager_job else [])),
                     stdin=subprocess.PIPE, text=True, stdout=log, stderr=log, start_new_session=True,
                     **child)
-                host_platform.reap_background(process)
                 try:
-                    process.stdin.write(json.dumps({'keys':plan.get('web_keys', {}),'remove':plan.get('clear_keys',[])}))
+                    host_platform.reap_background(process)
+                except Exception:
+                    # Input is still withheld. Reap the owned child before
+                    # closing stdin, so EOF cannot authorize an unowned worker.
+                    try:
+                        process.kill()
+                    except ProcessLookupError:
+                        pass
+                    process.wait()
+                    process.stdin.close()
+                    raise
+                handoff = True
+                try:
+                    process.stdin.write(json.dumps({'keys':plan.get('web_keys', {}) if search_handoff is None else search_handoff,
+                                                    'remove':plan.get('clear_keys',[]),
+                                                    'editor_private':plan.get('editor_private',{}) if editor_private is None else editor_private}))
                 finally:
                     process.stdin.close()
-        except OSError as error:
+        except Exception as error:
+            if process is not None and handoff:
+                raise DispatchUncertain(f'Worker {identifier} was spawned, but its startup acknowledgement was not confirmed: {error}. Check its saved result before retrying; its effects must not be repeated automatically.') from error
             message = f'Could not start {plan.get("title", "the settings change")}: {error}. Retry after correcting the reported cause.'
             write_json(path / 'job.json', {'id': identifier, 'status': 'failed', 'error': message})
             raise ValueError(message) from error
-        return json.loads((path/'job.json').read_text())
+        # This is a launch acknowledgement. The worker owns subsequent status;
+        # reading its rotating file here can race a valid result replacement.
+        return job
 
 
 def apply_search(state, argv, keys, revision, lock_fd, changes, clear_keys=()):
@@ -197,18 +229,27 @@ def apply_search(state, argv, keys, revision, lock_fd, changes, clear_keys=()):
         return subprocess.CompletedProcess([],0,stdout=redact(result.stdout),stderr=redact(result.stderr))
 
 
-def run_job(state, revision, lock_fd, keys=None, clear_keys=()):
+def run_job(state, revision, lock_fd, keys=None, clear_keys=(), *, manager_job=None, editor_private=None):
     keys = keys or {}
+    editor_private = {} if editor_private is None else editor_private
+    redactions = [value for value in (*keys.values(), *(editor_private.values() if isinstance(editor_private, dict) else ())) if isinstance(value,str) and value]
+    from . import cli_support
+    for value in redactions:
+        cli_support.remember_secret(value)
     path = directory(state)
     with os.fdopen(lock_fd, 'a+'), ExitStack() as scope:
         job = json.loads((path / 'job.json').read_text())
         request = {}
         from . import settings_requests
         binding = None
+        manager_owned = bool(manager_job)
         try:
+            if not isinstance(editor_private, dict):
+                raise ValueError('The editor worker credential handoff must be a JSON object. No changes were started.')
             # The CLI also inherits the receipt lock: killing this runner cannot
             # falsely report completion while its lifecycle child still runs.
             request = json.loads((path / 'request.json').read_text())
+            manager_owned = manager_owned or bool(request.get('manager_job'))
             try:
                 binding = settings_requests.worker_binding(state, job)
             except (OSError, ValueError) as error:
@@ -216,7 +257,17 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=()):
                     raise ValueError(f'Cannot verify the approved settings-request receipt: {error}. Review the request again') from error
             changes_file = path / 'changes.json'
             changes = json.loads(changes_file.read_text()) if request.get('operation', 'update') in ('update', 'batch') and changes_file.exists() else None
+            if manager_job or request.get('manager_job'):
+                from . import manager_jobs, search_credentials
+                if (not manager_job or request.get('manager_job') != manager_job or job['id'] != manager_job
+                        or binding or job.get('request_id') or request.get('settings_request')
+                        or list(clear_keys) != request.get('clear_keys', [])):
+                    raise ValueError('The web worker authority does not match its admitted job. Review the current settings before retrying.')
+                store = manager_jobs.verify(state, manager_job, {**request, 'changes': changes}, revision)
+                search_credentials.worker_keys(store, manager_job, keys)
             if binding or job.get('request_id') or request.get('settings_request'):
+                if editor_private:
+                    raise ValueError('Settings-request authority cannot carry editor credentials. No changes were started.')
                 operation = request.get('operation', 'update')
                 allowed = {'operation', 'settings_request'} | ({'packages'} if operation == 'install-system-packages' else
                     {'packages', 'groups', 'sections', 'clear_keys'} if operation == 'batch' else set())
@@ -231,7 +282,8 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=()):
                 identifiers = browser_features.import_skills(request['skill_import'])
                 changes = json.loads((path / 'changes.json').read_text())
                 changes['library_skills'] = identifiers
-                changes['expected_library_skills'] = {row['id']:row['digest'] for row in request['skill_import']['rows']}
+                from . import skill_library
+                changes['expected_library_skills'] = {row['id']:skill_library.selection_revision(row) for row in request['skill_import']['rows']}
                 write_json(path / 'changes.json', changes)
             if request.get('operation') == 'batch':
                 argv = None
@@ -252,8 +304,8 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=()):
             child['pass_fds'] = tuple(dict.fromkeys((*child.get('pass_fds',()),lock_fd)))
             if request.get('operation') == 'batch':
                 executable = host_platform.python_command('ai_sandbox_factory.settings_batch',
-                    str(state), revision, job['id'], str(lock_fd))
-                result = subprocess.run(executable, input=json.dumps({'plan': {**request, 'changes': changes}, 'keys': keys}),
+                    str(state), revision, job['id'], str(lock_fd), *([manager_job] if manager_job else []))
+                result = subprocess.run(executable, input=json.dumps({'plan': {**request, 'changes': changes}, 'keys': keys, 'editor_private':editor_private}),
                                         text=True, **child)
                 receipt = settings_batch.read_result(state, job['id'])
                 if receipt:
@@ -265,27 +317,38 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=()):
                           subprocess.run(command(state, *argv), **child))
             if keys or clear_keys:
                 diagnostic = getattr(result,'stderr','') or getattr(result,'stdout','') or ''
-                for secret in keys.values():
+                for secret in redactions:
                     if secret:
                         diagnostic = diagnostic.replace(secret, '[redacted]')
                 if diagnostic:
                     print(diagnostic, flush=True)
             job.update(status='succeeded' if result.returncode == 0 else 'failed', exit_code=result.returncode)
+            if request.get('operation') == 'batch' and receipt and receipt['status'] == 'uncertain':
+                job.update(status='uncertain', error=receipt['error'])
             if result.returncode:
                 lines = (path / 'job.log').read_text(errors='replace').strip().splitlines()
                 detail = lines[-1] if lines else 'No diagnostic output.'
                 detail = re.sub(r'^(?:Error: |Update command exited with status -?\d+: )+', '', detail)
-                job['error'] = f'{job.get("title", "Settings change")} failed (exit {result.returncode}). ' + detail
+                if job['status'] != 'uncertain':
+                    job['error'] = f'{job.get("title", "Settings change")} failed (exit {result.returncode}). ' + detail
         except Exception as error:
             detail = str(error)
-            for secret in keys.values():
+            for secret in redactions:
                 if secret:
                     detail = detail.replace(secret,'[redacted]')
             job.update(status='failed', error=f'Could not run {job.get("title", "the settings change")}: {detail}. See {path / "job.log"}.')
-        if job['status'] == 'failed':
+        if job['status'] in ('failed', 'uncertain'):
             job['output'] = diagnostic_output(state)
         write_json(path / 'job.json', job)
-        if binding:
+        if manager_job:
+            from . import manager_jobs
+            store = manager_jobs.Store(Path(state).parent)
+            manager_jobs.adopt_terminal(store, manager_job, state)
+            # A child that progressed or finalized wins over an older parent.
+            manager_jobs.publish(store, manager_job, {**job, 'status': 'failed',
+                'error': job.get('error', 'The worker returned without starting the admitted settings execution. Review current settings before retrying.')},
+                expected=('admitted',))
+        if binding and not manager_owned:
             settings_requests.completed(state, binding, job)
             return binding
 

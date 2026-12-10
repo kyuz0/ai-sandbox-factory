@@ -1,10 +1,12 @@
 """Persistent repository tokens inside the companion's private volume only."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
 import tempfile
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
 def identity(record):
@@ -52,7 +54,26 @@ class Store:
             validate_token(record['token'])
         return value['tokens']
 
-    def write(self, records):
+    def next_save_time(self, identifier):
+        now = datetime.now(timezone.utc)
+        previous = self.records.get(identifier)
+        if previous:
+            try:
+                prior = datetime.fromisoformat(previous['saved_at'])
+            except ValueError:
+                prior = None
+            if prior is not None and prior.tzinfo is not None and prior >= now:
+                now = prior + timedelta(microseconds=1)
+        try:
+            modified_ns = self.path.stat().st_mtime_ns
+        except FileNotFoundError:
+            return now
+        # The private JSON format is also read by older companion images.
+        # Its atomic file's mtime carries the last mutation across a forget,
+        # restart, or tied clock without adding fields to that format.
+        return max(now, _EPOCH + timedelta(microseconds=modified_ns // 1000 + 1))
+
+    def write(self, records, saved):
         temporary = None
         try:
             with tempfile.NamedTemporaryFile(dir=self.path.parent, prefix='.repository-tokens-', mode='w',
@@ -62,6 +83,8 @@ class Store:
                 json.dump({'version': 1, 'tokens': records}, stream, ensure_ascii=False)
                 stream.write('\n')
                 stream.flush()
+                stamp_ns = (saved - _EPOCH) // timedelta(microseconds=1) * 1000
+                os.utime(stream.fileno(), ns=(stamp_ns, stamp_ns))
                 os.fsync(stream.fileno())
             os.replace(temporary, self.path)
         except OSError as error:
@@ -76,17 +99,22 @@ class Store:
     def save(self, repository, token):
         validate_token(token)
         identifier = identity(repository)
+        saved = self.next_save_time(identifier)
         record = {'url': repository['url'], 'forge': repository['forge'], 'token': token,
-                  'saved_at': datetime.now(timezone.utc).isoformat(timespec='seconds')}
-        self.write({**self.records, identifier: record})
+                  'saved_at': saved.isoformat(timespec='microseconds')}
+        self.write({**self.records, identifier: record}, saved)
         return identifier
 
     def forget(self, identifier):
         if identifier not in self.records:
             return False
-        self.write({key: record for key, record in self.records.items() if key != identifier})
+        self.write({key: record for key, record in self.records.items() if key != identifier}, self.next_save_time(identifier))
         return True
 
     def metadata(self):
-        return {key: {field: record[field] for field in ('url', 'forge', 'saved_at')}
-                for key, record in self.records.items()}
+        public = {}
+        for key, record in self.records.items():
+            fields = {field: record[field] for field in ('url', 'forge', 'saved_at')}
+            fields['revision'] = hashlib.sha256(json.dumps([key, fields['saved_at']]).encode()).hexdigest()
+            public[key] = fields
+        return public

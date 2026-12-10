@@ -1,6 +1,6 @@
 FROM docker.io/library/python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 # Refresh OS packages when applying a tested maintenance update, including local builds.
-ARG FACTORY_APT_REFRESH=47348271919-1
+ARG FACTORY_APT_REFRESH=2026-12-10T14:26:42.267193+00:00
 # The broker uses only the standard library and never installs Python packages.
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \

@@ -63,6 +63,12 @@ assert not os.get_inheritable(fd)
 ordinary = subprocess.run([sys.executable, '-c',
     'import os,sys; os.fstat(int(sys.argv[1]))', str(fd)], capture_output=True, text=True)
 assert ordinary.returncode != 0, ordinary.stdout
+engine = subprocess.run([sys.executable, '-c',
+    'import os,sys; from ai_sandbox_factory import operation_locks as locks; '
+    'os.fstat(int(sys.argv[1])); assert locks._inherited is None; '
+    'assert locks._HANDOFF not in os.environ; assert locks.factory_child("demo") == {{}}', str(fd)],
+    capture_output=True, text=True, **locks.engine_child('demo'))
+assert engine.returncode == 0, engine.stderr
 assert locks.factory_child('other') == {{}}
 result = subprocess.run([sys.executable, '-c', {cli!r}], capture_output=True, text=True,
                         **locks.factory_child('demo'))

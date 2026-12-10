@@ -16,6 +16,18 @@ IMAGE = ('localhost/ai-sandbox-factory-session-transfer:0.13.0-' + sandbox.tree_
 TARGETS = ('pi', 'codex', 'claude')
 
 
+def conversion_change(key, count):
+    kind, _, reason = key.partition(':')
+    names = {'thinking': 'Thinking traces', 'opaque': 'Other agent data',
+             'context': 'Attached content', 'compaction': 'Compaction data',
+             'tool_call': 'Tool calls', 'tool_result': 'Tool results',
+             'session': 'Chat details', 'message': 'Messages', 'timestamp': 'Timestamps'}
+    explanation = {'unsupported': 'cannot carry over', 'boundary_metadata': 'rewritten for the destination',
+                   'namespace': 'tool names adjusted', 'image': 'image content changed or omitted',
+                   'ui_only_projection': 'display-only content omitted'}
+    return f'{names.get(kind, kind.replace("_", " ").capitalize())} · {count} · {explanation.get(reason, reason.replace("_", " "))}'
+
+
 def build(config):
     engine = config['engine']
     if subprocess.run([engine, 'image', 'inspect', IMAGE], stdout=subprocess.DEVNULL,
@@ -33,7 +45,7 @@ def build(config):
 
 class Transfer:
     """Keep an immutable history snapshot for preview and confirmation."""
-    def __init__(self, config, state):
+    def __init__(self, config, state, *, source=None, read_rows=True):
         self.config, self.state = config, state
         self.agent = primary_workspace.agent(config)
         self.temporary = tempfile.TemporaryDirectory(prefix='factory-session-transfer-')
@@ -42,16 +54,21 @@ class Transfer:
         self.source.mkdir()
         self.plan = None
         try:
-            build(config)
-            backup = self.root / 'source.zip'
-            if self.agent == 'pi':
-                with sandbox.native_chat_lock(state):
-                    current = sandbox.inspect(config, sandbox.names(config)[0])
-                    if current and current['State']['Status'] == 'running':
-                        raise ValueError('Stop the source sandbox before copying a chat.')
+            if source is None:
+                build(config)
+                backup = self.root / 'source.zip'
+                if self.agent == 'pi':
+                    with sandbox.native_chat_lock(state):
+                        current = sandbox.inspect(config, sandbox.names(config)[0])
+                        if current and current['State']['Status'] == 'running':
+                            raise ValueError('Stop the source sandbox before copying a chat.')
+                        chat_history.export_chats(config, state, backup)
+                else:
                     chat_history.export_chats(config, state, backup)
             else:
-                chat_history.export_chats(config, state, backup)
+                # A durable caller may restore its already verified snapshot.
+                # Restoring never re-exports or contacts the former source.
+                backup = source
             with ZipFile(backup) as archive:
                 if self.agent == 'pi':
                     for member in session_archive.archive_members(archive):
@@ -69,7 +86,7 @@ class Transfer:
                             destination.parent.mkdir(parents=True, exist_ok=True)
                             with native.extractfile(member) as content, destination.open('xb') as output:
                                 shutil.copyfileobj(content, output)
-            self.rows = self.run({'operation': 'list'})
+            self.rows = self.run({'operation': 'list'}) if read_rows else []
         except BaseException:
             self.close()
             raise
@@ -98,6 +115,7 @@ class Transfer:
         return json.loads(result.stdout)
 
     def preview(self, path, target, state):
+        self.plan = None
         agent = primary_workspace.agent(target)
         if agent not in TARGETS:
             raise ValueError('This version of session-migrate cannot write chats for the installed Antigravity version.')
@@ -108,6 +126,11 @@ class Transfer:
                    'cwd': folders.container_cwd(target), 'session_id': str(uuid4())}
         with sandbox.native_chat_lock(state):
             manifest = self.run(request, target)
+        preferences = manifest.get('conversion_preferences')
+        if (not isinstance(preferences, dict) or set(preferences) != {'model_provider', 'model'}
+                or any(value is not None and not isinstance(value, str) for value in preferences.values())):
+            raise ValueError('The chat converter did not confirm the destination model preferences. Prepare the current converter image and preview again.')
+        request['expected_preferences'] = preferences
         self.plan = (request, target, state)
         return manifest
 

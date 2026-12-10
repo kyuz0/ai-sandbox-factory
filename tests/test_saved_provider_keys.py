@@ -97,6 +97,16 @@ class SavedProviderKeys(unittest.TestCase):
         self.assertEqual(runtime['two'][0], 'test-key')
         self.assertIsNone(next((row for row in keys.entries().values() if row['label'] == 'Bad'), None))
 
+    def test_matching_key_created_before_replacement_cannot_hide_live_original(self):
+        original = keys.save(self.binding, 'Original', 'old-key')
+        other = keys.save(self.binding, 'New name', 'new-key')
+        before = self.index.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'already uses this name'):
+            keys.save(self.binding, 'New name', 'new-key', replace=original)
+        self.assertEqual(self.index.read_bytes(), before)
+        self.assertEqual(keys.read(original, self.binding), 'old-key')
+        self.assertEqual(keys.read(other, self.binding), 'new-key')
+
     def test_existing_hosted_connection_switches_without_client_refresh(self):
         choice = {'ref': 'fixture-key-reference'}
         assignment = {'ref': 'fixture-key-reference', 'label': 'Test'}

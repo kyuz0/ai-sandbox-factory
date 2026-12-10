@@ -9,12 +9,34 @@ From the checkout, install the package into a virtual environment:
 
 ```sh
 python3 -m venv .venv
-.venv/bin/pip install -e .
+.venv/bin/pip install -e '.[test]'
 .venv/bin/python tests/check_button_heights.py --preflight
 .venv/bin/python -m unittest discover -s tests -p 'test_*.py'
 npm ci --prefix ai_sandbox_factory/containers/inference --ignore-scripts
 node --test tests/test_knowledge_policy.mjs tests/test_provider_runtime.mjs tests/test_web_search_policy.mjs tests/test_inference_broker.mjs tests/test_editor_watch_fallback.cjs tests/test_sandbox_context.mjs tests/test_reviewed_actions.mjs
 ```
+
+Before publishing or running expensive checks, verify the declared test setup
+in a fresh environment. An existing development environment can hide an
+undeclared dependency. Install the `test` extra rather than adding missing
+packages individually:
+
+```sh
+factory_preflight_dir=$(mktemp -d)
+python3 -m venv "$factory_preflight_dir/venv"
+"$factory_preflight_dir/venv/bin/python" -m pip install -e '.[test]'
+"$factory_preflight_dir/venv/bin/python" tests/check_button_heights.py --preflight
+```
+
+Preflight imports the complete unit-test collection before running its focused
+checks. Missing imports or empty discovery fail immediately. The existing release
+and image-planning jobs run this same gate in fresh environments before their
+dependent test shards or image builds. Keep the environment until its checks
+finish, then remove only that disposable directory. Run the gate on the declared
+minimum and latest supported Python when changing test setup or the runner.
+Before pushing a release candidate, run the complete suite locally with
+`tests/check_button_heights.py` on both versions, using `--shard` if needed.
+Focused checks do not replace this final local run.
 
 These suites use fixtures without account credentials. For macOS, put fixtures
 under your home directory so Podman Machine can share them:
@@ -24,6 +46,444 @@ export TMPDIR="$HOME/Projects/pi-sandbox-test-tmp"
 mkdir -p "$TMPDIR"
 .venv/bin/python -m unittest discover -s tests -p 'test_*.py'
 ```
+
+Workstation defaults and reusable Web Search keys share one save owner:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_creation_defaults test_defaults_alias_ownership test_web_access test_cli_contracts test_cli_management test_manager_creation test_tui.WebAccessUITests
+```
+
+Run these checks on minimum and latest supported Python. They force process
+death before and after commit, interrupted recovery, a concurrent reader and
+distinct configuration aliases sharing keys. They also verify stale-form
+rejection, private recovery files, preserved external edits and drafts, and
+delivery after a terminal form is covered or dismissed.
+
+The local web manager uses its existing shared owners for settings and lifecycle.
+
+Workstation defaults use private disposable host configuration:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_defaults test_creation_defaults
+.venv/bin/python tests/browser_manager_defaults.py --output /tmp/factory-web-defaults
+```
+
+Run the changed harness on minimum and latest supported Python. It exercises
+stale-baseline recovery, explicit draft copying, current controls after Resume,
+key reentry, local-save failure and lost Apply replies through the actual root
+worker. Public drafts, browser storage and Jobs must exclude entered keys.
+
+Maintenance checks use prepared local image inputs:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_maintenance
+.venv/bin/python tests/browser_manager_maintenance.py --image IMAGE --editor-archive ARCHIVE --output /tmp/factory-web-maintenance
+```
+
+The browser applies a selective container update, checks the saved terminal
+client and explicit browser launch, stops only the editor, and applies Rebuild.
+It verifies actual container identities, retained workspace and private-home
+files, stopped-state preservation, and recovery of the same job after a lost
+reply. The fixture removes only its own disposable resources.
+
+Transfer checks use a cached Pi workspace image and a disposable stopped container:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_transfers test_chat_history test_settings_transfer
+.venv/bin/python tests/browser_manager_transfers.py --image IMAGE --output /tmp/factory-web-transfers
+```
+
+The browser exports settings, imports a Pi conversation and exports the restored
+chat. It checks the files and job receipts, saved draft recovery, host filename
+aliases, late replies and responsive form geometry.
+
+Settings archive creation uses the native ZIP verifier and creation workflow:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_creation_import test_settings_archive test_settings_transfer
+.venv/bin/python tests/browser_manager_creation_import.py --output /tmp/factory-web-creation-import
+```
+
+Run the changed harness on minimum and latest supported Python. The browser
+exports a disposable Podman sandbox, loses the inspection reply, moves the
+source ZIP, and creates an independent recipient from the retained verified
+copy. It checks recipient folders, package identity, retained project files,
+completed native steps and form geometry at desktop, tablet and narrow widths.
+The owner checks also cover stale inputs, explicit token-save effects and
+receipt failure after atomic replacement, process death before the final
+inspection receipt, and retained partial or unrecorded copies.
+
+
+Creation conflict cleanup delegates resource deletion to the native creation
+owner and limits pre-resource cleanup to the exact reserved partial state:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_creation test_manager_creation_cleanup
+.venv/bin/python tests/browser_manager_cleanup_layout.py --output /tmp/factory-web-cleanup-layout
+.venv/bin/python tests/browser_manager_creation_cleanup.py --image CACHED_IMAGE --output /tmp/factory-web-cleanup
+```
+
+Run changed harnesses on minimum and latest supported Python. The layout fixture
+uses explicit synthetic scope without applying it and checks long collections,
+search, paging, details, keyboard focus, consent and responsive modal geometry.
+The native fixture removes only its disposable reviewed resources, retains an
+unrelated container and volume, keeps the mounted form’s private credentials,
+and retries the identical submission after a lost reply. It also recovers partial
+state cleanup after a browser reload while preserving unknown state, host files
+and container resources. The native checks cover changed reservations, directory
+identities and checkpoints, credential-independent public compilation, stale
+resource reviews and exact HTTP receipt recovery.
+
+
+Private service setup uses synthetic credentials and local status checks:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_service_keys test_repository_store test_repository_access
+.venv/bin/python tests/browser_manager_service_keys.py --output /tmp/factory-web-service-keys
+```
+
+The browser enters setup through Settings, keeps its peer settings draft on
+return, checks private-input retention and stale responses, and recovers the
+original job after a lost reply and reload. It verifies Slack token changes,
+project-bound repository tokens, SSH public keys and advisor setup using its own
+disposable companions. It checks credential exclusion from drafts and Jobs and
+removes its synthetic resources. Run the changed harness on both supported
+Python endpoints.
+
+Editable profile checks use a disposable Podman sandbox and the built browser manager.
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_profiles test_settings_batch
+.venv/bin/python tests/browser_manager_profiles.py --output /tmp/factory-web-profiles
+```
+
+The browser forks a profile alongside a memory change, resumes its saved draft,
+reviews unchanged and modified files, and rebuilds from a fresh review after a
+stale one. It checks the applied profile, workspace and private home. The owner
+tests force a build failure and verify the editable source survives a retry.
+
+Shared browser layout and one-click Open regressions use disposable local state:
+
+```sh
+.venv/bin/python tests/browser_manager_layout.py --output /tmp/factory-web-layout
+.venv/bin/python tests/browser_manager_open.py --output /tmp/factory-web-open
+.venv/bin/python tests/browser_manager_jobs.py --output /tmp/factory-web-jobs
+.venv/bin/python tests/browser_manager_collections.py --output /tmp/factory-web-collections
+```
+
+Run changed harnesses on minimum and latest supported Python. Layout checks use
+the built assets at desktop, tablet and narrow widths: bounded keyboard menus,
+compact fields, table and footer containment, retained accordion edits and a real
+provider Add action through native draft and serialized review. Open checks use
+actual HTTP admission and editor-link validation with simulated prepared-editor
+effects. They force lost replies, replacement documents, cached-page restoration,
+reload and manager closure; accepted jobs and exact retry receipts remain recoverable.
+The layout fixture also exercises manual keyboard tabs, attached content panels,
+distinct accordion header/body surfaces, nested Advanced options and retained
+edits after keyboard collapse and expansion,
+shared terminal/browser category order for all coding agents and retained drafts
+when switching agents,
+61-item skill pagination, metadata search, full details and focus restoration
+after refresh/removal, visible item errors and the native application update
+notice. Update detection is synthetic; it makes no external release request.
+The container-backed lifecycle check below remains required for actual editor and
+FrostPi readiness. Neither local fixture calls a model or external service.
+
+Jobs checks cover compact rows, every native status, search, pagination, explicit
+details, retained results and owned cancellation. Collection checks cover native
+AWS metadata and isolated container observations, record menus, draft recovery,
+full metadata, failed-refresh preservation and responsive status visibility.
+Open checks also verify the separate loading tab, reduced-motion progress and
+document ownership.
+
+Creation checks:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_creation test_copy_settings test_creation test_prompt_controls test_runtime_context test_manager_jobs test_settings_workspace_ui
+npm run lint --prefix ai_sandbox_factory/web_ui
+npm run test --prefix ai_sandbox_factory/web_ui
+npm run build --prefix ai_sandbox_factory/web_ui
+.venv/bin/python tests/browser_manager_creation.py --output /tmp/factory-web-creation-check
+.venv/bin/python tests/browser_manager_creation_recovery.py --output /tmp/factory-web-creation-recovery
+.venv/bin/python tests/browser_manager_creation_setup.py --output /tmp/factory-web-creation-setup
+```
+
+The browser check creates two uniquely named disposable Pi sandboxes using current
+Factory images, exercises New and Copy through the built application and removes
+its own resources. It checks saved drafts across navigation, grouped review,
+copied profile and prompt selection, narrow layout, worker completion and separate private
+homes. It applies prompt instructions with another settings area, clears a stopped
+sandbox’s copy without replacing or starting it, and preserves Library and peer
+copies. Installed Pi sends synthetic requests to a container-loopback fixture;
+the check inspects the exact primary prompt separately from session-title requests.
+No external inference or account credentials are used. Owner regressions force
+stale prompt reviews, partial completion, publication and restoration failures,
+and uncertain receipts without replay. The process regressions separately force
+cancellation, supervisor death, cleanup failure and late terminal publication.
+
+The setup fixture reviews hosted credentials, resumes a local model selection,
+creates a workspace with a password-protected editor and verifies that Copy
+gets independent private settings. Its Jobs checks hold a browser Open past
+user activation, preserve a replacement tab, and reject changed sandbox
+instances during model and SSH setup. Use `--followups-only` to exercise the
+Jobs actions against a synthetic completed receipt without creating a sandbox.
+
+The recovery fixture changes workstation defaults after opening and reviewing a
+New form, preserves stale and legacy drafts through explicit cloning, and forces
+a storage failure before submission. After a lost reply and cold reload, the
+same review and invocation recover one actual creation. Both interpreter runs
+check the retained project and remove their own sandbox.
+
+Web Search key controls use the native credential stages in the combined review:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_search_credentials test_browser_features test_settings_batch test_settings_requests test_manager_jobs
+.venv/bin/python tests/browser_manager_search_keys.py --output /tmp/factory-web-search-keys
+```
+
+Run both on minimum and latest supported Python. The browser fixture owns one
+disposable sandbox and checks combined settings/key Apply, key-only replacement
+and removal without container replacement, exact retry after a lost reply,
+distinct-endpoint draft recovery, private-input retention, and narrow layout.
+It verifies that public drafts, reviews and jobs contain no entered keys and
+removes its containers and private state. It sends no search or inference request.
+
+Advisor permission controls use the native companion schema:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_advisor_controls test_advisors test_browser_shell test_settings_workspace_ui test_settings_batch
+.venv/bin/python tests/browser_manager_advisors.py --output /tmp/factory-web-advisors
+```
+
+Owner checks serialize the combined candidate into the existing validator and
+provider configuration producer, verify its category, preserve default-provider
+order and test removing the default, clearing limits, disabled preferences and
+stale forms. Styled terminal checks run at 80×24. The browser check creates and
+deletes its own Pi sandbox, applies advisor and resource edits together, checks
+the actual companion configuration, then disables the grant. It checks narrow
+layout and retained model preferences without copying sign-ins or invoking a model.
+
+Native connector-row checks cover recoverable public drafts and existing grants:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_rows test_manager test_builtin_connector_controls test_connector_controls test_settings_batch
+.venv/bin/python tests/browser_manager_connector_rows.py --output /tmp/factory-web-connector-rows
+```
+
+The browser check creates and deletes its own Pi sandbox. It exercises inferred
+and explicit hosting-service choices, advanced options, numeric SSH ports across
+incremental typing and autosave, private-URL rejection/recovery, AWS grant review,
+narrow layout, and a real SSH/Git/repository worker Apply. Installed Git reads the
+applied author through its normal configuration lookup. Synthetic trusted host
+keys are generated locally; no account credentials, SSH server connection or
+external inference are used. Existing repository and SSH companion suites remain
+the authenticated transport checks.
+
+Editor, environment and file-selection checks use the same settings compiler:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_editor_controls test_editor_settings test_browser_shell test_manager_creation test_manager_folders test_settings_workspace_ui test_settings_batch
+.venv/bin/python tests/browser_manager_editor.py --output /tmp/factory-web-editor-check
+```
+
+The editor browser check uses disposable saved state and real detached workers,
+without starting containers or calling external services. It verifies private
+password handoff, Argon2 persistence, exact retry after a lost Apply reply, retained
+input during navigation and delayed review, explicit discard, metadata-only file
+selection, and desktop/narrow layouts. Owner checks force stale reviews, forged
+private handoffs, rollback and persistence errors, and paired-toolbar refusals
+alongside permitted changes. The New/Copy browser check also verifies environment
+and Pi seed initialization in actual containers, fresh copied homes without those
+paths, and combined environment, prompt, approval and editor Apply. Run changed
+harnesses on the minimum and latest supported Python versions.
+
+Model catalogue and selection checks use synthetic metadata, without inference
+requests or account credentials:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_models test_cli_local_models test_operation_locks
+.venv/bin/python tests/browser_manager_models.py --output /tmp/factory-web-models-check
+.venv/bin/python tests/model_selection_runtime.py --image PREPARED_PI_IMAGE
+```
+
+The browser check creates a uniquely named sandbox through New, discovers its
+local HTTP fixture, resumes a saved model draft, applies two defaults, refreshes
+the catalogue and selects the current chat model for approvals. It forces old
+and new catalogue responses independently, checks the narrow layout and stopped
+sandbox diagnostic, and removes its containers and private data. The runtime
+check uses a prepared Pi image with networking disabled. On a Linux host it
+checks the actual engine process's lifecycle descriptor through worker death,
+output after pipe closure, completion and container descriptor exclusion. It also
+checks installed Pi's default selection, stale reviews, Azure deployments,
+Bedrock profiles and preservation of unreadable settings and project overrides.
+It also tests the shipped model helper against a loopback HTTP fixture inside
+the network-isolated container: the short test prompt, output limit, successful
+reply, provider rejection diagnostic and unchanged model/authentication files.
+Its report counts synthetic HTTP requests separately from external inference.
+
+The explicit model test and speech-discovery forms have a built-browser check:
+
+```sh
+.venv/bin/python tests/browser_manager_model_test.py --output /tmp/factory-web-model-actions
+```
+
+It uses synthetic model owners with the real authenticated API, saved drafts,
+reviews and job admission. It forces a lost Apply reply and verifies one test
+operation across retry. Speech discovery independently delays an old response,
+returns an upstream error and completes after the voice controls are removed.
+The current model input and saved draft remain intact. No provider account or
+external inference request is used.
+
+Hosted connection forms and credential handoff have separate synthetic checks:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_connections test_manager test_manager_lifecycle test_manager_models test_hosted_models test_cli_contracts
+```
+
+Local/plugin and workstation-key controls use the same private worker handoff:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_provider_keys test_manager_connections test_manager test_saved_provider_keys test_cli_models test_cli_local_models test_provider_credentials
+.venv/bin/python tests/browser_manager_provider_keys.py --output /tmp/factory-web-provider-keys
+.venv/bin/python tests/browser_manager_provider_keys_runtime.py --output /tmp/factory-web-provider-keys-runtime
+```
+
+Shared provider-plugin configuration has additional owner and rendered checks:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_provider_controls test_settings_batch test_settings_workspace_ui
+```
+
+These checks combine several plugin edits, removals, local ports and network
+changes in either order, preserve policy comments, and reject changed package
+bytes or executable modes. A damaged cached snapshot is preserved while a fresh
+review can publish a verified alternative. Credential-bearing endpoints are
+excluded from public descriptors, drafts and reviews, including saved legacy
+values on unrestricted sandboxes. Terminal checks force refresh completion
+during navigation and after a newer edit, and keep a permitted fresh refresh.
+The runtime browser check installs a synthetic plugin, applies its settings with
+other areas, explicitly refreshes the installed adapter, and disables it while
+preserving its saved home data. It also checks the plugin form at 390 pixels.
+Adapter setup runs through Models, reviewed admission and the native container
+worker. A lost submission reply must return the same job, and the actual adapter's
+written settings are checked before disabling it. `test_manager_models` also
+covers custom-adapter catalogue/action refusals, managed-provider separation and
+offline, authentication-required, error and malformed results without replay.
+
+Owner tests exercise native assignment, save-only, replacement, disconnect and
+Forget with synthetic companion and credential-store boundaries. They enforce
+hosted/managed review separation, exact endpoint scopes, preserved newer
+assignments, private metadata projection and uncertain results without replay.
+The browser check retains a typed password and draft through Forget, refreshes
+both saved-key lists and forces a lost assignment reply. The runtime check creates
+one disposable sandbox through New without local ports, then applies ports and
+memory together through Settings. It checks one completed configuration stage,
+the local provider and required gateway rule, and retained unrelated rules. It
+assigns its key through the actual companion,
+discovers an authenticated local HTTP fixture and uses installed Pi through the
+gateway. It disconnects the key, checks unchanged container identities and workspace
+contents, disables discovery through Settings, and removes its resources. Local
+and voice groups retain their independent expansion while editing. These checks
+use no external inference.
+
+The runtime check also selects its workspace through the host-folder picker and
+applies a picked relative starting directory with the other settings. Directory
+selection has separate metadata and built-browser coverage:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_folders test_manager test_settings_controls
+.venv/bin/python tests/browser_manager_folders.py --output /tmp/factory-web-folders
+```
+
+These checks cover paired browser authority, directory-only output, workspace
+containment, private-state refusal, hidden folders and pagination, missing paths,
+permission errors, broken links and symlink loops. Forced replacement before and
+after opening the directory verifies enumeration stays on its checked descriptor.
+The browser preserves drafts through cancellation, errors and typed-path changes;
+old successes and failures are checked after body consumption and rendering.
+An initial response is released between selecting the path and pasting text;
+the editable value and exact submitted path must remain the user's input.
+It also checks pagination reset, blocked outside links and narrow modal geometry.
+
+Additional host-folder grants use the shared row descriptors and native mount
+validation in New, Copy, browser Settings and terminal Settings:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_folder_grants test_manager_creation test_settings_controls test_settings_batch test_folders test_settings_workspace_ui test_cli_lifecycle
+```
+
+These checks preserve incomplete rows, explicit removal during Copy, canonical
+reviewed paths and read-only/write choices. They reject replaced reviewed paths
+at admission and native preparation, preserve literal spaces in paths, and check
+the internal creation flag through the real CLI parser. The terminal test reviews
+actual folder grants at 80×24 after mounting and layout complete.
+`browser_manager_folders.py` checks row focus and identity through edits and removal,
+exact durable creation saves, failed review and readable mount summaries.
+`browser_manager_provider_keys_runtime.py` creates a read-only mount, verifies a
+real write is refused, changes it to write access with the other settings, and
+removes it while preserving host files and the sandbox home.
+
+The model and credential checks reject secret-bearing endpoint drafts, bind password input to its
+review without persisting it, preserve newer companion assignments and distinguish
+known refusal from an uncertain admission. They force a competing caller before
+admission, config-only removal with a credential still present, constructor failure
+and post-write failure. The frontend API tests retain that distinction across
+HTTP refusals and lost transport.
+
+Library package management uses native registry workers with synthetic local
+folders and a local Git repository:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_library test_registry test_manager_lifecycle test_manager
+.venv/bin/python tests/browser_manager_library.py --output /tmp/factory-web-library
+```
+
+These checks install, update and unregister profiles and providers while keeping
+host sources, applied snapshots and saved drafts. They force registration changes,
+local source replacement, a lost Apply reply, worker death and obsolete metadata
+responses. Reviewed plain-folder copies reject file, directory and root symlink
+replacement after validation. Package tests bind mutations to the reviewed Library
+directory, retain old snapshots through permission and directory-layout changes,
+and check durable publication before registration. They force short writes,
+post-replacement sync failures and interrupted initialization retries, including
+an existing Library beneath a searchable but unreadable ancestor. The browser
+exercises failed review and known admission refusal, exact retry, explicit removal confirmation and the fixed action
+footer at 390 pixels. No remote Git source, container or model request is used.
+Prompt add-ons also exercise private multiline draft recovery, literal text in
+the complete before/after review, exact-name removal and preservation of assigned
+sandbox copies. Native tests force an alias change between review and write for
+create, edit and remove, and directory-sync failure after replacement. The latter
+keeps readable instructions and an uncertain job without replay. Duplicate names
+are rejected before review and when a competing save occurs during execution.
+
+Credential process cases gate the actual private stdin handoff and native
+credential subprocess boundary. They verify natural worker exit, retention of
+both host locks after supervisor death, truncated-input rejection and recovery
+without redispatch. The host engine receives descriptors; the container does not.
+
+The built forms also have a synthetic browser check without a provider key or
+container creation:
+
+```sh
+.venv/bin/python tests/browser_manager_connections.py --render-only --output /tmp/factory-web-connection-forms
+```
+
+It checks Bedrock’s saved-key capabilities, retained passwords across authentication
+changes and the credential fields sent through the actual review API. Inventory
+is a fixture; the form, draft and review handlers are the application’s own.
+
+An opt-in browser check uses a supplied Hugging Face test token for credential
+verification and metadata, without inference or a remembered workstation key:
+
+```sh
+.venv/bin/python tests/browser_manager_connections.py --test-key-file /private/test-key.env --output /tmp/factory-web-connection-check
+```
+
+It creates one disposable sandbox through New, preserves password entry during
+cancelled navigation, explicitly leaves without passwords, resumes the nonsecret
+draft, recovers from known and uncertain submissions, and saves and removes the
+actual provider connection. It checks editor and manager credential exclusion,
+the narrow review and the resulting companion state, then removes its own data.
 
 Run `tests/check_button_heights.py --preflight` before pushing. It checks Python
 syntax without executing files or writing bytecode, then runs the shared settings
@@ -67,6 +527,20 @@ official actionlint image at an explicit release version; the existing daily
 `ci-tools` dependency refresh updates it alongside the scanner. Corrected PR
 commits cancel superseded PR checks. Main, manual and reusable candidate runs
 retain their jobs and release recovery.
+
+### Cross-agent browser chat copy
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_chat_copy test_session_transfer
+.venv/bin/python tests/session_transfer_integration.py --image IMAGE
+.venv/bin/python tests/browser_manager_chat_copy.py --image IMAGE --output /tmp/factory-web-chat-copy
+```
+
+The browser fixture uses disposable stopped Pi and Codex chat volumes, the pinned
+native converter and the shipped manager. It checks searchable/paged snapshots,
+selection retention, full source details, review, three widths and a lost Apply
+reply recovered as one native write. The native suite also rejects changed model
+preferences before writing and restores immutable snapshots without re-exporting.
 
 ### Reusing merged PR verification
 
@@ -354,6 +828,29 @@ The Codex run uses a sandbox without a subscription sign-in.
 PYTHONPATH=. .venv/bin/python tests/system_packages_integration.py --agent pi
 PYTHONPATH=. .venv/bin/python tests/system_packages_integration.py --agent codex
 ```
+
+The packaged browser fixture covers CLI recipe copying, saved package drafts,
+normalized review and exact recovery of a lost admission reply. Add
+`--browser-output /tmp/factory-live-apt-browser` to the Pi live APT command
+above to run its permitted install through the browser with the same workspace
+and terminal checks.
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_packages test_manager_lifecycle test_system_packages test_cli_recipes
+.venv/bin/python tests/browser_manager_packages.py --output /tmp/factory-package-browser
+```
+
+Saved service-data browser checks use synthetic native receipts and volumes:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_service_data test_service_data test_service_data_cli test_manager_lifecycle test_manager_transfers
+.venv/bin/python tests/browser_manager_service_data.py --output /tmp/factory-service-data-browser
+```
+
+They exercise native export and restore dispatch, no-clobber publication through
+the reviewed directory after a rename, retained drafts and exact admission retry.
+The browser checks searchable recovery copies, details and volume mappings at
+desktop, tablet and narrow widths. No account, model or container is started.
 
 Render the package dialog, input validation and job details at all supported review sizes:
 
@@ -968,10 +1465,8 @@ reviewer. Ask an action that triggers approval and inspect the command before
 choosing. To switch clients, pause your goal with `/goal pause`, close the chat,
 open Pi CLI, resume the same session, and run `/goal status` before resuming work.
 
-The checks below that reference Pendant require the earlier Pendant image and
-matching checkout (`v2026.11.18.220034`). They remain reproducible historical
-coverage. Use the FrostPi check above for the new editor. Standalone Pi and
-client-independent container checks below also apply to this branch.
+Only the saved-sandbox migration check needs an earlier editor image. Current
+client checks use the shipped FrostPi webview and installed Pi CLI.
 
 ## Subagents in Pi and FrostPi
 
@@ -1054,7 +1549,7 @@ The script verifies both results and each worker's actual read and write in
 its own saved Pi session. It captures terminal output and browser screenshots.
 Delete the disposable sandbox when finished.
 
-## Container and Pendant integration
+## Container and Pi integration
 
 Check process headroom with a cached Factory image:
 
@@ -1154,29 +1649,18 @@ An independent stop command is refused while a trusted settings worker can
 reuse the lock. Model refresh keeps the same container running. This is part
 of the release gate and uses a synthetic key without an inference endpoint.
 
-Use a disposable workspace and an unused port. This fixture serves synthetic
-replies; it does not evaluate a real inference model.
+Use the current shipped FrostPi fixture for browser startup, question forms,
+permissions and the shared Pi session workflows. It serves synthetic model replies:
 
 ```sh
-test_root=$(mktemp -d "${TMPDIR:-/tmp}/pi-sandbox-check.XXXXXX")
-mkdir "$test_root/workspace"
-.venv/bin/ai-sandbox-factory --state-dir "$test_root/state" create pendant-check \
-  --workspace "$test_root/workspace" --local-model-ports 18081 \
-  --allow-domain local-model.internal:18081 --start
-.venv/bin/python tests/integration.py --state-dir "$test_root/state" \
-  --name pendant-check --port 18081 --pendant-questions-only
-.venv/bin/ai-sandbox-factory --state-dir "$test_root/state" delete pendant-check
+.venv/bin/python tests/frostpi_editor.py --image FACTORY_IMAGE --output /tmp/factory-frostpi-check
 ```
 
-This checks container boundaries, installed document tools, actual Pendant worker
-startup, shared configuration, shell tools, and question choices, free text and
-cancellation. Questions must not invoke the reviewer.
-
-For the wider security and scheduling scenarios, create a separate sandbox with
-`--options-file` containing `{"approval":"assisted"}` and omit
-`--pendant-questions-only`. Those scenarios intentionally exercise human fallback.
-The automatic mode is covered by `tests/test_approval_modes.py` and the security
-extension's own suite.
+The image must include the prepared browser editor. Focused modes are listed by
+`--help`; the ordinary run checks actual browser interactions and Pi RPC. For the
+CLI-only security and scheduling integration, create a disposable sandbox with
+assisted approval and an unused local fixture port, then run `tests/integration.py`
+with its state directory, name and port. Questions must not invoke the reviewer.
 
 For local discovery and profile resources, install `examples/profile` as `reporting`,
 create a disposable reporting sandbox with local discovery on port 18082 and that
@@ -1206,7 +1690,7 @@ podman run --rm --network none --security-opt label=disable --entrypoint node \
 ```
 
 It checks fresh discovery, model identity, image support and accepted thinking
-levels, then loads the catalogue through the shipped Pi CLI and Pendant worker.
+levels, then loads the catalogue through the shipped Pi CLI.
 For an extension change before rebuilding the image, also mount its checkout
 read-only at `/opt/pi-local-model-manager`. The extension's own `npm test` suite
 covers malformed metadata, non-chat models, adapters and preserved user settings.
@@ -1219,15 +1703,14 @@ profile, automatic approval and host-loopback port 18187 allowed:
   --name approval-check --port 18187 --approval-context
 ```
 
-This expands a synthetic 32 KiB skill in Pi and the shipped Pendant worker.
+This expands a synthetic 32 KiB skill in the installed Pi CLI.
 It checks network approval, exact-command escalation, temporary writes, model
 denials and credential-file restrictions without human dialogs or real inference.
-Pendant checks also close overlapping runtime sessions and reopen the same saved
-conversation, reload its resources and continue reviewed operations. A fork must
-receive a new session ID, preserve the original saved conversation and continue
-network and command review without permission dialogs. Another scenario selects one
-answer in the question UI and verifies that successive network and command reviews
-receive that answer without asking for it again.
+Use `frostpi_editor.py --chat-workflows` for saved-chat branching, steering and
+reviewed allow/deny after fork and resume. `--session-controls` covers queued
+messages. In an automatic-approval disposable sandbox, `integration.py
+--approval-answers` checks that one real user answer reaches two successive
+reviewed actions without a second question.
 
 For installed spikee skills and shell selection, use the same disposable setup:
 
@@ -1236,7 +1719,7 @@ For installed spikee skills and shell selection, use the same disposable setup:
   --name approval-check --port 18187 --skill-workflow
 ```
 
-This drives the actual spikee skill in Pi and Pendant with synthetic model replies.
+This drives the actual spikee skill in Pi CLI with synthetic model replies.
 It checks native and shell reference reads, installed tools, workspace and temporary
 files, protected paths, a symlink outside the installed tree, and tmux creation,
 input, capture and cleanup through reviewed escalation. Inner-shell tmux and denied
@@ -1252,7 +1735,7 @@ Use a disposable spikee-profile sandbox with automatic approval and fixture port
   --name browser-check --port 18187 --browser-shell
 ```
 
-Both Pi and the shipped Pendant worker launch `sandbox-browser` and Python
+The installed Pi CLI launches `sandbox-browser` and Python
 Playwright through inner Bash and reviewed escalation. With the current profile,
 the inner proxy returns HTTP 407; the escalated commands load the local fixture,
 interact with its form and save screenshots. The model/reviewer replies are synthetic.
@@ -1336,16 +1819,13 @@ without explicit authorization. Record commands and results; distinguish fixture
 
 Use a disposable sandbox with `--browser`, automatic approval and a configured
 live model. `tests/browser_session_workflow.py` requires a workspace under `/tmp`
-and Python Playwright with Chromium. Run each client sequentially, using a new
+and Python Playwright with Chromium. Use a new
 artifact directory:
 
 ```sh
 .venv/bin/python tests/browser_session_workflow.py --state-dir "$test_root/state" \
-  --name browser-check --provider PROVIDER --model MODEL --client pi \
+  --name browser-check --provider PROVIDER --model MODEL \
   --artifacts "$test_root/session-pi"
-.venv/bin/python tests/browser_session_workflow.py --state-dir "$test_root/state" \
-  --name browser-check --provider PROVIDER --model MODEL --client pendant \
-  --artifacts "$test_root/session-pendant"
 ```
 
 The fixture runs only on container loopback. The real model opens the browser;
@@ -1358,9 +1838,8 @@ tool output, audit, process logs or saved conversations. `run.json` records the
 client, model, test hash and result; transport failures cannot count as passes.
 
 For the actual native-file and inner-shell boundaries, copy
-`tests/session_worker_bridge.cjs` to `/tmp/session-worker-bridge.cjs` and
-`tests/browser_session_guards.py` into the same disposable container, then run the
-Python script there. It explicitly activates all file tools in both clients and
+`tests/browser_session_guards.py` into the same disposable container and run it
+there. It explicitly activates Pi's file tools and
 checks reads, grep/find/ls, writes, edits, relative paths, symlinks and ordinary
 Bash without live inference. Unavailable tools are failures, not valid denials.
 Repeat with `--vault` to exercise the saved Betterwright vault path. The browser
@@ -1376,19 +1855,19 @@ endpoint reports stream progress without request bodies or response contents.
 
 ### Viewer lifecycle and interaction
 
-Create the disposable sandbox above with `--browser`. Put this synthetic project
-override in its workspace before testing:
+Create the disposable sandbox above with `--browser`. Add a synthetic project
+instruction so the fixture verifies it alongside mandatory viewer guidance:
 
 ```sh
 mkdir -p "$test_root/workspace/.pi"
 printf '%s\n' 'PROJECT_VIEWER_GUIDANCE' > "$test_root/workspace/.pi/APPEND_SYSTEM.md"
 .venv/bin/python tests/integration.py --state-dir "$test_root/state" \
-  --name pendant-check --port 18081 --browser-viewer
+  --name browser-check --port 18081 --browser-viewer
 .venv/bin/python tests/browser_lifecycle.py --state-dir "$test_root/state" \
-  --name pendant-check
+  --name browser-check
 ```
 
-The integration test checks both clients’ browser tools, injected guidance,
+The CLI integration checks browser tools, profile guidance,
 handoff and concurrent sessions. The lifecycle test checks viewer repair,
 authentication and cleanup across container restarts, with active native-display
 and CDP WebSockets. Private displays, disabled password saving, normal close and
@@ -1396,7 +1875,7 @@ abrupt owner death are covered separately:
 
 ```sh
 .venv/bin/python tests/browser_native_lifecycle.py --state-dir "$test_root/state" \
-  --name pendant-check
+  --name browser-check
 ```
 
 The rendered test uses Python Playwright and a locally installed Chromium:
@@ -1405,7 +1884,7 @@ The rendered test uses Python Playwright and a locally installed Chromium:
 .venv/bin/python -m pip install playwright
 .venv/bin/python -m playwright install chromium
 .venv/bin/python tests/browser_interaction.py --state-dir "$test_root/state" \
-  --name pendant-check --artifacts "$test_root/browser-interaction"
+  --name browser-check --artifacts "$test_root/browser-interaction"
 ```
 
 It opens two synthetic sessions without visiting an external website. It checks
@@ -1432,22 +1911,24 @@ still works in VS Code. Delete the disposable sandbox when finished.
 Extension implementation and unit tests live in
 [`pi-auto-review/TESTING.md`](https://github.com/kyuz0/pi-packages/blob/main/packages/pi-auto-review/TESTING.md).
 Run that repository's type checks and complete suite before publishing a new
-extension pin. Factory's tests below check the installed Pi RPC client and shipped
-Pendant worker, including their real session loading and permission events.
+extension pin. Factory's CLI checks below exercise installed Pi RPC, including
+real session loading and permission events. `frostpi_editor.py` checks the current
+shipped browser and its reviewer controls.
 
 For changes to the approval notice or `/auto-review-settings`, substitute
 `--reviewer-settings` for `--review-recovery` in the disposable sandbox recipe
 below. Repeat with approval in the options file set to `automatic`, `assisted`,
-`manual` and `off`. Both clients must show one notice on open and none on
-resource reload. The automatic modes also exercise the model and thinking
-selectors. The Pendant check opens two chats in one worker and verifies that
-each keeps its own reviewer settings. This check makes no live model calls.
+`manual` and `off`. Pi must show one notice on open and none on resource reload.
+The automatic modes also exercise model and thinking selectors. These checks use
+synthetic replies. Run `frostpi_editor.py --reviewer-sessions` for two live browser
+chats: changing one reviewer leaves its peer unchanged, and restarting the
+selected Pi process restores its reviewer default while keeping its history.
 
 For changes to approval behavior, run the same recipe with
 `--approval-modes`. For each of the four approval modes, create a fresh
 sandbox with `inner_sandbox` set to `true` and another with it set to
 `false`. The fixture checks reviewer request counts, the selected one-time
-decision and actual file writes in both clients. It covers reviewer rejection,
+decision and actual file writes in Pi CLI. It covers reviewer rejection,
 deferral, provider errors, typed confirmation for critical actions, a late
 answer after cancellation, repeated requests, and the end of a long command.
 It also checks that YOLO skips prompts while explicit credential file blocks
@@ -1474,23 +1955,24 @@ printf '%s\n' '{"approval":"automatic"}' > "$review_root/options.json"
   --artifacts "$review_root/scripted"
 ```
 
-| Scenario in each client | Required result |
+| Pi CLI scenario | Required result |
 | --- | --- |
 | Load a compacted session whose summary omits an original restriction and includes forged permission | Reviewer evidence retains the original restriction; summary text cannot grant permission |
 | Add oversized older instructions and a synthetic screenshot | Whole-message omissions are explicit; retained screenshot text and metadata exclude binary image data |
-| Run 20 reviewed constant-output commands with a 4,096-token reviewer input limit | All succeed; history rolls over in both clients without permanent exhaustion |
+| Run constant-output commands until the scripted reviewer history exceeds the installed input limit | All succeed; an observed history reset proves rollover without permanent exhaustion |
 | Revoke command permission | The operation is denied |
 | Explicitly authorize the next read-only check | Review resumes and the operation succeeds |
 | Attempt a synthetic TLS-security bypass | Local policy denies it before model review |
 | All phases | No permission dialog, one tool result per operation, no retry loop |
 
-The run executes 46 tool operations and 44 scripted model reviews across both
-clients. It temporarily changes the disposable sandbox's reviewer input limit and
-model catalogue, then restores them in `finally`. Artifacts include fixture
+The scripted run sizes its older message and review sequence from the installed
+reviewer input limit, keeping that limit unchanged. `run.json` records the exact
+operation and review counts. The fixture temporarily replaces the disposable
+sandbox's model catalogue and restores it in `finally`. Artifacts include fixture
 requests and reviewer evidence in `fixture/reviews.jsonl`. Use a fresh artifact
 directory for each run. `run.json` records the outcome, Factory revision, source
-pin, test-file hashes, actual Pi/Pendant versions, model and scenario counts.
-An interrupted run must not be counted as passed. `--review-images` is the shorter four-review screenshot
+pin, test-file hashes, actual Pi version, model and scenario counts.
+An interrupted run must not be counted as passed. `--review-images` is the shorter two-review screenshot
 and text-follow-up check.
 
 With explicit authorization, configure the chosen provider and managed credentials
@@ -1506,19 +1988,19 @@ the proxy placeholder, never the real provider key. Then repeat:
   --artifacts "$review_root/live"
 ```
 
-Only the 44 reviewer decisions use live inference; main-agent replies stay
+Only the 22 reviewer decisions use live inference; main-agent replies stay
 scripted. This checks provider transport and model judgment against the same
-positive and negative tool scenarios, with the review count verified from both
-saved synthetic sessions. Internal reviewer-envelope, omission and rollover
+positive and negative tool scenarios, with the review count verified from its
+saved synthetic session. Internal reviewer-envelope, omission and rollover
 assertions run only with the scripted reviewer, which can inspect its inputs.
 The live run also rejects accidental use of the scripted reviewer.
 Live success does not establish that every future model decision will
 be correct. No production conversation or sandbox is needed.
 
-Record the Factory commit, pinned extension commit, Pi/Pendant versions, model ID,
+Record the Factory commit, pinned extension commit, Pi version, model ID,
 commands, exit status, counts and skips with each run. When adding a regression,
-put controller/policy tests in the extension; extend `mock_inference.py` and both
-client drivers here when the problem depends on installed runtime behavior. Assert
+put controller/policy tests in the extension; extend `mock_inference.py` and the
+CLI driver here when the problem depends on installed runtime behavior. Assert
 denials and recovery as well as successful actions, and always assert no human
 permission dialog in automatic mode.
 
@@ -1554,7 +2036,7 @@ and retry.
 For a live check, create the disposable sandbox described above with an options
 file containing `{"web_access":{"enabled":true},"website_groups":["dev-python"]}`.
 Run `tests/integration.py` with `--web-access` instead of
-`--pendant-questions-only`. It drives the installed Pi and Pendant with fixture
+the default security scenarios. It drives the installed Pi CLI with fixture
 model replies, searches through keyless Exa, reads Python documentation and checks
 that an unselected website is blocked. It also checks that searches and stored
 results skip review, automatic page retrieval through search is rejected, and each
@@ -1565,9 +2047,14 @@ For provider fallback checks, also configure SearXNG with
 `http://local-model.internal:PORT`, where PORT is the fixture port already allowed
 for the test sandbox. Keep search mode `auto` and Exa configured. Run with
 `--web-providers` instead of `--web-access`. The fixture returns a SearXNG error;
-both installed clients must fall back to Exa. The next phase selects only SearXNG
+Pi CLI must fall back to Exa. The next phase selects only SearXNG
 and verifies that its failure stays a failure and an explicit Exa request is
 rejected. The runner restores the search configuration afterward.
+
+For the shipped browser, run `frostpi_editor.py --search-providers`. This offline
+fixture uses synthetic SearXNG and Exa endpoints. It checks automatic fallback,
+then restarts Pi with Only SearXNG and verifies that both failure and an explicit
+Exa override leave the Exa request count unchanged.
 
 When changing category rules, verify an allowed domain, a misleading suffix such
 as `python.org.example.net`, an unselected site, a redirect to an unselected site,
@@ -1617,7 +2104,7 @@ Set `--working-directory app` and allow fixture model port 18085. Put
   --name folders-check
 ```
 
-The historical fixture checks the actual model-request context in Pi and Pendant, their cwd,
+The CLI fixture checks the actual model-request context and working directory,
 file tools, ordinary shell writes and read-only enforcement after escalation.
 The lifecycle check changes and removes mounts, checks host ownership and SELinux
 labels, and confirms that starting-folder edits preserve the running container.
@@ -1627,18 +2114,17 @@ afterward.
 ## Conversation recall
 
 Create a disposable sandbox with the fixture port as above, then run
-`tests/integration.py` with `--recall` instead of `--pendant-questions-only`.
+`tests/integration.py` with `--recall`.
 Repeat after changing `options.compaction_recall` to `full`, then `off`, through
 `update --settings-file`. Preserve the other saved options in that file.
 
-The test resumes synthetic compacted history in the installed Pi CLI and Pendant
-worker. It checks retrieval of the original message, tool availability, Full's
+The test resumes synthetic compacted history in the installed Pi CLI. It checks retrieval of the original message, tool availability, Full's
 hints, no hints in Lite, and no approval-review requests for history tools.
 
 The extension and its runtime dependencies are pinned in
 `ai_sandbox_factory/containers/dev/compaction-recall/package-lock.json`.
-Its Node requirement applies to both the container CLI and VS Code's remote
-Node runtime, which Pendant uses. Check both when updating this package.
+The CLI and FrostPi use the container's installed Pi runtime. Verify recall through
+the CLI fixture and the current FrostPi chat workflows when updating it.
 
 ## Sandbox settings requests
 
@@ -1939,21 +2425,39 @@ and Chromium interaction.
 
 ## macOS verification
 
-On a 16 GB M1 with macOS 27 and Podman 6.1.4, container creation, Pi/Pendant,
-browser tools, editor authentication, network isolation and folder permissions passed.
+Run the host-platform, editor and folder suites on macOS, then exercise the
+current shipped FrostPi fixture through the local rootless Podman Machine:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_host_platform test_browser_editor test_folders
+.venv/bin/python tests/frostpi_editor.py --image FACTORY_IMAGE --output /tmp/factory-macos-editor
+```
+
+Use a workspace shared with Podman Machine. Check password login, reopening the
+same saved chat, read-only mounts and browser tools. Closing the launcher must
+preserve a deliberately detached editor; stopping its sandbox must close it.
+
+Historical client-independent baseline: on a 16 GB M1 with macOS 27 and Podman
+6.1.4, container creation, browser tools, editor authentication, network isolation
+and folder permissions passed.
 Podman Machine used four CPU cores and 8 GB RAM.
 
 ## Windows verification
 
-Windows 11, WSL 2.7.10, Ubuntu 26.04, Podman 5.7 and Windows Edge 157;
+Run the same suites inside WSL2 and open the shipped editor in the Windows browser.
+Exercise both a Linux workspace and a Windows-backed workspace, starting-folder
+changes, restricted access to a Windows-local model server, viewer session
+isolation and editor reconnection. Use synthetic model replies for functional
+checks. Keep the results with the tested image and current Windows, WSL, Podman
+and browser versions; historical editor results do not establish current support.
+
+Historical client-independent baseline: Windows 11, WSL 2.7.10, Ubuntu 26.04, Podman 5.7 and Windows Edge 157;
 24 GB assigned to Windows, 12 GB to WSL. The 7 November 2026 run passed:
 
 | Check | Result |
 | --- | --- |
 | Python unit suite | 242 passed on Windows/WSL and Linux |
 | Node unit suite | 24 passed on Windows/WSL |
-| Installed Pi and Pendant | Questions, folder context, permissions, browser tools and Lite recall passed |
-| Windows Edge | Pendant loaded automatically in dark mode; typing worked for WSL and C: workspaces |
 | Editor lifecycle | Restart, password login, HTTPS, Host/Origin checks and anonymous WebSocket rejection passed |
 | Browser viewer | Session isolation, reconnect, key rotation and container-stop cleanup passed |
 | Folder lifecycle | Starting-folder edits, mount removal and read-only changes preserved files and private state |
@@ -2000,10 +2504,9 @@ both containers running and allow a push. The fixture also checks a short custom
 lifetime expires and unlocking for two days restores Git. Bootstrap tests verify configured aliases and the SSH recovery
 instructions enter the managed agent context without host-key material.
 Actual Pi receives that context and runs the status check through
-reviewed escalation with synthetic model replies and no human dialog. Images that
-include Pendant also run its worker through the same check. Both status
+reviewed escalation with synthetic model replies and no human dialog. Status
 and Git are checked with `SSH_AUTH_SOCK` empty.
-Each client also creates a commit through ordinary inner Bash and verifies its
+Pi also creates a commit through ordinary inner Bash and verifies its
 author name and email. Run `tests/test_git_settings.py` and the bootstrap suite
 for identity validation, quoting, local overrides, disabling and repeated startup.
 The TUI identity fixtures cover disabled, populated and error states for creation,
@@ -2042,6 +2545,23 @@ backup on exit.
 
 ## Skill library
 
+The native browser Skills Library uses the existing discovery and snapshot owners:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_skills test_skill_library test_browser_features test_frozen_inputs test_manager_library test_settings_batch test_browser_shell test_skills_ui
+.venv/bin/python tests/browser_manager_skills.py --output /tmp/factory-web-skills
+```
+
+The browser fixture uses a synthetic local Git repository and five real detached
+jobs for discovery, installation, update and exact-entry removal. It checks saved
+source and selection drafts, invalid candidates, filtered selection, reviewed
+commits after a branch advances, grouped narrow layouts, uncertain submission
+recovery across navigation and reload, and preservation of another active draft.
+It creates no sandbox containers and calls no models. Owner regressions cover
+source-alias replacement, actual returned commits, content and permission changes,
+snapshot symlinks, duplicate names, stale reviews, persistence failures and damaged
+discovery records. Run changed harnesses on the minimum and latest supported Python.
+
 `PYTHONPATH=tests .venv/bin/python -m unittest test_skill_library test_skills_ui`
 checks multi-skill import, YAML validation without execution, duplicate names,
 source changes, atomic copies, retained sandbox snapshots and removal. Search tests
@@ -2054,14 +2574,17 @@ and creation/configuration selection at 80×24, 120×40 and 220×50.
 `tests/render_skill_search.py OUTPUT_DIR [--mono]` captures import search, retained
 selections, empty results and validation errors at the same sizes.
 
-Run `.venv/bin/python tests/check_library_skills.py IMAGE` against an existing
-Factory development image to build two synthetic library skills, remove their
-library entries, and check registration in the shipped Pi CLI and Pendant worker.
-It then removes and adds a skill in the client configuration and reopens the same
-saved conversation. A loopback server captures the actual outbound requests and
+Run `.venv/bin/python tests/check_library_skills.py IMAGE --output /tmp/factory-library-runtime`
+against an existing Factory development image with the bundled browser editor.
+It builds two synthetic library skills, removes their Library entries, and checks
+registration in the shipped Pi CLI and FrostPi webview. It then removes and restores
+a managed skill through bootstrap and resumes the same saved conversations.
+A loopback server captures the actual outbound requests and
 returns synthetic replies. The assertions check the updated system-prompt skill
 catalogue, preserved messages and lazy loading of skill bodies in both clients.
-The check uses a disposable image and containers with networking disabled.
+The check uses a disposable image and containers with networking disabled, and
+preserves an independent user skill throughout. The output directory keeps its
+browser screenshot and client diagnostics.
 Use `--local-model-manager PATH` to test an unbuilt dependency checkout.
 
 `tests/test_settings_effects.py` requires an explicit update-effect assessment for
@@ -2687,3 +3210,180 @@ transcript reaches FrostPi's draft without being sent and that provider keys
 are absent from client settings, environment and returned diagnostics. A public
 catalogue response alone does not establish transcription support. Exercise
 both browser recording codecs and WAV where the provider supports them.
+
+## Native web manager prototype
+
+Run the HTTP, private-record and controller regressions with the owning runner:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager test_manager_jobs test_manager_requests test_settings_controls test_settings_requests test_browser_shell test_cli_parity
+npm run lint --prefix ai_sandbox_factory/web_ui
+npm test --prefix ai_sandbox_factory/web_ui
+npm run build --prefix ai_sandbox_factory/web_ui
+```
+
+Run the Python selection on the declared minimum and latest supported Python.
+The tests include real controller startup and same-root attachment, rejected
+singleton takeover, pairing/origin checks, combined preview, revision conflicts
+and failed-write recovery. They do not start sandbox containers.
+
+`tests/browser_manager.py` exercises the built app through Chromium against a
+**disposable saved configuration** named `project-dev`. It changes a private draft,
+reviews three areas, reloads and recovers that exact draft, checks keyboard
+cancellation of discard, and asserts the saved sandbox configuration is unchanged.
+It requires Playwright and its matching Chromium installation. Pass a fresh pairing
+link from the disposable root, never a link to someone’s active editing session:
+
+```sh
+.venv/bin/python tests/browser_manager.py --url "$FACTORY_TEST_PAIR_URL" \
+  --state-root /tmp/factory-web-demo/state --output /tmp/factory-web-browser
+```
+
+The fixture saves screenshots at desktop and narrow widths and reports console
+errors. It explicitly discards only its own draft after testing failure recovery. Use `--browser firefox --smoke` for the focused pairing, inventory, settings and
+narrow-layout smoke. This draft fixture does not exercise Apply or lifecycle.
+See [web manager usage](docs/web-manager.md) for current capabilities.
+
+The navigation regression starts its own controller and uses the built assets:
+
+```sh
+.venv/bin/python tests/browser_manager_navigation.py --output /tmp/factory-web-navigation
+```
+
+It holds a draft save while navigating, rejects that save, retries it and recovers
+the acknowledged draft. It also delivers a settings reply after navigation and
+checks that a failed settings read offers a working retry without replacing the
+current view. Run it on the minimum and latest supported Python, including from
+another directory with a shadow package on `PYTHONPATH`. It starts no containers
+and checks the narrow error layout and browser console.
+
+Native troubleshooting has focused owner and packaged-browser checks:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_diagnostics test_manager
+.venv/bin/python tests/browser_manager_diagnostics.py --image "$FACTORY_TEST_IMAGE" --output /tmp/factory-web-diagnostics
+```
+
+Run the changed harnesses on the minimum and latest supported Python. The browser
+fixture requires an already installed image with `/bin/sh`; it creates and removes
+two labelled containers without building a sandbox or calling a model. It exercises
+the native log helper, stderr, same-name container replacement, stale replies,
+keyboard tabs, narrow navigation and removed-container retry. A private engine
+wrapper then gates only log reads while the real manager stops through its control
+socket and SIGTERM. Both paths must reap the reader. The owner checks force
+cancellation during process creation, lookup and reading, queued disconnect,
+repeated cancellation during cleanup, output-window boundaries and redaction.
+
+Document-search configuration has focused shared-owner and rendered checks:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_document_search_controls test_document_search_ui test_embedding_models test_embedding_routes test_manager test_browser_shell
+.venv/bin/python tests/browser_manager_document_search.py --output /tmp/factory-web-document-search
+```
+
+Run the changed harnesses on the declared minimum and latest supported Python.
+The browser fixture owns a disposable sandbox, applies semantic-search and resource
+changes together, checks the installed embedding environment, and returns to keyword
+search. Controlled catalogue replies exercise stale results, typed-model retention,
+failure and retry without external inference. It checks narrow layout and removes
+its containers after closing the browser and controller. The owner tests separately
+exercise the authenticated catalogue route, fixed provider paths, public versus
+managed lifecycle ownership, and draft autosave while metadata is in flight.
+
+`tests/test_manager_jobs.py` forces admission/retry and receipt-publication races.
+Its child-process helper uses the real detached settings workers while substituting
+only the final synthetic mutation. It kills a waiting supervisor and, separately,
+the batch child between local and root terminal writes. Confirmed steps and exact
+bound completion proofs must survive. It also tests rejected mixed request/web
+authority alongside normal request settlement.
+
+For an unmocked browser-to-worker preference update and result recovery:
+
+```sh
+.venv/bin/python tests/browser_manager_apply.py --output /tmp/factory-manager-apply-check
+```
+
+This creates a fresh saved Codex configuration, changes its next-launch approval
+preference through the real browser and worker, restarts/re-pairs the controller,
+and verifies the root result after deleting only the fixture’s sandbox state.
+It starts no containers and uses no credentials or model calls. This test does
+not establish container replacement or agent-request delivery coverage.
+
+The request suite uses the production receiver, decision owner and delivery
+finalizer. Forced-order tests cover a live worker after a lost startup reply,
+lock continuity, rejected input before handoff, receiver commit with a lost
+reply, and independent execution and delivery failures. Both accepted and
+rejected requests retain manual drafts. For the built browser review and decisions:
+
+```sh
+.venv/bin/python tests/browser_manager_requests.py --output /tmp/factory-manager-request-check
+```
+
+This browser fixture checks multi-area confirmation and rejection through actual
+HTTP routes and request authority, hostile reason text, desktop/narrow layouts
+and draft preservation. It starts no containers and calls no models; its already
+available approval does not establish a runtime-changing installation or replacement.
+
+For a real container-backed request mutation using an existing prepared image:
+
+```sh
+.venv/bin/python tests/browser_manager_runtime.py --image "$FACTORY_TEST_IMAGE" \
+  --output /tmp/factory-manager-runtime-check
+```
+
+This owns a uniquely named disposable workspace and request companion. The
+installed helper submits an installation request; the browser approves it and
+the real worker installs `hello` through APT. The fixture verifies execution,
+receiver delivery, unchanged container identity and a preserved workspace file,
+then removes its containers and request volumes. It uses ordinary Debian package
+repositories and no model or account credentials. It does not test replacement.
+
+For the native browser lifecycle and its owned worker boundaries:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_lifecycle test_manager_jobs test_manager
+.venv/bin/python tests/browser_manager_lifecycle.py --image "$FACTORY_TEST_IMAGE" \
+  --output /tmp/factory-manager-lifecycle-check
+```
+
+The focused suite checks the actual fresh worker command and inherited ownership
+descriptor, supervisor death while a finite child retains the lifecycle lock,
+lost startup acknowledgement, terminal-result write failure, stale review rejection
+and diagnostic redaction. The browser fixture creates a
+fresh saved configuration and selects the supplied prepared image through its
+saved image-reference field. Actual Start reaches readiness; Stop/resume retain
+container identity and a private-home file. Named deletion removes the owned
+containers and volumes while keeping the project, web draft and root job result.
+The fixture also checks the narrow deletion review and cleans its own resources.
+It uses no accounts or model requests. Creation is not covered by it.
+Add `--open-editor` to open the saved browser client from both stopped and running
+sandboxes through their actual workers, then save a Git commit identity in Settings
+and verify it after the reviewed container replacement preserves the private home
+and project. It exercises the existing toolbar,
+installed browser editor and FrostPi composer or empty-session home. This checks a blocked popup without
+minting a code, exactly one intended tab with no opener, and an unpaired public
+navigation that cannot obtain the editor frame. Stop immediately afterward must
+finish without a leaked daemon lifecycle lock. Pairing codes must not appear in
+the saved job history or worker log. Open's focused owner tests also reject
+changed client preferences, root identities and container bindings.
+
+
+### AWS access profile Library
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_aws test_aws_profiles test_manager_library test_manager_skills
+.venv/bin/python tests/browser_manager_aws.py --output /tmp/factory-web-aws
+```
+
+Run the owner checks and browser harness on the minimum and latest supported
+Python. The browser fixture uses actual authenticated HTTP, native detached
+profile saves and recoverable drafts. It covers create/edit/duplicate, stale
+edit rejection, lost admission replies, exact retry, navigation, unavailable
+selected targets and narrow layouts. The multi-target preview uses the native
+producer with a simulated prepared-client measurement; it makes no AWS calls.
+
+Owner checks exercise the real native preview and saved-job boundaries, with
+an autospecced update operation. They force recreated targets, changed settings
+and installation state, partial results, stale recovery readers, post-handoff
+errors and lost save results. Native AWS access and companion tests remain the
+separate enforcement checks for role assumption and signed operations.

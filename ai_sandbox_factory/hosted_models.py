@@ -1,5 +1,5 @@
 """Configure native Pi models through the isolated inference companion."""
-from . import activity, runtime_context, model_providers
+from . import activity, runtime_context, model_providers, operation_locks
 import copy
 import json
 from pathlib import Path
@@ -11,6 +11,10 @@ PROVIDERS = {'openrouter': 'OpenRouter', 'together': 'Together', 'huggingface': 
              'amazon-bedrock': 'AWS Bedrock'}
 ENDPOINTS = {'openrouter': 'https://openrouter.ai/api/v1', 'together': 'https://api.together.xyz/v1',
              'huggingface': 'https://router.huggingface.co/v1'}
+
+
+class ModelSelectionRejected(ValueError):
+    """The installed helper rejected a selection before changing model files."""
 
 
 def validate(value):
@@ -80,7 +84,7 @@ def request(config, action, **values):
         result = subprocess.run([config['engine'], 'exec', '-i', dev,
                                  'node', '--input-type=module', '-e', script],
                                 input=json.dumps({'action': action, **values}), text=True,
-                                capture_output=True, timeout=65)
+                                capture_output=True, timeout=65, **operation_locks.engine_child(config['name']))
     except subprocess.TimeoutExpired as error:
         raise ValueError(f'Model operation {action} in {dev} timed out after {error.timeout} seconds. '
                          + model_providers.diagnostic(error.stderr or error.stdout or '')
@@ -93,7 +97,8 @@ def request(config, action, **values):
         except (ValueError, TypeError):
             failed = None
         detail = failed.get('error') if isinstance(failed, dict) else None
-        raise ValueError(f'Model operation {action} in {dev} exited with status {result.returncode}: '
+        failure = ModelSelectionRejected if isinstance(failed, dict) and failed.get('rejected_before_write') is True else ValueError
+        raise failure(f'Model operation {action} in {dev} exited with status {result.returncode}: '
                          + (model_providers.diagnostic(str(detail) if detail else result.stderr or result.stdout)
                             or 'The container command returned no diagnostic output.')
                          + ' Check the reported cause and retry.')
@@ -193,7 +198,7 @@ def remove(config, state, provider):
     request(updated, 'remove', provider=provider)
 
 
-def select(config, provider, model, deployment='', profile_id='', test=False):
+def select(config, provider, model, deployment='', profile_id='', test=False, expected_selection=None):
     if provider == 'azure' and not deployment:
         raise ValueError('Enter the Azure deployment name for this model.')
     if profile_id:
@@ -203,4 +208,5 @@ def select(config, provider, model, deployment='', profile_id='', test=False):
             parts = profile_id.split(':', 5)
             if len(parts) != 6 or parts[2] != 'bedrock' or parts[3] != config.get('hosted_connections', {}).get(provider, {}).get('region'):
                 raise ValueError('The profile ARN must use the configured AWS region.')
-    return request(config, 'test' if test else 'select', provider=provider, model=model, deployment=deployment, profile_id=profile_id)
+    return request(config, 'test' if test else 'select', provider=provider, model=model, deployment=deployment, profile_id=profile_id,
+                   **({'expectedSelection': expected_selection} if expected_selection is not None else {}))

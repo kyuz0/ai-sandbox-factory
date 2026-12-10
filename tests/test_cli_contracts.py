@@ -17,8 +17,17 @@ from test_cli_management import CliCase
 
 class CliContracts(CliCase):
     def test_browser_controls_discovery_and_package_preview_are_read_only(self):
-        from ai_sandbox_factory import settings_controls
+        from ai_sandbox_factory import model_providers, registry, settings_controls
         state = self.sandbox()
+        source = self.root/'provider-source'
+        source.mkdir()
+        (source/'provider.json').write_text(json.dumps({'name':'fixture','entry':'adapter.mjs',
+            'settings':{'model':{'type':'text','default':'m1'}}}))
+        (source/'adapter.mjs').write_text('export async function run(){return {state:"ready",message:"Synthetic fixture"}}\n')
+        registry.add('provider','fixture',str(source))
+        config=json.loads((state/'config.json').read_text())
+        config['model_providers']=model_providers.prepare({'fixture':{'model':'m1'}},state)
+        (state/'config.json').write_text(json.dumps(config))
         before = self.tree(state)
         with patch.object(sandbox, 'run') as engine:
             result, _ = self.json_ok('show','demo','--section','controls')

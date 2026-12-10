@@ -6,6 +6,27 @@ Read `README.md` and `TESTING.md`. For package work, use `docs/profiles.md`,
 
 ## Task completion
 
+HARD GATE — no commit or push before the basic user workflows have passed
+locally through their actual entry points. Exercise New, Start, Open from both
+stopped and running states with the saved client, save Settings, Stop and Delete
+using owned disposable fixtures. Test the shipped browser controls and fresh
+worker subprocesses with their real startup, admission and result handoffs.
+Direct calls to already-imported worker functions, mocked lifecycle operations,
+module imports, builds and remote CI do not satisfy this gate. Preserve user
+sandboxes and data; never use them as disposable test fixtures. Record the exact
+source and completed results before committing. Only the owner's explicit prior
+permission naming this gate and scope can waive it; no agent may bypass it.
+
+HARD GATE — finish the complete assigned scope. Feedback, corrections and new
+questions steer ongoing work; they never authorize abandoning, silently
+deferring or marking unfinished implementation or verification complete. Keep
+every unfinished item and its remaining checks active. Continue until all
+assigned requirements are implemented and tested, unless the owner explicitly
+orders a stop or changes the scope. Record specific external blockers and
+continue unaffected work. Do not turn feedback into a side project that replaces
+the assignment. Only the owner's explicit instruction can waive this completion
+gate; an agent, reviewer, time estimate or quota assumption cannot waive it.
+
 Keep an explicit list of assigned tasks and their remaining checks. A new question
 or side task does not cancel unfinished work: answer briefly, record follow-up work,
 and finish the active task unless the user explicitly changes priorities. Before
@@ -106,6 +127,77 @@ between semantic groups and padding within each group. Keep help text with the
 control it explains; the next setting must not appear attached to that help text.
 Preserve these boundaries in collapsed and expanded views, and check rendered
 layouts at the supported terminal sizes.
+
+HARD GATE — apply established accessible interaction patterns to every browser
+component and consult the relevant primary design-system guidance before editing
+it. Dialog titles and Close or Cancel controls must remain visible while long
+content scrolls independently. Scrolling the whole dialog so its only exit leaves
+the viewport is forbidden. Exercise top, middle and bottom scroll positions,
+keyboard dismissal and focus return at desktop, tablet and narrow widths.
+Nonblocking action/error notifications must have an accessible dismiss control.
+Dismissal hides the notice only: retain jobs, diagnostics, drafts, receipts and
+uncertain-operation safeguards. Do not revive a dismissed unchanged notice on
+polling. No commit or push may contain these forbidden patterns; only the owner's
+explicit prior permission naming this gate and scope may authorize an exception.
+
+HARD GATE — browser interfaces must use compact, consistent typography and
+content-sized controls. Use the shared type scale (14–16 px body text and
+24–32 px page titles), bounded short inputs and responsive columns for related
+fields. Keep optional configuration in named disclosures with current-value
+summaries; preserve edits when collapsed. Do not repeat a section title inside
+itself. Secondary actions belong in a bounded, keyboard-accessible popover,
+never an inline expansion that changes table geometry. Action groups must fit
+their row, details view or footer; secondary actions align left and the main
+action right.
+Status text must not strand buttons between those groups. Use plain language
+for messages. Label unsuccessful stopped jobs Failed; preserve uncertain effects
+in the native outcome and explain them in Details. An explicit Open click after
+a finished failure starts a new attempt; active or unconfirmed submissions keep
+their exact identity, and polling never repeats an operation. Open should open the
+saved client directly, with progress and actionable errors. Reserve confirmation
+and full consequence reviews for decisions that require them; keep container
+identifiers and diagnostics in Troubleshooting.
+Use buttons for actions such as Add provider; disclosures only reveal existing
+content or contextual help. Adding an item must expose its editable controls,
+move keyboard focus into that group and retain its draft through navigation.
+Keep a provider's controls and help together; use spacing between groups rather
+than horizontal rules through related content.
+Use tabs for related peer content views, with a visibly attached content panel,
+selected state, keyboard navigation and accessible tab/panel relationships.
+Reserve buttons for actions and links for navigation. Use compact lists or tables
+for collections users scan, search or compare; do not turn long descriptions into
+walls of equal-height cards. Growing collections need search, result counts and
+bounded paging. Keep descriptions, source URLs, local paths and revision details
+available through an accessible Details dialog or expansion. Filtering, paging
+and closing details must preserve drafts, selections and pending operations.
+Settings accordions use distinct bordered panel surfaces, padded contents and a
+neutral grey header background with a gold side accent so their titles and boundaries remain clear in both
+collapsed and expanded states. Retain compact type, visible focus and summaries;
+do not return to bare separator lines between ungrouped fields.
+Use `browser_assets/settings-categories.json` for category names and ordering in
+terminal and browser forms. The Sandbox identity preamble may precede categories;
+the available categories must retain their shared relative order in creation,
+editing and review. Do not introduce a separately ordered frontend list.
+For every changed browser component, exercise its real entry point with realistic
+long content, multiple records, desktop/tablet/narrow widths, keyboard operation
+and the affected loading/error states. Check current rectangles for containment,
+non-overlap, menu dismissal and footer clearance. Use shared geometry checks;
+do not replace rendered evidence with CSS-string assertions or a successful build.
+
+HARD GATE — assess UI impact for every change and pass every applicable item in
+the [mandatory UI checklist](docs/web-ui-design.md#mandatory-change-checklist)
+for every affected view before reporting completion or publishing. Repeated
+records MUST use compact lists or tables, including Jobs; expanded record cards
+are forbidden. Job and step status must be immediately recognizable through
+an icon and plain-language text as well as color. Completed work uses a green
+check; failed, running, queued, uncertain and cancelled work remain distinct.
+Only the owner's explicit prior permission naming the gate and affected scope
+can authorize an exception. Agent judgment, model reviews, passing builds,
+deadlines and general release authorization cannot waive these gates. A failed
+item requires a fix, not a weaker assertion. Record evidence for passed items
+and a concrete reason for genuinely inapplicable items; inapplicability is not
+an exception. Use focused local checks and existing verification. Do not add CI
+jobs, broaden campaigns or invent infrastructure to enforce this checklist.
 
 HARD GATE — preserve information hierarchy across interfaces and iterations.
 Keep or improve existing sections, subcategories, ordering and group selection;
@@ -257,6 +349,20 @@ native tool activation and formatting when wrapping execution.
 
 ## Async work and test isolation
 
+HARD GATE — validate declared test dependencies in a fresh environment before
+publishing changes or starting expensive verification. Install only the project's
+`test` extra, then run the existing preflight, including full test discovery.
+An ambient development environment or an ad-hoc dependency installation is not
+evidence that the declared setup works. Missing imports and empty discovery must
+stop preflight before selected tests, test shards or image builds run. Correct
+the declared dependencies or fixture contract; do not weaken collection or add
+manual package installs to hide the failure. Only the owner's explicit permission
+can waive this gate. Reuse the existing preflight jobs; do not add CI jobs.
+Before pushing a release candidate, run the complete Python suite locally through
+the existing geometry runner on the declared minimum and latest Python, using
+the declared test setup. Focused checks do not replace this final suite. Remote
+CI confirms that candidate; it must not be the first execution of its Python tests.
+
 - Test runners must own their imports and default discovery independently of the
   caller's working directory or installed checkout. Empty discovery and empty
   selected shards are failures, not successful validation. Exercise each public
@@ -291,7 +397,9 @@ native tool activation and formatting when wrapping execution.
 
 - Verify changed test harnesses on the declared minimum and latest stable Python before publishing.
   Mock shared operation boundaries with their real signatures, including keyword-only
-  parameters, and keep a permitted call through the actual entry point. Arrange a
+  parameters. Create an autospec once from the real owner; change that fixture's
+  return value or side effect instead of trying to autospec an already mocked owner.
+  Keep a permitted call through the actual entry point. Arrange a
   rendered control's initial value explicitly so the tested action really changes it.
   When changing a form or review contract, update affected fixture request shapes,
   job stage receipts and navigation assumptions together. Keep focused component
@@ -325,10 +433,17 @@ native tool activation and formatting when wrapping execution.
   registration order; two entries can accidentally match sorted storage order.
   Keep live enrollment tokens out of fixture assertion diagnostics.
   Browser command fixtures must verify the focused palette and selected label
-  before keyboard acceptance. A disappearing menu succeeds only when the
+  before keyboard acceptance. When stubbing or restoring browser functions,
+  use block-bodied `page.evaluate` callbacks that return no function value;
+  Playwright can invoke a bare function-valued expression. Check that restoration
+  itself creates no navigation or popup before observing the intended action.
+  A disappearing menu succeeds only when the
   intended result is independently observed. Force moving options, completed
   navigation, lost focus and wrong selection in regressions; do not force-click
   an unstable option or send Enter to an unrelated control.
+  Scope retries to their intended form or global recovery notice. A saved receipt
+  can expose global recovery before the original request settles; wait for that
+  request's failure before testing the originating form's retry.
   A new chat title confirms selection, not a ready Pi process. Wait for the
   selected runtime's ready status before sending fixture prompts. Force the
   title and empty editor to appear before readiness in a regression. Match the
@@ -529,6 +644,20 @@ native tool activation and formatting when wrapping execution.
 ## Terminal layout and navigation
 
 ### Relevance and cognitive load
+
+- HARD GATE — assess cognitive load in every browser view and menu. Show the
+  current selection and controls relevant to the user's present decision. Keep
+  unused providers, inactive-feature settings, advanced choices and reference
+  material behind clearly named Add, Configure or disclosure controls. Compare
+  with the terminal workflow; opening a section is not permission to dump all
+  unselected alternatives into it. Hiding content must preserve drafts and saved
+  choices. Required consequences, blocking errors and the primary next action
+  remain discoverable. Record rendered evidence for the applicable states and
+  widths in the existing mandatory checklist; do not add CI infrastructure.
+- HARD GATE — failed Review and other explicit form actions must reveal their
+  error and move keyboard focus to it, even when the same error repeats. An error
+  above the viewport with no automatic reveal is forbidden. Preserve the form
+  and diagnostic; passive refresh and autosave must not steal editing focus.
 
 - HARD GATE — keep review forms to the current choices and concise summaries.
   Put background explanations and lifecycle reference text behind a nearby

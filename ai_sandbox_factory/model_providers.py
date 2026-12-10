@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 import shutil
+import secrets
+import tempfile
 from subprocess import PIPE
 from urllib.parse import quote
 from . import registry
@@ -25,7 +27,7 @@ def diagnostic(text, secret=None):
     return ''.join(c for c in text if c.isprintable() or c in '\n\t').strip()
 
 
-def prepare(values, state, *, saved=(), refresh=False):
+def prepare(values, state, *, saved=(), refresh=False, expected=None):
     from . import sandbox
 
     if not isinstance(values, dict):
@@ -50,7 +52,8 @@ def prepare(values, state, *, saved=(), refresh=False):
         package = {"name": name, "path": str(source), "digest": sandbox.tree_digest(source)}
         if use_saved and previous.get('imported_setup'):
             package.update(imported_setup=True, portable_files=True)
-        snapshot = sandbox.snapshot_profile(package, state)
+        snapshot = (_reviewed_snapshot(package, state, expected[name]) if expected and name in expected
+                    else sandbox.snapshot_profile(package, state))
         result.append(dict(snapshot, settings=settings, manifest=info))
     return result
 
@@ -143,6 +146,7 @@ def configure(config, state, action="refresh", provider=None, secret=None, *, lo
         rows = [r for r in rows if r["name"] == provider]
     if not rows:
         raise ValueError("No matching provider is enabled")
+    results = []
     for row in rows:
         if row["name"] == "local" and not config.get("local_model_ports"):
             log(f"Select host model ports in {LOCAL_MODELS_PATH}.")
@@ -184,6 +188,12 @@ def configure(config, state, action="refresh", provider=None, secret=None, *, lo
         except json.JSONDecodeError as error:
             raise ValueError(f'{row["name"]}: {action} returned invalid JSON at line {error.lineno}, '
                              f'column {error.colno} ({error.msg}).') from None
+        if (not isinstance(response, dict) or response.get('state') not in ('ready', 'offline', 'needs-auth', 'error')
+                or not isinstance(response.get('message'), str)):
+            detail = (f'Expected a JSON object, received {type(response).__name__}.' if not isinstance(response, dict) else
+                      f'Received state {str(response.get("state"))[:100]!r} and a {type(response.get("message")).__name__} message.')
+            raise ValueError(f'{row["name"]}: {action} returned an unsupported adapter result. {diagnostic(detail, secret)} '
+                             'The result must contain a ready, offline, needs-auth or error state and a message. Check the installed adapter before retrying.')
         message = (
             row["name"]
             + ": "
@@ -194,3 +204,129 @@ def configure(config, state, action="refresh", provider=None, secret=None, *, lo
         if response.get("state") == "error":
             raise ValueError(message)
         log(diagnostic(message, secret))
+        results.append({'provider': row['name'], 'state': response['state'], 'message': diagnostic(response['message'], secret)})
+    return results
+
+
+def selected_settings(config):
+    return {row['name']: dict(row.get('settings', {})) for row in config.get('model_providers', [])}
+
+
+def source(config, name):
+    """Applied packages keep their saved version, even after a Library update."""
+    from . import sandbox
+    previous = next((row for row in config.get('model_providers', []) if row['name'] == name), None)
+    if previous:
+        return Path(previous['path']), previous['manifest'], previous['digest']
+    path = registry.resolve('provider', name)
+    return path, registry.manifest('provider', path), sandbox.tree_digest(path)
+
+
+def package_revision(path, digest, *, portable=False):
+    from . import sandbox
+    try:
+        layout = sandbox.build_context_digest(path, portable=portable)
+    except (OSError, ValueError):
+        # Missing or damaged applied packages must still be removable.
+        layout = 'unreadable'
+    return digest + ':' + layout
+
+
+def _reviewed_snapshot(package, state, expected):
+    """Publish verified bytes without replacing an older cached snapshot."""
+    from . import sandbox
+    portable = package.get('portable_files', False)
+    with tempfile.TemporaryDirectory(prefix='.provider-', dir=state) as temporary:
+        staged = Path(temporary) / 'package'
+        shutil.copytree(package['path'], staged,
+                        ignore=None if portable else shutil.ignore_patterns('.git', '__pycache__'))
+        if package_revision(staged, sandbox.tree_digest(staged), portable=portable) != expected:
+            raise ValueError(f'Provider plugin {package["name"]!r} changed while copying its reviewed files. Review its package again before applying.')
+        parent = Path(state) / 'profiles'
+        if portable:
+            destination = parent / (package['digest'] + '-' + sandbox.build_context_digest(staged, portable=True, all_permissions=True))
+        else:
+            destination = sandbox.snapshot_destination(staged, parent, package['digest'])
+        if destination.exists() or destination.is_symlink():
+            try:
+                matches = package_revision(destination, sandbox.tree_digest(destination), portable=portable) == expected
+            except (OSError, ValueError):
+                matches = False
+            if matches:
+                return {**package, 'path': str(destination)}
+            destination = destination.with_name(destination.name + '-reviewed-' + secrets.token_hex(8))
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        staged.rename(destination)
+        return {**package, 'path': str(destination)}
+
+
+def public_endpoint(value, label):
+    if any(marker in value for marker in ('@', '?', '#')):
+        raise ValueError(f'{label} cannot be saved with URL credentials, a query string or a fragment. '
+                         'Keep credentials in the separate key controls; replace the endpoint or disable the plugin. Your current text stays in this tab.')
+
+
+def validate_public_settings(name, manifest, settings):
+    """Check the receiving adapter's declared public fields before review storage."""
+    specs = manifest.get('settings', {})
+    if (not isinstance(settings, dict) or settings.keys() - specs.keys()
+            or any(not isinstance(value, str) or specs[key]['type'] == 'secret' for key, value in settings.items())):
+        raise ValueError(f'Provider plugin {name!r} contains undeclared or private settings. Use its separate credential controls, or disable the plugin before reviewing.')
+    for key, spec in specs.items():
+        if spec.get('network'):
+            public_endpoint(settings.get(key, spec.get('default', '')), name + ': ' + spec.get('label', key))
+
+
+def check_expected(config, changes, *, prepared=None):
+    """Keep reviewed package identities through admission and native staging."""
+    if 'expected_model_providers' not in changes:
+        return
+    expected = changes['expected_model_providers']
+    choices = changes.get('model_providers')
+    if (not isinstance(expected, dict) or not isinstance(choices, dict) or expected.keys() - choices.keys()
+            or any(not isinstance(key, str) or not isinstance(value, str) for key, value in expected.items())):
+        raise ValueError('Reviewed provider versions must map selected plugin names to their package digests. Reopen Model Providers.')
+    from . import sandbox
+    for name, revision in expected.items():
+        try:
+            if prepared is None:
+                path, _, _ = source(config, name)
+                row = next((row for row in selections(config) if row['name'] == name), {})
+            else:
+                row = next(row for row in prepared if row['name'] == name)
+                path = Path(row['path'])
+            if not path.is_dir():
+                raise ValueError(f'Saved package folder {str(path)!r} is missing or is not a directory')
+            actual = sandbox.tree_digest(path) + ':' + sandbox.build_context_digest(path, portable=row.get('portable_files', False))
+        except (OSError, ValueError, StopIteration) as error:
+            raise ValueError(f'Cannot verify reviewed provider plugin {name!r}: {error}. Restore its saved package or disable the plugin, then review again.') from error
+        if actual != revision or revision.endswith(':unreadable'):
+            raise ValueError(f'Provider plugin {name!r} changed after review. Reopen its settings and review the current package before applying. No replacement was started.')
+
+
+def network_changes(config, state, changes):
+    """Add required destinations only after all independent edits are merged."""
+    if 'model_providers' not in changes and not (changes.get('network') == 'allowlist' and config.get('network') != 'allowlist'):
+        return changes
+    from . import sandbox
+    values = changes.get('model_providers', selected_settings(config))
+    if not isinstance(values, dict) or any(not isinstance(settings, dict) for settings in values.values()):
+        raise ValueError('Provider choices must map installed provider names to nonsecret settings objects. Reopen Model Providers.')
+    saved = {row['name']: row for row in selections(config)}
+    rows = [{'name': name, 'manifest': saved[name]['manifest'] if name in saved else source(config, name)[1], 'settings': settings}
+            for name, settings in values.items() if name != 'local']
+    for row in rows:
+        validate_public_settings(row['name'], row['manifest'], row['settings'])
+    if changes.get('network', config.get('network', 'allowlist')) != 'allowlist':
+        return changes
+    text = changes.get('allowlist', (Path(state) / 'allowlist.txt').read_text())
+    rules = sandbox.parse_rules(text)
+    added = []
+    for rule in sandbox.parse_rules('\n'.join(required_rules(rows))):
+        if rule not in rules:
+            rules.append(rule)
+            added.append(f'{rule[0]}:{rule[1]}')
+    result = {**changes}
+    if added:
+        result['allowlist'] = text + ('\n' if text and not text.endswith('\n') else '') + '\n'.join(added)
+    return result

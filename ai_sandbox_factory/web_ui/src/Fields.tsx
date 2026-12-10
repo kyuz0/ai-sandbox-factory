@@ -1,0 +1,836 @@
+import { ChevronDown } from "lucide-react";
+import {
+	Fragment,
+	type ReactNode,
+	useEffect,
+	useId,
+	useRef,
+	useState,
+} from "react";
+import { CollectionTable } from "./CollectionTable";
+import { DirectoryPicker } from "./DirectoryPicker";
+import { EmbeddingModels } from "./EmbeddingModels";
+import { FolderGrants } from "./FolderGrants";
+import {
+	editable,
+	equal,
+	flatten,
+	folderRows,
+	selectedMembers,
+	settingsRows,
+} from "./forms";
+import { SettingRows } from "./SettingRows";
+import { SpeechModels } from "./SpeechModels";
+import type { Control, Field, Value, Values } from "./types";
+
+function MultiField({
+	field,
+	value,
+	onChange,
+}: {
+	field: Field;
+	value: string[];
+	onChange: (value: Value) => void;
+}) {
+	const [filter, setFilter] = useState("");
+	const choices = field.choices || [];
+	const groups = field.groups?.length
+		? field.groups
+		: [
+				{
+					id: "all",
+					label: field.label,
+					values: choices.map(([, key]) => key),
+				},
+			];
+	const visible = choices.filter(([label]) =>
+		label.toLocaleLowerCase().includes(filter.toLocaleLowerCase()),
+	);
+	return (
+		<fieldset className="multi-field">
+			<legend>{field.label}</legend>
+			{choices.length > 8 ? (
+				<input
+					aria-label={`Search ${field.label}`}
+					placeholder={`Search ${field.label.toLowerCase()}…`}
+					value={filter}
+					onChange={(event) => setFilter(event.target.value)}
+				/>
+			) : null}
+			<p className="field-help">{value.length} selected</p>
+			{groups.map((group) => {
+				const members = visible.filter(([, key]) => group.values.includes(key));
+				if (!members.length) return null;
+				const selected = group.values.filter((key) =>
+					value.includes(key),
+				).length;
+				return (
+					<div className="choice-group" key={group.id}>
+						<details>
+							<summary>
+								<ChevronDown size={18} />
+								<span>
+									{group.label}
+									<small>
+										{selected} of {group.values.length} selected
+									</small>
+								</span>
+							</summary>
+							<div className="group-options">
+								{members.map(([label, key]) => (
+									<label className="check-choice" key={key}>
+										<input
+											type="checkbox"
+											checked={value.includes(key)}
+											onChange={(event) =>
+												onChange(
+													selectedMembers(value, [key], event.target.checked),
+												)
+											}
+										/>
+										<span>{label}</span>
+									</label>
+								))}
+							</div>
+						</details>
+						<div className="group-actions">
+							<button
+								type="button"
+								className="text-button"
+								onClick={() =>
+									onChange(selectedMembers(value, group.values, true))
+								}
+							>
+								Select all
+							</button>
+							<button
+								type="button"
+								className="text-button"
+								onClick={() =>
+									onChange(selectedMembers(value, group.values, false))
+								}
+							>
+								Clear
+							</button>
+						</div>
+					</div>
+				);
+			})}
+			{!visible.length ? (
+				<p>No matching choices. Your selections are kept.</p>
+			) : null}
+		</fieldset>
+	);
+}
+
+function FieldInput({
+	field,
+	value,
+	values,
+	onChange,
+}: {
+	field: Field;
+	value: Value;
+	values: Values;
+	onChange: (value: Value) => void;
+}) {
+	const id = useId();
+	const [browsing, setBrowsing] = useState(false);
+	if (
+		field.visible_when &&
+		Object.entries(field.visible_when).some(
+			([key, expected]) => values[key] !== expected,
+		)
+	)
+		return null;
+	if (!editable(field) && !(field.type === "password" && field.secret))
+		return (
+			<p className="field-help">
+				{field.label}: configure credentials in the terminal manager.
+			</p>
+		);
+	const disabled = Boolean(field.depends && !values[field.depends]);
+	if (field.type === "rows" && field.row_kind === "folders")
+		return (
+			<fieldset
+				className="field"
+				data-field={field.key}
+				data-field-type={field.type}
+				aria-describedby={field.help ? `${id}-help` : undefined}
+			>
+				<legend>{field.label}</legend>
+				<FolderGrants
+					rows={folderRows(value) ? value : []}
+					onChange={onChange}
+				/>
+				{field.help ? (
+					<p className="field-help" id={`${id}-help`}>
+						{field.help}
+					</p>
+				) : null}
+			</fieldset>
+		);
+	if (field.type === "rows" && field.columns?.length)
+		return (
+			<fieldset
+				className="field"
+				data-field={field.key}
+				data-field-type={field.type}
+				aria-describedby={field.help ? `${id}-help` : undefined}
+			>
+				<legend>{field.label}</legend>
+				<SettingRows
+					field={field}
+					rows={settingsRows(value) ? value : []}
+					onChange={onChange}
+				/>
+				{field.help ? (
+					<p className="field-help" id={`${id}-help`}>
+						{field.help}
+					</p>
+				) : null}
+			</fieldset>
+		);
+	if (field.type === "multi")
+		return (
+			<MultiField
+				field={field}
+				value={
+					Array.isArray(value) &&
+					value.every((item) => typeof item === "string")
+						? (value as string[])
+						: []
+				}
+				onChange={onChange}
+			/>
+		);
+	return (
+		<div
+			className={`field ${disabled ? "field-disabled" : ""}`}
+			data-field={field.key}
+			data-field-type={field.type}
+		>
+			{field.type === "checkbox" ? (
+				<label className="toggle-label" htmlFor={id}>
+					<input
+						id={id}
+						aria-describedby={field.help ? `${id}-help` : undefined}
+						type="checkbox"
+						role="switch"
+						aria-checked={Boolean(value)}
+						checked={Boolean(value)}
+						disabled={disabled}
+						onChange={(event) => onChange(event.target.checked)}
+					/>
+					<span>{field.label}</span>
+				</label>
+			) : (
+				<>
+					<label htmlFor={id}>{field.label}</label>
+					{field.type === "select" ? (
+						<select
+							id={id}
+							aria-describedby={field.help ? `${id}-help` : undefined}
+							value={String(value)}
+							disabled={disabled}
+							onChange={(event) => onChange(event.target.value)}
+						>
+							{!(field.choices || []).some(
+								([, key]) => key === String(value),
+							) ? (
+								<option value={String(value)}>Saved choice unavailable</option>
+							) : null}
+							{(field.choices || []).map(([label, key]) => (
+								<option key={key} value={key}>
+									{label}
+								</option>
+							))}
+						</select>
+					) : field.type === "textarea" ? (
+						<textarea
+							id={id}
+							aria-describedby={field.help ? `${id}-help` : undefined}
+							value={String(value)}
+							disabled={disabled}
+							rows={3}
+							onChange={(event) => onChange(event.target.value)}
+						/>
+					) : (
+						<input
+							id={id}
+							aria-describedby={field.help ? `${id}-help` : undefined}
+							type={field.type === "password" ? "password" : "text"}
+							autoComplete={
+								field.type === "password" ? "new-password" : undefined
+							}
+							value={String(value)}
+							disabled={disabled}
+							onChange={(event) => onChange(event.target.value)}
+						/>
+					)}
+				</>
+			)}
+			{field.help ? (
+				<p className="field-help" id={`${id}-help`}>
+					{field.help}
+				</p>
+			) : null}
+			{field.browse ? (
+				<button
+					type="button"
+					className="text-button"
+					aria-label={`Browse for ${field.label}`}
+					disabled={disabled}
+					onClick={() => setBrowsing(true)}
+				>
+					Browse {field.browse.mode === "file" ? "file" : "folder"}…
+				</button>
+			) : null}
+			{browsing ? (
+				<DirectoryPicker
+					initial={String(value)}
+					within={field.browse?.within}
+					mode={field.browse?.mode}
+					onCancel={() => setBrowsing(false)}
+					onSelect={(selected) => {
+						onChange(selected);
+						setBrowsing(false);
+					}}
+				/>
+			) : null}
+		</div>
+	);
+}
+
+function FieldGroup({
+	group,
+	children,
+	changed = false,
+}: {
+	changed?: boolean;
+	group: NonNullable<Control["groups"]>[number];
+	children: ReactNode;
+}) {
+	const [open, setOpen] = useState(group.collapsed === false || changed);
+	return (
+		<details
+			className="expand-group"
+			open={open}
+			onToggle={(event) => setOpen(event.currentTarget.open)}
+		>
+			<summary>
+				<ChevronDown size={18} />
+				{group.label}
+			</summary>
+			<div className="accordion-body">{children}</div>
+		</details>
+	);
+}
+
+export function ControlFields({
+	control,
+	sandbox,
+	edits,
+	onChange,
+	showHeading = true,
+}: {
+	control: Control;
+	sandbox?: { name: string; instance: string };
+	edits: Record<string, Values>;
+	onChange: (section: string, key: string, value: Value) => void;
+	showHeading?: boolean;
+}) {
+	const searchModes =
+		control.id === "web-search"
+			? ([
+					["Automatic fallback", "auto"],
+					...flatten(control.children || [])
+						.filter(
+							(child) =>
+								child.id.startsWith("search-provider:") &&
+								(edits[child.id]?.included ?? !child.action),
+						)
+						.map((child) => [
+							`Only ${child.label}`,
+							child.id.slice("search-provider:".length),
+						]),
+				] as [string, string][])
+			: undefined;
+	const values: Values = Object.fromEntries(
+		control.fields.map((field) => [
+			field.key,
+			edits[control.id]?.[field.key] ?? field.value,
+		]),
+	);
+	const grouped = new Set(
+		control.fields.filter((field) => field.group).map((field) => field.group),
+	);
+	const [choosingProvider, setChoosingProvider] = useState(false);
+	const providerPicker = useRef<HTMLDivElement>(null);
+	const providerChooser = useRef<HTMLElement>(null);
+	const providerAdd = useRef<HTMLButtonElement>(null);
+	const providerChooserId = useId();
+	const [providerFocus, setProviderFocus] = useState("");
+	const [editingProvider, setEditingProvider] = useState("");
+	const [editingConnector, setEditingConnector] = useState("");
+	const connectorTrigger = useRef<HTMLButtonElement | null>(null);
+	useEffect(() => {
+		if (choosingProvider)
+			providerChooser.current
+				?.querySelector<HTMLInputElement>('input[type="search"]')
+				?.focus();
+	}, [choosingProvider]);
+	useEffect(() => {
+		const current = control.children?.find(
+			(child) => child.id === editingProvider,
+		);
+		if (
+			current &&
+			!(
+				edits[current.id]?.enabled ??
+				current.fields.find((field) => field.key === "enabled")?.value
+			)
+		) {
+			setEditingProvider("");
+			providerAdd.current?.focus();
+		}
+	}, [control.children, edits, editingProvider]);
+	useEffect(() => {
+		if (!providerFocus) return;
+		const target = Array.from(
+			providerPicker.current?.querySelectorAll<HTMLElement>("[data-control]") ||
+				[],
+		).find((element) => element.dataset.control === providerFocus);
+		if (target) {
+			Array.from(
+				target.querySelectorAll<HTMLElement>(
+					"input, select, textarea, button, summary",
+				),
+			)
+				.find(
+					(element) =>
+						element.getClientRects().length > 0 &&
+						!element.matches(":disabled"),
+				)
+				?.focus();
+			setProviderFocus("");
+		}
+	}, [providerFocus]);
+	const visibleFields = (items: Field[]) =>
+		items.filter((field) => {
+			if (
+				control.id.startsWith("search-provider:") &&
+				values.included === false &&
+				field.key !== "included"
+			)
+				return false;
+			let dependency = field.depends;
+			const visited = new Set<string>();
+			while (dependency) {
+				if (!values[dependency] || visited.has(dependency)) return false;
+				visited.add(dependency);
+				dependency = control.fields.find(
+					(item) => item.key === dependency,
+				)?.depends;
+			}
+			return true;
+		});
+	const fields = (items: Field[]) =>
+		visibleFields(items).map((field) => (
+			<Fragment key={field.key}>
+				<FieldInput
+					field={
+						field.key === "search_mode" && searchModes
+							? { ...field, choices: searchModes }
+							: field
+					}
+					value={values[field.key]}
+					values={values}
+					onChange={(value) => onChange(control.id, field.key, value)}
+				/>
+				{field.key === "voice_input_model" && values.voice_input ? (
+					<SpeechModels
+						values={values}
+						onSelect={(id) => onChange(control.id, field.key, id)}
+					/>
+				) : null}
+				{field.key === "knowledge_embedding_model" &&
+				values.knowledge_embedding === "endpoint" &&
+				control.embedding_providers?.includes(
+					String(values.knowledge_embedding_provider),
+				) &&
+				sandbox ? (
+					<EmbeddingModels
+						values={values}
+						name={sandbox.name}
+						instance={sandbox.instance}
+						onSelect={(id) => onChange(control.id, field.key, id)}
+					/>
+				) : null}
+				{field.key === "prompt_choice" &&
+				control.prompt_previews &&
+				(values.prompt_choice ?? field.value) !== "custom" ? (
+					control.prompt_previews[
+						String(values.prompt_choice ?? field.value)
+					] ? (
+						<div className="prompt-preview">
+							<h4>
+								Selected instructions ·{" "}
+								{
+									control.prompt_previews[
+										String(values.prompt_choice ?? field.value)
+									].name
+								}
+							</h4>
+							<pre className="worker-diagnostic">
+								{
+									control.prompt_previews[
+										String(values.prompt_choice ?? field.value)
+									].text
+								}
+							</pre>
+						</div>
+					) : (values.prompt_choice ?? field.value) === "none" ? (
+						<p className="field-help">
+							The agent keeps its usual instructions. Your custom draft is
+							retained for later.
+						</p>
+					) : (
+						<p className="notice">
+							This saved add-on choice changed or was removed. Choose its
+							current entry or use Custom instructions; your draft is kept.
+						</p>
+					)
+				) : null}
+			</Fragment>
+		));
+	if (
+		control.action === "choose-creation-provider" ||
+		control.id === "provider-plugins"
+	) {
+		const children = control.children || [];
+		const selected = children.find((child) => child.id === editingProvider);
+		const enabled = (child: Control) =>
+			Boolean(
+				edits[child.id]?.enabled ??
+					child.fields.find((field) => field.key === "enabled")?.value,
+			);
+		const configured = children.filter(enabled);
+		const available = children.filter((child) => !enabled(child));
+		const hosted = control.id === "hosted-providers";
+		const availableLabel = `Available ${control.label}`;
+		const columnLabels = {
+			name: "Provider",
+			description: "Connection",
+			version: "Status",
+		};
+		const rows = (items: Control[]) =>
+			items.map((child) => {
+				const active = enabled(child);
+				const action = active ? "Edit" : "Add";
+				return {
+					id: child.id,
+					name: child.label,
+					description: child.description || "",
+					version: active ? "Enabled" : "Off",
+					details: [
+						["Provider", child.label],
+						["Connection", child.description || "—"],
+						["Status", active ? "Enabled" : "Off"],
+					] as [string, string][],
+					actions: (
+						<button
+							type="button"
+							aria-label={`${action} ${child.label}`}
+							onClick={() => {
+								if (!active) onChange(child.id, "enabled", true);
+								setEditingProvider(child.id);
+								setProviderFocus(child.id);
+								setChoosingProvider(false);
+							}}
+						>
+							{action}
+						</button>
+					),
+				};
+			});
+		return (
+			<section
+				aria-label={control.label}
+				className="form-section creation-provider-list"
+				ref={providerPicker}
+			>
+				<h3>{control.label}</h3>
+				{configured.length ? (
+					<CollectionTable
+						label={control.label}
+						keepVersionOnNarrow
+						columnLabels={columnLabels}
+						rows={rows(configured)}
+					/>
+				) : (
+					<p className="quiet">
+						No {hosted ? "hosted provider" : "provider plugin"} selected.
+					</p>
+				)}
+				<button
+					ref={providerAdd}
+					type="button"
+					disabled={!available.length}
+					aria-expanded={choosingProvider}
+					aria-controls={
+						choosingProvider && available.length ? providerChooserId : undefined
+					}
+					onClick={() => setChoosingProvider((current) => !current)}
+				>
+					{hosted ? "Add hosted provider…" : "Add provider plugin…"}
+				</button>
+				{choosingProvider && available.length > 0 && (
+					<section
+						id={providerChooserId}
+						ref={providerChooser}
+						className="form-section"
+						aria-label={availableLabel}
+					>
+						<CollectionTable
+							label={availableLabel}
+							keepVersionOnNarrow
+							columnLabels={columnLabels}
+							rows={rows(available)}
+						/>
+					</section>
+				)}
+				{selected && enabled(selected) && (
+					<ControlFields control={selected} edits={edits} onChange={onChange} />
+				)}
+			</section>
+		);
+	}
+	if (control.id === "connectors") {
+		const children = control.children || [];
+		const selected = children.find((child) => child.id === editingConnector);
+		return (
+			<section
+				className="form-section"
+				data-control={control.id}
+				aria-label={control.label}
+				ref={providerPicker}
+			>
+				{showHeading ? <h3>{control.label}</h3> : null}
+				<CollectionTable
+					label={control.label}
+					keepVersionOnNarrow
+					columnLabels={{
+						name: "Connector",
+						description: "Description",
+						version: "Saved status",
+					}}
+					rows={children.map((child) => ({
+						id: child.id,
+						name: child.label,
+						description: child.description || "",
+						version: child.status || "—",
+						details: [
+							["Connector", child.label],
+							["Status", child.status || "—"],
+							["Description", child.description || "—"],
+						],
+						actions: (
+							<button
+								type="button"
+								className="text-button"
+								aria-label={`Configure ${child.label}`}
+								onClick={(event) => {
+									connectorTrigger.current = event.currentTarget;
+									setEditingConnector(child.id);
+									setProviderFocus(child.id);
+								}}
+							>
+								Configure
+							</button>
+						),
+					}))}
+				/>
+				{selected && (
+					<div className="form-section">
+						<button
+							type="button"
+							onClick={() => {
+								setEditingConnector("");
+								(connectorTrigger.current?.isConnected
+									? connectorTrigger.current
+									: providerPicker.current?.querySelector<HTMLInputElement>(
+											'input[type="search"]',
+										)
+								)?.focus();
+							}}
+						>
+							Hide {selected.label} settings
+						</button>
+						<ControlFields
+							control={selected}
+							edits={edits}
+							onChange={onChange}
+						/>
+					</div>
+				)}
+			</section>
+		);
+	}
+	if (control.id === "search-add")
+		return (
+			<div className="provider-picker" ref={providerPicker}>
+				{(control.children || [])
+					.filter((child) => edits[child.id]?.included === true)
+					.map((child) => (
+						<ControlFields
+							key={child.id}
+							control={{ ...child, action: undefined }}
+							edits={edits}
+							onChange={onChange}
+						/>
+					))}
+				<button
+					type="button"
+					disabled={(control.children || []).every(
+						(child) => edits[child.id]?.included === true,
+					)}
+					aria-expanded={choosingProvider}
+					onClick={() => setChoosingProvider((current) => !current)}
+				>
+					Add provider…
+				</button>
+				{choosingProvider ? (
+					<fieldset
+						className="provider-choices"
+						aria-label="Available search providers"
+					>
+						{(control.children || [])
+							.filter((child) => edits[child.id]?.included !== true)
+							.map((child) => (
+								<button
+									type="button"
+									key={child.id}
+									onClick={() => {
+										setProviderFocus(child.id);
+										onChange(child.id, "included", true);
+										setChoosingProvider(false);
+									}}
+								>
+									Add {child.label}
+								</button>
+							))}
+					</fieldset>
+				) : null}
+			</div>
+		);
+	return (
+		<section
+			className={showHeading ? "form-section control-fields" : "control-fields"}
+			data-control={control.id}
+			aria-label={control.label}
+		>
+			{showHeading ? <h3>{control.label}</h3> : null}
+			{control.description ? (
+				<p className="field-help">{control.description}</p>
+			) : null}
+			{control.id === "profile" && control.action ? (
+				<>
+					{control.profile_name ? <p>{control.profile_name}</p> : null}
+					{control.folder ? (
+						<p className="worker-diagnostic">
+							Editable folder · {control.folder}
+						</p>
+					) : null}
+					<details className="explanation">
+						<summary>Applied profile details</summary>
+						<dl className="worker-diagnostic">
+							{control.facts
+								?.filter((fact) => fact.value)
+								.map((fact) => (
+									<Fragment key={fact.label}>
+										<dt>{fact.label}</dt>
+										<dd>{fact.value}</dd>
+									</Fragment>
+								))}
+							{control.services?.length ? (
+								<>
+									<dt>Services</dt>
+									<dd>{control.services.join(", ")}</dd>
+								</>
+							) : null}
+						</dl>
+					</details>
+					<button
+						type="button"
+						aria-pressed={Boolean(edits.profile?.operation)}
+						onClick={() =>
+							onChange(
+								"profile",
+								"operation",
+								edits.profile?.operation ? "" : control.action || "",
+							)
+						}
+					>
+						{edits.profile?.operation
+							? "Remove profile from review"
+							: control.action_label}
+					</button>
+					{edits.profile?.operation === control.action ? (
+						<>
+							{fields(control.fields)}
+							<p className="field-help">Included in Review all changes.</p>
+						</>
+					) : null}
+				</>
+			) : control.action ? (
+				<p className="notice">
+					Setup for {control.label} is available in the terminal manager in this
+					prototype.
+				</p>
+			) : (
+				<>
+					{fields(control.fields.filter((field) => !field.group))}
+					{(control.groups || [])
+						.filter(
+							(group) =>
+								grouped.has(group.id) &&
+								visibleFields(
+									control.fields.filter((field) => field.group === group.id),
+								).length > 0,
+						)
+						.map((group) => (
+							<FieldGroup
+								group={group}
+								key={group.id}
+								changed={control.fields.some(
+									(field) =>
+										field.group === group.id &&
+										!equal(values[field.key], field.value),
+								)}
+							>
+								{fields(
+									control.fields.filter((field) => field.group === group.id),
+								)}
+							</FieldGroup>
+						))}
+				</>
+			)}
+			{(control.id !== "web-search" || values.enabled) &&
+				(control.children || []).map((child) => (
+					<ControlFields
+						key={child.id}
+						control={child}
+						edits={edits}
+						onChange={onChange}
+					/>
+				))}
+			{control.help ? (
+				<details className="explanation">
+					<summary>About {control.label}</summary>
+					<p>{control.help}</p>
+				</details>
+			) : null}
+		</section>
+	);
+}

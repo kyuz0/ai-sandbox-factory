@@ -61,12 +61,12 @@ def entries(binding=None):
         records = json.loads(path.read_text())
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError):
-        raise ValueError('Could not read saved model credentials.') from None
+    except (OSError, ValueError) as error:
+        raise ValueError(f'Could not read saved model credentials at {path}: {error}. Repair the saved-key index or assign a newly entered key without remembering it.') from None
     if not isinstance(records, dict) or any(not re.fullmatch(r'[0-9a-f]{32}', ref)
             or not isinstance(row, dict) or not isinstance(row.get('label'), str)
             or not isinstance(row.get('scope'), dict) for ref, row in records.items()):
-        raise ValueError('Could not read saved model credentials.')
+        raise ValueError(f'Could not read saved model credentials at {path}: each entry requires a 32-character hexadecimal reference, a text label and provider scope metadata. Repair the index or assign a newly entered key without remembering it.')
     return {ref: row for ref, row in records.items() if binding is None or row['scope'] == binding}
 
 
@@ -110,7 +110,10 @@ def save(binding, label, key, *, replace=None):
                 same_key = store.get_password(SERVICE, same_name) == key
             except Exception:
                 raise ValueError('Could not read the key from the system credential store.') from None
-            if same_key and records[same_name]['label'] == label:
+            # A completed replacement can be retried after its original ref
+            # disappeared. A live original must never survive an explicit
+            # replacement merely because a different matching key now exists.
+            if same_key and records[same_name]['label'] == label and (not replace or replace not in records):
                 return same_name
             raise ValueError('A saved key already uses this name. Choose another name or replace it.')
         if replace and (replace not in records or records[replace]['scope'] != binding):

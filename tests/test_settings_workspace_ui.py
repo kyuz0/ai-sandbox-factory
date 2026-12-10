@@ -7,7 +7,7 @@ from threading import Event
 import unittest
 from unittest.mock import patch
 
-from textual.widgets import Button, Checkbox, Input, OptionList, Static
+from textual.widgets import Button, Checkbox, Input, OptionList, Select, Static, TextArea
 
 from ai_sandbox_factory import settings_controls, settings_draft
 from ai_sandbox_factory.settings_workspace_ui import Review, SettingsWorkspace
@@ -168,8 +168,128 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
 
     async def ready(self, app, pilot):
         await wait_for(pilot,lambda:isinstance(app.screen,SettingsWorkspace) and app.screen.current=='resources'
-                       and not app.screen._render_owner)
+                       and app.screen.is_mounted and not app.screen._render_owner)
         return app.screen
+
+    async def test_advisor_groups_preserve_selection_and_limit_at_80_columns(self):
+        from ai_sandbox_factory.tui_widgets import WrappingCollapsible
+        app=WorkspaceApp(self.root)
+        async with app.run_test(size=(80,24)) as pilot:
+            screen=await self.ready(app,pilot)
+            await screen.show_section('advisors')
+            providers=next(field for field in screen.fields if field.descriptor['key']=='providers')
+            next(choice for choice in providers.query(Checkbox) if choice.choice_key=='codex').value=True
+            screen.query_one('#settings-group-advisor-limits',WrappingCollapsible).collapsed=False
+            limit=next(field for field in screen.fields if field.descriptor['key']=='max_calls')
+            limit.query_one(Input).value='3'
+            await pilot.pause()
+            await screen.show_section('resources')
+            await screen.show_section('advisors')
+            await pilot.pause()
+            providers=next(field for field in screen.fields if field.descriptor['key']=='providers')
+            self.assertTrue(next(choice for choice in providers.query(Checkbox) if choice.choice_key=='codex').value)
+            self.assertEqual(next(field for field in screen.fields if field.descriptor['key']=='max_calls').query_one(Input).value,'3')
+            self.assertFalse(screen.query_one('#settings-group-advisor-limits',WrappingCollapsible).collapsed)
+            self.assertEqual(screen.model.forms()[0]['section'],'advisors')
+            self.assertFalse(screen.query_one('#settings-review',Button).disabled)
+
+    async def test_editor_password_group_and_environment_form_preserve_tui_draft_at_80_columns(self):
+        from ai_sandbox_factory.tui_widgets import WrappingCollapsible
+        app=WorkspaceApp(self.root)
+        async with app.run_test(size=(80,24)) as pilot:
+            screen=await self.ready(app,pilot)
+            await screen.show_section('editor')
+            fold=screen.query_one('#settings-group-browser-connection',WrappingCollapsible)
+            self.assertTrue(fold.collapsed)
+            fold.collapsed=False
+            field=lambda key: next(row for row in screen.fields if row.descriptor['key']==key)
+            field('password_action').query_one(Select).value='set'
+            await pilot.pause()
+            private=field('password').query_one(Input)
+            self.assertTrue(private.password)
+            private.value='synthetic private editor password'
+            await pilot.pause()
+            await screen.show_section('environment')
+            environment=screen.fields[0].query_one(Input)
+            environment.value='/synthetic/selected.env'
+            await pilot.pause()
+            await screen.show_section('editor')
+            await pilot.pause()
+            self.assertFalse(screen.query_one('#settings-group-browser-connection',WrappingCollapsible).collapsed)
+            self.assertEqual(field('password').query_one(Input).value,'synthetic private editor password')
+            forms={row['section']:row['values'] for row in screen.model.forms()}
+            self.assertEqual(forms['environment']['env_file'],'/synthetic/selected.env')
+            self.assertEqual(forms['editor']['password_action'],'set')
+            self.assertEqual(forms['editor']['password'],'synthetic private editor password')
+            review=screen.query_one('#settings-review',Button)
+            self.assertFalse(review.disabled)
+            self.assertTrue(review.region.overlaps(screen.region))
+
+    async def test_background_refresh_cannot_replace_new_navigation_or_its_draft(self):
+        for fail in (False, True):
+            with self.subTest(fail=fail):
+                app = WorkspaceApp(self.root)
+                async with app.run_test(size=(80,24)) as pilot:
+                    screen = await self.ready(app, pilot)
+                    entered, released = Event(), Event()
+                    def delayed(*args):
+                        entered.set()
+                        if not released.wait(15):
+                            raise AssertionError('The delayed settings refresh was not released')
+                        if fail:
+                            raise ValueError('Obsolete settings refresh failure')
+                        return copy.deepcopy(descriptors())
+                    self.described.side_effect = delayed
+                    worker = screen.refresh_saved()
+                    try:
+                        await wait_for(pilot, entered.is_set)
+                        await screen.show_section('directory')
+                        await wait_for(pilot, lambda:screen.fields[0].is_mounted)
+                        screen.fields[0].query_one(Input).value = 'keep-this-draft'
+                        chosen_field = screen.fields[0]
+                        await pilot.pause()
+                    finally:
+                        released.set()
+                        await worker.wait()
+                        self.described.side_effect = lambda *args:copy.deepcopy(descriptors())
+                    self.assertEqual(screen.current, 'directory')
+                    self.assertIs(screen.fields[0], chosen_field)
+                    self.assertEqual(screen.fields[0].value(), 'keep-this-draft')
+                    self.assertNotIn('Obsolete settings refresh failure', str(screen.query_one('#settings-message').render()))
+                    fresh = screen.refresh_saved()
+                    await fresh.wait()
+                    self.assertEqual(screen.current, 'directory')
+                    self.assertEqual(screen.fields[0].value(), 'keep-this-draft')
+
+    async def test_refresh_does_not_claim_a_section_while_navigation_mounts(self):
+        app = WorkspaceApp(self.root)
+        async with app.run_test(size=(80,24)) as pilot:
+            screen = await self.ready(app, pilot)
+            target = screen.query_one('#settings-fields')
+            remove = target.remove_children
+            entered, released = asyncio.Event(), asyncio.Event()
+            async def delayed_remove():
+                entered.set()
+                await released.wait()
+                return await remove()
+            with patch.object(target, 'remove_children', side_effect=delayed_remove):
+                navigation = asyncio.create_task(screen.show_section('directory'))
+                worker = None
+                try:
+                    await entered.wait()
+                    self.described.reset_mock()
+                    worker = screen.refresh_saved()
+                    await wait_for(pilot, lambda:worker.is_finished)
+                    await worker.wait()
+                    self.described.assert_not_called()
+                finally:
+                    released.set()
+                    await navigation
+                    if worker is not None:
+                        await worker.wait()
+            self.assertEqual(screen.current, 'directory')
+            await wait_for(pilot, lambda:bool(screen.fields) and screen.fields[0].is_mounted)
+            self.assertEqual(screen.fields[0].descriptor['key'], 'working_directory')
 
     async def test_navigation_retains_multiple_edits_and_review_on_unchanged_section(self):
         app = WorkspaceApp(self.root)
@@ -192,7 +312,7 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertGreater(review.region.width,0)
                 self.assertGreater(review.region.height,0)
                 await pilot.click('#settings-review')
-                await wait_for(pilot,lambda:isinstance(app.screen,Review))
+                await wait_for(pilot,lambda:isinstance(app.screen,Review) and app.screen.is_mounted)
                 self.assertEqual([row['section'] for row in prepare.call_args.args[2]],['resources','directory'])
                 text=' '.join(str(item.render()) for item in app.screen.query(Static))
                 self.assertIn('Resources',text)
@@ -246,6 +366,50 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(screen.query_one('#settings-review', Button).disabled)
             self.assertEqual(screen.model.forms()[0]['section'], 'models')
 
+    async def test_prompt_sources_keep_custom_buffer_across_navigation(self):
+        from ai_sandbox_factory import prompt_controls, prompt_library, registry
+        with patch.object(registry, 'root', return_value=self.root / 'library'):
+            key = prompt_library.save('Research', 'Use primary sources.')
+            descriptor = prompt_controls.describe(None)
+            choice = 'library:' + key + ':' + prompt_library.revision(prompt_library.entries()[key])
+            self.described.side_effect = lambda *_: copy.deepcopy([*descriptors(), descriptor])
+            app = WorkspaceApp(self.root)
+            async with app.run_test(size=(80, 24)) as pilot:
+                screen = await self.ready(app, pilot)
+                await screen.show_section('prompt')
+                await wait_for(pilot, lambda:bool(screen.fields) and all(field.is_mounted for field in screen.fields))
+                fields = {field.descriptor['key']:field for field in screen.fields}
+                fields['prompt_choice'].query_one(Select).value = 'custom'
+                await pilot.pause()
+                self.assertTrue(fields['prompt_text'].display)
+                fields['prompt_name'].query_one(Input).value = 'Keep this draft'
+                fields['prompt_text'].query_one(TextArea).load_text('First line.\nSecond line.')
+                await pilot.pause()
+                for selected in (choice, 'none', 'custom'):
+                    fields['prompt_choice'].query_one(Select).value = selected
+                    await pilot.pause()
+                    self.assertEqual(fields['prompt_text'].value(), 'First line.\nSecond line.')
+                    self.assertEqual(fields['prompt_text'].display, selected == 'custom')
+                await screen.show_section('resources')
+                await screen.show_section('prompt')
+                await wait_for(pilot, lambda:bool(screen.fields) and all(field.is_mounted for field in screen.fields))
+                values = {field.descriptor['key']:field.value() for field in screen.fields}
+                self.assertEqual(values, {'prompt_choice':'custom', 'prompt_name':'Keep this draft',
+                                          'prompt_text':'First line.\nSecond line.'})
+                self.assertFalse(screen.query_one('#settings-review', Button).disabled)
+
+    async def test_unavailable_prompt_source_keeps_its_exact_selection(self):
+        descriptor = dict(id='prompt', label='Custom system prompt add-on', fields=[dict(
+            key='prompt_choice', label='Prompt add-on', type='select', value='library:removed:revision',
+            choices=[('No add-on', 'none'), ('Custom instructions', 'custom')])])
+        self.described.side_effect = lambda *_: copy.deepcopy([*descriptors(), descriptor])
+        app = WorkspaceApp(self.root)
+        async with app.run_test(size=(80, 24)) as pilot:
+            screen = await self.ready(app, pilot)
+            await screen.show_section('prompt')
+            await wait_for(pilot, lambda:bool(screen.fields) and screen.fields[0].is_mounted)
+            self.assertEqual(screen.fields[0].query_one(Select).value, 'library:removed:revision')
+
     async def test_group_selection_filtering_and_rows_keep_hierarchy(self):
         app=WorkspaceApp(self.root)
         async with app.run_test(size=(100,32)) as pilot:
@@ -273,6 +437,54 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
             await wait_for(pilot,lambda:not field._rows)
             self.assertEqual(field.value(),[])
 
+    async def test_real_folder_rows_keep_edits_and_review_mount_modes_at_80_columns(self):
+        from ai_sandbox_factory import operations
+        from ai_sandbox_factory.sandbox_options import write_json
+        self.describe.stop()
+        with tempfile.TemporaryDirectory(prefix='factory-tui-folder-data-') as data:
+            project, reference = Path(data) / 'project', Path(data) / 'reference'
+            project.mkdir(); reference.mkdir()
+            state = self.root / 'demo'; state.mkdir()
+            (state / 'allowlist.txt').write_text('')
+            write_json(state / 'config.json', {'name':'demo', 'engine':'podman', 'network':'allowlist',
+                'model_providers':[], 'options':{}, 'workspace':str(project), 'memory':'8g', 'subagents':False})
+            locks = self.root / 'locks'; locks.mkdir()
+            app = WorkspaceApp(self.root)
+            app.service = operations.Service(self.root)
+            self.addCleanup(app.service.close)
+            with patch('ai_sandbox_factory.operation_locks.private_runtime_dir', return_value=locks):
+                async with app.run_test(size=(80,24)) as pilot:
+                    await wait_for(pilot, lambda:isinstance(app.screen,SettingsWorkspace) and app.screen.is_mounted and bool(app.screen.current) and not app.screen._render_owner)
+                    screen = app.screen
+                    await screen.show_section('directory')
+                    field = next(item for item in screen.fields if item.descriptor['key'] == 'extra_folders')
+                    await wait_for(pilot, lambda:field.is_mounted and bool(field.query('#field-add')))
+                    field.query_one('#field-add', Button).press()
+                    await wait_for(pilot, lambda:len(field._rows) == 1)
+                    row = field._rows[0]
+                    self.assertTrue(row.query_one(Checkbox).value)
+                    inputs = list(row.query(Input))
+                    inputs[0].value = str(reference)
+                    inputs[1].value = 'reference'
+                    row.query_one(Checkbox).value = False
+                    await pilot.pause()
+                    expected = [{'source':str(reference), 'name':'reference', 'read_only':False}]
+                    self.assertEqual(field.value(), expected)
+                    await screen.show_section('resources')
+                    await screen.show_section('directory')
+                    field = next(item for item in screen.fields if item.descriptor['key'] == 'extra_folders')
+                    self.assertEqual(field.value(), expected)
+                    screen.query_one('#settings-review', Button).press()
+                    await wait_for(pilot, lambda:isinstance(app.screen,Review) and app.screen.is_mounted)
+                    await pilot.pause()
+                    rendered = '\n'.join(str(widget.render()) for widget in app.screen.query(Static))
+                    self.assertIn('/mnt/reference', rendered)
+                    self.assertIn('read and write', rendered)
+                    button = app.screen.query_one('#review-apply', Button)
+                    self.assertGreater(button.region.width, 0)
+                    self.assertLessEqual(button.region.right, 80)
+                    self.assertLessEqual(button.region.bottom, 24)
+
     async def test_real_descriptors_render_every_shared_section_at_80_columns(self):
         self.describe.stop()
         config = {'name':'demo','engine':'podman','network':'allowlist','model_providers':[],
@@ -283,7 +495,7 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         app=WorkspaceApp(self.root)
         app.service.config=lambda name:copy.deepcopy(config)
         async with app.run_test(size=(80,24)) as pilot:
-            await wait_for(pilot,lambda:isinstance(app.screen,SettingsWorkspace) and bool(app.screen.current)
+            await wait_for(pilot,lambda:isinstance(app.screen,SettingsWorkspace) and app.screen.is_mounted and bool(app.screen.current)
                            and not app.screen._render_owner)
             screen=app.screen
             checked=[]

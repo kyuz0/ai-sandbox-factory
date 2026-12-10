@@ -39,6 +39,14 @@ launcher asks before installing AI Sandbox Factory and moving your saved setup
 to the new folders. Project files and saved chats are kept. The old command
 continues to forward to the new application. [Migration details](docs/usage.md#upgrade-from-pi-sandbox-factory)
 
+A local native browser manager is also available as an [experimental prototype](docs/web-manager.md).
+It supports inventory, recoverable settings drafts, combined review and background
+settings Apply, model-request decisions, New and Copy, and reviewed Start, Stop,
+Open and Delete. It also configures hosted Pi model connections, reads model
+catalogues, reviews default chat and approval-model choices, and manages profile
+and provider packages in Library. Use the terminal
+manager for terminal clients and specialized setup.
+
 ## Create a sandbox
 
 1. Choose **New sandbox** and select a **Coding agent**. Choose a compatible **Container profile**. Pick your **Workspace**, check the **Sandbox name**, then choose **Continue**.
@@ -134,8 +142,7 @@ Factory software. Codex, Claude Code and Antigravity use **Actions… → Rebuil
 first, then replaces the main agent sandbox. Project files, saved chats and
 application data are kept. Running profile services keep running; a stopped
 sandbox stays stopped after rebuilding. **Alerts** offers **Update to FrostPi…**
-for older
-Pendant sandboxes. [Sandbox updates](docs/usage.md#update-factory-and-sandboxes) · [Archived Pendant branch](https://github.com/kyuz0/ai-sandbox-factory/tree/pendant)
+for older sandboxes. [Sandbox updates](docs/usage.md#update-factory-and-sandboxes)
 
 To manage sandboxes from scripts or another terminal, see the [command-line guide](docs/cli.md).
 

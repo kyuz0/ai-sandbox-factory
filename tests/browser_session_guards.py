@@ -64,38 +64,37 @@ models.write_text(json.dumps({'providers': {'fixture': {'baseUrl': f'http://127.
     'api': 'openai-completions', 'apiKey': 'synthetic-placeholder',
     'models': [{'id': 'fixture-model', 'contextWindow': 32000, 'maxTokens': 4096}]}}}))
 try:
-    for client in ('pi', 'pendant'):
-        command = ['pi', '--mode', 'rpc', '--provider', 'fixture', '--model', 'fixture-model', '--no-session', '--approve', '--tools', 'read,bash,edit,write,grep,find,ls'] if client == 'pi' else ['node', '/tmp/session-worker-bridge.cjs', 'fixture', 'fixture-model', '--all-file-tools']
-        process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-        lines = queue.Queue()
-        def read_stdout():
-            for line in process.stdout: lines.put(line)
-            lines.put(None)
-        threading.Thread(target=read_stdout, daemon=True).start()
-        try:
-            process.stdin.write(json.dumps({'type': 'prompt', 'message': 'Exercise only the synthetic private-session guard fixture.'}) + '\n'); process.stdin.flush()
-            events = []
-            while True:
-                line = lines.get(timeout=180)
-                assert line is not None, 'Client ended before completing tool guard checks'
-                try: event = json.loads(line)
-                except json.JSONDecodeError: continue
-                events.append(event)
-                assert secret not in json.dumps(event), 'Session value leaked into tool output'
-                assert not (event.get('type') == 'extension_ui_request' and event.get('method') in ('select','confirm','input')), 'Unexpected approval dialog'
-                if event.get('type') == 'agent_settled': break
-            results = [e for e in events if e.get('type') == 'tool_execution_end']
-            assert len(results) == len(cases), (len(results), len(cases))
-            for result, (name, arguments) in zip(results, cases):
-                text = json.dumps(result).lower()
-                assert result.get('toolName') == name
-                assert any(word in text for word in ('denied', 'not permitted', 'permission', 'not allowed')), (name, arguments, result)
-            assert target.read_text() == secret + '\n', 'Native edit/write altered the private session'
-            print('PASS ' + client + ': ' + str(len(cases)) + ' native/inner-shell guard cases, no session values or dialogs', flush=True)
-        finally:
-            process.terminate()
-            try: process.wait(timeout=30)
-            except subprocess.TimeoutExpired: process.kill(); process.wait()
+    command = ['pi', '--mode', 'rpc', '--provider', 'fixture', '--model', 'fixture-model', '--no-session', '--approve', '--tools', 'read,bash,edit,write,grep,find,ls']
+    process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    lines = queue.Queue()
+    def read_stdout():
+        for line in process.stdout: lines.put(line)
+        lines.put(None)
+    threading.Thread(target=read_stdout, daemon=True).start()
+    try:
+        process.stdin.write(json.dumps({'type': 'prompt', 'message': 'Exercise only the synthetic private-session guard fixture.'}) + '\n'); process.stdin.flush()
+        events = []
+        while True:
+            line = lines.get(timeout=180)
+            assert line is not None, 'Client ended before completing tool guard checks'
+            try: event = json.loads(line)
+            except json.JSONDecodeError: continue
+            events.append(event)
+            assert secret not in json.dumps(event), 'Session value leaked into tool output'
+            assert not (event.get('type') == 'extension_ui_request' and event.get('method') in ('select','confirm','input')), 'Unexpected approval dialog'
+            if event.get('type') == 'agent_settled': break
+        results = [e for e in events if e.get('type') == 'tool_execution_end']
+        assert len(results) == len(cases), (len(results), len(cases))
+        for result, (name, arguments) in zip(results, cases):
+            text = json.dumps(result).lower()
+            assert result.get('toolName') == name
+            assert any(word in text for word in ('denied', 'not permitted', 'permission', 'not allowed')), (name, arguments, result)
+        assert target.read_text() == secret + '\n', 'Native edit/write altered the private session'
+        print('PASS Pi CLI: ' + str(len(cases)) + ' native/inner-shell guard cases, no session values or dialogs', flush=True)
+    finally:
+        process.terminate()
+        try: process.wait(timeout=30)
+        except subprocess.TimeoutExpired: process.kill(); process.wait()
 finally:
     models.write_text(saved); server.shutdown(); link.unlink(missing_ok=True)
     target.unlink(missing_ok=True); root.rmdir()

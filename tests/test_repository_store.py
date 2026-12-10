@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -37,6 +38,40 @@ class RepositoryTokens(unittest.TestCase):
         store.save(self.repo, 'synthetic-replacement')
         self.assertEqual(store.records[first]['token'], 'synthetic-replacement')
         self.assertEqual(store.records[second]['token'], 'synthetic-other')
+
+    def test_revision_changes_on_tied_clock_saves_and_reads_legacy_records(self):
+        key = identity(self.repo)
+        instant = datetime(2026, 1, 2, tzinfo=timezone.utc)
+        record = {**self.repo, 'saved_at': instant.isoformat(timespec='seconds'), 'token': 'synthetic-original'}
+        self.path.write_text(json.dumps({'version': 1, 'tokens': {key: record}}))
+        os.utime(self.path, (instant.timestamp(), instant.timestamp()))
+        store = Store(self.path)
+        revisions = [store.metadata()[key]['revision']]
+        with patch('ai_sandbox_factory.connectors.companion.repository_store.datetime', wraps=datetime) as clock:
+            clock.now.return_value = instant
+            for token in ('synthetic-first', 'synthetic-second'):
+                store.save(self.repo, token)
+                store = Store(self.path)
+                metadata = store.metadata()[key]
+                self.assertEqual(set(metadata), {'url', 'forge', 'saved_at', 'revision'})
+                self.assertNotIn(token, json.dumps(metadata))
+                self.assertEqual(set(store.records[key]), set(record))
+                self.assertEqual(datetime.fromisoformat(metadata['saved_at']).replace(microsecond=0), instant)
+                revisions.append(metadata['revision'])
+            # A prior v1 helper can rewrite an unrelated project after a
+            # backwards clock step, leaving an mtime older than this token.
+            peer = {**self.repo, 'url': self.repo['url'] + '-other'}
+            store.save(peer, 'synthetic-peer')
+            os.utime(self.path, (instant.timestamp()-1, instant.timestamp()-1))
+            store = Store(self.path)
+            self.assertTrue(store.forget(key))
+            store = Store(self.path)
+            store.save(self.repo, 'synthetic-first')
+            revisions.append(store.metadata()[key]['revision'])
+            self.assertGreater(datetime.fromisoformat(store.metadata()[key]['saved_at']),
+                               datetime.fromisoformat(metadata['saved_at']))
+            self.assertEqual(store.records[identity(peer)]['token'], 'synthetic-peer')
+        self.assertEqual(len(set(revisions)), 4)
 
     def test_failed_save_keeps_previous_file_and_in_memory_credentials(self):
         store = Store(self.path)

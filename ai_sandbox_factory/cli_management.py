@@ -117,6 +117,8 @@ def skills(args):
 def defaults(args):
     value = operations.load_defaults()
     if args.action == 'set':
+        saved = operations.defaults_snapshot()
+        value = saved['values']
         if args.settings_file == '-' and args.secrets_stdin:
             raise ValueError('Use a settings file when reading keys from stdin; stdin cannot contain both inputs.')
         changes = read_json(args.settings_file)
@@ -138,13 +140,10 @@ def defaults(args):
             unknown = set(keys) - value['options']['web_access']['providers'].keys()
             if unknown:
                 raise ValueError('Search keys have no configured provider: ' + ', '.join(sorted(unknown)))
-            existing = web_access.saved_keys(operations.search_keys_path(), value['options']['web_access'])
-            value = operations.save_defaults_with_search(value, value['options']['web_access'], {**existing, **keys})
+            existing = operations.default_search_keys(value['options']['web_access'])
+            value = operations.save_defaults_with_search(value, value['options']['web_access'], {**existing, **keys}, expected=saved['receipt'])
         else:
-            keys = web_access.saved_keys(operations.search_keys_path(), value['options']['web_access'])
-            for provider, row in value['options']['web_access']['providers'].items():
-                row['has_key'] = bool(keys.get(provider))
-            write_json(operations.defaults_path(), value)
+            value = operations.save_defaults(changes, expected=saved['receipt'])
     emit(args, value)
 
 
@@ -245,17 +244,11 @@ def inspect_sandbox(args):
 
 
 def logs(args):
+    from . import container_logs
     manager = service(args)
     config = manager.config(args.name)
     name = args.container or sandbox.names(config)[0]
-    if sandbox.inspect(config, name) is None:
-        raise ValueError(f'Container {name!r} does not exist for {args.name}. Run list --json to inspect its containers.')
-    command = [config['engine'], 'logs']
-    if args.tail is not None:
-        command += ['--tail', str(args.tail)]
-    if args.follow:
-        command += ['--follow']
-    result = subprocess.run([*command, name])
+    result = subprocess.run(container_logs.command(config, name, tail=args.tail, follow=args.follow))
     if result.returncode:
         raise ValueError(f'{config["engine"]} logs {name} exited with status {result.returncode}.')
 

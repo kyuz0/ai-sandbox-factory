@@ -280,17 +280,18 @@ class WebAccessTests(unittest.TestCase):
 
     def test_default_settings_failure_restores_saved_keys(self):
         from ai_sandbox_factory import operations as sandbox_tui
-        from ai_sandbox_factory.sandbox_options import write_json
+        from ai_sandbox_factory import creation_defaults
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp)/'cockpit.json'
             keyfile = path.with_name('web-access-keys.json')
             old = web_access.save_keys(keyfile, {'providers': {'exa': {}}}, {'exa': 'old-key'})
             original = keyfile.read_bytes()
+            write = creation_defaults._write
             def fail_settings(target, value):
                 if target == path:
                     raise OSError('Settings write failed')
-                write_json(target, value)
-            with patch.object(sandbox_tui, 'defaults_path', return_value=path), patch.object(sandbox_tui, 'write_json', side_effect=fail_settings):
+                write(target, value)
+            with patch.object(sandbox_tui, 'defaults_path', return_value=path), patch.object(creation_defaults, '_write', side_effect=fail_settings):
                 with self.assertRaises(OSError):
                     sandbox_tui.save_defaults_with_search(dict(sandbox_tui.DEFAULT_SETTINGS), old, {'exa': 'new-key'})
             self.assertEqual(keyfile.read_bytes(), original)

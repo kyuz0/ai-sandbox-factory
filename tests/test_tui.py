@@ -109,7 +109,7 @@ class TUITests(unittest.TestCase):
     def _callTestMethod(self,method):self.runner.run(method())
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.root=Path(self.tmp.name)
-        self.search_keys=patch('ai_sandbox_factory.sandbox_tui.search_keys_path', return_value=self.root/'web-access-keys.json');self.search_keys.start()
+        self.defaults_path_patch=patch('ai_sandbox_factory.operations.defaults_path', autospec=True, return_value=self.root/'cockpit.json');self.defaults_path_patch.start()
         self.defaults=patch('ai_sandbox_factory.sandbox_tui.load_defaults',side_effect=lambda:copy.deepcopy(DEFAULT_SETTINGS));self.defaults.start()
         self.update_check=patch('ai_sandbox_factory.updates.available_update',return_value=None);self.update_check.start()
         self.records=[]
@@ -118,7 +118,7 @@ class TUITests(unittest.TestCase):
             c=dict(name=name,engine='podman',network='allowlist',workspace=str(self.root/'files'/name),
                    profile=sandbox.load_profile('base'),local_model_ports='8000',memory='8g',subagents=False)
             self.records.append(dict(name=name,profile='base',engine='podman',dev='running',proxy='running',workspace=c['workspace'],config=c))
-    def tearDown(self):self.update_check.stop();self.defaults.stop();self.search_keys.stop();self.tmp.cleanup()
+    def tearDown(self):self.update_check.stop();self.defaults.stop();self.defaults_path_patch.stop();self.tmp.cleanup()
     async def ready(self,app,pilot):
         await pilot.pause()
         await app.workers.wait_for_complete()
@@ -1796,6 +1796,7 @@ class TUITests(unittest.TestCase):
 
     async def test_sandbox_alerts_follow_selection_and_open_existing_actions(self):
         from ai_sandbox_factory.sandbox_tui import SSHScreen, SandboxAlerts
+        from test_sandbox_jobs import wait_for
         old = self.records[0]
         common = self.root / 'legacy-common'
         common.mkdir()
@@ -1829,9 +1830,24 @@ class TUITests(unittest.TestCase):
             self.assertEqual(app.focused.id, 'sandbox-alert-rebuild')
             await pilot.press('tab')
             self.assertEqual(app.focused.id, 'close-alerts')
-            self.assertTrue(await pilot.click('#sandbox-alert-ssh-key-alert'))
-            self.assertIsInstance(app.screen, SSHScreen)
-            self.assertEqual(app.focused.id, 'ssh-unlock')
+            # Pushing the selected screen precedes composing and focusing its controls.
+            composing, release = asyncio.Event(), asyncio.Event()
+            compose = SSHScreen._compose
+            async def delayed_compose(screen):
+                composing.set()
+                await release.wait()
+                await compose(screen)
+            with patch.object(SSHScreen, '_compose', delayed_compose):
+                click = asyncio.create_task(pilot.click('#sandbox-alert-ssh-key-alert'))
+                try:
+                    await asyncio.wait_for(composing.wait(), timeout=12)
+                    self.assertIsInstance(app.screen, SSHScreen)
+                    self.assertIsNone(app.focused)
+                finally:
+                    release.set()
+                    self.assertTrue(await click)
+            await wait_for(pilot, lambda: app.focused is not None and app.focused.id == 'ssh-unlock')
+            self.assertIs(app.focused, app.screen.query_one('#ssh-unlock', Button))
             await pilot.press('escape')
             await self.ready(app, pilot)
             table.move_cursor(row=cell.row, column=cell.column)
@@ -2063,6 +2079,45 @@ class WebAccessUITests(unittest.TestCase):
     setUp = TUITests.setUp
     tearDown = TUITests.tearDown
     ready = TUITests.ready
+
+    async def test_full_defaults_entry_rejects_stale_save_and_keeps_the_form(self):
+        from ai_sandbox_factory import operations
+        from ai_sandbox_factory.sandbox_tui import WebAccessForm
+        from tui_geometry import settle_capture
+        operations.save_defaults({'memory':'12g'})
+        app = Cockpit(self.root, FakeService([]))
+        async with app.run_test(size=(80,24)) as pilot:
+            await self.ready(app, pilot)
+            app.perform_action('defaults')
+            await self.ready(app, pilot)
+            form = app.screen
+            self.assertIsInstance(form, SettingsForm)
+            self.assertTrue(form.defaults_mode)
+            self.assertEqual(form.query_one('#memory', Input).value, '12g')
+            form.query_one('#memory', Input).value = '16g'
+            operations.save_defaults({'memory':'24g'})
+            before = operations.defaults_path().read_bytes()
+            await settle_capture(pilot, form)
+            self.assertTrue(await pilot.click('#apply'))
+            await pilot.pause()
+            self.assertIn('changed after review', str(form.query_one('#form-error').render()))
+            self.assertIs(app.screen, form)
+            self.assertEqual(form.query_one('#memory', Input).value, '16g')
+            self.assertEqual(operations.defaults_path().read_bytes(), before)
+            # A fresh form saves through the same public entry point.
+            await app.pop_screen()
+            app.perform_action('defaults')
+            await self.ready(app, pilot)
+            fresh = app.screen
+            self.assertEqual(fresh.query_one('#memory', Input).value, '24g')
+            fresh.query_one('#memory', Input).value = '16g'
+            await settle_capture(pilot, fresh)
+            with patch.object(app, 'check_dependencies', autospec=True):
+                self.assertTrue(await pilot.click('#apply'))
+                await pilot.pause()
+            self.assertNotIn(fresh, app.screen_stack)
+            self.assertEqual(operations.load_defaults()['memory'], '16g')
+
     async def test_web_settings_keep_key_out_of_saved_options(self):
         from ai_sandbox_factory.sandbox_tui import WebAccessForm, SearchProviderDialog, preset
         from textual.widgets import Select
@@ -2142,6 +2197,155 @@ class WebAccessUITests(unittest.TestCase):
                 self.assertEqual(keyfile.stat().st_mode & 0o777, 0o600)
                 self.assertEqual(json.loads(keyfile.read_text())['brave']['key'], 'test-default-brave')
                 self.assertTrue(app.defaults['options']['web_access']['providers']['brave']['has_key'])
+
+    async def test_web_defaults_repeated_saves_bind_the_mounted_baseline_and_keep_a_stale_draft(self):
+        from ai_sandbox_factory import operations
+        from ai_sandbox_factory.sandbox_tui import WebAccessForm, preset
+        from textual.widgets import Select
+        from tui_geometry import settle_capture
+        operations.save_web_defaults({'enabled':True, 'providers':{'brave':{}}}, {'brave':'synthetic-initial'})
+        app = Cockpit(self.root, FakeService([]))
+        async with app.run_test(size=(80,24)) as pilot:
+            await self.ready(app, pilot)
+            draft = preset('base', operations.load_defaults())
+            draft.update(name='web', workspace=str(self.root), local_model_ports=None)
+            await app.push_screen(SettingsForm(draft))
+            await self.ready(app, pilot)
+            web = app.screen.query_one(WebAccessForm)
+            button = web.query_one('#web-save-defaults', Button)
+            for ancestor in button.ancestors:
+                if isinstance(ancestor, Collapsible):
+                    ancestor.collapsed = False
+            await settle_capture(pilot, app.screen)
+            for mode in ('brave', 'auto'):
+                self.assertNotEqual(web.query_one('#web-mode', Select).value, mode)
+                web.query_one('#web-mode', Select).value = mode
+                await settle_capture(pilot, app.screen)
+                button.scroll_visible(animate=False, immediate=True)
+                await settle_scroll(pilot, button, app.screen.query_one('.form'))
+                with patch.object(app, 'notify', wraps=app.notify) as notice:
+                    self.assertTrue(await pilot.click('#web-save-defaults'))
+                    await pilot.pause()
+                    self.assertTrue(any('defaults saved' in str(call.args[0]) for call in notice.call_args_list))
+                self.assertEqual(operations.load_defaults()['options']['web_access']['mode'], mode)
+                self.assertEqual(web._default_search_receipt, operations.defaults_snapshot()['receipt'])
+            mounted = web._default_search_receipt.copy()
+            operations.save_web_defaults({'enabled':True, 'providers':{'brave':{}}}, {'brave':'synthetic-rotated'})
+            current = operations.defaults_path().read_bytes(), operations.search_keys_path().read_bytes()
+            web.query_one('#web-mode', Select).value = 'brave'
+            await settle_capture(pilot, app.screen)
+            button.scroll_visible(animate=False, immediate=True)
+            await settle_scroll(pilot, button, app.screen.query_one('.form'))
+            with patch.object(app, 'notify', wraps=app.notify) as notice:
+                self.assertTrue(await pilot.click('#web-save-defaults'))
+                await pilot.pause()
+                self.assertTrue(any('changed after review' in str(call.args[0]) for call in notice.call_args_list))
+            self.assertEqual((operations.defaults_path().read_bytes(), operations.search_keys_path().read_bytes()), current)
+            self.assertEqual(web._default_search_receipt, mounted)
+            self.assertEqual(web.keys['brave'], 'synthetic-initial')
+            self.assertEqual(web.query_one('#web-mode', Select).value, 'brave')
+
+    async def test_web_defaults_queued_action_cannot_save_from_covered_or_popped_form(self):
+        from textual.screen import Screen
+        from ai_sandbox_factory.sandbox_tui import WebAccessForm, preset
+        app = Cockpit(self.root, FakeService([]))
+        async with app.run_test(size=(80,24)) as pilot:
+            await self.ready(app, pilot)
+            draft = preset('base', DEFAULT_SETTINGS)
+            draft.update(name='web', workspace=str(self.root), local_model_ports=None)
+            form = SettingsForm(draft)
+            await app.push_screen(form)
+            await self.ready(app, pilot)
+            web = form.query_one(WebAccessForm)
+            button = web.query_one('#web-save-defaults', Button)
+            await app.push_screen(Screen())
+            await pilot.pause()
+            with patch('ai_sandbox_factory.sandbox_tui.save_web_defaults', autospec=True) as save:
+                await web.edit_provider(Button.Pressed(button))
+                save.assert_not_called()
+            await app.pop_screen()
+            removed = app.pop_screen()
+            self.assertNotIn(form, app.screen_stack)
+            self.assertTrue(button.is_attached, 'fixture missed delivery before child removal')
+            with patch('ai_sandbox_factory.sandbox_tui.save_web_defaults', autospec=True) as save:
+                await web.edit_provider(Button.Pressed(button))
+                save.assert_not_called()
+            await removed
+
+    async def test_unused_workstation_keys_do_not_break_editing_or_copied_forms(self):
+        from ai_sandbox_factory import operations
+        from ai_sandbox_factory.sandbox_tui import WebAccessForm, preset
+        from tui_geometry import settle_capture
+        keyfile = operations.search_keys_path()
+        keyfile.write_text('malformed synthetic key file')
+        for editing, permissions in ((True, 0o600), (False, 0o600), (True, 0o644), (False, 0o644)):
+            with self.subTest(editing=editing, permissions=permissions):
+                keyfile.write_text('malformed synthetic key file')
+                keyfile.chmod(permissions)
+                app = Cockpit(self.root, FakeService([]))
+                async with app.run_test(size=(80,24)) as pilot:
+                    await self.ready(app, pilot)
+                    draft = preset('base', DEFAULT_SETTINGS)
+                    draft.update(name='web', workspace=str(self.root), local_model_ports=None)
+                    draft['options']['web_access'] = {'enabled':True, 'providers':{'exa':{}}}
+                    form = SettingsForm(draft, editing=editing, search_keys={} if not editing else None)
+                    await app.push_screen(form)
+                    await self.ready(app, pilot)
+                    web = form.query_one(WebAccessForm)
+                    self.assertEqual(web.keys, {})
+                    self.assertIn('exa', web.providers)
+                    button = web.query_one('#web-save-defaults', Button)
+                    for ancestor in button.ancestors:
+                        if isinstance(ancestor, Collapsible):
+                            ancestor.collapsed = False
+                    await settle_capture(pilot, form)
+                    button.scroll_visible(animate=False, immediate=True)
+                    await settle_scroll(pilot, button, form.query_one('.form'))
+                    with patch.object(app, 'notify', wraps=app.notify) as notice:
+                        self.assertTrue(await pilot.click('#web-save-defaults'))
+                        await pilot.pause()
+                    self.assertTrue(any(call.kwargs.get('severity') == 'error' for call in notice.call_args_list))
+                    self.assertEqual(keyfile.read_text(), 'malformed synthetic key file')
+                    self.assertIn(form, app.screen_stack)
+                    self.assertIn('exa', web.providers)
+
+    async def test_defaults_save_rechecks_ownership_after_private_key_lookup(self):
+        from textual.screen import Screen
+        from ai_sandbox_factory.sandbox_tui import WebAccessForm, preset
+        app = Cockpit(self.root, FakeService([]))
+        async with app.run_test(size=(80,24)) as pilot:
+            await self.ready(app, pilot)
+            for removed in (False, True):
+                draft = preset('base', DEFAULT_SETTINGS)
+                draft.update(name='web', workspace=str(self.root), local_model_ports=None)
+                form = SettingsForm(draft)
+                await app.push_screen(form)
+                await self.ready(app, pilot)
+                web = form.query_one(WebAccessForm)
+                button = web.query_one('#web-save-defaults', Button)
+                entered, release = asyncio.Event(), asyncio.Event()
+                async def selection():
+                    entered.set()
+                    await release.wait()
+                    return web.value, {}
+                with patch.object(web, 'defaults_selection', side_effect=selection), \
+                        patch('ai_sandbox_factory.sandbox_tui.save_web_defaults', autospec=True) as save:
+                    task = asyncio.create_task(web.edit_provider(Button.Pressed(button)))
+                    try:
+                        await asyncio.wait_for(entered.wait(), 10)
+                        if removed:
+                            await app.pop_screen()
+                        else:
+                            await app.push_screen(Screen())
+                        release.set()
+                        await asyncio.wait_for(task, 10)
+                        save.assert_not_called()
+                    finally:
+                        release.set()
+                        await task
+                if not removed:
+                    await app.pop_screen()
+                    await app.pop_screen()
 
     async def test_copy_search_settings_without_keys_does_not_use_default_keys(self):
         from ai_sandbox_factory.sandbox_tui import WebAccessForm, CopyWebAccess, preset

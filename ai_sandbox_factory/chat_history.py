@@ -169,23 +169,24 @@ def export_chats(config, state, value):
     return path, count
 
 
-def import_chats(config, value, *, state=None):
+def import_chats(config, value, *, state=None, source=None):
+    """Restore from a selected path or its already verified unbuffered descriptor."""
     native = primary_workspace.agent(config) != 'pi'
     path = host_platform.local_path(value)
     kind = path.suffix.lower().lstrip('.')
     if kind not in (('zip',) if native else ('zip', 'jsonl')):
         raise ValueError('Choose a Factory chat backup (.zip).' if native else
                          'Choose a Factory chat backup (.zip) or a Pi chat file (.jsonl).')
-    if not path.is_file():
+    if source is None and not path.is_file():
         raise ValueError('Choose an existing file on this computer.')
     cwd = folders.container_cwd(config)
     try:
         # Pass the actual descriptor to the engine after validation. A buffered
         # seek could leave the child reading from the end of the Python buffer.
-        source = path.open('rb', buffering=0)
+        opened = path.open('rb', buffering=0) if source is None else nullcontext(source)
     except OSError as error:
         raise ValueError(f'Could not read {path}: {error}') from error
-    with source:
+    with opened as source:
         if native:
             try:
                 with ZipFile(source) as archive, tempfile.TemporaryFile() as contents:

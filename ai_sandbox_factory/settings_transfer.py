@@ -50,6 +50,34 @@ def inspect(opened):
             'notices': list(opened.notices)}
 
 
+def imported_draft(opened, path):
+    """Seed the creation form with verified packages and unresolved local choices."""
+    from . import connector_settings, editor_settings
+    from .operations import DEFAULT_SETTINGS
+    from .sandbox_options import options
+    inspect(opened)
+    draft = copy.deepcopy(DEFAULT_SETTINGS)
+    draft.update(copy.deepcopy(opened.settings))
+    draft.update(profile=opened.inputs['profile']['path'], reused_profile=copy.deepcopy(opened.inputs['profile']),
+                 workspace_parent='', workspace='', name='', _frozen_inputs=copy.deepcopy(opened.inputs),
+                 _settings_archive={'path': str(path), 'sha256': opened.digest, 'settings': copy.deepcopy(opened.settings)},
+                 _import_requirements=copy.deepcopy(opened.requirements),
+                 extra_skills=copy.deepcopy(opened.inputs['extra_skills']),
+                 website_groups=copy.deepcopy(opened.inputs['website_groups']),
+                 model_providers=copy.deepcopy(opened.inputs['model_providers']))
+    draft['options'] = options(draft['options'])
+    draft['editor'] = editor_settings.validate(draft['editor'])
+    draft['extra_folders'] = [dict(row, source='') for row in opened.requirements.get('extra_folders', [])]
+    hosted = draft.pop('hosted_connections', {})
+    draft['_hosted_changes'] = {name: dict(value, provider=name) for name, value in hosted.items()}
+    ids, _ = connector_settings.parse_cli_grants(draft.pop('connectors', []))
+    review = draft.pop('connector_review', {})
+    draft.update(connector_ids=ids, connector_operations=review.get('operations', {}),
+                 _connector_routes=review.get('routes', {}),
+                 _connector_instructions=review.get('agent_instructions', {}))
+    return draft
+
+
 def import_baseline(settings, overrides):
     """Apply the copy wizard's agent transition before recipient overrides."""
     from . import operations, primary_workspace
@@ -156,7 +184,7 @@ def _check_reviewer_connection(draft):
                              'With --config, set options.approval_model to "current".') from None
 
 
-def check_start(draft, archive_path=None, *, starting=True):
+def check_start(draft, archive_path=None, *, starting=True, pending_connector_tokens=None):
     """Check required recipient credentials before an import reserves resources.
 
     Imported HTTPS connectors need their own route-bound token even for saved
@@ -168,8 +196,18 @@ def check_start(draft, archive_path=None, *, starting=True):
     from . import connectors, hosted_models, provider_credentials
     _check_reviewer_connection(draft)
     manifests = draft['_frozen_inputs']['connector_manifests']
+    pending = pending_connector_tokens or {}
+    if pending.keys() - set(draft.get('connector_ids', [])):
+        raise ValueError('The entered service token does not match a selected connector.')
     for plugin in _selected_connectors(draft.get('connector_ids', []), manifests):
         identifier = plugin.id
+        if identifier in pending:
+            from .connectors.runtime import _validate_token
+            if not plugin.external or dict(plugin.routes) != draft.get('_connector_routes', {}).get(identifier):
+                raise ValueError('The entered service token requires the exact reviewed connector routes.')
+            connectors.permitted_routes(plugin, draft)
+            _validate_token(pending[identifier])
+            continue
         if not connectors.has_token(plugin):
             command = f'ai-sandbox-factory connector-login {shlex.quote(identifier)}'
             if archive_path is not None and identifier in manifests:

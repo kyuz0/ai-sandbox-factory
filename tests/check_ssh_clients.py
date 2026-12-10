@@ -1,4 +1,4 @@
-"""Run inside the disposable SSH client: real Pi/Pendant with synthetic model replies."""
+"""Run inside the disposable SSH client: real Pi with synthetic model replies."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -97,9 +97,7 @@ try:
     process.terminate()
     process.wait(timeout=15)
     process = None
-    if Path('/opt/pendant').is_dir():
-        subprocess.run(['node', '/tmp/check-ssh-pendant.cjs', '--ssh'], check=True, timeout=240)
-        assert len(reviews) == 2 and len(contexts) == 6, (reviews, contexts)
+
 finally:
     if process:
         process.terminate()

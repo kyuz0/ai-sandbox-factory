@@ -690,6 +690,13 @@ class WorkerInvocation(CliCase):
         self.assertIn('--creation-token [redacted]', lines[0])
         self.assertNotIn(TOKEN, '\n'.join(lines))
 
+    def test_reviewed_folder_locations_reach_the_native_creation_parser(self):
+        draft = {**operations.DEFAULT_SETTINGS, 'name':'demo', 'workspace':str(self.workspace), 'engine':'podman',
+                 'options':options(), 'allowlist':'', 'primary_agent':'pi', 'subagents':False, '_reviewed_folders':True}
+        lines = []
+        operations.Service(self.state).save_configuration(draft, lines.append, creation_token=TOKEN)
+        self.assertEqual(self.invocations(lines), [{'name':'demo', 'token':True, 'start':False, 'reviewed_folders':True}])
+
 
 # Supervised updates through a real child CLI process ------------------------------------------
 
@@ -965,7 +972,7 @@ def launcher(argv):
             state.mkdir(mode=0o700)
             (state / 'config.json').write_text(json.dumps({'name': args.name, 'engine': 'podman'}))
             print('LEGACY-CREATE ' + json.dumps({'name': args.name, 'token': bool(args.creation_token),
-                                                 'start': args.start}), flush=True)
+                                                 'start': args.start, **({'reviewed_folders':True} if args.reviewed_folders else {})}), flush=True)
         cli_lifecycle.from_arguments = cli_lifecycle.start_creation = refuse
         sandbox.create = create
     sys.argv = ['ai-sandbox-factory', *argv]

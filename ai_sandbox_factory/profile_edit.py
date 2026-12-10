@@ -228,7 +228,12 @@ def freeze(config, state):
         if sandbox.build_context_digest(copied) != first or sandbox.build_context_digest(folder) != first:
             raise ValueError(f'Profile files in {folder} changed while preparing the review. Finish the edit and choose Review changes again.')
         destination = sandbox.snapshot_destination(copied, Path(state) / 'profiles', value['digest'])
+        if destination.exists() and sandbox.build_context_digest(destination) != first:
+            # Older layout-based snapshot names omit the root directory mode.
+            destination = destination.with_name(value['digest'] + '-' + first)
         sandbox.publish_snapshot(copied, destination)
+        if sandbox.build_context_digest(destination) != first:
+            raise ValueError('The frozen profile differs from the reviewed build inputs. Review the editable folder again.')
         value['path'] = str(destination)
     return value
 
@@ -243,7 +248,10 @@ def differences(before, after):
         a = old[name].read_bytes() if name in old else b''
         b = new[name].read_bytes() if name in new else b''
         if name in old and name in new and a == b:
-            if (old[name].stat().st_mode ^ new[name].stat().st_mode) & 0o111:
+            mode_change = old[name].stat().st_mode ^ new[name].stat().st_mode
+            if mode_change & 0o7000:
+                changes.append(f'File permissions changed: {name}')
+            elif mode_change & 0o111:
                 changes.append(f'Executable permissions changed: {name}')
             continue
         kind = 'Added' if name not in old else 'Removed' if name not in new else 'Changed'
@@ -264,6 +272,8 @@ def differences(before, after):
             changes.append(f'Removed directory: {name}')
         elif before_dirs[name] != after_dirs[name]:
             changes.append(f'Directory permissions changed: {name}')
+    if (Path(before).stat().st_mode ^ Path(after).stat().st_mode) & 0o7111:
+        changes.append('Directory permissions changed: .')
     return changes, ''.join(patches)
 
 
@@ -278,6 +288,8 @@ def review(config, state):
     changes, diff = differences(config['profile']['path'], value['path'])
     base_build = sandbox.build_context_digest(config['profile']['path'])
     proposed_build = sandbox.build_context_digest(value['path'])
+    if base_build != proposed_build and not changes:
+        changes.append('Profile build inputs changed.')
     revision = hashlib.sha256(json.dumps([base_build, proposed_build]).encode()).hexdigest()[:16]
     result = {'revision': revision, 'base': config['profile']['digest'], 'profile': value,
               'base_build': base_build, 'proposed_build': proposed_build,
@@ -316,12 +328,15 @@ def _copy_source(source, destination):
             shutil.copyfile(path, target)
 
 
-def fork_destination(config, state, destination):
+def fork_destination(config, state, destination, *, reviewed=False):
     from . import host_platform
     if config.get(EDIT):
         raise ValueError(f'This sandbox already has an editable profile at {config[EDIT]["path"]}. Choose Review changes to apply edits.')
     state = Path(state)
-    destination = host_platform.local_path(destination).resolve()
+    proposed = host_platform.local_path(destination)
+    destination = proposed.resolve()
+    if reviewed and destination != proposed:
+        raise ValueError('The editable profile destination changed after review. Choose the current folder and review it again.')
     pending = state / 'editable-profile-pending.json'
     previous = json.loads(pending.read_text()) if pending.exists() else {}
     retry = previous.get('path') == str(destination) and previous.get('base') == config['profile']['digest']
@@ -335,11 +350,11 @@ def fork_destination(config, state, destination):
     return destination, retry
 
 
-def prepare_fork(config, state, destination):
+def prepare_fork(config, state, destination, *, reviewed=False):
     """Create the editable copy without replacing or saving the live sandbox."""
     from . import sandbox
     state = Path(state)
-    destination, retry = fork_destination(config, state, destination)
+    destination, retry = fork_destination(config, state, destination, reviewed=reviewed)
     pending = state / 'editable-profile-pending.json'
     created = False
     if not destination.exists():

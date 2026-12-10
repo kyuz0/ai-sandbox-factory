@@ -165,8 +165,13 @@ def publish_saved(state):
         write_text(reference, text)
         write_text(state / directory / 'sandbox-state.json',
                    json.dumps(current, ensure_ascii=False, indent=2) + '\n')
-    except Exception:
-        write_text(reference, previous)
+    except Exception as error:
+        try:
+            write_text(reference, previous)
+        except Exception as recovery:
+            raise ValueError(f'Cannot publish sandbox context for {state.name}: {error}. '
+                             f'Cannot restore its previous reference at {reference}: {recovery}. '
+                             'Check the saved context before retrying.') from error
         raise
 
 

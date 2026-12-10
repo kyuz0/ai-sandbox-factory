@@ -234,6 +234,9 @@ def execute(request, root, source_format, native):
         settings = home / 'settings.json'
         configured = json.loads(settings.read_text()) if settings.exists() else {}
         preferences = {'model_provider': configured.get('defaultProvider'), 'model': configured.get('defaultModel')}
+    preferences = {key: preferences.get(key) for key in ('model_provider', 'model')}
+    if 'expected_preferences' in request and preferences != request['expected_preferences']:
+        raise ValueError('The destination model preferences changed. Preview the copy again.')
     artifact = convert_session(load_source(source, source_format, native), ConversionOptions(
         target_format=TargetFormat(request['target_agent']), cwd=Path(request['cwd']),
         session_id=request['session_id'], model_provider=preferences.get('model_provider'),
@@ -241,7 +244,9 @@ def execute(request, root, source_format, native):
     native, manifest = target_import_paths(artifact, home)
     if request['operation'] == 'apply':
         write_artifact(artifact, output_path=native, manifest_path=manifest)
-    print(json.dumps(artifact.manifest(output_path=native)))
+    result = artifact.manifest(output_path=native)
+    result['conversion_preferences'] = preferences
+    print(json.dumps(result))
 
 
 if __name__ == '__main__':

@@ -20,9 +20,9 @@ from urllib.parse import urlsplit
 from . import editor_assets, editor_settings, host_platform, operation_locks
 from .sandbox_options import write_json
 
-VERSION = '4.149.0'
-SHA256 = '2a6afc1696d11214b03ac6114e7a46e87d6454efb022f9d5bee4d1fd10e510c1'
-ARM64_SHA256 = 'f9b22c68c3a6a4ecacd06ff6ad800f2913af33c6c87dfa5715f0b54fedbc7067'
+VERSION = '4.150.0'
+SHA256 = 'd3f85e164e984c41c763fe15583a3c12644849fa353f10a04c48e96a5a4ff210'
+ARM64_SHA256 = 'be3c30e6e4269081324c52347035f1cb50a9f2f7ff22ede7fe5a20a9a8894b59'
 
 def release(arch):
     if arch not in ('x86_64', 'aarch64', 'arm64'):
@@ -108,7 +108,7 @@ def ensure_installation(container, cache, archive=None, arch='x86_64'):
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def validate_head(head, host, scheme="http", *, embedded_navigation=False, toolbar_origin=''):
+def validate_head(head, host, scheme="http", *, embedded_navigation=False, toolbar_origin='', public_document_navigation=False):
     """Validate browser origin and authority before creating the fixed connector."""
     if len(head) > 16384:
         raise ValueError('Headers too large')
@@ -143,8 +143,16 @@ def validate_head(head, host, scheme="http", *, embedded_navigation=False, toolb
     # both URLs use the same host. Its origin-only referrer still identifies
     # the trusted toolbar; never extend this exception to other requests.
     trusted_toolbar_navigation = toolbar_navigation and headers.get('referer') == toolbar_origin + '/'
-    if (headers.get('sec-fetch-site') == 'cross-site' and not trusted_toolbar_navigation) or (
-            headers.get('sec-fetch-site') == 'same-site' and not safe_navigation):
+    # Only the unauthenticated toolbar HTML shell opts into public navigation.
+    # Pairing and private controls still require their own exact-origin authority;
+    # editor relays and other requests retain their existing Fetch-Site checks.
+    public_navigation = (public_document_navigation and method == 'GET' and target == '/'
+        and 'origin' not in headers and 'upgrade' not in headers
+        and 'upgrade' not in headers.get('connection', '').lower()
+        and headers.get('content-length', '0') == '0'
+        and headers.get('sec-fetch-mode') == 'navigate' and headers.get('sec-fetch-dest') == 'document')
+    if (headers.get('sec-fetch-site') == 'cross-site' and not (trusted_toolbar_navigation or public_navigation)) or (
+            headers.get('sec-fetch-site') == 'same-site' and not (safe_navigation or public_navigation)):
         raise ValueError('Cross-site request')
     if 'expect' in headers or 'transfer-encoding' in headers or not headers.get('content-length', '0').isdigit():
         raise ValueError('Unsupported request framing')

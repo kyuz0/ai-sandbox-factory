@@ -41,7 +41,7 @@ def describe(config, state):
                  if field.key != 'refresh_host_keys' or config.get('ssh', {}).get('hosts')]
     for field in described:
         if field['key'] == 'repositories':
-            field.update(value=repositories.settings(config.get('repositories')), add_label='Add repository', row_label='repository',
+            field.update(value=repositories.settings(config.get('repositories')), add_label='Add repository', row_label='Repository',
                 columns=[{'key':'url', 'label':'Repository URL', 'type':'text', 'wide':True, 'placeholder':'https://github.com/owner/project'},
                     {'key':'mode', 'label':'Access', 'type':'select', 'choices':repositories.ACCESS, 'default':'contribute'},
                     {'key':'forge', 'label':'Hosting service', 'type':'select', 'choices':(
@@ -54,22 +54,22 @@ def describe(config, state):
                          columns=[{'key': key, 'label': label, 'type': kind, **({'default': 22} if key == 'port' else {})}
                                   for key, label, kind in (('alias', 'Alias', 'text'), ('user', 'Username', 'text'),
                                                           ('hostname', 'Hostname or IP', 'text'), ('port', 'Port', 'number'))],
-                         add_label='Add destination')
+                         add_label='Add destination', row_label='Destination')
         if field['key'] in ('source', 'hosts', 'known_hosts', 'refresh_host_keys', 'aliases'):
             field['group'] = 'ssh-destinations'
         if field['key'] in ('git_enabled', 'git_name', 'git_email'):
             field['group'] = 'git-identity'
         if field['key'] in ('hosts', 'known_hosts', 'refresh_host_keys', 'aliases'):
             field['visible_when'] = {'source': 'aliases' if field['key'] == 'aliases' else 'destinations'}
-    name = shlex.quote(Path(state).name)
-    return {'fields': described, 'description': '',
+    name = shlex.quote(Path(state).name) if state is not None else None
+    result = {'fields': described, 'description': '',
             'groups': [{'id':'ssh-destinations', 'label':'SSH destinations · ' + str(len(config.get('ssh', {}).get('hosts', []))),
                         'collapsed':not bool(config.get('ssh', {}).get('hosts'))},
                        {'id':'git-identity', 'label':'Git commit identity · ' + ('set' if identity else 'not set'), 'collapsed':True}],
             'setup_after_field':'repositories', 'settings_revision': settings_revision(config.get('ssh', {}), identity, config.get('repositories', [])),
             'setup_actions': [{'label':'Repository token · ' + repositories.label(row),
                                'command':repositories.login_command(row, Path(state).name)}
-                              for row in repositories.settings(config.get('repositories'))],
+                              for row in repositories.settings(config.get('repositories')) if state is not None],
             'help_blocks': repositories.help_blocks(),
             'documentation_url': 'https://github.com/kyuz0/ai-sandbox-factory/blob/main/docs/repository-access.md',
             'help': 'Apply destinations before setting up a key. Private keys stay in the SSH companion. '
@@ -83,6 +83,10 @@ def describe(config, state):
                              f'ai-sandbox-factory ssh-public-key {name}\n\n'
                              '# Unlock a saved key\n'
                              f'ai-sandbox-factory ssh-unlock {name}'}
+    if state is None:
+        result.pop('setup_command')
+        result.pop('setup_actions')
+    return result
 
 
 def prepare(config, state, values, *, expected_revision=None):

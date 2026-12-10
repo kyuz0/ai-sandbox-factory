@@ -68,6 +68,24 @@ class ShellFixture(unittest.IsolatedAsyncioTestCase):
 
 
 class ShellCase(ShellFixture):
+    async def test_host_only_settings_are_rejected_in_single_and_grouped_toolbar_previews(self):
+        original=(self.state/'config.json').read_bytes()
+        with patch.object(operations.Service,'preview_settings') as preview:
+            for section in ('editor','environment','advisors','document-search','communications'):
+                form={'section':section,'values':{}}
+                for body in (form,{'sections':[{'section':'resources','values':{'memory':'8g'}},form]}):
+                    with self.subTest(body=body):
+                        code,_,reply=await self.request('/preview',body)
+                        self.assertEqual(code,400,reply)
+                        self.assertIn('host Factory manager',json.loads(reply)['error'])
+                        self.assertNotIsInstance(self.shell.plan,dict)
+            preview.assert_not_called()
+        self.assertEqual((self.state/'config.json').read_bytes(),original)
+        # Retain a real public toolbar preparation alongside each refusal.
+        code,_,reply=await self.request('/preview',{'section':'resources','values':{'memory':'8g'}})
+        self.assertEqual(code,200,reply)
+        self.assertIn('memory',self.shell.plan['changes'])
+
     async def test_speech_discovery_is_authenticated_finite_and_keeps_provider_errors(self):
         from ai_sandbox_factory import voice_input
         body = {'source': 'local', 'port': '8081', 'url': ''}
@@ -100,6 +118,32 @@ class ShellCase(ShellFixture):
                              'Cross-Origin-Opener-Policy: same-origin', 'Referrer-Policy: no-referrer'):
                 self.assertIn(expected, head)
             self.assertNotIn(self.shell.bearer, body.decode())
+
+    async def test_public_toolbar_document_allows_navigation_but_not_cross_site_controls_or_frames(self):
+        navigation = {'Host': self.host, 'Sec-Fetch-Site': 'cross-site',
+                      'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document'}
+        code, head, body = await self.request('/', method='GET', headers=navigation, raw=b'')
+        self.assertEqual(code, 200, body.decode())
+        self.assertIn('X-Frame-Options: DENY', head)
+        self.assertFalse(self.shell.bearer.encode() in body, 'Public HTML exposed control authority')
+        code, _, body = await self.request('/', method='GET', headers={**navigation, 'Sec-Fetch-Site': 'same-site'}, raw=b'')
+        self.assertEqual(code, 200, body.decode())
+        for target, fields in (
+                ('/panel.js', navigation), ('/?unexpected=1', navigation),
+                ('/', {**navigation, 'Sec-Fetch-Dest': 'iframe'}),
+                ('/', {**navigation, 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Dest': 'empty'}),
+                ('/', {**navigation, 'Upgrade': 'websocket'}),
+                ('/', {**navigation, 'Forwarded': 'host=unrelated.example'}),
+                ('/', {**navigation, 'Transfer-Encoding': 'chunked'}),
+                ('/', {**navigation, 'Origin': 'null'}),
+                ('/', {**navigation, 'Origin': 'https://unrelated.example'})):
+            code, _, body = await self.request(target, method='GET', headers=fields, raw=b'')
+            self.assertEqual(code, 400, body.decode())
+        code, _, body = await self.request('/', method='GET', headers=navigation, raw=b'{}')
+        self.assertEqual(code, 400, body.decode())
+        code, _, body = await self.request('/pair', {'code': self.shell.pair().split('#pair=')[1]},
+            headers={**navigation, 'Origin': 'https://unrelated.example', 'Content-Type': 'application/json'})
+        self.assertEqual(code, 400, body.decode())
 
     async def test_search_review_never_returns_entered_keys(self):
         from ai_sandbox_factory import browser_features

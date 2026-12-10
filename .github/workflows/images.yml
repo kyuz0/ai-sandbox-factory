@@ -77,7 +77,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y skopeo
-          python -m pip install -e .
+          python -m venv "$RUNNER_TEMP/factory-preflight"
+          "$RUNNER_TEMP/factory-preflight/bin/python" -m pip install -e '.[test]'
+          echo "$RUNNER_TEMP/factory-preflight/bin" >> "$GITHUB_PATH"
+      - name: Check Python syntax, test discovery and shared settings navigation
+        run: python tests/check_button_heights.py --preflight
       - name: Sign in to inspect published candidate manifests
         if: >-
           (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&

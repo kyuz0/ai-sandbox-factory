@@ -144,9 +144,11 @@ def help_text():
     return (Path(__file__).parent / 'repository-access.md').read_text(encoding='utf-8')
 
 
-def find(config, url):
+def find(config, url, *, forge=None):
     """Resolve a saved connection's service, including self-hosted instances."""
     for row in settings(config.get('repositories')):
+        if forge is not None and forge != row['forge']:
+            continue
         try:
             canonical, _ = project_url(url, row['forge'])
         except ValueError:

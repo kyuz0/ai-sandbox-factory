@@ -85,7 +85,7 @@ class VoiceInput(unittest.TestCase):
 
     def test_both_user_interfaces_expose_the_same_voice_choices(self):
         fields = settings_controls.groups(self.config())['models'][1]
-        self.assertEqual({field.key for field in fields}, set(voice_input.DEFAULTS))
+        self.assertEqual({field.key for field in fields}, {'local_model_ports', *voice_input.DEFAULTS})
         self.assertNotIn('models', settings_controls.groups(self.config(primary_agent='claude')))
         self.assertNotIn('voice-input', settings_catalog.CATEGORIES)
         with tempfile.TemporaryDirectory() as folder:
@@ -97,9 +97,11 @@ class VoiceInput(unittest.TestCase):
                 controls = settings_controls.describe(config, state)
                 self.assertNotIn('voice-input', {row['id'] for row in controls})
                 models = next(row for row in controls if row['id'] == 'models')
-                self.assertEqual(models['groups'], [{'id':'voice-input', 'label':'Voice input',
+                self.assertEqual(models['groups'], [{'id':'local-models', 'label':'Local models', 'collapsed':False},
+                    {'id':'voice-input', 'label':'Voice input',
                     'state_field':'voice_input', 'collapsed':True}])
-                self.assertTrue(all(field['group'] == 'voice-input' for field in models['fields']))
+                self.assertEqual({field['key'] for field in models['fields'] if field['group'] == 'voice-input'}, set(voice_input.DEFAULTS))
+                self.assertEqual({field['key'] for field in models['fields'] if field['group'] == 'local-models'}, {'local_model_ports'})
                 prepared = settings_controls.prepare(config, state, 'models', {'voice_input':not enabled})
                 self.assertEqual(prepared['changes']['options']['voice_input'], not enabled)
 

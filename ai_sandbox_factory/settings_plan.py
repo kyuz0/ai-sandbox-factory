@@ -49,11 +49,7 @@ def normalize_mode(config, state, changes):
     if mode == 'allowlist':
         from .sandbox import parse_rules
         text = changes.get('allowlist', (Path(state) / 'allowlist.txt').read_text())
-        rules = parse_rules(text)
-        for rule in parse_rules('\n'.join(model_providers.required_rules(model_providers.selections(config)))):
-            if rule not in rules:
-                rules.append(rule)
-        text = '\n'.join(f'{host}:{port}' for host, port in rules)
+        parse_rules(text)
     # Unrestricted mode has no active allowlist, including when a destination
     # form was edited earlier in the same draft.
     result = {**changes, 'network': mode, 'allowlist': text if mode == 'allowlist' else ''}
@@ -87,6 +83,8 @@ def curlie_needed(config, changes):
 
 def normalize(config, state, changes):
     result = normalize_mode(config,state,changes)
+    if isinstance(result, dict):
+        result = model_providers.network_changes(config, state, result)
     if isinstance(result, dict) and result:
         from . import voice_input
         candidate = {**config, **result}
@@ -99,4 +97,40 @@ def normalize(config, state, changes):
         from . import curlie_catalog
         if cached := curlie_catalog.metadata():
             result = {**result, 'curlie_list': cached['revision']}
+    return result
+
+
+def local_port_changes(config, state, changes):
+    """Complete the explicit local-model form after combining section deltas."""
+    if 'local_model_ports' not in changes:
+        return changes
+    from . import sandbox, settings_transfer
+    value = changes['local_model_ports']
+    if value is not None and not isinstance(value, str):
+        raise ValueError('Host-local model ports must be text, such as 8000,8081 or 8000-8003. Leave the field empty to turn local models off.')
+    value = (value.strip() or None) if isinstance(value, str) else None
+    try:
+        ports = sandbox.local_model_ports(value) if value else []
+    except ValueError as error:
+        raise ValueError(f'Host-local model ports {value!r} cannot be used: {error}. Enter comma-separated ports or increasing ranges from 1 to 65535, or leave the field empty.') from None
+    providers = {row['name']: row.get('settings', {}) for row in config.get('model_providers', ())}
+    selected = changes.get('model_providers', providers)
+    if not isinstance(selected, dict):
+        raise ValueError('Provider choices must map installed provider names to their nonsecret settings. Reload Model Providers before reviewing.')
+    updated = settings_transfer.providers_for_local_ports(selected, value)
+    result = {**changes, 'local_model_ports': value or None}
+    if updated != providers:
+        result['model_providers'] = updated
+    else:
+        result.pop('model_providers', None)
+    # Use the draft's final destinations, not a baseline snapshot from one form.
+    text = result['allowlist'] if 'allowlist' in result else (Path(state) / 'allowlist.txt').read_text()
+    rules = sandbox.parse_rules(text)
+    added = []
+    for port in ports:
+        if ('local-model.internal', port) not in rules:
+            rules.append(('local-model.internal', port))
+            added.append(f'local-model.internal:{port}')
+    if added:
+        result['allowlist'] = text + ('\n' if text and not text.endswith('\n') else '') + '\n'.join(added)
     return result

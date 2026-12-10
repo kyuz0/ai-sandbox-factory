@@ -17,7 +17,7 @@ _ABSENT = object()
 _CONNECTOR_LISTS = {'connector_ids'}
 _GUARDS = {'expected_connector_ids', 'expected_connector_operations',
            'expected_connector_routes', 'expected_connector_instructions',
-           'expected_aws_access', 'expected_aws_installation', 'expected_library_skills'}
+           'expected_aws_access', 'expected_aws_installation', 'expected_library_skills', 'expected_extra_folders', 'expected_model_providers'}
 
 
 def _patch(before, after, path=()):
@@ -52,11 +52,15 @@ def compose(config, state, sections):
     baseline = {**config, 'options': options(config.get('options')),
                 'connector_ids': config.get('connector_ids', []),
                 'connector_operations': config.get('connector_operations', {})}
+    from . import model_providers
+    baseline['model_providers'] = model_providers.selected_settings(config)
     combined, edits, guards = {}, {}, {}
     groups, keys, clear, packages, imports, profile = [], {}, set(), [], None, None
     seen, section_steps = set(), {}
     instructions = []
     single_completion = None
+    prompt = None
+    editor, editor_private = None, {}
     additive = {'library_skills': [], 'remove_skills': []}
     skill_replacements = []
     for section, prepared in sections:
@@ -74,6 +78,19 @@ def compose(config, state, sections):
                 steps.append('configuration')
             if operation == 'profile-fork':
                 summary = [{'label': 'Editable profile folder', 'before': '', 'after': prepared['destination'], 'type': 'text'}]
+        elif operation == 'save-editor':
+            if prepared.get('editor') is not None:
+                if editor is not None:
+                    raise ValueError('A combined review can save only one final editor choice. Review Editor settings again.')
+                editor = copy.deepcopy(prepared['editor'])
+                editor_private = copy.deepcopy(prepared.get('editor_private', {}))
+                steps.append('editor')
+        elif operation == 'assign-prompt':
+            if prepared.get('prompt') is not None:
+                if prompt is not None:
+                    raise ValueError('A combined review can assign only one prompt add-on. Review its current instructions again.')
+                prompt = copy.deepcopy(prepared['prompt'])
+                steps.append('prompt')
         elif operation == 'install-system-packages':
             packages.extend(system_packages.package_names(prepared['packages']))
             steps.append('packages')
@@ -88,7 +105,7 @@ def compose(config, state, sections):
                     additive[key] = list(dict.fromkeys([*additive[key], *value]))
                     continue
                 if key in _GUARDS:
-                    if key in ('expected_connector_routes', 'expected_connector_instructions', 'expected_library_skills'):
+                    if key in ('expected_connector_routes', 'expected_connector_instructions', 'expected_library_skills', 'expected_model_providers'):
                         old = guards.setdefault(key, {})
                         for name, grant in value.items():
                             if name in old and old[name] != grant:
@@ -174,7 +191,26 @@ def compose(config, state, sections):
         combined['options'] = {**options(combined.get('options', config.get('options'))), **selected}
     else:
         combined.update(selected)
+    combined = settings_plan.normalize_mode(config, state, settings_plan.local_port_changes(config, state, combined))
+    previous_rules = combined.get('allowlist', (Path(state) / 'allowlist.txt').read_text())
+    combined = model_providers.network_changes(config, state, combined)
+    provider_rules = combined.get('allowlist', previous_rules)
     combined = settings_plan.normalize(config, state, combined)
+    if 'model_providers' in combined:
+        providers = combined['model_providers']
+        ordered = [name for name in baseline['model_providers'] if name in providers]
+        ordered.extend(sorted(providers.keys() - baseline['model_providers'].keys()))
+        combined['model_providers'] = {name: providers[name] for name in ordered}
+    if provider_rules != previous_rules:
+        groups.append({'id': 'provider-destinations', 'label': 'Provider destinations', 'changes': [
+            {'label': 'Additional allowed destinations', 'type': 'textarea', 'before': previous_rules, 'after': provider_rules}]})
+        section_steps['provider-destinations'] = ['configuration']
+    if 'local_model_ports' in combined:
+        from . import sandbox
+        # Voice normalization also owns gateway destinations. Validate only
+        # after both chat and speech have contributed their final rules.
+        text = combined['allowlist'] if 'allowlist' in combined else (Path(state) / 'allowlist.txt').read_text()
+        sandbox.configure_local_gateway({**config, **combined}, combined['local_model_ports'], sandbox.parse_rules(text))
     return {'operation': 'batch', 'title': 'Settings changes', 'changes': combined,
             'groups': groups, 'sections': [row['id'] for row in groups],
             'section_steps': section_steps,
@@ -183,6 +219,8 @@ def compose(config, state, sections):
             **({'skill_import': imports} if imports else {}),
             **({'skill_replacements': sorted(set(skill_replacements))} if skill_replacements else {}),
             **({'profile': profile} if profile else {}),
+            **({'prompt': prompt} if prompt is not None else {}),
+            **({'editor': editor, 'editor_private': editor_private} if editor is not None else {}),
             'instructions': instructions,
             'completion': single_completion if len(groups) == 1 and single_completion else 'All reviewed settings changes applied.'}
 
@@ -215,10 +253,10 @@ def prepare_profile(service, config, state, values):
                                               'replaced_services', 'retained_volumes', 'shared_with')}}
 
 
-def prepare_forms(service, name, forms, *, discovery=None):
+def prepare_forms(service, name, forms, *, discovery=None, editor_private=None, search_private=None):
     """Compile one global review from the Web UI or TUI's preserved form drafts."""
     import secrets
-    from . import browser_features, operation_locks, settings_controls
+    from . import browser_features, operation_locks, search_credentials, settings_controls
     if not isinstance(forms, list) or not forms:
         raise ValueError('Choose settings to change before reviewing them.')
     if any(not isinstance(row, dict) or set(row) != {'section', 'values'}
@@ -227,6 +265,9 @@ def prepare_forms(service, name, forms, *, discovery=None):
     identifiers = [row['section'] for row in forms]
     if len(set(identifiers)) != len(identifiers):
         raise ValueError('A settings section was supplied more than once. Review each section once.')
+    entered = search_credentials.private(search_private) if search_private is not None else {}
+    if any('search-provider:' + name not in identifiers for name in entered):
+        raise ValueError('Each entered Web Search key requires its own displayed provider section.')
     with operation_locks.sandbox(name, 'review settings for'):
         state, config = service.state / name, service.config(name)
         prepared = []
@@ -234,22 +275,42 @@ def prepare_forms(service, name, forms, *, discovery=None):
             key = row['section']
             if key == 'profile':
                 value = prepare_profile(service, config, state, row['values'])
+            elif key == 'advisors':
+                from . import advisor_controls
+                value = advisor_controls.prepare(config, row['values'])
+            elif key == 'editor':
+                from . import editor_controls
+                value = editor_controls.prepare(config, state, row['values'], editor_private)
+            elif key == 'environment':
+                value = settings_controls.prepare_environment(config, state, row['values'])
             elif key.startswith('skills-candidates:'):
                 value = browser_features.prepare_import(config, discovery, row)
             else:
-                value = settings_controls.prepare(config, state, key, row['values'])
+                fields = row['values']
+                if key.startswith('search-provider:') and key.removeprefix('search-provider:') in entered:
+                    fields = {**fields, 'api_key': entered[key.removeprefix('search-provider:')]}
+                value = settings_controls.prepare(config, state, key, fields)
             prepared.append((key, value))
         plan = preview(service, name, compose(config, state, prepared))
-        return {**plan, 'review_groups': grouped_review(plan['groups']), 'id': secrets.token_hex(16)}
+        return {**plan, 'review_groups': grouped_review(plan['groups'], profile=plan.get('profile')), 'id': secrets.token_hex(16)}
 
 
-def grouped_review(groups):
+def grouped_review(groups, *, profile=None):
     """Preserve parent categories when several provider or connector forms change."""
     from . import settings_catalog, web_access
     result, categories = [], {}
     for group in groups:
         identifier = group['id']
+        if identifier == 'profile' and profile and profile['operation'] == 'profile-apply':
+            rows = [{'label': label, 'type': 'text', 'before': '', 'after': profile[key]}
+                    for key, label in (('changes', 'Changed files'), ('added_services', 'Services to add'),
+                                       ('replaced_services', 'Services to replace'), ('removed_services', 'Services to remove'),
+                                       ('retained_volumes', 'Retained service volumes'), ('shared_with', 'Other sandboxes sharing this folder'))
+                    if profile[key]]
+            result.append({**group, 'changes': rows, 'file_diff': profile['diff']})
+            continue
         category = ('web-search' if identifier == 'web-search' or identifier.startswith('search-provider:') else
+                    'models' if identifier in ('models', 'provider-destinations') or identifier.startswith('model-provider:') else
                     'connectors' if identifier.startswith('connector:') else
                     'skills' if identifier == 'skills' or identifier.startswith('skills-candidates:') else None)
         if category is None:
@@ -266,6 +327,8 @@ def grouped_review(groups):
             child['label'] = 'Search settings'
         elif identifier == 'skills':
             child['label'] = 'Selected skills'
+        elif identifier == 'models':
+            child['label'] = 'Local models and voice input'
         categories[category]['children'].append(child)
     return result
 
@@ -275,6 +338,8 @@ def configuration(config, state, changes):
     from . import connector_settings, operations, sandbox
     state = Path(state)
     selected = copy.deepcopy(changes)
+    if 'env_file' in selected:
+        sandbox.validate_env(selected['env_file'], state_root=state.parent, canonical=True)
     allowed = sandbox.EDITABLE_SETTINGS | _GUARDS | {'connector_ids', 'connector_operations'}
     if len(selected) == 1:
         allowed |= {'approval_model', 'native_approval', *primary_workspace.WEB_SEARCH_OPTIONS.values()}
@@ -307,14 +372,40 @@ def preview(service, name, plan):
     reviewed_changes = {**changes, 'library_skills':changes.get('library_skills', [])} if plan.get('skill_import') else changes
     reviewed = service.preview_settings(name, reviewed_changes)
     notes = list(reviewed['notes']) if reviewed_changes else []
+    if 'local_model_ports' in changes:
+        notes.append('Connects selected host-local model ports through the model gateway and adds their required destinations. Other network rules are kept.'
+                     if changes['local_model_ports'] else 'Turns off local chat-model discovery. Voice input keeps its own speech-service setting.'
+                     + (' Unrestricted networking has no active allowlist.' if changes.get('network', config.get('network', 'allowlist')) == 'unrestricted' else ' Other network rules are kept.'))
     if plan.get('skill_replacements'):
         notes.append('Replaces the installed versions of: ' + ', '.join(plan['skill_replacements']) + '.')
     effect = reviewed['runtime_effect'] if reviewed_changes else 'none'
+    if 'editor' in plan:
+        from . import editor_controls
+        editor_controls.candidate(state, plan['editor'], plan.get('editor_private'))
+        notes.append('Saves host-side editor preferences. If the browser editor is open, applying closes it and interrupts its active reply. Saved conversations and project files are kept; Open uses the selected client.')
+        if effect == 'none':
+            effect = 'editor'
+    if 'prompt' in plan:
+        from . import prompt_library
+        selected = plan['prompt']
+        if not isinstance(selected, dict) or selected.keys() != {'value', 'expected'}:
+            raise ValueError('The prompt stage must include the reviewed instructions and previous sandbox copy. Review the prompt section again.')
+        prompt_library.prompt(selected['value'])
+        prompt_library.prompt(selected['expected'])
+        if prompt_library.selection(state) != selected['expected']:
+            raise ValueError('The sandbox prompt add-on changed after review. Review its current instructions; no settings were applied.')
+        notes.append('Saves a separate sandbox copy of the reviewed instructions. Pi reads it on its next turn; other agents use it when next opened. Library entries and custom drafts are kept.')
+        if effect == 'none':
+            effect = 'prompt'
     if plan.get('profile'):
+        from . import profile_edit
         profile = plan['profile']
+        mount_config = {**config, **changes}
         if profile['operation'] == 'profile-apply':
-            from . import profile_edit
+            profile_edit._folder(config[profile_edit.EDIT]['path'], mount_config, state)
             profile_edit.prepare_apply(config, state, profile['profile_revision'])
+        elif profile['operation'] == 'profile-fork':
+            profile_edit.fork_destination(mount_config, state, profile['destination'], reviewed=True)
         if profile['runtime_effect'] != 'none':
             effect = 'replace'
         notes.extend(profile.get('notes', []))
@@ -330,7 +421,7 @@ def preview(service, name, plan):
         effect = 'credentials'
     if effect == 'replace':
         notes.append('Files stored only in the old container, including manually installed system packages, will be removed.')
-    return {**plan, **({'completion':reviewed['completion']} if len(plan.get('groups', [])) == 1 and reviewed.get('completion') else {}),
+    return {**plan, **({'completion':reviewed['completion']} if len(plan.get('groups', [])) == 1 and reviewed_changes and reviewed.get('completion') else {}),
             'revision': reviewed['revision'], 'runtime_effect': effect,
             'notes': list(dict.fromkeys(notes)) or ['No settings changed.'],
             'information': list(system_packages.INSTALL_NOTES) if plan.get('packages') else []}
@@ -353,7 +444,7 @@ def apply_configuration(config, state, plan, *, apply_gate=None):
     base, pending = config, None
     if profile:
         if profile['operation'] == 'profile-fork':
-            base, pending, _ = profile_edit.prepare_fork(config, state, profile['destination'])
+            base, pending, _ = profile_edit.prepare_fork(config, state, profile['destination'], reviewed=True)
         elif profile['operation'] == 'profile-apply':
             base, _ = profile_edit.prepare_apply(config, state, profile['profile_revision'])
         else:
@@ -401,10 +492,10 @@ def read_result(state, identifier):
     try:
         value = json.loads(path.read_text())
         if (not isinstance(value, dict) or value.get('id') != identifier
-                or value.get('status') not in ('running', 'succeeded', 'failed') or not isinstance(value.get('steps'), list)
-                or any(not isinstance(row, dict) or row.get('id') not in ('clear-keys', 'configuration', 'save-keys', 'packages')
+                or value.get('status') not in ('running', 'succeeded', 'failed', 'uncertain') or not isinstance(value.get('steps'), list)
+                or any(not isinstance(row, dict) or row.get('id') not in ('clear-keys', 'configuration', 'prompt', 'editor', 'save-keys', 'packages')
                        or not isinstance(row.get('label'), str)
-                       or row.get('status') not in ('pending', 'running', 'completed', 'failed', 'restored') for row in value['steps'])):
+                       or row.get('status') not in ('pending', 'running', 'completed', 'failed', 'restored', 'uncertain') for row in value['steps'])):
             raise ValueError('the result must identify this job and contain recognized execution steps and outcomes')
         return value
     except FileNotFoundError:
@@ -414,24 +505,57 @@ def read_result(state, identifier):
                          'Review current settings and the job diagnostic before retrying; its effects must not be replayed automatically.') from error
 
 
-def execute(state, plan, revision, identifier, lock_fd, keys=None):
+def execute(state, plan, revision, identifier, lock_fd, keys=None, *, manager_job=None, editor_private=None):
+    if manager_job:
+        from . import manager_jobs, search_credentials
+        if plan.get('manager_job') != manager_job or identifier != manager_job:
+            raise ValueError('The web settings execution does not match its independently admitted worker identity.')
+        with manager_jobs.execution(state, manager_job, plan, revision) as (publish, binding):
+            try:
+                effective = search_credentials.worker_keys(manager_jobs.Store(Path(state).parent), manager_job,
+                                                           {} if keys is None else keys)
+                return _execute(state, plan, revision, identifier, lock_fd, effective, publish=publish, manager_binding=binding, editor_private=editor_private)
+            except Exception as error:
+                detail = str(error)
+                for private in (editor_private, keys):
+                    for secret in private.values() if isinstance(private, dict) else ():
+                        if isinstance(secret, str) and secret:
+                            detail = detail.replace(secret, '[redacted]')
+                if detail != str(error):
+                    raise ValueError(detail) from None
+                raise
+    if plan.get('manager_job'):
+        raise ValueError('A web settings plan requires its independently admitted worker identity.')
+    return _execute(state, plan, revision, identifier, lock_fd, keys, editor_private=editor_private)
+
+
+def _execute(state, plan, revision, identifier, lock_fd, keys=None, *, publish=None, manager_binding=None, editor_private=None):
     """Run ordered, journaled effects once; never replay an uncertain install."""
-    from . import browser_features, operation_locks, operations, runtime_context, sandbox, settings_jobs
+    from . import browser_features, operation_locks, operations, runtime_context, sandbox, settings_jobs, skill_library
     from .request_access import _write as write_json
     state = Path(state)
     keys = keys or {}
+    editor_private = {} if editor_private is None else editor_private
+    if not isinstance(editor_private, dict):
+        raise ValueError('The editor worker credential handoff must be a JSON object. No changes were started.')
     service = operations.Service(state.parent)
     file = receipt_path(state, identifier)
     stages = ([('clear-keys', 'Remove keys for changed providers')] if plan.get('clear_keys') else [])
     if plan.get('changes') or plan.get('profile', {}).get('runtime_effect', 'none') != 'none' or plan.get('skill_import'):
         stages.append(('configuration', 'Apply settings'))
+    if 'prompt' in plan:
+        stages.append(('prompt', 'Save prompt add-on'))
+    if 'editor' in plan:
+        stages.append(('editor', 'Save editor settings'))
     if keys:
         stages.append(('save-keys', 'Save Web Search keys'))
     if plan.get('packages'):
         stages.append(('packages', 'Install system packages'))
     receipt = {'id': identifier, 'status': 'running',
                'steps': [{'id': key, 'label': label, 'status': 'pending'} for key, label in stages]}
-    redactions = [value for value in keys.values() if value]
+    if manager_binding:
+        receipt['manager'] = manager_binding
+    redactions = [value for value in (*keys.values(), *editor_private.values()) if isinstance(value, str) and value]
 
     def redact(value):
         for secret in redactions:
@@ -439,6 +563,21 @@ def execute(state, plan, revision, identifier, lock_fd, keys=None):
         return value
 
     child = {}
+
+    def save_receipt():
+        try:
+            write_json(file, receipt)
+        except BaseException as error:
+            if publish:
+                # Preserve confirmed effects in independent host storage even
+                # when the sandbox-local receipt cannot be written. Completion
+                # still belongs to the owner after rollback/cleanup has finished.
+                publish({**receipt, 'status': 'running', 'recording_error':
+                         f'Cannot save the sandbox receipt at {file}: {redact(str(error))}. The root job retains its confirmed steps.'})
+            raise
+        else:
+            if publish:
+                publish(receipt)
 
     def save_keys(values, providers):
         expected = {name: providers[name]['endpoint'] for name in values}
@@ -452,12 +591,17 @@ def execute(state, plan, revision, identifier, lock_fd, keys=None):
     with operation_locks.sandbox(state.name, 'apply the reviewed settings to'):
         child.update(operation_locks.factory_child(state.name))
         child['pass_fds'] = tuple(dict.fromkeys((*child.get('pass_fds', ()), lock_fd)))
+        from . import editor_controls
+        editor_value = (editor_controls.verify_private(state, plan, editor_private, plan.get('manager_job'))
+                        if 'editor' in plan or editor_private else None)
+        if editor_value and editor_value['password_hash']:
+            redactions.append(editor_value['password_hash'])
         sandbox.recover_profile(service.config(state.name), state)
         settings_plan.check(state, revision)
         if plan.get('settings_request'):
             from . import settings_requests
-            if keys:
-                raise ValueError('Settings requests cannot supply Web Search credentials.')
+            if keys or editor_private:
+                raise ValueError('Settings requests cannot supply private credentials.')
             executable = settings_requests.execution(plan)
             settings_requests.verify_worker(state, plan['settings_request'], executable, revision)
             receipt.update(binding=plan['settings_request'], revision=revision,
@@ -465,7 +609,8 @@ def execute(state, plan, revision, identifier, lock_fd, keys=None):
         # Recheck the whole review before clearing a key, importing a skill or
         # changing a live configuration. A package install requires a running
         # workspace even when another section would recreate it.
-        preview(service, state.name, {**plan, 'web_keys': keys})
+        preview(service, state.name, {**plan, 'web_keys': keys, 'editor_private':editor_controls.private(
+            {key:value for key,value in editor_private.items() if key == 'password'})})
         if file.exists():
             raise ValueError(f'Settings job {identifier} already has an execution receipt. Review its result before starting a new job.')
         original = service.config(state.name)
@@ -493,12 +638,12 @@ def execute(state, plan, revision, identifier, lock_fd, keys=None):
             except ValueError as error:
                 raise ValueError(f'Cannot preserve Web Search keys: {error}. No settings were applied.') from None
             redactions.extend(value for value in old_keys.values() if value)
-        write_json(file, receipt)
+        save_receipt()
         current = None
         try:
             for current in receipt['steps']:
                 current['status'] = 'running'
-                write_json(file, receipt)
+                save_receipt()
                 if current['id'] == 'clear-keys':
                     save_keys({name: '' for name in plan['clear_keys']}, original_search['providers'])
                 elif current['id'] == 'save-keys':
@@ -511,25 +656,35 @@ def execute(state, plan, revision, identifier, lock_fd, keys=None):
                             *plan['changes'].get('library_skills', []), *identifiers]))
                         plan['changes']['expected_library_skills'] = {
                             **plan['changes'].get('expected_library_skills', {}),
-                            **{row['id']: row['digest'] for row in plan['skill_import']['rows']}}
+                            **{row['id']: skill_library.selection_revision(row) for row in plan['skill_import']['rows']}}
                     # Publish a successful configuration even if a later key
                     # save or APT installation fails. Its receipt remains true.
                     with runtime_context.applied(state, require_save=True):
                         apply_configuration(service.config(state.name), state, plan)
+                elif current['id'] == 'prompt':
+                    service.assign_prompt(state.name, plan['prompt']['value'], expected=plan['prompt']['expected'])
+                elif current['id'] == 'editor':
+                    service.save_editor(state.name, editor_value, expected=plan['editor']['expected'])
                 else:
                     system_packages.install(service.config(state.name), plan['packages'], None, pass_fds=child['pass_fds'])
                 current['status'] = 'completed'
-                write_json(file, receipt)
+                save_receipt()
             receipt['status'] = 'succeeded'
-            write_json(file, receipt)
+            save_receipt()
         except BaseException as error:
-            receipt.update(status='failed', error=redact(str(error)))
+            from . import editor_settings, prompt_library
+            uncertain = isinstance(error, (prompt_library.AssignmentUncertain, editor_settings.EditorSaveUncertain))
+            activity_failure = current is not None and current['id'] == 'prompt' and isinstance(error, operations.PromptActivityError)
+            if activity_failure:
+                current['status'] = 'completed'
+            receipt.update(status='uncertain' if uncertain else 'failed', error=redact(str(error)))
             confirmed = current is not None and current['status'] == 'completed'
             if confirmed:
-                receipt['recording_error'] = (f'{current["label"]} completed, but Factory could not record its result '
-                                            f'at {file}: {redact(str(error))}. Review the current settings before retrying.')
+                receipt['recording_error'] = (redact(str(error)) if activity_failure else
+                    f'{current["label"]} completed, but Factory could not record its result '
+                    f'at {file}: {redact(str(error))}. Review the current settings before retrying.')
             elif current is not None:
-                current.update(status='failed', error=redact(str(error)))
+                current.update(status='uncertain' if uncertain else 'failed', error=redact(str(error)))
             if (not confirmed and current and current['id'] in ('configuration', 'clear-keys') and plan.get('clear_keys')
                     and not (state / 'profile-preparation').exists()):
                 # A failed replacement can restore the old endpoint. Restore
@@ -545,10 +700,10 @@ def execute(state, plan, revision, identifier, lock_fd, keys=None):
                         receipt['steps'][0]['status'] = 'restored'
                     except Exception as recovery:
                         current['error'] += '\n' + redact(str(recovery))
-                        write_json(file, receipt)
+                        save_receipt()
                         raise ValueError(current['error']) from error
             try:
-                write_json(file, receipt)
+                save_receipt()
             except OSError as recording:
                 detail = receipt.get('recording_error', redact(str(error)))
                 raise ValueError(f'{detail} The execution receipt at {file} could not be saved: '
@@ -563,14 +718,17 @@ def execute(state, plan, revision, identifier, lock_fd, keys=None):
 
 def main():
     import sys
-    state, revision, identifier, lock_fd = sys.argv[1:]
+    state, revision, identifier, lock_fd, *extra = sys.argv[1:]
+    if len(extra) > 1:
+        raise ValueError("Unexpected settings worker arguments; no operation was started.")
     value = json.load(sys.stdin)
     try:
-        execute(Path(state), value['plan'], revision, identifier, int(lock_fd), value.get('keys', {}))
+        execute(Path(state), value['plan'], revision, identifier, int(lock_fd), value.get('keys', {}),
+                **({'manager_job': extra[0]} if extra else {}), editor_private=value.get('editor_private',{}))
     except Exception as error:
         diagnostic = str(error)
-        for key in (value.get('keys') or {}).values():
-            if key:
+        for key in (item for field in ('keys','editor_private') if isinstance(value.get(field), dict) for item in value[field].values()):
+            if isinstance(key,str) and key:
                 diagnostic = diagnostic.replace(key, '[redacted]')
         print(diagnostic, file=sys.stderr, flush=True)
         return 1

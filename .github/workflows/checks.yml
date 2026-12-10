@@ -97,8 +97,12 @@ jobs:
       - uses: ./.github/actions/setup-python
         with:
           minimum: 'true'
-      - run: python -m pip install -e .
-      - name: Check Python syntax and shared settings navigation
+      - name: Install declared test dependencies in a clean environment
+        run: |
+          python -m venv "$RUNNER_TEMP/factory-preflight"
+          "$RUNNER_TEMP/factory-preflight/bin/python" -m pip install -e '.[test]'
+          echo "$RUNNER_TEMP/factory-preflight/bin" >> "$GITHUB_PATH"
+      - name: Check Python syntax, test discovery and shared settings navigation
         run: python tests/check_button_heights.py --preflight
       - name: Require dependency pins on main
         env:
@@ -153,7 +157,7 @@ jobs:
       - uses: ./.github/actions/setup-python
         with:
           minimum: ${{ matrix.runtime == 'minimum' }}
-      - run: python -m pip install -e .
+      - run: python -m pip install -e '.[test]'
       - run: python tests/check_button_heights.py --shard ${{ matrix.group }} 8
   package:
     needs: release-preflight

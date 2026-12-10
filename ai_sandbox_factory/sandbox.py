@@ -36,7 +36,7 @@ from .sandbox_options import (MAIN_AGENT_SANDBOX, RESOURCE_PREFIX, SANDBOX_NAME,
 ROOT = Path(__file__).resolve().parent
 LABEL = 'io.pi-sandbox-factory.name'
 EDITABLE_SETTINGS = frozenset({'image_source', 'repositories', 'aws_access', 'working_directory', 'extra_folders', 'ssh', 'advisors', 'network', 'allowlist', 'memory', 'subagents', 'env_file', 'options', 'skill_source', 'skill_path', 'remove_skills', 'library_skills', 'local_model_ports', 'model_providers', 'curlie_list'})
-PI_VERSION = '1.8.0'
+PI_VERSION = '1.9.0'
 LIFECYCLE_COMMANDS = ('update-containers', 'service-data-export', 'service-data-restore', 'profile-fork', 'profile-review', 'profile-apply', 'create', 'build', 'up', 'down',
                       'delete', 'update', 'recreate', 'network', 'policy', 'install-system-packages',
                       'configure', 'primary-login', 'primary-import', 'repository-login', 'repository-tokens')
@@ -175,7 +175,14 @@ def snapshot_destination(source, parent, digest):
     return target.with_name(f'{digest}-{variant}')
 
 
-def snapshot_profile(profile, state):
+def snapshot_profile(profile, state, *, expected_digest=None, expected_context=None, expected_output=None):
+    def context(path):
+        return build_context_digest(path, portable=profile.get('portable_files', False), all_permissions=True)
+
+    if expected_context is not None and context(profile['path']) != expected_context:
+        raise ValueError(f'Profile {profile["name"]!r} permissions or directory layout changed after review.')
+    if expected_digest is not None and (profile['digest'] != expected_digest or tree_digest(Path(profile['path'])) != expected_digest):
+        raise ValueError(f'Profile {profile["name"]!r} changed after review. Review its current files before creating the sandbox.')
     if profile.get('git_source'):
         state.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='.profile-', dir=state) as temp:
@@ -183,6 +190,9 @@ def snapshot_profile(profile, state):
             checkout = Path(temp) / 'checkout'
             shutil.copytree(profile['path'], staging,
                             ignore=shutil.ignore_patterns('.git', '__pycache__'))
+            if (expected_digest is not None and tree_digest(staging) != expected_digest
+                    or expected_context is not None and context(staging) != expected_context):
+                raise ValueError(f'Profile {profile["name"]!r} changed while staging its reviewed files. Review the current profile before retrying.')
             # Authenticate on the host; never put Git credentials or metadata in images.
             run(['git', 'clone', '--recurse-submodules', '--', profile['git_source'], str(checkout)])
             tree_digest(checkout)  # Reject symlinked build inputs before copying.
@@ -196,16 +206,24 @@ def snapshot_profile(profile, state):
                     {'commit': line[1:41], 'path': line[42:].split(' (', 1)[0]}
                     for line in submodules.splitlines()]}, indent=2) + '\n')
             digest = tree_digest(staging)
+            staged_context = context(staging)
+            if expected_output is not None and staged_context != expected_output:
+                raise ValueError(f'Profile {profile["name"]!r} fetched source changed after review.')
             destination = snapshot_destination(staging, state / 'profiles', digest)
             if not destination.exists():
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 staging.rename(destination)
+            if expected_context is not None and (tree_digest(destination) != digest or context(destination) != staged_context):
+                raise ValueError(f'Profile {profile["name"]!r} destination differs from its reviewed files.')
             # A saved snapshot builds offline from its fetched inputs. Only an explicit
             # recreate --profile fetches a new source version.
             return {key: value for key, value in dict(profile, path=str(destination),
                     digest=digest, source_commit=revision).items() if key != 'git_source'}
     destination = publish_package(profile['path'], state / 'profiles', profile['digest'],
                                   portable=profile.get('portable_files', False))
+    if (expected_digest is not None and tree_digest(destination) != expected_digest
+            or expected_context is not None and context(destination) != expected_context):
+        raise ValueError(f'Profile {profile["name"]!r} snapshot does not match its reviewed files. Review the current profile before retrying.')
     return dict(profile, path=str(destination))
 
 
@@ -337,11 +355,20 @@ def validate_models(config, rules, strict=True):
             print(f'Provider {name}: {target[0]}:{target[1]} remains blocked by the network policy.')
 
 
-def validate_env(path):
+def validate_env(path, *, state_root=None, canonical=False):
     # Never source the file in a shell. Limit it to credentials and provider options.
     if not path:
         return
-    for line in Path(path).read_text().splitlines():
+    selected = host_platform.resolve_path(path, strict=True)
+    if not selected.is_file():
+        raise ValueError(f'Environment file {str(path)!r} must be a regular readable file. Select a file, or clear the environment setting.')
+    if state_root is not None:
+        private = Path(state_root).resolve()
+        if selected == private or private in selected.parents:
+            raise ValueError(f'Environment file {str(path)!r} resolves into Factory private state. Select a file outside {str(private)!r}.')
+    if canonical and selected != host_platform.local_path(path).absolute():
+        raise ValueError(f'Environment file {str(path)!r} changed its target to {str(selected)!r}. Select the intended file again and review before applying.')
+    for line in selected.read_text().splitlines():
         if not line.strip() or line.lstrip().startswith('#'):
             continue
         key, sep, _ = line.partition('=')
@@ -355,6 +382,7 @@ def validate_env(path):
                 or key.startswith('PI_KNOWLEDGE_') or key == 'SANDBOX_KNOWLEDGE_ROOTS'
                 or any(x in key for x in ('PROXY', 'PI_CODING_AGENT_DIR'))):
             raise ValueError(f'{key} is controlled by the sandbox, not the credentials file')
+    return str(selected)
 
 
 def choose_engine(requested, quiet=False):
@@ -988,7 +1016,7 @@ def _up(config, state, *, prepare_sign_in=True, workspace_only=False):
                 # Podman otherwise imports the workstation's proxy variables into the workspace.
                 args += ['--http-proxy=false', '--userns=keep-id:uid=1000,gid=1000']
             if config.get('env_file'):
-                validate_env(config['env_file'])
+                validate_env(config['env_file'], state_root=Path(state).parent)
                 args += ['--env-file', config['env_file']]
             runtime_env = RUNTIME_ENV if restricted else {**LOOPBACK_ENV, 'NODE_USE_ENV_PROXY': '1'}
             if config.get('local_model_ports'):
@@ -1230,6 +1258,8 @@ def create(args, state):
 
 
 def _create(args, state):
+    reviewed_file = getattr(args, 'reviewed_creation_inputs', None)
+    expected_inputs = json.loads(Path(reviewed_file).read_text()) if reviewed_file else {}
     selected = primary_workspace.agent({'primary_agent': getattr(args, 'primary_agent', 'pi') or 'pi'})
     auth_method = primary_workspace.auth({'primary_auth': getattr(args, 'primary_auth', None) or primary_workspace.DEFAULT_AUTH})
     native = selected != 'pi'
@@ -1242,6 +1272,12 @@ def _create(args, state):
     reuse = {}
     if getattr(args, 'reuse_from', None):
         source = state.parent / args.reuse_from
+        if (getattr(args, 'reuse_instance', None) is not None or getattr(args, 'reuse_state_revision', None) is not None) and ((source / 'profile-preparation').exists() or (source / 'profile-preparation').is_symlink()):
+            raise ValueError(f'Source sandbox {args.reuse_from} has an interrupted profile replacement. Finish its recovery and review Copy again; this copy did not modify the source.')
+        if getattr(args, 'reuse_instance', None) is not None:
+            from .manager_store import sandbox_instance
+            if sandbox_instance(source) != args.reuse_instance:
+                raise ValueError(f'Source sandbox {args.reuse_from} was recreated after review. Review the current source before copying; its new instance was not used.')
         try:
             reuse = json.loads((source / 'config.json').read_text())
         except (OSError, ValueError) as error:
@@ -1253,6 +1289,10 @@ def _create(args, state):
         if expected is not None and config_revision(reuse) != expected:
             raise ValueError(f'The settings of source sandbox {args.reuse_from} changed while preparing the copy. '
                              'Start the copy again to use its current settings.')
+        if getattr(args, 'reuse_state_revision', None) is not None:
+            from .operations import copy_revision
+            if copy_revision({'name': args.reuse_from, 'config': reuse}, state.parent) != args.reuse_state_revision:
+                raise ValueError(f'The source settings of {args.reuse_from} changed after review, including its destinations, editor or instructions. Review the current source before copying.')
         if (getattr(args, 'profile', None) == before_recovery
                 and reuse.get('profile', {}).get('path') != before_recovery):
             raise ValueError(f'The applied profile for {args.reuse_from} changed during recovery. '
@@ -1283,6 +1323,8 @@ def _create(args, state):
                              'Restore the saved snapshot or choose another source sandbox.')
     else:
         profile = load_profile(args.profile)
+    if getattr(args, 'profile_digest', None) is not None and profile['digest'] != args.profile_digest:
+        raise ValueError(f'Profile {profile["name"]!r} changed after review: expected {args.profile_digest}, found {profile["digest"]}. Review its current version before creating the sandbox.')
     if not profile_spec.compatible(profile, selected):
         raise ValueError(f'Profile {profile["name"]!r} does not declare support for {primary_workspace.AGENTS[selected]}. Choose a compatible profile.')
     mode = getattr(args, 'network', 'allowlist')
@@ -1306,19 +1348,18 @@ def _create(args, state):
     shared = directory(args.pi_config) if args.pi_config else None
     if host_platform.comparison_path(workspace) in (Path('/'), host_platform.comparison_path(Path.home())):
         raise ValueError('Select a project directory, not / or your home directory')
-    pairs = [(workspace, state)]
+    pairs = [(workspace, state.parent)]
     if shared:
-        pairs += [(workspace, shared), (shared, state)]
+        pairs += [(workspace, shared), (shared, state.parent)]
     for first, second in pairs:
         if folders.overlaps(first, second):
-            raise ValueError('Workspace, shared Pi config, and sandbox state must be separate, non-nested directories')
+            raise ValueError('Workspace, shared Pi config, and the entire Factory state root must be separate, non-nested directories. Choose a project folder outside Factory’s private state.')
     policy_text = (host_platform.local_path(args.allowlist).read_text() if args.allowlist
                    else '\n'.join(args.allow_domain) + '\n')
     rules = parse_rules(policy_text)
     if shared and mode == 'allowlist':
         validate_models(shared, rules, strict=False)
-    env_file = str(host_platform.resolve_path(args.env_file, strict=True)) if args.env_file else None
-    validate_env(env_file)
+    env_file = validate_env(args.env_file, state_root=state.parent, canonical=getattr(args,'reviewed_folders',False))
     creation_token = getattr(args, 'creation_token', None)
     if creation_token:
         from .creation import reserved
@@ -1346,7 +1387,7 @@ def _create(args, state):
     config['working_directory'] = folders.working_directory(workspace, getattr(args, 'working_directory', '.'))
     config['extra_folders'] = folders.validate(
         json.loads(Path(args.folders_file).read_text()) if getattr(args, 'folders_file', None) else [],
-        workspace, state.parent, private_paths=[shared])
+        workspace, state.parent, private_paths=[shared], saved=getattr(args, 'reviewed_folders', False))
     if sharing:
         config[profile_edit.EDIT] = profile_edit.shared_source(reuse, config, state)
     if native:
@@ -1371,6 +1412,10 @@ def _create(args, state):
     from .creation import resource_conflicts
     resource_conflicts({**config, 'profile': profile, 'connector_ids': ids}).require_available()
     profile_services.validate({**config, 'profile': profile})
+    common = common_profile()
+    expected_common = getattr(args, 'common_digest', None)
+    if expected_common is not None and common['digest'] != expected_common:
+        raise ValueError(f'Factory common profile changed after review: expected {expected_common}, found {common["digest"]}. Review the current creation inputs before retrying.')
     selected_groups = selected_options['website_groups'] if mode == 'allowlist' else []
     if frozen:
         retained = [name for name in selected_groups if name in frozen['website_groups']]
@@ -1413,10 +1458,18 @@ def _create(args, state):
             providers = reuse.get('model_providers', [])
             if frozen:
                 providers = [dict(row, imported_setup=True) for row in frozen['model_providers'] if row['name'] != 'local']
-            config['model_providers'] = model_providers.prepare(values, state, saved=providers)
+            expected_providers = expected_inputs.get('providers')
+            if expected_providers is not None and expected_providers.keys() != values.keys():
+                raise ValueError('Selected provider packages differ from the reviewed creation inputs.')
+            config['model_providers'] = model_providers.prepare(values, state, saved=providers,
+                **({'expected': expected_providers} if expected_providers is not None else {}))
             model_providers.validate_network(config, rules)
-        config['profile'] = snapshot_profile(profile, state)
-        config['common'] = snapshot_profile(common_profile(), state)
+        for role, package, legacy_digest in (('profile', profile, getattr(args, 'profile_digest', None)),
+                                              ('common', common, expected_common)):
+            guards = {'expected_digest': legacy_digest} if legacy_digest is not None else {}
+            if role in expected_inputs:
+                guards.update(expected_context=expected_inputs[role]['context'], expected_output=expected_inputs[role].get('output'))
+            config[role] = snapshot_profile(package, state, **guards)
         if saved_prompt:
             prompt_library.assign(state, saved_prompt)
         config['extra_skills'] = []
@@ -1424,7 +1477,8 @@ def _create(args, state):
             if skill['name'] in getattr(args, 'omit_skill', []):
                 continue
             source = Path(skill['path'])
-            if tree_digest(source) != skill['digest']:
+            if (tree_digest(source) != skill['digest'] or skill.get('context_digest')
+                    and build_context_digest(source, all_permissions=True) != skill['context_digest']):
                 source_name = 'the imported setup' if frozen else args.reuse_from
                 raise ValueError(f'Cannot copy settings from {source_name}: its saved skill {skill["name"]!r} '
                                  f'at {skill["path"]} was modified and no longer matches revision {skill["digest"]}. '
@@ -1437,11 +1491,20 @@ def _create(args, state):
                 target = snapshot_destination(source, state / 'skills', skill['digest'])
                 if not target.exists():
                     shutil.copytree(source, target)
+            if 'saved_skills' in expected_inputs and build_context_digest(target,
+                    portable=bool(retained.get('portable_files')), all_permissions=True) != expected_inputs['saved_skills'].get(skill['name']):
+                raise ValueError('The copied skill snapshot differs from the reviewed files: ' + skill['name'])
             config['extra_skills'].append(dict(retained, path=str(target)))
         from . import skill_library
-        config['extra_skills'] = skill_library.snapshot(getattr(args, 'skill', []) or [], state, config['extra_skills'])
+        library = getattr(args, 'skill', []) or []
+        expected_library = expected_inputs.get('library')
+        if expected_library is not None and set(library) != expected_library.keys():
+            raise ValueError('Selected Library skills differ from the reviewed creation inputs.')
+        config['extra_skills'] = skill_library.snapshot(library, state, config['extra_skills'],
+            **({'expected': expected_library} if expected_library is not None else {}))
         if getattr(args, 'skill_source', None):
-            added = sandbox_skills.snapshot(args.skill_source, args.skill_path, state, SimpleNamespace(run=run, tree_digest=tree_digest))
+            added = sandbox_skills.snapshot(args.skill_source, args.skill_path, state, SimpleNamespace(run=run, tree_digest=tree_digest),
+                **({'expected': expected_inputs['skill_source']} if 'skill_source' in expected_inputs else {}))
             config['extra_skills'] = [s for s in config['extra_skills'] if s['name'] != added['name']] + [added]
     except (Exception, KeyboardInterrupt):
         remove_state(state)  # This create owns the newly created, incomplete state.
@@ -1856,7 +1919,7 @@ def apply_settings(config, state, changes, *, apply_gate=None, revision=None):
             return
     if isinstance(changes, dict) and 'repositories' in changes:
         changes = {**changes, 'repositories': repositories.settings(changes['repositories'])}
-    allowed = EDITABLE_SETTINGS | {'expected_library_skills'}
+    allowed = EDITABLE_SETTINGS | {'expected_library_skills', 'expected_extra_folders', 'expected_model_providers'}
     if not isinstance(changes, dict) or set(changes) - allowed:
         raise ValueError('Unknown editable sandbox setting')
     if 'aws_access' in changes:
@@ -1870,10 +1933,11 @@ def apply_settings(config, state, changes, *, apply_gate=None, revision=None):
         if ssh == config.get('ssh', {'hosts': []}) and options(changes.get('options', saved_options)) == saved_options:
             print('No SSH or Git settings changed.')
             return
-    if set(changes) <= {'working_directory', 'extra_folders'}:
+    if set(changes) <= {'working_directory', 'extra_folders', 'expected_extra_folders'}:
         updated = {**config, **changes}
+        updated.pop('expected_extra_folders', None)
         updated['working_directory'] = folders.working_directory(updated['workspace'], updated.get('working_directory', '.'))
-        updated['extra_folders'] = folders.validate_config(updated, state.parent)
+        updated['extra_folders'] = folders.validate_changes(config, changes, state.parent)
         if native:
             primary_workspace.validate_mounts(updated, state.parent)
         if updated['extra_folders'] == config.get('extra_folders', []):
@@ -1894,9 +1958,9 @@ def prepare_settings(config, state, changes):
     native = primary_workspace.agent(config) != 'pi'
     updated = dict(config)
     updated.update({k: v for k, v in changes.items() if k not in
-                    ('allowlist', 'skill_source', 'skill_path', 'remove_skills', 'library_skills', 'expected_library_skills', 'curlie_list')})
+                    ('allowlist', 'skill_source', 'skill_path', 'remove_skills', 'library_skills', 'expected_library_skills', 'expected_extra_folders', 'expected_model_providers', 'curlie_list')})
     updated['working_directory'] = folders.working_directory(updated['workspace'], updated.get('working_directory', '.'))
-    updated['extra_folders'] = folders.validate_config(updated, state.parent)
+    updated['extra_folders'] = folders.validate_changes(config, changes, state.parent)
     if native:
         primary_workspace.validate_mounts(updated, state.parent)
     updated['extra_skills'] = [s for s in config.get('extra_skills', []) if s['name'] not in changes.get('remove_skills', [])]
@@ -1916,7 +1980,7 @@ def prepare_settings(config, state, changes):
     updated['memory'] = memory_limit(updated.get('memory'))
     if type(updated.get('subagents', False)) is not bool:
         raise ValueError('subagents must be a boolean')
-    validate_env(updated.get('env_file'))
+    validate_env(updated.get('env_file'), state_root=Path(state).parent)
     old_text = (state / 'allowlist.txt').read_text()
     text = changes.get('allowlist', old_text)
     from . import voice_input
@@ -1932,7 +1996,10 @@ def prepare_settings(config, state, changes):
         added = sandbox_skills.snapshot(changes['skill_source'], changes.get('skill_path', '.'), state, SimpleNamespace(run=run, tree_digest=tree_digest))
         updated['extra_skills'] = [s for s in updated['extra_skills'] if s['name'] != added['name']] + [added]
     if 'model_providers' in changes and not native:
-        updated['model_providers'] = model_providers.prepare(changes['model_providers'], state, saved=config.get('model_providers', []))
+        model_providers.check_expected(config, changes)
+        updated['model_providers'] = model_providers.prepare(changes['model_providers'], state, saved=config.get('model_providers', []),
+            **({'expected': changes['expected_model_providers']} if 'expected_model_providers' in changes else {}))
+        model_providers.check_expected(config, changes, prepared=updated['model_providers'])
     if 'model_providers' in changes or 'local_model_ports' in changes:
         from .sandbox_options import check_reviewer_provider
         for removed in inference.routes(config).keys() - inference.routes(updated).keys():
@@ -2096,9 +2163,13 @@ def main(*, startup_notice=''):
     from .updates import installed_version
     parser.add_argument('--version', action='version', version=installed_version())
     parser.add_argument('--state-dir', default=str(Path.home() / '.local/state/ai-sandbox-factory'))
+    parser.add_argument('--web-ui', action='store_true', help='Open the browser manager')
     sub = parser.add_subparsers(dest='command')
-    parser.set_defaults(command='tui')
     sub.add_parser('tui', help='Open the terminal manager')
+    web = sub.add_parser('web', help='Open the local web manager prototype')
+    web.add_argument('web_action', choices=('open', 'status', 'stop'), nargs='?', default='open')
+    web.add_argument('--port', type=int, default=0, help='Loopback port; automatic when omitted')
+    web.add_argument('--no-browser', action='store_true', help='Print the pairing link without opening a browser')
     sub.add_parser('profiles', help='List available profiles')
     connector_login = sub.add_parser('connector-login', help='Save a service token for an installed or exported HTTPS connector')
     connector_login.add_argument('connector_id')
@@ -2139,8 +2210,14 @@ def main(*, startup_notice=''):
     new.add_argument('--creation-token', help=argparse.SUPPRESS)
     new.add_argument('--working-directory', default='.', help='Starting folder relative to the workspace')
     new.add_argument('--folders-file', help='JSON list of additional host folders: source, name, read_only')
+    new.add_argument('--reviewed-folders', action='store_true', help=argparse.SUPPRESS)
     new.add_argument('--frozen-inputs', help=argparse.SUPPRESS)
     new.add_argument('--reuse-from', help='Reuse saved provider and skill packages and advisor settings from NAME; other settings use the supplied flags')
+    new.add_argument('--reuse-instance', help=argparse.SUPPRESS)
+    new.add_argument('--reuse-state-revision', help=argparse.SUPPRESS)
+    new.add_argument('--profile-digest', help=argparse.SUPPRESS)
+    new.add_argument('--common-digest', help=argparse.SUPPRESS)
+    new.add_argument('--reviewed-creation-inputs', help=argparse.SUPPRESS)
     new.add_argument('--reuse-config-revision', help='Require the source sandbox configuration revision when reusing its saved packages')
     new.add_argument('--reuse-editable-profile', action='store_true', help='With --reuse-from, share its editable profile folder. Starts with its applied profile; Apply updates each sandbox separately.')
     new.add_argument('--omit-skill', action='append', default=[], help='Omit an added skill when using --reuse-from or --from-settings')
@@ -2298,6 +2375,12 @@ def main(*, startup_notice=''):
     from . import cli_models
     cli_models.register(sub)
     args = parser.parse_args()
+    if args.web_ui:
+        if args.command is not None:
+            parser.error('--web-ui opens the manager without a subcommand. Use web for its port and status options.')
+        args.command, args.web_action, args.port, args.no_browser = 'web', 'open', 0, False
+    elif args.command is None:
+        args.command = 'tui'
     if getattr(args, 'editor', None) == 'cli':
         args.editor = 'pi'
     from .cli_support import supplied_options
@@ -2309,6 +2392,19 @@ def main(*, startup_notice=''):
         print(startup_notice, file=sys.stderr)
     if hasattr(args, 'cli_handler'):
         return args.cli_handler(args)
+    if args.command == 'web':
+        from . import manager
+        root = host_platform.resolve_path(args.state_dir)
+        if not 0 <= args.port <= 65535:
+            parser.error('Web port must be between 0 and 65535; use 0 for automatic selection.')
+        if args.web_action == 'open':
+            url = manager.start(root, args.port)
+            print(url, flush=True)
+            if not args.no_browser:
+                host_platform.open_url(url)
+        else:
+            print(json.dumps(manager.stop(root) if args.web_action == 'stop' else manager.control(root, args.web_action)))
+        return
     if args.command == 'create':
         if not SANDBOX_NAME.fullmatch(args.name):
             parser.error(SANDBOX_NAME_ERROR)
@@ -2424,6 +2520,9 @@ def main(*, startup_notice=''):
         if args.command == 'create' and args.open:
             open_selected(json.loads((state / 'config.json').read_text()), state)
         return
+    if args.command in ('advisor-import', 'advisor-login') or (args.command == 'communication-key' and not args.status):
+        with operation_locks.sandbox(args.name, args.command):
+            return sandbox_command(args, state, parser)
     if args.command == 'web-key' and not (args.status or args.export_keys):
         with operation_locks.sandbox(args.name, 'update web search'), runtime_context.applied(state):
             return sandbox_command(args, state, parser)
@@ -2447,9 +2546,7 @@ def sandbox_command(args, state, parser):
         from . import creation
         reservation = creation.saved_reservation(state)
         if reservation and not os.path.lexists(state / creation.READY):
-            if not creation.owns(state, reservation):
-                raise ValueError('Creation ownership changed; no resources were removed.')
-            remove_state(state)
+            creation.remove_partial_state(state, reservation)
             print(f'Deleted incomplete creation state for {state.name}. You can create it again.')
             return
         if not (state / 'config.json').exists():

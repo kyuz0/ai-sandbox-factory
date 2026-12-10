@@ -19,6 +19,10 @@ from .sandbox_options import DEFAULTS, memory_limit, options, write_json
 from .settings_catalog import ADVISORS_PATH
 
 
+class PromptActivityError(RuntimeError):
+    """The prompt was saved, but its activity timestamp was not recorded."""
+
+
 def profile_titles():
     installed = registry.installed('profile')
     return {name: installed_profile_title(name) if name in installed else title
@@ -44,35 +48,48 @@ def defaults_path():
 
 
 def search_keys_path():
-    return defaults_path().with_name('web-access-keys.json')
+    return defaults_path().resolve().with_name('web-access-keys.json')
 
 
-def save_defaults_with_search(defaults, value, keys):
-    path = search_keys_path()
-    previous = json.loads(path.read_text()) if path.exists() and not path.is_symlink() else None
-    defaults['options'] = options(defaults.get('options'))
-    defaults['options']['web_access'] = web_access.save_keys(path, value, keys)
-    try:
-        write_json(defaults_path(), defaults)
-    except OSError:
-        if previous is None:
-            path.unlink(missing_ok=True)
-        else:
-            write_json(path, previous)
-        raise
-    return defaults
+def default_search_snapshot(value):
+    from . import creation_defaults
+    return creation_defaults.search_snapshot(value)
 
 
-def save_web_defaults(value, keys):
-    return save_defaults_with_search(load_defaults(), value, keys)
+def default_search_keys(value):
+    return default_search_snapshot(value)['keys']
+
+
+def defaults_snapshot():
+    from . import creation_defaults
+    return creation_defaults.snapshot()
+
+
+def save_defaults(changes, *, expected=None):
+    from . import creation_defaults
+    return creation_defaults.save(changes, expected=expected)
+
+
+def save_defaults_with_search(defaults, value, keys, *, expected=None):
+    from . import creation_defaults
+    return creation_defaults.save(defaults, expected=expected, web=value, keys=keys)
+
+
+def save_web_defaults(value, keys, *, expected=None, with_receipt=False):
+    from . import creation_defaults
+    return creation_defaults.save(None, web=value, keys=keys, expected=expected, with_receipt=with_receipt)
 
 
 def load_defaults():
-    path = defaults_path()
-    if not path.exists():
-        return {**DEFAULT_SETTINGS, 'options': options()}
+    from . import creation_defaults
+    return creation_defaults.values()
+
+
+def _decode_defaults(raw, path):
+    if raw is None:
+        return {**copy.deepcopy(DEFAULT_SETTINGS), 'options': options()}
     try:
-        value = json.loads(path.read_text())
+        value = json.loads(raw)
         if not isinstance(value, dict) or set(value) - DEFAULT_SETTINGS.keys():
             raise ValueError('Invalid cockpit defaults file')
         return validate_defaults({**DEFAULT_SETTINGS, **value})
@@ -137,6 +154,13 @@ def copy_draft(record, state_root):
     value['share_editable_profile'] = False
     value['source_editable_profile'] = copy.deepcopy(config.get(profile_edit.EDIT))
     return value
+
+
+def copy_revision(record, state_root):
+    """Bind a copy to all projected source settings, including sidecar files."""
+    import hashlib
+    value = copy_draft(record, state_root)
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
 def shares_editable_profile(draft):
@@ -209,7 +233,7 @@ class Service:
         self._request_feed_guard = Lock()
         self._closed = False
 
-    def request_status(self, config, state):
+    def request_status(self, config, state, *, recover=True):
         from .request_feed import Feed
         with self._request_feed_guard:
             if self._closed:
@@ -219,7 +243,7 @@ class Service:
             feed = self._request_feed
         try:
             value = feed.snapshot(config, state)
-            if value.get('state') == 'applying' and not operation_locks.in_use(config['name']):
+            if recover and value.get('state') == 'applying' and not operation_locks.in_use(config['name']):
                 # A live update owns the lifecycle lock. Once it releases that
                 # lock, recover a missed/crashed delivery through the same
                 # authoritative status path as CLI review. Ordinary UI refreshes
@@ -260,13 +284,14 @@ class Service:
                 raise ValueError(f'Sandbox {name} changed while reading its settings. Open CLI commands again.')
             return cli_recipes.saved(config, self.state, existing_names=existing_names, credential_status=status)
 
-    def inventory(self):
+    def inventory(self, *, recover_requests=True):
         result = subprocess.run(self.command('list', '--json'), capture_output=True, text=True, check=True)
         records = json.loads(result.stdout)
         for row in records:
             config = row.get('config', {})
             if config.get('engine') in ('podman', 'docker'):
-                row['settings_request'] = self.request_status(config, self.state / row['name'])
+                row['settings_request'] = (self.request_status(config, self.state / row['name']) if recover_requests else
+                                          self.request_status(config, self.state / row['name'], recover=False))
         with self._request_feed_guard:
             feed = self._request_feed
         if feed:
@@ -389,7 +414,7 @@ class Service:
                 raise ValueError('AWS access changed since this sandbox was selected. Reopen the profile to review it.')
             expected_aws_effect = changes.get('expected_aws_installation', 'ready')
             changes = {'aws_access': changes['aws_access']}
-        allowed = sandbox.EDITABLE_SETTINGS | special | {'expected_library_skills'}
+        allowed = sandbox.EDITABLE_SETTINGS | special | {'expected_library_skills', 'expected_extra_folders', 'expected_model_providers'}
         if 'expected_library_skills' in changes:
             expected = changes['expected_library_skills']
             if not isinstance(expected,dict) or any(not isinstance(key,str) or not isinstance(value,str) for key,value in expected.items()):
@@ -403,6 +428,7 @@ class Service:
         unknown = set(changes) - allowed
         if unknown:
             raise ValueError('Unknown editable sandbox settings: ' + ', '.join(sorted(unknown)))
+        model_providers.check_expected(config, changes)
         if 'image_source' in changes:
             image_sources.choice(changes['image_source'])
         shortcuts = special - {'connector_ids', 'connector_operations'}
@@ -446,11 +472,11 @@ class Service:
             if 'model_providers' not in changes:
                 model_providers.validate_network(candidate, rules)
         if 'env_file' in changes:
-            sandbox.validate_env(changes['env_file'])
+            sandbox.validate_env(changes['env_file'], state_root=self.state)
         if 'working_directory' in changes:
             folders.working_directory(candidate['workspace'], candidate['working_directory'])
-        if 'extra_folders' in changes:
-            candidate['extra_folders'] = folders.validate_config(candidate, self.state)
+        if {'extra_folders', 'expected_extra_folders'} & changes.keys():
+            candidate['extra_folders'] = folders.validate_changes(config, changes, self.state)
         if native and ({'working_directory', 'extra_folders', 'env_file'} & changes.keys()):
             primary_workspace.validate_mounts(candidate, self.state)
         if 'aws_access' in changes:
@@ -541,10 +567,14 @@ class Service:
                 **({'completion':completion} if completion else {}),
                 'validation': 'Settings format checked. Builds, credentials and live prerequisites are checked when applying.'}
 
-    def save_editor(self, name, changes, log=lambda _: None):
+    def save_editor(self, name, changes, log=lambda _: None, *, expected=None):
         from . import browser_editor, browser_shell
         with self.changing(name, 'save editor settings for'):
             state = self.state / name
+            if expected is not None:
+                from . import editor_controls
+                if editor_controls.revision(state) != expected:
+                    raise ValueError('Editor settings changed after review. Review their current values before applying; the editor was not stopped.')
             previous = editor_settings.load(state)
             value = editor_settings.validate({**previous, **changes})
             editor_settings.tls_context(value)
@@ -565,16 +595,20 @@ class Service:
                 effect = 'The browser editor stopped. ' if running else ''
                 effect += ('The previous editor settings were kept. ' if kept else
                            'Editor settings may have changed; check them before reopening. ')
-                raise ValueError(effect + str(error)) from error
+                failure = editor_settings.EditorSaveUncertain if isinstance(error, editor_settings.EditorSaveUncertain) else ValueError
+                raise failure(effect + str(error)) from error
             return {'changed': True, 'editor_stopped': bool(running)}
 
-    def assign_prompt(self, name, value):
+    def assign_prompt(self, name, value, *, expected=prompt_library._UNREVIEWED):
         # The prompt is saved separately from config.json and publishes its own context.
         with operation_locks.sandbox(name, 'save the system prompt add-on for'):
             self.config(name)
-            changed = prompt_library.assign(self.state / name, value)
+            changed = prompt_library.assign(self.state / name, value, **({'expected': expected} if expected is not prompt_library._UNREVIEWED else {}))
             if changed:
-                activity.record(self.state / name, 'edited')
+                try:
+                    activity.record(self.state / name, 'edited')
+                except Exception as error:
+                    raise PromptActivityError(f'The prompt add-on was saved and its context published, but recording activity for {name} failed: {error}. The prompt change is complete; do not repeat it to repair the activity timestamp.') from error
             return changed
 
     def review_profile(self, name):
@@ -594,9 +628,9 @@ class Service:
         with operation_locks.sandbox(name, "export chats from"):
             return chat_history.export_chats(self.chat_config(name), self.state / name, path)
 
-    def import_chats(self, name, path):
+    def import_chats(self, name, path, *, source=None):
         with operation_locks.sandbox(name, "import chats into"):
-            return chat_history.import_chats(self.chat_config(name), path, state=self.state / name)
+            return chat_history.import_chats(self.chat_config(name), path, state=self.state / name, source=source)
 
     def chat_config(self, name):
         config = self.config(name)
@@ -644,6 +678,14 @@ class Service:
                     '--engine', draft['engine'], '--image-source',
                     image_sources.choice(draft.get('image_source', DEFAULT_SETTINGS['image_source'])),
                     '--options-file', str(selected)]
+            if draft.get('_profile_digest'):
+                args += ['--profile-digest', draft['_profile_digest']]
+            if draft.get('_common_digest'):
+                args += ['--common-digest', draft['_common_digest']]
+            if '_reviewed_inputs' in draft:
+                reviewed_inputs = Path(temp) / 'reviewed-inputs.json'
+                write_json(reviewed_inputs, draft['_reviewed_inputs'])
+                args += ['--reviewed-creation-inputs', str(reviewed_inputs)]
             if draft.get('_frozen_inputs'):
                 frozen_file = Path(temp) / 'inputs.json'
                 write_json(frozen_file, {**draft['_frozen_inputs'], 'advisors': draft.get('advisors', {})})
@@ -685,10 +727,16 @@ class Service:
             folder_file = Path(temp) / 'folders.json'
             write_json(folder_file, draft.get('extra_folders', []))
             args += ['--folders-file', str(folder_file), '--working-directory', draft.get('working_directory', '.')]
+            if draft.get('_reviewed_folders'):
+                args += ['--reviewed-folders']
             if draft.get('reuse_from'):
                 args += ['--reuse-from', draft['reuse_from']]
                 if draft.get('_reuse_config_revision'):
                     args += ['--reuse-config-revision', draft['_reuse_config_revision']]
+                if draft.get('_reuse_instance'):
+                    args += ['--reuse-instance', draft['_reuse_instance']]
+                if draft.get('_reuse_state_revision'):
+                    args += ['--reuse-state-revision', draft['_reuse_state_revision']]
                 if shares_editable_profile(draft):
                     args += ['--reuse-editable-profile']
             for skill in draft.get('remove_skills', []):
@@ -803,6 +851,11 @@ class Service:
             activity.record(self.state / name, 'edited')
             return result
 
+    def current_model(self, name):
+        """Read the global default targeted by model selection; leave project overrides intact."""
+        with operation_locks.sandbox(name, 'read the selected model in'):
+            return hosted_models.request(self.pi_config(name), 'current-selection')
+
     def hosted_test(self, name, provider, model, **values):
         with self.changing(name, 'test a model in', pi=True):
             return hosted_models.select(self.config(name), provider, model, test=True, **values)
@@ -820,16 +873,17 @@ class Service:
             return hosted_models.request(config, 'local-catalogue',
                                          localPorts=sandbox.local_model_ports(config['local_model_ports']))
 
-    def local_select(self, name, provider, model):
+    def local_select(self, name, provider, model, *, expected_selection=None):
         with self.changing(name, 'select a local model in', pi=True) as config:
             if not config.get('local_model_ports'):
                 raise ValueError(f'No local model ports are configured for {name}. Enable a local server in Model Providers.')
             result = hosted_models.request(config, 'select', provider=provider, model=model,
-                                          localPorts=sandbox.local_model_ports(config['local_model_ports']))
+                                          localPorts=sandbox.local_model_ports(config['local_model_ports']),
+                                          **({'expectedSelection': expected_selection} if expected_selection is not None else {}))
             activity.record(self.state / name, 'edited')
             return result
 
-    def plugin_model(self, name, action, *, provider, refresh=False, model=None):
+    def plugin_model(self, name, action, *, provider, refresh=False, model=None, expected_selection=None):
         with self.changing(name, 'configure a plugin model in', pi=True):
             config = self.config(name)
             manifest = next((row['manifest'] for row in config.get('model_providers', ())
@@ -842,8 +896,24 @@ class Service:
                 return hosted_models.request(config, 'catalogue', provider=provider, plugin=True)
             if action != 'select':
                 raise ValueError('Unsupported model operation.')
-            result = hosted_models.request(config, 'select', provider=provider, plugin=True, model=model)
+            result = hosted_models.request(config, 'select', provider=provider, plugin=True, model=model,
+                                          **({'expectedSelection': expected_selection} if expected_selection is not None else {}))
             activity.record(self.state / name, 'edited')
+            return result
+
+    def configure_adapter(self, name, provider, log):
+        """Run one applied custom adapter without accepting credentials or actions."""
+        with self.changing(name, 'configure a custom model adapter in', pi=True) as config:
+            selected = next((row for row in config.get('model_providers', ()) if row['name'] == provider), None)
+            if not selected or provider == 'local' or selected.get('manifest', {}).get('inference'):
+                raise ValueError(f'Provider {provider!r} is not an enabled custom adapter. Use its local or managed model controls instead.')
+            results = model_providers.configure(config, self.state / name, 'refresh', provider, log=log)
+            if not isinstance(results, list) or len(results) != 1 or results[0].get('provider') != provider:
+                raise ValueError(f'Custom adapter {provider!r} returned no matching operation result. Inspect its diagnostic before retrying; its model files may have changed.')
+            result = results[0]
+            if result['state'] != 'ready':
+                raise ValueError(f'Custom adapter {provider!r} returned {result["state"]}: {result["message"]}. '
+                                 'Correct its connection or authentication, then review setup again; its model files may have changed.')
             return result
 
     def save_communication_keys(self, name, changes, log):
@@ -1024,7 +1094,8 @@ class Service:
         remember_secret(token)
         with self.changing(name, 'set up repository access in'):
             config = self.config(name)
-            return repository_access.login(config, self.state / name, repository['url'], forget=forget, token=token)
+            return repository_access.login(config, self.state / name, repository['url'], forge=repository['forge'],
+                                           forget=forget, token=token)
 
     def repository_token_status(self, name):
         from . import repository_access, sandbox

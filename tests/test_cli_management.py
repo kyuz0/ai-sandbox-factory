@@ -321,6 +321,15 @@ class SkillCommands(CliCase):
 
 
 class DefaultsCommands(CliCase):
+    def test_show_does_not_open_unused_workstation_keys(self):
+        operations.save_defaults({'memory': '12g'})
+        keys = operations.search_keys_path()
+        keys.write_text('malformed synthetic key file')
+        keys.chmod(0o644)
+        value, _ = self.json_ok('defaults', 'show')
+        self.assertEqual(value['memory'], '12g')
+        self.assertEqual(keys.read_text(), 'malformed synthetic key file')
+
     def test_show_returns_built_in_defaults_before_any_save(self):
         value, _ = self.json_ok('defaults', 'show')
         self.assertEqual(value, operations.load_defaults())

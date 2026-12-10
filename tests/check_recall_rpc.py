@@ -19,9 +19,8 @@ rows = [
     {'type': 'compaction', 'id': 'compact-recall', 'parentId': 'live-recall', 'timestamp': stamp,
      'firstKeptEntryId': 'live-recall', 'summary': 'The user is building a service.', 'tokensBefore': 1000},
 ]
-for client in ('cli', 'pendant'):
-    rows[0]['id'] = 'recall-fixture-' + client
-    Path('/tmp/recall-' + client + '.jsonl').write_text('\n'.join(map(json.dumps, rows)) + '\n')
+rows[0]['id'] = 'recall-fixture-cli'
+Path('/tmp/recall-cli.jsonl').write_text('\n'.join(map(json.dumps, rows)) + '\n')
 process = subprocess.Popen(['pi', '--mode', 'rpc', '--provider', 'fixture', '--model', 'fixture-model',
                             '--session', '/tmp/recall-cli.jsonl', '--approve'],
                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd='/workspace')

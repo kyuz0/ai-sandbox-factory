@@ -215,6 +215,18 @@ def check_chat_workflows(page, frame, composer, send, inside, output):
         frame.get_by_text('CHAT REPLY ' + text, exact=True).wait_for(timeout=25000)
         frame.get_by_role('button', name='Send to Pi', exact=True).wait_for(timeout=15000)
 
+    def permissions(phase):
+        send('Factory session permissions ' + phase)
+        deny = frame.get_by_role('button', name='Deny', exact=True)
+        deny.wait_for(timeout=30000)
+        expect(frame.get_by_text('SESSION_PERMISSION_DENY_' + phase, exact=False).first).to_be_visible()
+        deny.click()
+        frame.get_by_text('SESSION PERMISSIONS ' + phase + ' VERIFIED', exact=True).wait_for(timeout=30000)
+        inside('test', '!', '-e', '/workspace/session-denied-' + phase)
+        trace = inside('cat', '/tmp/fixture.log')
+        assert 'SESSION PERMISSION REVIEW allow printf SESSION_PERMISSION_ALLOW_' + phase in trace
+        assert 'SESSION PERMISSION REVIEW deny printf SESSION_PERMISSION_DENY_' + phase in trace
+
     def sessions():
         paths = inside('find', '/home/node/.pi/agent/sessions', '-type', 'f', '-name', '*.jsonl').splitlines()
         return {path: inside('cat', path) for path in paths}
@@ -247,6 +259,8 @@ def check_chat_workflows(page, frame, composer, send, inside, output):
     assert len(histories) == 2, list(histories)
     assert 'CHAT REPLY fork' not in histories[original]
     assert 'CHAT REPLY fork' in next(history for path, history in histories.items() if path != original)
+    permissions('FORK')
+    assert 'SESSION PERMISSIONS FORK VERIFIED' not in sessions()[original]
     page.screenshot(path=str(output / 'fork.png'))
 
     send('Factory chat steering initial')
@@ -262,10 +276,11 @@ def check_chat_workflows(page, frame, composer, send, inside, output):
     session_list.get_by_role('option', selected=False).click(timeout=15000)
     frame.get_by_text('CHAT REPLY fork', exact=True).wait_for(state='hidden', timeout=15000)
     reply('original')
+    permissions('RESUMED')
     send('Factory chat original continued')
     reply('original continued')
     assert 'CHAT REPLY original continued' in sessions()[original]
-    print('PASS Same-session branch and restore, separate fork, steering and independent continuation of the original chat.')
+    print('PASS Same-session branch and restore, separate fork, steering and independent continuation; reviewed allow/deny after fork and resume.')
 
 
 def check_session_naming(page, frame, send, inside, output):
@@ -1111,7 +1126,8 @@ def check(image, code_server, output, chromium, startup_only, chat_workflows, se
           subagent_case=None, subagent_client=None, subagent_compaction=None, nonblocking_questions=False,
           local_knowledge=False, deep_research=False, system_prompt=False, scheduled_tasks=False,
           reviewed_file_access=None, provider_connection_check=None, full_width=False, profile_services_check=False,
-          profile_edit_check=False, file_references_check=False, session_controls=False, settings_requests_check=False):
+          profile_edit_check=False, file_references_check=False, session_controls=False, settings_requests_check=False,
+          library_skills=False, local_model_manager=None, reviewer_sessions=False, search_providers=False):
     if profile_edit_check:
         profile_services_check = True
     output.mkdir(parents=True, exist_ok=True)
@@ -1208,7 +1224,7 @@ def check(image, code_server, output, chromium, startup_only, chat_workflows, se
             config['subagents'] = subagents != 'disabled'
         if subagent_compaction:
             config['options']['compaction_recall'] = subagent_compaction
-        if web_workers:
+        if web_workers or search_providers:
             # Both services run on loopback inside the network-disabled test container.
             config['network'] = 'unrestricted'
             config['options'].update(browser=True, web_access={
@@ -1313,6 +1329,8 @@ def check(image, code_server, output, chromium, startup_only, chat_workflows, se
         ]
         if code_server:
             mounts.append((code_server, '/opt/test-code-server', 'ro'))
+        if local_model_manager:
+            mounts.append((local_model_manager, '/opt/pi-local-model-manager', 'ro'))
         if provider_connection_check:
             mounts.append((provider_socket, '/run/inference', 'ro'))
         if folder_access:
@@ -1354,7 +1372,7 @@ def check(image, code_server, output, chromium, startup_only, chat_workflows, se
             args += ['-e', 'FACTORY_TEST_WORKER_SYSTEM_PROMPT=1']
         if subagent_compaction:
             args += ['-e', 'COMPACTION_RECALL_MODE=' + ('full' if subagent_compaction == 'full' else 'lite')]
-        if web_workers or deep_research:
+        if web_workers or deep_research or search_providers:
             args += ['-e', 'FACTORY_SUBAGENT_WEB_TOOLS=1']
             mounts.append((Path(__file__).with_name('subagent_web_tools.mjs').resolve(), '/tmp/subagent_web_tools.mjs', 'ro'))
         if local_knowledge == 'endpoint':
@@ -1376,6 +1394,9 @@ def check(image, code_server, output, chromium, startup_only, chat_workflows, se
             inside('python3', '/usr/local/lib/sandbox-bootstrap.py')
             if folder_access:
                 check_seed_instructions()
+            if search_providers:
+                from frostpi_search_providers import prepare as prepare_search
+                prepare_search(inside)
             if provider_connection_check:
                 for filename in ('sandbox-web-keys.json', 'web-search.json'):
                     inside('tee', '/home/node/.pi/agent/' + filename, input='{"key":"FACTORY_PRIVATE_PROVIDER_TEST_KEY"}')
@@ -1411,7 +1432,7 @@ file.write_text('FACTORY USER CONTEXT MARKER\\n' + file.read_text())
                          'contextWindow': 131072, 'maxTokens': 8192, 'cost': dict.fromkeys(('input', 'output', 'cacheRead', 'cacheWrite'), 0)}
                 catalogue = {'providers': {'fixture': {'api': 'openai-completions',
                              'baseUrl': 'http://127.0.0.1:19381/v1', 'apiKey': 'fixture-only', 'models': [model]}}}
-                if session_controls:
+                if session_controls or reviewer_sessions:
                     catalogue['providers']['fixture']['models'].append(
                         {**model, 'id': 'fixture-alt', 'name': 'Factory alternate', 'input': ['text', 'image']})
                 if subagent_compaction:
@@ -1635,6 +1656,25 @@ p.write_text(json.dumps(v))
                     assert not errors, errors
                     browser.close()
                     return
+                if search_providers:
+                    from frostpi_search_providers import check as check_search
+                    check_search(page, frame, send, inside, output)
+                    assert not errors, errors
+                    browser.close()
+                    return
+                if reviewer_sessions:
+                    from frostpi_reviewer_sessions import check as check_reviewers
+                    check_reviewers(page, frame, send, inside, output)
+                    assert not errors, errors
+                    browser.close()
+                    return
+                if library_skills:
+                    from frostpi_library_skills import check as check_library
+                    check_library(page, frame, send, inside,
+                        lambda *command: podman('exec', '--user', '0', name, *command), name, output)
+                    assert not errors, errors
+                    browser.close()
+                    return
                 if system_prompt:
                     check_system_prompt(page, frame, send, inside, root, config, output, name)
                     assert not errors, errors
@@ -1828,7 +1868,7 @@ p.write_text(json.dumps(v))
                 (output / 'fixture.log').write_text(log.stdout + log.stderr)
             raise
         finally:
-            if subagents or system_prompt:
+            if subagents or system_prompt or library_skills or reviewer_sessions or search_providers or chat_workflows:
                 log = subprocess.run(['podman', 'exec', name, 'cat', '/tmp/fixture.log'],
                                      text=True, capture_output=True)
                 (output / 'fixture.log').write_text(log.stdout + log.stderr)
@@ -1850,6 +1890,7 @@ if __name__ == '__main__':
     parser.add_argument('--code-server', type=Path, help='Extracted code-server directory for VS Code browser checks.')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--chromium', help='Path to Chromium when Playwright uses an existing installation.')
+    parser.add_argument('--local-model-manager', type=Path, help='Optional local discovery checkout for a focused integration check.')
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument('--profile-services', action='store_true', help='Check profile recipes and direct SSH through the shipped FrostPi webview.')
     scope.add_argument('--file-references', action='store_true', help='Check real editor context menus, reference chips, keyboard editing and exact Pi prompt text.')
@@ -1864,6 +1905,9 @@ if __name__ == '__main__':
                        help='Check keyword search or an embedding endpoint on a read-only mount in both clients.')
     scope.add_argument('--deep-research', action='store_true', help='Check Deep Web Research from search to report in Pi and FrostPi.')
     scope.add_argument('--system-prompt', action='store_true', help='Check reusable system prompt changes in Pi and FrostPi.')
+    scope.add_argument('--library-skills', action='store_true', help='Check native Library skill snapshots and refreshed saved chats in Pi and FrostPi.')
+    scope.add_argument('--search-providers', action='store_true', help='Check search fallback and Only-provider restrictions with synthetic endpoints in FrostPi.')
+    scope.add_argument('--reviewer-sessions', action='store_true', help='Check reviewer overrides in two live chats and their reset after a Pi restart.')
     scope.add_argument('--folder-access', nargs='?', const='protected', choices=('protected','unprotected','native'), help='Check mounted-folder tools with credential protection on/off, or with native Bash and protected file tools.')
     scope.add_argument('--settings-requests', action='store_true', help='Check the installed request tool with the production receiver and host CLI.')
     scope.add_argument('--reviewed-file-access', choices=('automatic', 'assisted', 'manual'),
@@ -1894,4 +1938,7 @@ if __name__ == '__main__':
           scheduled_tasks=args.scheduled_tasks, reviewed_file_access=args.reviewed_file_access,
           provider_connection_check=args.provider_connection_check, profile_services_check=args.profile_services,
           profile_edit_check=args.profile_edit, file_references_check=args.file_references,
-          session_controls=args.session_controls, settings_requests_check=args.settings_requests)
+          session_controls=args.session_controls, settings_requests_check=args.settings_requests,
+          library_skills=args.library_skills,
+          local_model_manager=args.local_model_manager.resolve() if args.local_model_manager else None,
+          reviewer_sessions=args.reviewer_sessions, search_providers=args.search_providers)

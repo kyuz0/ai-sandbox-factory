@@ -1,0 +1,117 @@
+{
+  "categories": {
+    "models": {
+      "label": "Model Providers",
+      "section": "hosted-section",
+      "focus": null
+    },
+    "editor-settings": {
+      "label": "Editor",
+      "section": "editor-section",
+      "focus": null
+    },
+    "folders": {
+      "label": "Folders",
+      "section": "folders-section",
+      "focus": null
+    },
+    "network-settings": {
+      "label": "Network and Web Search",
+      "section": "network-search-section",
+      "focus": "network-section"
+    },
+    "approval-settings": {
+      "label": "Approvals & sandbox",
+      "section": "agent-section",
+      "focus": "inner-sandbox"
+    },
+    "agent-tools": {
+      "label": "Pi features",
+      "section": "skills-section",
+      "focus": "subagents"
+    },
+    "system-prompt": {
+      "label": "Custom system prompt add-on",
+      "section": "system-prompt-section",
+      "focus": null
+    },
+    "advisors": {
+      "label": "Advisors (Codex/Claude/Antigravity)",
+      "section": "new-advisors-section",
+      "focus": null
+    },
+    "communications": {
+      "label": "Communications",
+      "section": "communications-section",
+      "focus": "slack-enabled"
+    },
+    "skills": {
+      "label": "Skills",
+      "section": "skill-library-section",
+      "focus": "manage-skills"
+    },
+    "connectors": {
+      "label": "Connectors",
+      "section": "connectors-section",
+      "focus": null
+    },
+    "document-search": {
+      "label": "Document search",
+      "section": "document-search-section",
+      "focus": "configure-document-search"
+    },
+    "resources": {
+      "label": "Resources & environment",
+      "section": "resources-section",
+      "focus": "image-source"
+    },
+    "primary-sign-in": {
+      "label": "Sign-in",
+      "section": "primary-sign-in-section",
+      "focus": null
+    },
+    "primary-approvals": {
+      "label": "Approvals",
+      "section": "primary-approvals-section",
+      "focus": "native-approval"
+    },
+    "primary-browser": {
+      "label": "Browser",
+      "section": "primary-browser-section",
+      "focus": "primary-browser"
+    }
+  },
+  "pi": [
+    "models",
+    "editor-settings",
+    "folders",
+    "network-settings",
+    "approval-settings",
+    "agent-tools",
+    "system-prompt",
+    "advisors",
+    "communications",
+    "skills",
+    "connectors",
+    "document-search",
+    "resources"
+  ],
+  "native": [
+    "primary-sign-in",
+    "editor-settings",
+    "folders",
+    "network-settings",
+    "skills",
+    "primary-approvals",
+    "primary-browser",
+    "system-prompt",
+    "connectors",
+    "resources"
+  ],
+  "native_overrides": {
+    "network-settings": {
+      "section": "network-section",
+      "focus": "network"
+    }
+  }
+}

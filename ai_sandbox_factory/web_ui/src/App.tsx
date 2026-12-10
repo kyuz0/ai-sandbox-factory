@@ -1,0 +1,1239 @@
+import {
+	Bell,
+	BookOpen,
+	Boxes,
+	Info,
+	ListTodo,
+	LoaderCircle,
+	Monitor,
+	Plus,
+	RefreshCw,
+	Search,
+	Settings2,
+	X,
+} from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ActionMenu } from "./ActionMenu";
+import { ApplicationUpdate } from "./ApplicationUpdate";
+import {
+	APIError,
+	api,
+	type CreationSubmission,
+	type LibrarySubmission,
+	pair,
+	readCreationSubmission,
+	readLibrarySubmission,
+	saveLibrarySubmission,
+} from "./api";
+import { ChatCopyView } from "./ChatCopyView";
+import { CLIRecipeView } from "./CLIRecipeView";
+import { ConnectionsView } from "./ConnectionsView";
+import {
+	CleanupRecovery,
+	type CleanupTarget,
+	CreationCleanup,
+} from "./CreationCleanup";
+import type { CreationSetupTarget } from "./CreationFollowups";
+import { CreationView } from "./CreationView";
+import { DefaultsView } from "./DefaultsView";
+import { DiagnosticsView } from "./DiagnosticsView";
+import { JobsView } from "./JobsView";
+import { KeepEditing } from "./LeavePasswords";
+import { LibraryView } from "./LibraryView";
+import { type LifecycleAction, LifecycleView } from "./LifecycleView";
+import { TerminalDialog } from "./MaintenanceActions";
+import { ModelsView } from "./ModelsView";
+import { PackageInstallView } from "./PackageInstallView";
+import { RequestView } from "./RequestView";
+import { SavedServiceDataView } from "./SavedServiceDataView";
+import { ServiceSetupView, type ServiceTab } from "./ServiceSetupView";
+import { SettingsView } from "./SettingsView";
+import { TransfersView } from "./TransfersView";
+import type { Inventory, Job, Sandbox, SettingsData } from "./types";
+import { useSandboxOpen } from "./useSandboxOpen";
+
+type Page = "sandboxes" | "library" | "defaults" | "jobs" | "requests";
+type View =
+	| { kind: "page"; page: Page; skillDiscovery?: string }
+	| { kind: "request"; name: string; id: string }
+	| { kind: "settings"; data: SettingsData }
+	| { kind: "service-setup"; data: SettingsData; tab: ServiceTab }
+	| { kind: "creation"; source: string }
+	| { kind: "diagnostics"; name: string }
+	| { kind: "transfers" | "chat-copy"; name: string; instance: string }
+	| {
+			kind: "packages" | "cli-recipe" | "service-data";
+			name: string;
+			instance: string;
+	  }
+	| { kind: "models"; name: string; instance?: string }
+	| {
+			kind: "connections";
+			name: string;
+			mode: "hosted" | "keys";
+			instance?: string;
+	  }
+	| {
+			kind: "lifecycle";
+			name: string;
+			action: LifecycleAction;
+			instance?: string;
+	  };
+
+const navigation = [
+	{ id: "sandboxes", label: "Sandboxes", icon: Boxes },
+	{ id: "library", label: "Library", icon: BookOpen },
+	{ id: "defaults", label: "Defaults", icon: Settings2 },
+	{ id: "jobs", label: "Jobs", icon: ListTodo },
+] as const;
+const running = (row: Sandbox) => row.status === "running";
+
+export function App() {
+	const sandboxOpen = useSandboxOpen();
+	const [dismissedOpening, setDismissedOpening] = useState<string | null>(null);
+	useEffect(() => {
+		if (!dismissedOpening || sandboxOpen.openings[dismissedOpening]) return;
+		const trigger = Array.from(
+			document.querySelectorAll<HTMLButtonElement>("[data-open-sandbox]"),
+		).find((button) => button.dataset.openSandbox === dismissedOpening);
+		(
+			trigger ||
+			document.querySelector<HTMLButtonElement>(
+				'nav[aria-label="Main navigation"] button[aria-current="page"], .requests-button',
+			)
+		)?.focus();
+		setDismissedOpening(null);
+	}, [dismissedOpening, sandboxOpen.openings]);
+	const [cleanupTarget, setCleanupTarget] = useState<CleanupTarget | null>(
+		null,
+	);
+	const [inventory, setInventory] = useState<Inventory | null>(null);
+	const [view, setView] = useState<View>({ kind: "page", page: "sandboxes" });
+	const page: Page =
+		view.kind === "page"
+			? view.page
+			: view.kind === "request"
+				? "requests"
+				: "sandboxes";
+	const activeRequest = view.kind === "request" ? view : null;
+	const selected = view.kind === "settings" ? view.data : null;
+	const creation = view.kind === "creation" ? view : null;
+	const modelsName = view.kind === "models" ? view.name : null;
+	const connectionsName = view.kind === "connections" ? view.name : null;
+	const connectionsMode = view.kind === "connections" ? view.mode : "hosted";
+	const lifecycle = view.kind === "lifecycle" ? view : null;
+	const [query, setQuery] = useState("");
+	const [filter, setFilter] = useState("all");
+	const [error, setError] = useState("");
+	const [dismissedNotices, setDismissedNotices] = useState<
+		Record<string, string>
+	>({});
+	const [noticeFocus, setNoticeFocus] = useState(false);
+	useEffect(() => {
+		if (!noticeFocus) return;
+		document
+			.querySelector<HTMLButtonElement>(
+				'nav[aria-label="Main navigation"] button[aria-current="page"], .requests-button',
+			)
+			?.focus();
+		setNoticeFocus(false);
+	}, [noticeFocus]);
+	function noticeClose(key: string, identity: string, label: string) {
+		return (
+			<button
+				type="button"
+				className="dismiss-notice"
+				aria-label={label}
+				onClick={() => {
+					setDismissedNotices((current) => ({ ...current, [key]: identity }));
+					setNoticeFocus(true);
+				}}
+			>
+				<X size={18} aria-hidden="true" />
+			</button>
+		);
+	}
+	const [loading, setLoading] = useState(true);
+	const [note, setNote] = useState("");
+	const guard = useRef<(() => Promise<void>) | null>(null);
+	const request = useRef(0);
+	const selectionRequest = useRef(0);
+	const failedSelection = useRef<(() => Promise<View>) | null>(null);
+	const [librarySubmission, setLibrarySubmission] =
+		useState<LibrarySubmission | null>(null);
+	const pendingLibrary = useRef<LibrarySubmission | null>(null);
+	const [retryingLibrary, setRetryingLibrary] = useState(false);
+	const [libraryRecoveryError, setLibraryRecoveryError] = useState("");
+	const [creationSubmission, setCreationSubmission] =
+		useState<CreationSubmission | null>(null);
+	const [creationRecoveryError, setCreationRecoveryError] = useState("");
+	function rememberLibrary(value: LibrarySubmission | null) {
+		saveLibrarySubmission(value);
+		pendingLibrary.current = value;
+		setLibrarySubmission(value);
+	}
+	async function submitLibrary(
+		body: LibrarySubmission["body"],
+		title: string,
+	): Promise<Job> {
+		if (libraryRecoveryError)
+			throw new APIError(libraryRecoveryError, 0, "not-admitted");
+		if (
+			pendingLibrary.current &&
+			(pendingLibrary.current.body.invocation !== body.invocation ||
+				pendingLibrary.current.body.review !== body.review ||
+				pendingLibrary.current.body.confirmation !== body.confirmation)
+		)
+			throw new APIError(
+				"A previous Library submission is not confirmed. Check Jobs or retry that exact submission before applying another change. Your drafts are kept.",
+				0,
+				"not-admitted",
+			);
+		try {
+			rememberLibrary({ body: { ...body }, title });
+		} catch (reason) {
+			throw new APIError(
+				`The submission was not sent because its retry record could not be saved: ${String(reason)}. Your draft is kept.`,
+				0,
+				"not-admitted",
+			);
+		}
+		try {
+			const job = await api<Job>("/api/library/apply", body);
+			if (
+				job?.kind !== "library" ||
+				job.id !== body.review ||
+				job.invocation !== body.invocation
+			)
+				throw new Error(
+					"Factory's reply did not confirm this exact Library submission. Check Jobs or retry the saved submission; it will not start a second operation.",
+				);
+			if (pendingLibrary.current?.body.invocation === body.invocation)
+				rememberLibrary(null);
+			return job;
+		} catch (reason) {
+			if (
+				reason instanceof APIError &&
+				reason.admission === "not-admitted" &&
+				pendingLibrary.current?.body.invocation === body.invocation
+			)
+				rememberLibrary(null);
+			throw reason;
+		}
+	}
+	async function retryLibrary() {
+		const pending = pendingLibrary.current;
+		if (!pending || retryingLibrary) return;
+		setRetryingLibrary(true);
+		try {
+			await submitLibrary(pending.body, pending.title);
+			setNote(
+				"Library submission confirmed. Open Jobs to see its result. Your current form is kept.",
+			);
+		} catch (reason) {
+			setNote(String(reason));
+		} finally {
+			setRetryingLibrary(false);
+		}
+	}
+
+	const refresh = useCallback(async (manual = false) => {
+		if (manual)
+			setDismissedNotices((current) => ({ ...current, inventory: "" }));
+		const identity = ++request.current;
+		setLoading(true);
+		try {
+			const value = await api<Inventory>("/api/inventory");
+			if (identity === request.current) {
+				setInventory(value);
+				setError("");
+				setDismissedNotices((current) =>
+					current.inventory ? { ...current, inventory: "" } : current,
+				);
+				try {
+					setCreationSubmission(readCreationSubmission());
+					setCreationRecoveryError("");
+				} catch (reason) {
+					setCreationRecoveryError(String(reason));
+				}
+			}
+		} catch (reason) {
+			if (identity === request.current)
+				setError(reason instanceof Error ? reason.message : String(reason));
+		} finally {
+			if (identity === request.current) setLoading(false);
+		}
+	}, []);
+
+	useEffect(() => {
+		let active = true;
+		pair()
+			.then(() => {
+				if (active) {
+					try {
+						const pending = readLibrarySubmission();
+						pendingLibrary.current = pending;
+						setLibrarySubmission(pending);
+					} catch (reason) {
+						setLibraryRecoveryError(String(reason));
+					}
+					return refresh();
+				}
+			})
+			.catch((reason) => {
+				if (active) {
+					setError(String(reason));
+					setLoading(false);
+				}
+			});
+		return () => {
+			active = false;
+			request.current += 1;
+			selectionRequest.current += 1;
+		};
+	}, [refresh]);
+
+	const connected = inventory !== null;
+	useEffect(() => {
+		if (!connected) return;
+		const timer = setInterval(() => void refresh(), 5000);
+		return () => clearInterval(timer);
+	}, [connected, refresh]);
+
+	async function transition(next: View | (() => Promise<View>)) {
+		const owner = ++selectionRequest.current;
+		let phase = typeof next === "function" ? "load" : "guard";
+		failedSelection.current = null;
+		setNote("");
+		try {
+			const target = typeof next === "function" ? await next() : next;
+			if (owner !== selectionRequest.current) return;
+			phase = "guard";
+			if (guard.current) await guard.current();
+			if (owner !== selectionRequest.current) return;
+			guard.current = null;
+			setView(target);
+			setNote("");
+		} catch (reason) {
+			if (owner !== selectionRequest.current) return;
+			if (reason instanceof KeepEditing) return;
+			const message = reason instanceof Error ? reason.message : String(reason);
+			if (phase === "load" && typeof next === "function") {
+				failedSelection.current = next;
+				setNote(`Could not open that view. ${message}`);
+			} else {
+				setNote(
+					`Navigation paused to keep your edits. Use Retry saving or Save as new draft in the current form. ${message}`,
+				);
+			}
+		}
+	}
+
+	function navigate(page: Page) {
+		return transition({ kind: "page", page });
+	}
+	function openCreation(source = "") {
+		return transition({ kind: "creation", source });
+	}
+	function openModels(name: string, instance?: string) {
+		return transition({ kind: "models", name, instance });
+	}
+	function openConnections(
+		name: string,
+		mode: "hosted" | "keys" = "hosted",
+		instance?: string,
+	) {
+		return transition({ kind: "connections", name, mode, instance });
+	}
+	function openSettings(row: Sandbox) {
+		return transition(async () => ({
+			kind: "settings",
+			data: await api<SettingsData>(
+				`/api/sandboxes/${encodeURIComponent(row.name)}/settings`,
+			),
+		}));
+	}
+	function openLifecycle(value: {
+		name: string;
+		action: LifecycleAction;
+		instance?: string;
+	}) {
+		return transition({ kind: "lifecycle", ...value });
+	}
+	function openRequest(value: { name: string; id: string }) {
+		return transition({ kind: "request", ...value });
+	}
+	function showJob() {
+		selectionRequest.current += 1;
+		guard.current = null;
+		failedSelection.current = null;
+		setNote("");
+		setView({ kind: "page", page: "jobs" });
+		void refresh();
+	}
+	function openCreationSetup(target: CreationSetupTarget) {
+		if (target.kind === "open") {
+			sandboxOpen.open(
+				target.name,
+				false,
+				undefined,
+				target.instance,
+				target.editorTab,
+			);
+		} else if (target.kind === "models") {
+			void openModels(target.name, target.instance);
+		} else {
+			void transition(async () => {
+				const data = await api<SettingsData>(
+					`/api/sandboxes/${encodeURIComponent(target.name)}/settings`,
+				);
+				if (data.instance !== target.instance)
+					throw new Error(
+						"This sandbox was replaced. Open its current Settings from Sandboxes; the previous setup is kept.",
+					);
+				return { kind: "service-setup", data, tab: "ssh" };
+			});
+		}
+	}
+
+	const requests =
+		inventory?.sandboxes.filter((row) => row.request.attention) || [];
+	const rows = (inventory?.sandboxes || []).filter(
+		(row) =>
+			`${row.name} ${row.workspace} ${row.profile}`
+				.toLocaleLowerCase()
+				.includes(query.toLocaleLowerCase()) &&
+			(filter === "all" ||
+				(filter === "running" ? running(row) : !running(row))),
+	);
+	const requestList = (
+		<section className="requests-list">
+			<h2>Needs your review</h2>
+			{requests.length ? (
+				requests.map((row) => (
+					<div className="request-row" key={row.name}>
+						<Bell size={25} />
+						<strong>{row.name}</strong>
+						<span>
+							{row.request.summary?.join("; ") ||
+								row.request.status_label ||
+								"Settings request"}
+						</span>
+						<button
+							type="button"
+							className="text-button"
+							onClick={() => {
+								if (row.request.id) {
+									void openRequest({ name: row.name, id: row.request.id });
+								}
+							}}
+						>
+							Review request
+						</button>
+					</div>
+				))
+			) : (
+				<p className="quiet">No settings requests need your attention.</p>
+			)}
+		</section>
+	);
+
+	return (
+		<div className="app-shell">
+			<aside className="global-rail">
+				<div className="wordmark">
+					AI SANDBOX<span>FACTORY</span>
+				</div>
+				<nav aria-label="Main navigation">
+					{navigation.map((item) => (
+						<button
+							type="button"
+							key={item.id}
+							aria-label={item.label}
+							title={item.label}
+							className={page === item.id ? "selected" : ""}
+							aria-current={page === item.id ? "page" : undefined}
+							onClick={() => navigate(item.id)}
+						>
+							<item.icon size={25} />
+							<span>{item.label}</span>
+						</button>
+					))}
+				</nav>
+				<div className="connection">
+					<Monitor size={22} />
+					<span className="connection-dot" />
+					<span>
+						Local computer<small>Prototype</small>
+					</span>
+				</div>
+			</aside>
+			<main className="main-content">
+				<div className="top-actions">
+					<button
+						type="button"
+						className="requests-button"
+						onClick={() => navigate("requests")}
+					>
+						<Bell size={24} />
+						Requests
+						{requests.length ? (
+							<span className="request-count">{requests.length}</span>
+						) : null}
+					</button>
+					{view.kind === "page" && view.page === "sandboxes" ? (
+						<button
+							type="button"
+							className="primary"
+							disabled={!inventory}
+							onClick={() => void openCreation()}
+						>
+							<Plus size={23} />
+							New sandbox
+						</button>
+					) : null}
+				</div>
+				<ApplicationUpdate connected={connected} />
+				{inventory ? (
+					<CleanupRecovery root={inventory.root} onOpen={setCleanupTarget} />
+				) : null}
+				{cleanupTarget ? (
+					<CreationCleanup
+						target={cleanupTarget}
+						onClose={() => setCleanupTarget(null)}
+						onResult={() => void refresh()}
+					/>
+				) : null}
+				{error && dismissedNotices.inventory !== error ? (
+					<div className="error dismissible-notice" role="alert">
+						{noticeClose("inventory", error, "Dismiss inventory error")}
+						<Info size={22} />
+						<span>{error}</span>
+						<button type="button" onClick={() => void refresh(true)}>
+							Retry
+						</button>
+					</div>
+				) : null}
+				{Object.entries(sandboxOpen.openings)
+					.filter(([, opening]) => opening.error)
+					.map(([name, opening]) => (
+						<section
+							className="opening-status"
+							key={name}
+							aria-label={`Open ${name}`}
+						>
+							{opening.busy ? (
+								<LoaderCircle size={17} className="spin" />
+							) : null}
+							<strong>{name}</strong>
+							<span>{opening.message}</span>
+							<button
+								type="button"
+								className="dismiss-opening"
+								aria-label={`Dismiss Open notice for ${name}`}
+								onClick={() => {
+									sandboxOpen.dismiss(name);
+									setDismissedOpening(name);
+								}}
+							>
+								<X size={18} aria-hidden="true" />
+							</button>
+							{opening.error ? (
+								<>
+									<p className="error" role="alert">
+										{opening.diagnosticInJobs
+											? "See Jobs for details."
+											: opening.error}
+									</p>
+									<div className="opening-actions">
+										<button type="button" onClick={() => void navigate("jobs")}>
+											Check Jobs
+										</button>
+										<button
+											type="button"
+											className="primary"
+											onClick={() =>
+												sandboxOpen.open(
+													name,
+													!!opening.freshAllowed,
+													opening.target,
+													opening.instance,
+												)
+											}
+										>
+											Try again
+										</button>
+									</div>
+								</>
+							) : null}
+						</section>
+					))}
+				{view.kind === "page" &&
+				view.page === "sandboxes" &&
+				creationSubmission &&
+				dismissedNotices.creation !== JSON.stringify(creationSubmission) ? (
+					<section
+						className="notice navigation-notice dismissible-notice"
+						aria-label="Unconfirmed creation submission"
+					>
+						{noticeClose(
+							"creation",
+							JSON.stringify(creationSubmission),
+							"Dismiss creation notice",
+						)}
+						<span>
+							Creation of <strong>{creationSubmission.name}</strong> is not yet
+							confirmed. Your saved draft is kept.
+						</span>
+						<div className="notice-actions">
+							<button type="button" onClick={() => void openCreation()}>
+								Check creation submission
+							</button>
+							<button type="button" onClick={() => void navigate("jobs")}>
+								Check Jobs
+							</button>
+						</div>
+					</section>
+				) : null}
+				{creationRecoveryError &&
+				dismissedNotices.creationRecovery !== creationRecoveryError ? (
+					<p className="error dismissible-notice" role="alert">
+						{noticeClose(
+							"creationRecovery",
+							creationRecoveryError,
+							"Dismiss creation recovery notice",
+						)}
+						{creationRecoveryError}
+					</p>
+				) : null}
+				{librarySubmission &&
+				dismissedNotices.library !== JSON.stringify(librarySubmission) ? (
+					<section
+						className="notice dismissible-notice"
+						aria-label="Unconfirmed Library submission"
+					>
+						{noticeClose(
+							"library",
+							JSON.stringify(librarySubmission),
+							"Dismiss Library notice",
+						)}
+						<p>
+							<strong>Library submission not yet confirmed</strong>
+						</p>
+						<p>
+							{librarySubmission.title}. Check Jobs for its result, or retry the
+							exact submission. Your saved drafts are kept.
+						</p>
+						<div className="button-row">
+							<button
+								type="button"
+								disabled={retryingLibrary}
+								onClick={() => void retryLibrary()}
+							>
+								{retryingLibrary
+									? "Checking submission…"
+									: "Retry exact submission"}
+							</button>
+							<button type="button" onClick={() => void navigate("jobs")}>
+								Check Jobs
+							</button>
+						</div>
+					</section>
+				) : null}
+				{libraryRecoveryError &&
+				dismissedNotices.libraryRecovery !== libraryRecoveryError ? (
+					<p className="error dismissible-notice" role="alert">
+						{noticeClose(
+							"libraryRecovery",
+							libraryRecoveryError,
+							"Dismiss Library recovery notice",
+						)}
+						{libraryRecoveryError}
+					</p>
+				) : null}
+				{note ? (
+					<div className="notice navigation-notice" role="status">
+						<span>{note}</span>
+						<div className="notice-actions">
+							{failedSelection.current ? (
+								<button
+									type="button"
+									onClick={() => {
+										const retry = failedSelection.current;
+										if (retry) void transition(retry);
+									}}
+								>
+									Retry opening
+								</button>
+							) : null}
+							<button
+								type="button"
+								className="text-button"
+								onClick={() => {
+									failedSelection.current = null;
+									setNote("");
+								}}
+							>
+								Dismiss
+							</button>
+						</div>
+					</div>
+				) : null}
+				{view.kind === "page" && view.page === "defaults" ? (
+					<DefaultsView
+						guard={guard}
+						onBack={() => void navigate("sandboxes")}
+						onJob={showJob}
+					/>
+				) : view.kind === "service-setup" ? (
+					<ServiceSetupView
+						key={`${view.data.name}:${view.data.instance}`}
+						name={view.data.name}
+						instance={view.data.instance}
+						initialTab={view.tab}
+						guard={guard}
+						onBack={() =>
+							void transition(async () => {
+								const data = await api<SettingsData>(
+									`/api/sandboxes/${encodeURIComponent(view.data.name)}/settings`,
+								);
+								if (data.instance !== view.data.instance)
+									throw new Error(
+										"This sandbox was replaced. Open its current Settings from Sandboxes; the previous draft is kept.",
+									);
+								return { kind: "settings", data };
+							})
+						}
+						onJob={() => void navigate("jobs")}
+					/>
+				) : view.kind === "service-data" ? (
+					<SavedServiceDataView
+						key={`${view.name}:${view.instance}`}
+						name={view.name}
+						instance={view.instance}
+						guard={guard}
+						onJob={showJob}
+						onBack={() => void navigate("sandboxes")}
+					/>
+				) : view.kind === "packages" ? (
+					<PackageInstallView
+						key={`${view.name}:${view.instance}`}
+						name={view.name}
+						instance={view.instance}
+						guard={guard}
+						onJob={showJob}
+						onBack={() => void navigate("sandboxes")}
+					/>
+				) : view.kind === "cli-recipe" ? (
+					<CLIRecipeView
+						key={`${view.name}:${view.instance}`}
+						name={view.name}
+						instance={view.instance}
+						onBack={() => void navigate("sandboxes")}
+					/>
+				) : view.kind === "chat-copy" ? (
+					<ChatCopyView
+						key={`${view.name}:${view.instance}`}
+						name={view.name}
+						instance={view.instance}
+						guard={guard}
+						onBack={() => void navigate("sandboxes")}
+						onJob={showJob}
+					/>
+				) : view.kind === "transfers" ? (
+					<TransfersView
+						key={`${view.name}:${view.instance}`}
+						name={view.name}
+						instance={view.instance}
+						guard={guard}
+						onBack={() => void navigate("sandboxes")}
+						onJob={showJob}
+					/>
+				) : view.kind === "diagnostics" ? (
+					<DiagnosticsView
+						key={view.name}
+						name={view.name}
+						onOpenBrowser={(instance) =>
+							sandboxOpen.open(view.name, false, {
+								action: "open-browser",
+								instance,
+							})
+						}
+						opening={sandboxOpen.openings[view.name]}
+						onBack={() => void navigate("sandboxes")}
+						onRequest={(id) => void openRequest({ name: view.name, id })}
+						onLifecycle={(action, instance) =>
+							void openLifecycle({ name: view.name, action, instance })
+						}
+					/>
+				) : connectionsName ? (
+					<ConnectionsView
+						key={`${connectionsMode}:${connectionsName}:${view.kind === "connections" ? view.instance || "" : ""}`}
+						name={connectionsName}
+						expectedInstance={
+							view.kind === "connections" ? view.instance : undefined
+						}
+						mode={connectionsMode}
+						onOther={() =>
+							void openConnections(
+								connectionsName,
+								connectionsMode === "keys" ? "hosted" : "keys",
+								view.kind === "connections" ? view.instance : undefined,
+							)
+						}
+						guard={guard}
+						onBack={() => void navigate("sandboxes")}
+						onJob={showJob}
+					/>
+				) : modelsName ? (
+					<ModelsView
+						key={`${modelsName}:${view.kind === "models" ? view.instance || "" : ""}`}
+						name={modelsName}
+						expectedInstance={
+							view.kind === "models" ? view.instance : undefined
+						}
+						guard={guard}
+						onConnections={() =>
+							void openConnections(
+								modelsName,
+								"hosted",
+								view.kind === "models" ? view.instance : undefined,
+							)
+						}
+						onBack={() => void navigate("sandboxes")}
+						onJob={showJob}
+					/>
+				) : creation ? (
+					<CreationView
+						key={creation.source}
+						source={creation.source}
+						guard={guard}
+						onBack={() => void navigate("sandboxes")}
+						onJob={showJob}
+					/>
+				) : lifecycle ? (
+					<LifecycleView
+						key={`${lifecycle.name}-${lifecycle.action}`}
+						name={lifecycle.name}
+						action={lifecycle.action}
+						instance={lifecycle.instance}
+						onBack={() => void navigate("sandboxes")}
+						onJob={showJob}
+					/>
+				) : selected ? (
+					<SettingsView
+						onJob={showJob}
+						key={`${selected.name}-${selected.instance}`}
+						data={selected}
+						onModels={() => void openModels(selected.name)}
+						onConnections={() => void openConnections(selected.name)}
+						onServiceSetup={(tab) =>
+							void transition({ kind: "service-setup", data: selected, tab })
+						}
+						guard={guard}
+						onBack={() => navigate("sandboxes")}
+					/>
+				) : (
+					<>
+						{!(page === "requests" && activeRequest) ? (
+							<header className="page-heading">
+								<div>
+									<h1>
+										{page === "sandboxes"
+											? "Sandboxes"
+											: page === "library"
+												? "Library"
+												: page === "jobs"
+													? "Jobs"
+													: "Settings requests"}
+									</h1>
+									<p className="subtitle">
+										{page === "sandboxes"
+											? "Create, open and manage your isolated workspaces."
+											: page === "requests"
+												? "Review what your agents need, separately from your own settings drafts."
+												: page === "jobs"
+													? "Track operations started from this web manager."
+													: "Profiles, providers, skills and prompt add-ons."}
+									</p>
+								</div>
+							</header>
+						) : null}
+						{page === "sandboxes" ? (
+							<>
+								<div className="table-tools">
+									<label className="search-box">
+										<Search size={21} />
+										<input
+											aria-label="Find a sandbox"
+											placeholder="Find a sandbox…"
+											value={query}
+											onChange={(event) => setQuery(event.target.value)}
+										/>
+									</label>
+									<select
+										aria-label="Sandbox state"
+										value={filter}
+										onChange={(event) => setFilter(event.target.value)}
+									>
+										<option value="all">All states</option>
+										<option value="running">Running</option>
+										<option value="stopped">Stopped</option>
+									</select>
+									<button
+										type="button"
+										onClick={() => void refresh(true)}
+										disabled={loading}
+									>
+										<RefreshCw size={20} className={loading ? "spin" : ""} />
+										Refresh
+									</button>
+								</div>
+								<div className="sandbox-table-wrap">
+									<table className="sandbox-table">
+										<thead>
+											<tr>
+												<th>Sandbox</th>
+												<th>Agent / profile</th>
+												<th>Status</th>
+												<th>Actions</th>
+											</tr>
+										</thead>
+										<tbody>
+											{rows.map((row) => (
+												<tr key={row.name}>
+													<td>
+														<strong>{row.name}</strong>
+														<code>{row.workspace}</code>
+														{row.error || row.client_error ? (
+															<small className="row-error">
+																{row.error || row.client_error}
+															</small>
+														) : null}
+													</td>
+													<td>
+														{!row.agent
+															? "Not configured"
+															: row.agent === "pi"
+																? "Pi"
+																: row.agent === "codex"
+																	? "Codex"
+																	: row.agent === "claude"
+																		? "Claude Code"
+																		: "Antigravity"}{" "}
+														· {row.profile || row.engine}
+													</td>
+													<td>
+														<span
+															className={`sandbox-status ${running(row) ? "running" : ""}`}
+														>
+															<span />
+															{row.creation
+																? `Creation ${row.creation}`
+																: running(row)
+																	? "Running"
+																	: row.status === "exited"
+																		? "Stopped"
+																		: row.status === "missing"
+																			? "Saved only"
+																			: row.status}
+														</span>
+														{row.client_busy ? (
+															<small role="status">Working…</small>
+														) : null}
+													</td>
+													<td>
+														<div className="row-actions">
+															{row.creation ? (
+																<ActionMenu
+																	name={row.name}
+																	actions={[
+																		{
+																			label: "Refresh creation state",
+																			onSelect: () => void refresh(),
+																		},
+																		...(row.creation_instance
+																			? [
+																					{
+																						label:
+																							"Delete incomplete creation…",
+																						danger: true,
+																						onSelect: () =>
+																							setCleanupTarget({
+																								kind: "incomplete",
+																								name: row.name,
+																								instance:
+																									row.creation_instance as string,
+																							}),
+																					},
+																				]
+																			: []),
+																		...(row.instance
+																			? [
+																					{
+																						label: "Delete sandbox",
+																						danger: true,
+																						onSelect: () =>
+																							void openLifecycle({
+																								name: row.name,
+																								instance: row.instance,
+																								action: "delete",
+																							}),
+																					},
+																				]
+																			: []),
+																	]}
+																/>
+															) : (
+																<>
+																	<button
+																		type="button"
+																		disabled={
+																			sandboxOpen.openings[row.name]?.busy ||
+																			row.client_busy
+																		}
+																		onClick={() => sandboxOpen.openDefault(row)}
+																		data-open-sandbox={row.name}
+																	>
+																		{sandboxOpen.openings[row.name]?.busy
+																			? "Opening…"
+																			: "Open"}
+																	</button>
+																	<button
+																		type="button"
+																		disabled={row.client_busy}
+																		onClick={() =>
+																			void openLifecycle({
+																				name: row.name,
+																				action: running(row) ? "stop" : "start",
+																			})
+																		}
+																	>
+																		{running(row) ? "Stop" : "Start"}
+																	</button>
+																	<button
+																		type="button"
+																		onClick={() => openSettings(row)}
+																		disabled={row.client_busy}
+																	>
+																		Settings
+																	</button>
+																	<ActionMenu
+																		name={row.name}
+																		actions={[
+																			{
+																				label: "Troubleshooting",
+																				onSelect: () => {
+																					void transition({
+																						kind: "diagnostics",
+																						name: row.name,
+																					});
+																				},
+																			},
+																			{
+																				label: "Copy settings",
+																				onSelect: () => {
+																					void openCreation(row.name);
+																				},
+																			},
+																			...(row.instance
+																				? [
+																						{
+																							label: "CLI commands",
+																							onSelect: () => {
+																								if (row.instance)
+																									void transition({
+																										kind: "cli-recipe",
+																										name: row.name,
+																										instance: row.instance,
+																									});
+																							},
+																						},
+																						{
+																							label: "Install system packages",
+																							onSelect: () => {
+																								if (row.instance)
+																									void transition({
+																										kind: "packages",
+																										name: row.name,
+																										instance: row.instance,
+																									});
+																							},
+																						},
+																						{
+																							label: "Saved service data",
+																							onSelect: () => {
+																								if (row.instance)
+																									void transition({
+																										kind: "service-data",
+																										name: row.name,
+																										instance: row.instance,
+																									});
+																							},
+																						},
+																						{
+																							label:
+																								"Transfer settings and chats",
+																							onSelect: () => {
+																								if (row.instance)
+																									void transition({
+																										kind: "transfers",
+																										name: row.name,
+																										instance: row.instance,
+																									});
+																							},
+																						},
+																					]
+																				: []),
+																			...(row.instance
+																				? [
+																						{
+																							label:
+																								"Continue in another sandbox",
+																							onSelect: () => {
+																								if (row.instance)
+																									void transition({
+																										kind: "chat-copy",
+																										name: row.name,
+																										instance: row.instance,
+																									});
+																							},
+																						},
+																					]
+																				: []),
+																			...(row.agent === "pi"
+																				? [
+																						{
+																							label: "Models",
+																							onSelect: () => {
+																								void openModels(row.name);
+																							},
+																						},
+																						{
+																							label: "Model connections",
+																							onSelect: () => {
+																								void openConnections(row.name);
+																							},
+																						},
+																						{
+																							label: "Provider keys",
+																							onSelect: () => {
+																								void openConnections(
+																									row.name,
+																									"keys",
+																								);
+																							},
+																						},
+																					]
+																				: []),
+																			{
+																				label: "Delete sandbox",
+																				danger: true,
+																				onSelect: () => {
+																					void openLifecycle({
+																						name: row.name,
+																						action: "delete",
+																					});
+																				},
+																			},
+																		]}
+																	/>
+																</>
+															)}
+														</div>
+													</td>
+												</tr>
+											))}
+										</tbody>
+									</table>
+								</div>
+								{!rows.length ? (
+									<div className="empty-section">
+										{loading ? (
+											<>
+												<LoaderCircle className="spin" size={22} /> Reading
+												saved sandboxes…
+											</>
+										) : query ? (
+											"No sandboxes match your search."
+										) : (
+											"No saved sandboxes in this Factory state root. Choose New sandbox to create one."
+										)}
+									</div>
+								) : null}
+								{requestList}
+							</>
+						) : page === "requests" ? (
+							activeRequest ? (
+								<RequestView
+									key={`${activeRequest.name}-${activeRequest.id}`}
+									name={activeRequest.name}
+									requestId={activeRequest.id}
+									onBack={() => void navigate("requests")}
+									onJob={showJob}
+									onSettings={() => {
+										const row = inventory?.sandboxes.find(
+											(row) => row.name === activeRequest.name,
+										);
+										if (row) void openSettings(row);
+									}}
+								/>
+							) : (
+								requestList
+							)
+						) : page === "jobs" ? (
+							<JobsView
+								onCreationSetup={openCreationSetup}
+								onSkillDiscovery={(id) =>
+									void transition({
+										kind: "page",
+										page: "library",
+										skillDiscovery: id,
+									})
+								}
+								onRequest={(name, id) => {
+									void openRequest({ name, id });
+								}}
+							/>
+						) : page === "library" ? (
+							<LibraryView
+								key={
+									view.kind === "page"
+										? view.skillDiscovery || "library"
+										: "library"
+								}
+								initialSkillDiscovery={
+									view.kind === "page" ? view.skillDiscovery : undefined
+								}
+								guard={guard}
+								submitLibrary={submitLibrary}
+								pendingSubmission={librarySubmission}
+								onJobs={() => void navigate("jobs")}
+								onJob={showJob}
+							/>
+						) : null}
+					</>
+				)}
+				{view.kind === "page" &&
+				view.page === "sandboxes" &&
+				inventory?.preview ? (
+					<div className="prototype-note">
+						<Info size={18} />
+						<span>
+							Development preview · Some management workflows are still being
+							added.
+						</span>
+					</div>
+				) : null}
+			</main>
+			{sandboxOpen.handoff ? (
+				<TerminalDialog
+					base={`/api/sandboxes/${encodeURIComponent(sandboxOpen.handoff.name)}`}
+					instance={sandboxOpen.handoff.instance}
+					action="saved-cli"
+					onClose={sandboxOpen.dismissHandoff}
+				/>
+			) : null}
+		</div>
+	);
+}

@@ -44,7 +44,7 @@ class TUILayoutTests(unittest.TestCase):
                            proxy='running', workspace=str(self.workspace), config=config)
         for target, kwargs in [
             ('ai_sandbox_factory.sandbox_tui.load_defaults', dict(side_effect=lambda: copy.deepcopy(DEFAULT_SETTINGS))),
-            ('ai_sandbox_factory.sandbox_tui.search_keys_path', dict(return_value=self.root/'keys.json')),
+            ('ai_sandbox_factory.operations.defaults_path', dict(return_value=self.root/'cockpit.json')),
             ('ai_sandbox_factory.updates.available_update', dict(return_value=None)),
         ]:
             mock = patch(target, **kwargs)

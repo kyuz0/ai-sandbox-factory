@@ -42,7 +42,7 @@ pdfplumber==0.11.11
 pikepdf==10.18.4
 pillow==13.0.0
 playa-pdf==1.1.0
-protobuf==7.36.2
+protobuf==7.37.0
 psutil==7.2.2
 pycparser==3.12
 pymupdf==2.2
@@ -50,7 +50,7 @@ pymupdf-layout==2.2
 pymupdf4llm==2.2
 pypandoc==1.17
 pyparsing==3.3.3
-pypdf==7.3.0
+pypdf==7.3.1
 pypdf2==3.0.1
 pypdfium2==5.15.2
 pytesseract==0.3.13

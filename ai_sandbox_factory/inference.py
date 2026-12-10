@@ -298,7 +298,7 @@ def up(config, state):
 
 
 def credentials(config, state, request):
-    from . import sandbox, model_providers
+    from . import sandbox, model_providers, operation_locks
     worker = names(config)[0]
     info = sandbox.inspect(config, worker)
     if not info or not info.get('State', {}).get('Running'):
@@ -312,8 +312,10 @@ def credentials(config, state, request):
                 text = model_providers.diagnostic(text, value)
             return text
         try:
+            child = operation_locks.engine_child(config['name'])
+            child['pass_fds'] = tuple(dict.fromkeys((*child.get('pass_fds', ()), lock.fileno())))
             result = subprocess.run([config['engine'], 'exec', '-i', worker, 'node', '/app/credentials.mjs', '/private/credentials.json'],
-                                    input=json.dumps(request), text=True, capture_output=True, timeout=30)
+                                    input=json.dumps(request), text=True, capture_output=True, timeout=30, **child)
         except subprocess.TimeoutExpired as error:
             raise ValueError(f'Credential operation in {worker} timed out after {error.timeout} seconds: '
                              + diagnostic(error.stderr or error.stdout or '')

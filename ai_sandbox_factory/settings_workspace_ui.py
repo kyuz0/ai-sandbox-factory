@@ -52,7 +52,10 @@ class Field(Vertical):
         else:
             yield Label(field['label'], markup=False)
             if kind == 'select':
-                yield Select(field['choices'], value=value, allow_blank=False, id='field-value')
+                choices = field['choices']
+                if value not in {item for _, item in choices}:
+                    choices = [('Saved choice unavailable', value), *choices]
+                yield Select(choices, value=value, allow_blank=False, id='field-value')
             elif kind == 'textarea':
                 yield TextArea(str(value or ''), id='field-value')
             elif kind == 'multi':
@@ -258,6 +261,7 @@ class SettingsWorkspace(Screen):
         self.current = None
         self.fields = []
         self._render_owner = None
+        self._section_revision = 0
         self._review_owner = None
         self._discover_owner = None
         self._refreshing = False
@@ -294,7 +298,7 @@ class SettingsWorkspace(Screen):
         if self.model is None:
             try:
                 config = await asyncio.to_thread(self.app.service.config, self.sandbox_name)
-                descriptors = await asyncio.to_thread(settings_controls.describe, config, self.app.state_root / self.sandbox_name)
+                descriptors = await asyncio.to_thread(settings_controls.describe_host, config, self.app.state_root / self.sandbox_name)
             except (OSError, ValueError) as error:
                 if live_ui_owner(self):
                     self.query_one('#settings-message', Feedback).update(str(error))
@@ -306,7 +310,7 @@ class SettingsWorkspace(Screen):
         else:
             try:
                 config = await asyncio.to_thread(self.app.service.config, self.sandbox_name)
-                descriptors = await asyncio.to_thread(settings_controls.describe, config, state)
+                descriptors = await asyncio.to_thread(settings_controls.describe_host, config, state)
             except (OSError, ValueError) as error:
                 if live_ui_owner(self):
                     self.query_one('#settings-message', Feedback).update(str(error))
@@ -398,6 +402,7 @@ class SettingsWorkspace(Screen):
         await self.show_section(self.rows()[event.option_index][0]['id'])
 
     async def show_section(self, identifier):
+        self._section_revision += 1
         if identifier != self.current:
             self._discover_owner = None
         owner = self._render_owner = object()
@@ -435,8 +440,8 @@ class SettingsWorkspace(Screen):
             label = ('Find skills' if row['action'] == 'discover-skills' else
                      'Add profile changes to review' if identifier == 'profile' else 'Add to review')
             children.append(Button(label, id='settings-section-action'))
-        if identifier in ('models', 'resources', 'approvals', 'connector:ssh'):
-            label = {'resources':'Environment file…', 'approvals':'Reviewer model…',
+        if identifier in ('models', 'approvals', 'connector:ssh'):
+            label = {'approvals':'Reviewer model…',
                      'models':'Manage provider connections…',
                      'connector:ssh':'SSH key and repository token setup…'}[identifier]
             if identifier != 'approvals' or 'features' in self.model.base:
@@ -469,16 +474,20 @@ class SettingsWorkspace(Screen):
 
     @work(exclusive=True, exit_on_error=False, group='settings-workspace-refresh')
     async def refresh_saved(self):
+        if not live_ui_owner(self) or self._render_owner is not None:
+            return
+        section_revision = self._section_revision
         try:
             config = await asyncio.to_thread(self.app.service.config, self.sandbox_name)
-            descriptors = await asyncio.to_thread(settings_controls.describe, config, self.app.state_root / self.sandbox_name)
-            if not live_ui_owner(self):
+            descriptors = await asyncio.to_thread(settings_controls.describe_host, config, self.app.state_root / self.sandbox_name)
+            if (not live_ui_owner(self) or self._section_revision != section_revision
+                    or self._render_owner is not None):
                 return
             self.capture()
             self.model.refresh(descriptors)
             await self.show_section(self.current_section())
         except (OSError, ValueError) as error:
-            if live_ui_owner(self):
+            if live_ui_owner(self) and self._section_revision == section_revision:
                 self.query_one('#settings-message', Feedback).update(str(error))
 
     def current_section(self):
@@ -536,7 +545,7 @@ class SettingsWorkspace(Screen):
                         result = interrupted_result(job['id'], result)
                 if result['status'] != 'running':
                     config = app.service.config(self.sandbox_name)
-                    descriptors = settings_controls.describe(config, state)
+                    descriptors = settings_controls.describe_host(config, state)
                     def deliver():
                         views = [view for view in app.screen_stack if isinstance(view, SettingsWorkspace)
                                  and view.model is model and live_ui_owner(view)]
@@ -575,7 +584,7 @@ class SettingsWorkspace(Screen):
                     return
                 if result and result['status'] != 'running':
                     config = await asyncio.to_thread(self.app.service.config, self.sandbox_name)
-                    descriptors = await asyncio.to_thread(settings_controls.describe, config, state)
+                    descriptors = await asyncio.to_thread(settings_controls.describe_host, config, state)
                     if not live_ui_owner(self):
                         return
                     self.capture()

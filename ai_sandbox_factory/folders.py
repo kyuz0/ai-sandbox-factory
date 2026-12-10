@@ -8,6 +8,40 @@ from . import host_platform
 MAX_MOUNT_NAME_BYTES = 255
 
 
+def draft_rows(rows):
+    """Retain incomplete folder edits without granting access or reading paths."""
+    if not isinstance(rows, list):
+        raise ValueError('Additional host folders must be a list of folder entries.')
+    result = []
+    for index, row in enumerate(rows, 1):
+        if not isinstance(row, dict) or row.keys() - {'source', 'name', 'read_only'}:
+            raise ValueError(f'Additional folder {index} accepts only its host path, mount name and read-only choice.')
+        value = {'source': row.get('source', ''), 'name': row.get('name', ''), 'read_only': row.get('read_only', True)}
+        if not isinstance(value['source'], str) or not isinstance(value['name'], str) or type(value['read_only']) is not bool:
+            raise ValueError(f'Additional folder {index} needs a text host path and name, and an on/off read-only choice.')
+        result.append(value)
+    return result
+
+
+def captions(rows):
+    return '\n'.join(f'{json.dumps(row["source"], ensure_ascii=False)} → /mnt/{row["name"]} · '
+                     + ('read-only' if row.get('read_only', True) else 'read and write') for row in rows) or 'None'
+
+
+def prepare_rows(rows, workspace, state_root, *, private_paths=()):
+    selected = [{**row, 'name': row['name'].strip()}
+                for row in draft_rows(rows)]
+    for index, row in enumerate(selected, 1):
+        try:
+            validate([row], workspace, state_root, private_paths=private_paths)
+        except ValueError as error:
+            raise ValueError(f'Additional folder {index} ({row["source"]!r}): {error}') from error
+    try:
+        return validate(selected, workspace, state_root, private_paths=private_paths)
+    except ValueError as error:
+        raise ValueError(f'Additional host folders {", ".join(repr(row["source"]) for row in selected)} cannot be combined: {error}') from error
+
+
 def overlaps(first, second):
     first, second = map(host_platform.comparison_path, (first, second))
     return first == second or first in second.parents or second in first.parents
@@ -92,6 +126,14 @@ def validate(rows, workspace, state_root, *, saved=False, private_paths=(), allo
 def validate_config(config, state_root, *, saved=False):
     return validate(config.get('extra_folders', []), config['workspace'], state_root,
                     saved=saved, private_paths=[config.get('pi_config')])
+
+
+def validate_changes(config, changes, state_root):
+    reviewed = 'expected_extra_folders' in changes
+    if reviewed and ('extra_folders' not in changes or changes['expected_extra_folders'] != changes['extra_folders']):
+        raise ValueError('The reviewed additional folders do not match the requested grants. Review the folder settings again before applying.')
+    return validate_config({**config, **changes}, state_root,
+                           saved=reviewed or 'extra_folders' not in changes)
 
 
 def mounts(config):

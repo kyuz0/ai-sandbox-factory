@@ -2,15 +2,19 @@
 import argparse
 from pathlib import Path
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from ai_sandbox_factory import sandbox
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from ai_sandbox_factory import runtime_context, sandbox
 from ai_sandbox_factory.sandbox_tui import Service
 from ai_sandbox_factory.updating import Update
 
 
-def main(agent):
+def main(agent, *, browser_output=None):
     with TemporaryDirectory(prefix='factory-live-apt-test-') as directory:
         root = Path(directory)
         workspace = root / 'project'
@@ -69,7 +73,16 @@ def main(agent):
             run('network', name, '--allowlist', str(allow))
             missing = 'factory-fixture-missing-package-0137'
             install(missing, f'Package {missing} is unavailable')
-            install('hello')
+            if browser_output is None:
+                install('hello')
+            else:
+                from ai_sandbox_factory import manager
+                from browser_manager_packages import workflow
+                url = manager.start(service.state)
+                try:
+                    workflow(url, name, browser_output)
+                finally:
+                    manager.stop(service.state)
             assert check('/usr/bin/hello') == 'Hello, world!'
             assert check('id', '-u') == '1000'
             status = check('cat', '/proc/self/status')
@@ -77,8 +90,27 @@ def main(agent):
             current = sandbox.inspect(config, container)
             assert current['Id'] == old['Id'] and current['State']['StartedAt'] == old['State']['StartedAt']
             assert terminal.communicate('same session\n')[0].strip() == 'same session'
-            runtime = '/home/node/.pi/agent/AGENTS.md' if agent == 'pi' else '/run/primary-runtime/context.md'
-            assert 'Actions → Install system packages…' in check('cat', runtime)
+            if agent == 'pi':
+                # Pi's installed turn hook owns current security guidance; AGENTS.md
+                # intentionally retains only the initial profile instructions.
+                guidance = check('node', '--input-type=module', '-e', '''
+                    import { readFileSync } from 'node:fs';
+                    import systemPrompt from '/opt/sandbox/system-prompt.mjs';
+                    const settings = JSON.parse(readFileSync('/home/node/.pi/agent/settings.json', 'utf8'));
+                    if (!settings.extensions.includes('/opt/sandbox/system-prompt.mjs'))
+                        throw new Error('Current guidance hook is not registered');
+                    const handlers = {};
+                    systemPrompt({on: (name, handler) => { handlers[name] = handler; }, appendEntry: () => {}});
+                    const result = handlers.before_agent_start({systemPrompt: 'Fixture'},
+                        {sessionManager: {getBranch: () => []}});
+                    if (!result?.systemPrompt) throw new Error('Current guidance hook returned no prompt');
+                    process.stdout.write(result.systemPrompt);
+                ''')
+            else:
+                guidance = check('cat', '/run/primary-runtime/context.md')
+            assert runtime_context.REFERENCE in guidance
+            assert 'Actions → Install system packages…' in guidance
+            assert 'Actions → Install system packages…' in check('cat', runtime_context.REFERENCE)
             run('down', name)
             service.start(name, log)
             assert check('/usr/bin/hello') == 'Hello, world!'
@@ -93,4 +125,6 @@ def main(agent):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--agent', choices=('pi', 'codex', 'claude', 'agy'), default='pi')
-    main(parser.parse_args().agent)
+    parser.add_argument('--browser-output', type=Path, help='Install the permitted package through the packaged browser manager.')
+    args = parser.parse_args()
+    main(args.agent, browser_output=args.browser_output)

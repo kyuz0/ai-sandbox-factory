@@ -32,6 +32,6 @@ exports.activate = async () => {
     }
   }
   results.remoteName = vscode.env.remoteName;
-  results.pendantActive = vscode.extensions.getExtension('cdervis.vscode-pi')?.isActive;
+  results.frostpiActive = vscode.extensions.getExtension('frostime.frostpi')?.isActive;
   await fs.writeFile('/workspace/browser-editor-probe-results.json', JSON.stringify(results, null, 2));
 };
