@@ -322,6 +322,16 @@ native tool activation and formatting when wrapping execution.
 
 ## Async work and test isolation
 
+HARD GATE — validate declared test dependencies in a fresh environment before
+publishing changes or starting expensive verification. Install only the project's
+`test` extra, then run the existing preflight, including full test discovery.
+An ambient development environment or an ad-hoc dependency installation is not
+evidence that the declared setup works. Missing imports and empty discovery must
+stop preflight before selected tests, test shards or image builds run. Correct
+the declared dependencies or fixture contract; do not weaken collection or add
+manual package installs to hide the failure. Only the owner's explicit permission
+can waive this gate. Reuse the existing preflight jobs; do not add CI jobs.
+
 - Test runners must own their imports and default discovery independently of the
   caller's working directory or installed checkout. Empty discovery and empty
   selected shards are failures, not successful validation. Exercise each public

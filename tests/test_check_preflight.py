@@ -1,4 +1,4 @@
-"""The cheap release gate checks sources without importing or modifying them."""
+"""The release gate checks syntax, discovers the suite and runs selected tests."""
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
@@ -29,6 +29,11 @@ class RunnerOwnership(unittest.TestCase):
                                     capture_output=True, text=True, timeout=120)
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn('Collected no tests', result.stdout + result.stderr)
+            subprocess.run(['git', 'init', '-q', str(root)], check=True)
+            result = subprocess.run([sys.executable, str(runner), '--preflight'], cwd=root,
+                                    capture_output=True, text=True, timeout=120)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('Collected no tests', result.stderr)
 
     def test_focused_and_sharded_runs_use_the_owning_checkout_from_another_directory(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -84,6 +89,15 @@ class RunnerOwnership(unittest.TestCase):
                     f'class {class_name}(Parent):\n {method} = Parent.test_imported_target\n')
             subprocess.run(['git', 'init', '-q', str(root)], check=True)
             result_file.unlink()
+            # This unselected test's imports are part of full suite discovery.
+            (root / 'tests/test_extra.py').write_text('import fixture_preflight_dependency\n')
+            result = subprocess.run([sys.executable, str(runner), '--preflight'], cwd=caller,
+                                    env={**os.environ, 'PYTHONPATH': str(shadow)},
+                                    capture_output=True, text=True, timeout=120)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("No module named 'fixture_preflight_dependency'", result.stderr)
+            self.assertFalse(result_file.exists(), 'The selected test ran despite broken test collection')
+            (root / 'fixture_preflight_dependency.py').write_text('available = True\n')
             result = subprocess.run([sys.executable, str(runner), '--preflight'], cwd=caller,
                                     env={**os.environ, 'PYTHONPATH': str(shadow)},
                                     capture_output=True, text=True, timeout=120)

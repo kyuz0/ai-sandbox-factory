@@ -50,8 +50,23 @@ def test_cases(suite):
             yield test
 
 
+def check_discovery():
+    """Import every discoverable test before any selected check runs."""
+    loader = unittest.TestLoader()
+    suite = loader.discover(str(ROOT / 'tests'))
+    if loader.errors:
+        for error in loader.errors:
+            print(error, file=sys.stderr)
+        return False
+    count = suite.countTestCases()
+    if not count:
+        print('Collected no tests. Check discovery before running preflight.', file=sys.stderr)
+        return False
+    print(f'Python discovery: {count} tests collected', flush=True)
+    return True
+
+
 def run_tests():
-    sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
     if sys.argv[1:] == ['--preflight']:
         suite = unittest.defaultTestLoader.loadTestsFromNames(PREFLIGHT_TESTS)
         return unittest.TextTestRunner(verbosity=2).run(suite)
@@ -72,7 +87,8 @@ def run_tests():
 
 
 def main():
-    if sys.argv[1:] == ['--preflight'] and not check_syntax(ROOT):
+    sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
+    if sys.argv[1:] == ['--preflight'] and not (check_syntax(ROOT) and check_discovery()):
         return False
     resize = Button._size_updated
     violations = set()

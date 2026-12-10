@@ -29,8 +29,22 @@ def _instrument(script):
     } async fixtureCreateWorkspace(e) {''')
     publish = 'this.doInitialize(t),this.onDidWorkspaceConfigurationChange(!1,!0)'
     insert(publish, f'await ({_GATE}?.id===e.id ? {_GATE}.snapshotReady.promise : undefined),{publish}')
-    callback = 'this.onWorkspaceConfigurationChanged(h).then(()=>{'
-    insert(callback, callback + f'{_GATE}?.updateDone.resolve();')
+    # The pinned upstream build queues the update and awaits it; older prepared
+    # builds attach a promise callback. Signal only after the real update finishes.
+    callbacks = (
+        ('this.onWorkspaceConfigurationChanged(h).then(()=>{',
+         f'this.onWorkspaceConfigurationChanged(h).then(()=>{{{_GATE}?.updateDone.resolve();'),
+        ('await this.onWorkspaceConfigurationChanged(h),this.workspace&&',
+         f'await this.onWorkspaceConfigurationChanged(h),{_GATE}?.updateDone.resolve(),this.workspace&&'),
+    )
+    count = sum(script.count(anchor) for anchor, _ in callbacks)
+    if count != 1:
+        raise ValueError(f'Expected one workspace callback test hook, found {count}. '
+                         'Check the pinned code-server bundle.')
+    for anchor, replacement in callbacks:
+        if anchor in script:
+            insert(anchor, replacement)
+            break
 
     # Observe the arguments to the unmodified assignment and let it perform the repair.
     assignments = re.findall(r'async updateWorkspaceAndInitializeConfiguration\(e,t(?:,i=!1,n=!1)?\)\{', script)

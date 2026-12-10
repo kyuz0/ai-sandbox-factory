@@ -41,7 +41,7 @@ its review.
 **Maintenance** offers **Container updates**, **Rebuild**, and **Stop editor**.
 Review the affected containers before applying an update or rebuild. These
 actions keep workspace files and the sandbox’s private home. Stopping the editor
-keeps the workspace container running. **Open with browser editor** uses the
+keeps the main agent sandbox running. **Open with browser editor** uses the
 browser for this launch and keeps the saved client choice. Terminal actions show
 the native command for opening the CLI client or a shell. Pi’s **MCP connections**
 section checks configured connections when expanded and requested.

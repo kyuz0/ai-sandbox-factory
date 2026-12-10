@@ -9,12 +9,31 @@ From the checkout, install the package into a virtual environment:
 
 ```sh
 python3 -m venv .venv
-.venv/bin/pip install -e .
+.venv/bin/pip install -e '.[test]'
 .venv/bin/python tests/check_button_heights.py --preflight
 .venv/bin/python -m unittest discover -s tests -p 'test_*.py'
 npm ci --prefix ai_sandbox_factory/containers/inference --ignore-scripts
 node --test tests/test_knowledge_policy.mjs tests/test_provider_runtime.mjs tests/test_web_search_policy.mjs tests/test_inference_broker.mjs tests/test_editor_watch_fallback.cjs tests/test_sandbox_context.mjs tests/test_reviewed_actions.mjs
 ```
+
+Before publishing or running expensive checks, verify the declared test setup
+in a fresh environment. An existing development environment can hide an
+undeclared dependency. Install the `test` extra rather than adding missing
+packages individually:
+
+```sh
+factory_preflight_dir=$(mktemp -d)
+python3 -m venv "$factory_preflight_dir/venv"
+"$factory_preflight_dir/venv/bin/python" -m pip install -e '.[test]'
+"$factory_preflight_dir/venv/bin/python" tests/check_button_heights.py --preflight
+```
+
+Preflight imports the complete unit-test collection before running its focused
+checks. Missing imports or empty discovery fail immediately. The existing release
+and image-planning jobs run this same gate in fresh environments before their
+dependent test shards or image builds. Keep the environment until its checks
+finish, then remove only that disposable directory. Run the gate on the declared
+minimum and latest supported Python when changing test setup or the runner.
 
 These suites use fixtures without account credentials. For macOS, put fixtures
 under your home directory so Podman Machine can share them:

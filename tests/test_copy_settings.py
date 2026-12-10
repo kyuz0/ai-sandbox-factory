@@ -57,10 +57,12 @@ class CopySettingsTests(unittest.TestCase):
             if agent != 'pi' and (kind, name) == ('profile', 'base'):
                 return resolve(kind, name)
             raise AssertionError('Must use saved packages')
+        # Keep the synthetic container UID local to this module. Ownership
+        # validators must still see the real caller that owns the fixture files.
+        container_os = SimpleNamespace(**{**vars(os), 'getuid': lambda: 1000, 'getgid': lambda: 1000})
         with patch.object(sandbox.host_platform, 'check_engine', return_value=None), \
              patch.object(sandbox, 'choose_engine', return_value='docker'), \
-             patch.object(sandbox.os, 'getuid', return_value=1000), \
-             patch.object(sandbox.os, 'getgid', return_value=1000), \
+             patch.object(sandbox, 'os', container_os), \
              patch.object(model_providers.registry, 'resolve', side_effect=saved_package):
             sandbox.create(args, state)
         return state, json.loads((state / 'config.json').read_text())
