@@ -6,6 +6,16 @@ Read `README.md` and `TESTING.md`. For package work, use `docs/profiles.md`,
 
 ## Task completion
 
+HARD GATE — finish the complete assigned scope. Feedback, corrections and new
+questions steer ongoing work; they never authorize abandoning, silently
+deferring or marking unfinished implementation or verification complete. Keep
+every unfinished item and its remaining checks active. Continue until all
+assigned requirements are implemented and tested, unless the owner explicitly
+orders a stop or changes the scope. Record specific external blockers and
+continue unaffected work. Do not turn feedback into a side project that replaces
+the assignment. Only the owner's explicit instruction can waive this completion
+gate; an agent, reviewer, time estimate or quota assumption cannot waive it.
+
 Keep an explicit list of assigned tasks and their remaining checks. A new question
 or side task does not cancel unfinished work: answer briefly, record follow-up work,
 and finish the active task unless the user explicitly changes priorities. Before
@@ -114,7 +124,8 @@ fields. Keep optional configuration in named disclosures with current-value
 summaries; preserve edits when collapsed. Do not repeat a section title inside
 itself. Secondary actions belong in a bounded, keyboard-accessible popover,
 never an inline expansion that changes table geometry. Action groups must fit
-their card or footer; secondary actions align left and the main action right.
+their row, details view or footer; secondary actions align left and the main
+action right.
 Status text must not strand buttons between those groups. Open should open the
 saved client directly, with progress and actionable errors. Reserve confirmation
 and full consequence reviews for decisions that require them; keep container
@@ -145,6 +156,21 @@ long content, multiple records, desktop/tablet/narrow widths, keyboard operation
 and the affected loading/error states. Check current rectangles for containment,
 non-overlap, menu dismissal and footer clearance. Use shared geometry checks;
 do not replace rendered evidence with CSS-string assertions or a successful build.
+
+HARD GATE — assess UI impact for every change and pass every applicable item in
+the [mandatory UI checklist](docs/web-ui-design.md#mandatory-change-checklist)
+for every affected view before reporting completion or publishing. Repeated
+records MUST use compact lists or tables, including Jobs; expanded record cards
+are forbidden. Job and step status must be immediately recognizable through
+an icon and plain-language text as well as color. Completed work uses a green
+check; failed, running, queued, uncertain and cancelled work remain distinct.
+Only the owner's explicit prior permission naming the gate and affected scope
+can authorize an exception. Agent judgment, model reviews, passing builds,
+deadlines and general release authorization cannot waive these gates. A failed
+item requires a fix, not a weaker assertion. Record evidence for passed items
+and a concrete reason for genuinely inapplicable items; inapplicability is not
+an exception. Use focused local checks and existing verification. Do not add CI
+jobs, broaden campaigns or invent infrastructure to enforce this checklist.
 
 HARD GATE — preserve information hierarchy across interfaces and iterations.
 Keep or improve existing sections, subcategories, ordering and group selection;

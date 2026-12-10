@@ -14,6 +14,71 @@ private input and background result. Review the normal, pending, failed and
 interrupted states before adding controls. Reuse the native operation rather
 than translating plausible field names or duplicating its settings compiler.
 
+## Mandatory change checklist
+
+These are hard gates for every affected browser view. Assess UI impact for every
+change. Record the applicable items and their source-review and rendered-check
+evidence before calling the change complete. Reuse evidence for unchanged
+behavior; do not start unrelated checks or add CI work. A genuinely inapplicable
+item needs a concrete reason.
+
+Only the repository owner's explicit prior permission naming the gate and scope
+can authorize an exception. An agent, reviewer, successful build or deadline
+cannot authorize a bypass. Fix a failed gate; do not weaken its assertion.
+
+- [ ] **Choose the correct collection control.** Repeated jobs, packages, skills,
+  providers, profiles, results and other records use compact rows, lists or
+  tables. Expanded record cards, equal-height tiles and repeated full-detail
+  panels are forbidden. Grouped configuration panels are for editing related
+  controls, not for displaying each collection record.
+- [ ] **Make status immediately clear.** Each job and step shows a distinct icon
+  and plain-language label, with color as additional information: green check
+  **Completed**, progress **Running**, clock **Queued**, red cross **Failed**,
+  amber warning **Needs attention**, and distinct **Cancelled**. Unknown status
+  must never look successful. A status indicator is not an editable checkbox.
+- [ ] **Keep the default view compact.** Use 14–16 px body text and 24–32 px page
+  titles. Ordinary desktop collection rows target 48–56 px, with at most 12 px
+  vertical cell padding. Legitimate wrapping may increase a row's height; do
+  not clip essential status or actions. Eight ordinary Jobs rows must fit in a
+  1440×900 viewport at 100% zoom. Do not use fixed card heights, large empty
+  margins or oversized controls to fill the viewport.
+- [ ] **Show details on demand.** Steps, diagnostics, references, full descriptions
+  and source locations stay in a user-opened details view. Preserve every native
+  result and action there. Opening or polling a list must not open every record,
+  move focus, initiate actions or repeat uncertain operations.
+- [ ] **Support collections that grow.** Provide search, useful filters, result
+  counts and bounded pages. Filtering and refreshing preserve drafts, selections
+  and pending operations. Empty, loading, failed and stale states are distinct;
+  a failed refresh keeps the last known records.
+- [ ] **Preserve hierarchy and semantics.** Retain terminal category names and
+  order. Use attached tabs for peer views, verb-led buttons for actions and
+  disclosures for optional content. Keep labels, controls, status and help
+  together. Separators must not divide related content. Render titles once.
+- [ ] **Bound controls and align actions.** Field width reflects expected content.
+  Use responsive related columns and stack them on narrow screens. Keep actions
+  together, secondary actions left and the primary action right in footers.
+  Use the shared panel and footer structures; no stranded middle button or
+  overlapping actions, content, host notices or focus rings.
+- [ ] **Preserve work and ownership.** Navigation, collapse, failure, cancellation,
+  polling and late replies retain user edits and completed results. Selection
+  stays bound to its record ID. Stale details cannot execute actions against a
+  missing or replaced target. Only explicit user actions discard content.
+- [ ] **Review the actual contracts before testing.** Check native field names,
+  statuses, producers, receivers and shared DOM/style contracts before coding.
+  Review the resulting code before running focused checks. Update affected
+  existing fixture navigation without dropping its behavioral assertions.
+- [ ] **Inspect the built result.** Exercise the real entry point at desktop,
+  tablet and narrow widths with long content, multiple records, relevant states
+  and keyboard use. Check current positive rectangles, row density, visible
+  status, containment, details focus return and footer clearance. A build,
+  screenshot alone or CSS-string assertion does not satisfy this gate.
+
+Feedback steers the complete assignment. It never authorizes leaving other
+agreed implementation or verification unfinished. Keep remaining work active
+until it is finished and tested or the owner explicitly changes the scope.
+
+## Conventions
+
 - Use buttons with verbs for actions. **Add provider…** opens a choice of
   providers and then their editable controls. Move focus into the new group and
   preserve its draft when navigating. A disclosure reveals content; it must not
@@ -76,4 +141,6 @@ Tabs follow the [WAI keyboard and semantic pattern](https://www.w3.org/WAI/ARIA/
 and [Carbon's related-content guidance](https://www.carbondesignsystem.com/building-blocks/core/components/tabs/guidelines).
 Collection layouts use [data-table guidance](https://www.carbondesignsystem.com/building-blocks/core/components/data-table/guidelines)
 for scanning resources, search, pagination and progressive disclosure.
+Statuses follow [Carbon's icon and label guidance](https://www.carbondesignsystem.com/building-blocks/core/patterns/status-indicators)
+and the [GOV.UK task list's explicit status presentation](https://design-system.service.gov.uk/components/task-list/).
 Factory retains its own typography, colors and application layout.
