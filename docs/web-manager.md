@@ -237,6 +237,24 @@ Credential fields are excluded from drafts. Use private service setup for tokens
 and sign-ins. Interactive authentication and existing SSH private-key import use
 the displayed terminal commands.
 
+## Transfer settings and chats
+
+From a sandbox’s **More actions** menu, choose **Transfer settings and chats**.
+**Export settings** writes the applied settings and saved software packages to a
+new ZIP file. **Export chats** writes saved chat history to a separate ZIP file.
+Choose an existing folder on the computer running Factory and a new filename.
+
+**Import chats** accepts a Factory chat ZIP or an individual Pi JSONL file for a
+Pi sandbox. Pi adds missing conversations and skips existing conversation IDs.
+Other coding agents require a stopped sandbox, an empty chat history and a
+Factory backup for the same agent and starting folder. Their exports also
+require a stopped sandbox. Factory keeps a private copy of the selected import
+until it confirms success. The selected host file stays in place.
+
+Review the host path before applying. Open the transfer in **Jobs** for its
+path, available counts and archive digest when provided. After an interrupted
+reply, **Check transfer submission** retrieves the original job.
+
 ## Connector grants
 
 Under **Settings → Connectors**, **SSH & Git** accepts repository URLs, access
@@ -412,9 +430,9 @@ removing a Library entry after review does not alter the reviewed snapshot.
 
 **Skills → Add skills…** finds skills in a Git repository or local folder. Choose
 **Find and validate skills**, then open the job's **View found skills** result.
-Invalid skills show their validation error and cannot be selected. Filter the
-list and use **Select all visible** or **Clear visible** without changing hidden
-selections. Source edits and selections save as separate recoverable drafts.
+Invalid skills show a validation error in **View details** and cannot be selected.
+**Select this page** and **Clear this page** act on the valid skills on the current
+page. Selections survive filtering and paging. Source edits and selections save as separate recoverable drafts.
 
 **Review skill changes** shows each selected skill's source and current and
 proposed version. Installation fetches the reviewed Git commit, or verifies the
@@ -432,7 +450,9 @@ saved outcome. Another Library action cannot be submitted until the earlier
 submission is confirmed or explicitly refused before admission.
 
 **AWS access** saves reusable host-profile, IAM role, region and permission choices.
-Choose **New AWS profile…**, **Edit…** or **Duplicate…**, then review the complete
+Search the profile list or open a name for full role and permission details.
+Choose **New AWS profile…**, or use a row's action menu for **Edit…** or
+**Duplicate…**, then review the complete
 grant before saving. Edits and recovered drafts keep the profile revision that
 was opened; a concurrent edit requires reopening the current entry.
 
@@ -594,11 +614,15 @@ result after deletion. If a worker stops without confirming completion, its step
 remain visible as uncertain; Factory does not repeat the action automatically.
 Failed jobs include their cause and available worker diagnostics.
 
-**Open** starts the sandbox if needed and prepares its saved browser editor.
-When the job completes, choose **Open editor** for a fresh paired tab. The link
-is checked against the ready container and is not saved in job history. If the
-sandbox uses a terminal client, open it through the terminal manager or change
-its Editor setting to Browser; the web manager keeps that preference intact.
+**Open** uses the sandbox's saved client. For a browser editor, its separate tab
+shows a progress indicator while Factory starts the sandbox if needed and
+prepares the editor. For a terminal client, Factory shows the command to run.
+Jobs also offers **Open editor** when the browser editor is ready. Its fresh
+paired link is checked against the ready container and is not saved in job history.
+
+Jobs uses a searchable list with status icons and labels. Select **View details**
+for progress, completed steps, diagnostics and results. Filtering or opening
+details never repeats an operation; an uncertain result needs explicit review.
 
 ## Development
 

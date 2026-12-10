@@ -75,22 +75,22 @@ def check(image, output):
                 assert admitted.value.status == 200, admitted.value.text()
                 job = admitted.value.json()
                 card = page.locator(f'[data-job-id="{job["id"]}"]')
+                card.get_by_role('button', name='View details').click()
+                details = page.locator(f'[data-job-details="{job["id"]}"]')
                 # Inspect both terminal outcomes so a real APT failure reports
                 # its saved diagnostic immediately instead of a success timeout.
                 deadline = time.monotonic() + 600
                 while True:
-                    receipt = page.evaluate('''async id => {
-                        const card = document.querySelector(`[data-job-id="${id}"]`);
-                        return card?.textContent || '';
-                    }''', job['id'])
-                    assert all(word not in receipt for word in ('failed', 'uncertain', 'not confirmed')), receipt
-                    if 'succeeded' in receipt and 'delivered' in receipt:
+                    receipt = details.inner_text()
+                    outcome = details.locator('.job-detail-meta .job-status').inner_text()
+                    assert outcome not in ('Failed', 'Needs attention', 'Cancelled') and 'not confirmed' not in receipt, receipt
+                    if outcome == 'Completed' and 'delivered' in receipt:
                         break
                     if time.monotonic() >= deadline:
                         log = state / 'browser-controls/job.log'
                         raise AssertionError(receipt + '\n' + (log.read_text(errors='replace') if log.exists() else 'No worker log was created.'))
                     page.wait_for_timeout(100)
-                expect(card).to_contain_text('delivered')
+                expect(details).to_contain_text('delivered')
                 assert inside('/usr/bin/hello') == 'Hello, world!'
                 status = json.loads(inside('sandbox-request', 'status', request['id']))
                 assert status['state'] == 'applied', status

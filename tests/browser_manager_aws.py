@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from manager_geometry import stub_application_update
+from manager_geometry import assert_action_groups, stub_application_update
 from playwright.sync_api import expect, sync_playwright
 from ai_sandbox_factory import aws_profiles, manager, manager_application, sandbox
 from ai_sandbox_factory.sandbox_options import SANDBOX_NAME, write_json
@@ -40,13 +40,16 @@ def check(output):
                             nav.get_by_role('button', name='Library', exact=True).click()
                             areas.get_by_role('tab', name='AWS access', exact=True).click()
                             expect(page.get_by_role('button', name='New AWS profile…', exact=True)).to_be_visible()
+                        def profile_action(name, label):
+                            page.get_by_role('button', name=f'More actions for {name}', exact=True).click()
+                            page.get_by_role('menuitem', name=label, exact=True).click()
                         def accepted(label):
                             with page.expect_response(lambda response: response.url.endswith('/api/library/apply')) as response:
                                 page.get_by_role('button', name=label, exact=True).click()
                             assert response.value.status == 200, response.value.text()
                             result = response.value.json()
                             card = page.locator(f'[data-job-id="{result["id"]}"]')
-                            expect(card).to_contain_text('succeeded', timeout=30000)
+                            expect(card).to_contain_text('Completed', timeout=30000)
                             return result
                         profiles()
                         page.get_by_role('button', name='New AWS profile…', exact=True).click()
@@ -79,20 +82,20 @@ def check(output):
                         saved = next(iter(aws_profiles.entries().values()))
                         assert saved['profile_name'] == 'Research' and saved['region'] == 'eu-west-1'
                         profiles()
-                        page.get_by_role('button', name='Edit Research…', exact=True).click()
+                        profile_action('Research', 'Edit Research…')
                         page.get_by_label('AWS region', exact=True).fill('eu-west-2')
                         page.get_by_role('button', name='Review AWS changes', exact=True).click()
                         second = accepted('Save profile')
                         current = aws_profiles.entries()[saved['profile_id']]
                         assert current['region'] == 'eu-west-2'
                         profiles()
-                        page.get_by_role('button', name='Duplicate Research…', exact=True).click()
+                        profile_action('Research', 'Duplicate Research…')
                         expect(page.get_by_label('Profile name', exact=True)).to_have_value('Research copy')
                         page.get_by_role('button', name='Review AWS changes', exact=True).click()
                         third = accepted('Save profile')
                         assert len(aws_profiles.entries()) == 2
                         profiles()
-                        page.get_by_role('button', name='Edit Research…', exact=True).click()
+                        profile_action('Research', 'Edit Research…')
                         page.get_by_label('AWS region', exact=True).fill('eu-central-1')
                         page.get_by_role('button', name='Review AWS changes', exact=True).click()
                         held = []
@@ -120,12 +123,12 @@ def check(output):
                         expect(notice).to_have_count(0)
                         expect(page.get_by_label('Profile name', exact=True)).to_have_value('Newer typed work')
                         nav.get_by_role('button', name='Jobs', exact=True).click()
-                        expect(page.locator(f'[data-job-id="{fourth["id"]}"]')).to_contain_text('succeeded', timeout=30000)
+                        expect(page.locator(f'[data-job-id="{fourth["id"]}"]')).to_contain_text('Completed', timeout=30000)
                         assert len(aws_profiles.entries()) == 2
                         current = aws_profiles.entries()[saved['profile_id']]
                         assert current['region'] == 'eu-central-1'
                         profiles()
-                        page.get_by_role('button', name='Edit Research…', exact=True).click()
+                        profile_action('Research', 'Edit Research…')
                         page.get_by_label('Profile name', exact=True).fill('Retained stale edit')
                         aws_profiles.save('Concurrent research', {**current, 'region': 'eu-west-3'}, original=current)
                         page.get_by_role('button', name='Review AWS changes', exact=True).click()
@@ -156,9 +159,10 @@ def check(output):
                             write_json(state / name / 'config.json', config)
                             (state / name / 'allowlist.txt').write_text('example.test:443\n')
                         page.get_by_role('button', name='All AWS profiles', exact=True).click()
-                        apply_update = page.get_by_role('button', name='Apply saved update · 3 sandboxes…', exact=True)
+                        page.get_by_role('button', name='More actions for Concurrent research', exact=True).click()
+                        apply_update = page.get_by_role('menuitem', name='Apply saved update · 3 sandboxes…', exact=True)
                         expect(apply_update).to_be_visible()
-                        assert page.locator('.aws-library .library-package').evaluate_all('cards => cards.every(card => { const outer = card.getBoundingClientRect(); return [...card.querySelectorAll("button")].every(button => { const box = button.getBoundingClientRect(); return box.width > 0 && box.height > 0 && box.left >= outer.left && box.right <= outer.right + 1; }); })'), 'Profile actions overflowed their cards'
+                        assert_action_groups(page)
                         apply_update.click()
                         page.get_by_role('button', name='Select all', exact=True).click()
                         expect(page.get_by_text('3 selected', exact=True)).to_be_visible()

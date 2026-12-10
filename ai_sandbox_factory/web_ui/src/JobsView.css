@@ -1,0 +1,134 @@
+.job-tools label {
+	width: min(100%, 21rem);
+}
+.job-tools label:has(select) {
+	width: min(100%, 12rem);
+}
+.job-tools select {
+	margin-top: 6px;
+}
+.job-count {
+	font-size: 14px;
+	color: var(--brand-text-soft);
+	margin: 0 0 8px;
+}
+.jobs-table table {
+	table-layout: fixed;
+}
+.jobs-table :is(td, th) {
+	padding: 6px 12px;
+}
+.jobs-table th[scope="row"] {
+	width: auto;
+}
+.jobs-table th:nth-child(3) {
+	width: 10.5rem;
+}
+.jobs-table th.job-updated {
+	width: 12rem;
+}
+.jobs-table :is(td, th):last-child {
+	width: 8rem;
+}
+.jobs-table button {
+	padding: 6px 10px;
+	min-height: 36px;
+}
+.job-status {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-weight: 600;
+	line-height: 1.4;
+	overflow-wrap: normal;
+}
+.job-status svg {
+	flex: none;
+}
+.job-status[data-status="succeeded"] {
+	color: #90d9a9;
+}
+.job-status[data-status="running"] {
+	color: #95cdf4;
+}
+.job-status[data-status="failed"] {
+	color: #f2a7a1;
+}
+.job-status[data-status="uncertain"] {
+	color: #f7cd7d;
+}
+.job-status:is([data-status="admitted"], [data-status="cancelled"]) {
+	color: var(--brand-text-soft);
+}
+.job-detail {
+	min-width: 0;
+}
+.job-detail-heading,
+.job-detail-meta {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	flex-wrap: wrap;
+}
+.job-detail-heading {
+	justify-content: space-between;
+}
+.job-detail-heading h2 {
+	min-width: 0;
+	overflow-wrap: anywhere;
+	margin: 0;
+}
+.job-detail-meta {
+	font-size: 14px;
+	color: var(--brand-text-soft);
+}
+.job-detail-body {
+	padding: 0;
+	border: 0;
+	margin: 0;
+	min-width: 0;
+}
+.job-detail-body pre,
+.job-detail-body code {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+@media (max-width: 960px) {
+	.jobs-table .job-updated {
+		display: none;
+	}
+}
+@media (max-width: 680px) {
+	.jobs-table .job-sandbox {
+		display: none;
+	}
+	.jobs-table th:nth-child(3) {
+		width: 6.75rem;
+	}
+	.jobs-table :is(th, td):last-child {
+		width: 5rem;
+	}
+	.jobs-table :is(td, th) {
+		padding: 6px 4px;
+	}
+	.jobs-table button {
+		white-space: normal;
+		padding: 4px 6px;
+	}
+	.job-tools {
+		gap: 8px;
+	}
+	.job-tools label {
+		width: 100%;
+	}
+	.job-tools label:has(select) {
+		flex: 1;
+		min-width: 8rem;
+	}
+	.job-title {
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+	}
+}

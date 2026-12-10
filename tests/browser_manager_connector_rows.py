@@ -132,7 +132,7 @@ def check(output):
                 assert applied.value.status==200,applied.value.text()
                 job=applied.value.json()
                 card=page.locator(f'[data-job-id="{job["id"]}"]')
-                expect(card.locator('p').first).to_contain_text(re.compile(r'\b(succeeded|failed|uncertain)\b'),timeout=600000)
+                expect(card.locator('.job-status')).to_contain_text(re.compile(r'\b(Completed|Failed|Needs attention)\b'),timeout=600000)
                 app=manager_application.Application(state)
                 try:
                     receipt=app.job(job['id'])

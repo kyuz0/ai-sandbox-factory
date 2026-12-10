@@ -11,10 +11,11 @@ import {
 } from "./api";
 import { DraftQueue } from "./draftQueue";
 import { ControlFields } from "./Fields";
-import { groupSummary } from "./forms";
+import { equal, flatten, groupSummary } from "./forms";
+import { KeepEditing, LeavePasswords } from "./LeavePasswords";
 import { DiscardDialog } from "./SettingsView";
 import { orderCreationGroups } from "./settingsCategories";
-import type { Control, Draft, Field, Job, Values } from "./types";
+import type { Control, Draft, Field, Form, Job, Values } from "./types";
 import { useFooterSpace } from "./useFooterSpace";
 
 interface Profile {
@@ -28,6 +29,7 @@ interface Metadata {
 	agents: [string, string][];
 	drafts: { id: string; revision: number; label: string; source: string }[];
 	prompt?: Control;
+	controls?: Control[];
 }
 interface Review {
 	id: string;
@@ -66,6 +68,21 @@ export function CreationView({
 	const [values, setValues] = useState<Values>({});
 	const snapshot = useRef<Values>({});
 	const initialValues = useRef<Values>({});
+	const initialControls = useRef<Control[]>([]);
+	const [sectionEdits, setSectionEdits] = useState<Record<string, Values>>({});
+	const edits = useRef<Record<string, Values>>({});
+	const [keys, setKeys] = useState<Record<string, string>>({});
+	const privateKeys = useRef<Record<string, string>>({});
+	const epoch = useRef(0);
+	const [loadingChoices, setLoadingChoices] = useState(false);
+	const [choiceIssue, setChoiceIssue] = useState("");
+	const [leaving, setLeaving] = useState(false);
+	const leave = useRef<{
+		promise: Promise<void>;
+		resolve: () => void;
+		reject: (error: Error) => void;
+	} | null>(null);
+	const cold = useRef(false);
 	const [identity, setIdentity] = useState({ id: newID(), revision: 0 });
 	const [saving, setSaving] = useState(false);
 	const [saveError, setSaveError] = useState("");
@@ -93,6 +110,7 @@ export function CreationView({
 				api<Draft>("/api/creation/draft", {
 					...id,
 					values: sections[0].values,
+					...(sections.length > 1 ? { sections: sections.slice(1) } : {}),
 				}),
 			(status) => {
 				if (live.current) {
@@ -103,7 +121,135 @@ export function CreationView({
 			},
 		);
 	const writer = queue.current;
-	guard.current = () => writer.flush();
+	function clearKeys() {
+		privateKeys.current = {};
+		setKeys({});
+	}
+	async function confirmLeaveKeys() {
+		if (!Object.keys(privateKeys.current).length) return;
+		if (!leave.current) {
+			let resolve!: () => void, reject!: (error: Error) => void;
+			const promise = new Promise<void>((yes, no) => {
+				resolve = yes;
+				reject = no;
+			});
+			leave.current = { promise, resolve, reject };
+			setLeaving(true);
+		}
+		await leave.current.promise;
+	}
+	guard.current = async () => {
+		await writer.flush();
+		await confirmLeaveKeys();
+	};
+	async function forkDraft() {
+		try {
+			await confirmLeaveKeys();
+			if (!live.current) return;
+			const id = newID();
+			writer.fork(id);
+			await reloadControls(snapshot.current, id);
+		} catch (reason) {
+			if (live.current && !(reason instanceof KeepEditing))
+				setError(String(reason));
+		}
+	}
+	function forms(): Form[] {
+		return [
+			{ section: "creation", values: snapshot.current },
+			...Object.entries(edits.current).map(([section, values]) => ({
+				section,
+				values,
+			})),
+		];
+	}
+	function restore(rows: Form[]) {
+		edits.current = Object.fromEntries(
+			rows.map((row) => [row.section, row.values]),
+		);
+		setSectionEdits(edits.current);
+	}
+	function activeKeys() {
+		return snapshot.current.primary_agent === "pi" ? privateKeys.current : {};
+	}
+	function changeChoice(section: string, key: string, value: Values[string]) {
+		const control = flatten(metadata?.controls || []).find(
+			(row) => row.id === section,
+		);
+		if (!control) return;
+		const fields = { ...edits.current[section] };
+		if (key === "api_key") {
+			const provider = section.slice("search-provider:".length);
+			const next = { ...privateKeys.current };
+			if (value) {
+				next[provider] = String(value);
+				fields.replace_key = true;
+				fields.included = true;
+			} else {
+				delete next[provider];
+				delete fields.replace_key;
+			}
+			privateKeys.current = next;
+			setKeys(next);
+		} else {
+			const field = control.fields.find((item) => item.key === key);
+			if (!field) return;
+			if (
+				equal(field.value, value) &&
+				!(
+					control.action === "add-search-provider" &&
+					key === "included" &&
+					value
+				)
+			)
+				delete fields[key];
+			else fields[key] = value;
+		}
+		delete fields.settings_revision;
+		const next = { ...edits.current };
+		if (Object.keys(fields).length)
+			next[section] = {
+				...fields,
+				...(control.settings_revision
+					? { settings_revision: control.settings_revision }
+					: {}),
+			};
+		else delete next[section];
+		edits.current = next;
+		setSectionEdits(next);
+		writer.queue(forms());
+	}
+	async function reloadControls(next: Values, draftID: string) {
+		const token = ++epoch.current;
+		setLoadingChoices(true);
+		setChoiceIssue("");
+		try {
+			const response = await api<{ controls: Control[] }>(
+				"/api/creation/choices",
+				{ values: next },
+			);
+			if (
+				live.current &&
+				epoch.current === token &&
+				writer.identity.id === draftID
+			)
+				setMetadata((data) => data && { ...data, controls: response.controls });
+		} catch (reason) {
+			if (
+				live.current &&
+				epoch.current === token &&
+				writer.identity.id === draftID
+			)
+				setChoiceIssue(String(reason));
+		} finally {
+			if (
+				live.current &&
+				epoch.current === token &&
+				writer.identity.id === draftID
+			)
+				setLoadingChoices(false);
+		}
+	}
 	useEffect(() => {
 		live.current = true;
 		let active = true;
@@ -111,6 +257,7 @@ export function CreationView({
 			const prior = readCreationSubmission();
 			setSubmission(prior);
 			admissionPending.current = !!prior;
+			cold.current = !!prior;
 		} catch (reason) {
 			setError(String(reason));
 		}
@@ -121,13 +268,19 @@ export function CreationView({
 				const initial = data.values;
 				snapshot.current = initial;
 				initialValues.current = initial;
+				initialControls.current = data.controls || [];
 				setValues(initial);
 			})
 			.catch((reason) => {
 				if (active) setError(String(reason));
 			});
 		function protect(event: BeforeUnloadEvent) {
-			if (writer.pending || writer.failure || admissionPending.current) {
+			if (
+				writer.pending ||
+				writer.failure ||
+				Object.keys(privateKeys.current).length ||
+				admissionPending.current
+			) {
 				event.preventDefault();
 				event.returnValue = "";
 			}
@@ -135,6 +288,7 @@ export function CreationView({
 		window.addEventListener("beforeunload", protect);
 		return () => {
 			active = false;
+			++epoch.current;
 			live.current = false;
 			window.removeEventListener("beforeunload", protect);
 		};
@@ -143,18 +297,22 @@ export function CreationView({
 		const next = { ...snapshot.current, [key]: value };
 		snapshot.current = next;
 		setValues(next);
-		writer.queue([{ section: "creation", values: next }]);
+		writer.queue(forms());
+		if (key === "profile" || key === "primary_agent")
+			void reloadControls(next, writer.identity.id);
 	}
 	async function recover(id: string) {
+		++epoch.current;
+		setLoadingChoices(false);
 		setBusy(true);
 		setError("");
 		try {
-			await writer.flush();
+			await guard.current?.();
 			const saved = await api<Draft>(`/api/drafts/${id}`);
 			if (!live.current) return;
 			if (
 				saved.name !== "@creation" ||
-				saved.sections.length !== 1 ||
+				!saved.sections.length ||
 				saved.sections[0].section !== "creation"
 			)
 				throw new Error(
@@ -188,15 +346,30 @@ export function CreationView({
 			}
 			if (!live.current) return;
 			setMetadata(fresh);
+			setChoiceIssue("");
 			setSourceIssue(issue);
 			initialValues.current = fresh.values;
+			initialControls.current = fresh.controls || [];
 			setStale(
 				!savedSource &&
 					savedValues.defaults_receipt !== fresh.values.defaults_receipt,
 			);
 			writer.adopt({ id: saved.id, revision: saved.revision });
 			snapshot.current = savedValues;
+			restore(saved.sections.slice(1));
+			clearKeys();
 			setValues(snapshot.current);
+			if (
+				!issue &&
+				savedValues.defaults_receipt === fresh.values.defaults_receipt &&
+				(savedValues.primary_agent !== fresh.values.primary_agent ||
+					savedValues.profile !== fresh.values.profile)
+			)
+				await reloadControls(savedValues, saved.id);
+			if (saved.sections.some((row) => row.values.replace_key))
+				setError(
+					"Reenter the selected Web Search keys before reviewing this draft.",
+				);
 		} catch (reason) {
 			if (live.current) setError(String(reason));
 		} finally {
@@ -207,7 +380,7 @@ export function CreationView({
 		setBusy(true);
 		setError("");
 		try {
-			await writer.flush();
+			await guard.current?.();
 			const fresh = await choices("");
 			if (!live.current) return;
 			const next = {
@@ -215,13 +388,36 @@ export function CreationView({
 				...snapshot.current,
 				defaults_receipt: fresh.values.defaults_receipt,
 			};
+			const refreshed = await api<{ controls: Control[] }>(
+				"/api/creation/choices",
+				{ values: next },
+			);
+			if (!live.current) return;
+			initialControls.current = fresh.controls || [];
+			fresh.controls = refreshed.controls;
+			const choicesById = new Map(
+				flatten(fresh.controls).map((c) => [c.id, c]),
+			);
+			restore(
+				Object.entries(edits.current).map(([section, values]) => {
+					const revision = choicesById.get(section)?.settings_revision;
+					return {
+						section,
+						values: {
+							...values,
+							...(revision ? { settings_revision: revision } : {}),
+						},
+					};
+				}),
+			);
+			clearKeys();
 			writer.adopt({ id: newID(), revision: 0 });
 			snapshot.current = next;
 			initialValues.current = fresh.values;
 			setValues(next);
 			setMetadata(fresh);
 			setStale(false);
-			writer.queue([{ section: "creation", values: next }]);
+			writer.queue(forms());
 			await writer.flush();
 		} catch (reason) {
 			if (live.current) setError(String(reason));
@@ -233,12 +429,14 @@ export function CreationView({
 		setBusy(true);
 		setError("");
 		try {
-			if (writer.identity.revision === 0)
-				writer.queue([{ section: "creation", values: snapshot.current }]);
+			if (writer.identity.revision === 0) writer.queue(forms());
 			await writer.flush();
 			const next = await api<Review>("/api/creation/review", {
 				draft: writer.identity.id,
 				revision: writer.identity.revision,
+				...(Object.keys(activeKeys()).length
+					? { search_private: activeKeys() }
+					: {}),
 			});
 			if (live.current) {
 				setReview(next);
@@ -279,10 +477,16 @@ export function CreationView({
 			if (!live.current) return;
 			writer.adopt({ id: newID(), revision: 0 });
 			if (sourceIssue) {
+				clearKeys();
 				setDiscard(false);
 				onBack();
 				return;
 			}
+			++epoch.current;
+			setLoadingChoices(false);
+			clearKeys();
+			restore([]);
+			setChoiceIssue("");
 			snapshot.current = initialValues.current;
 			setValues(initialValues.current);
 			setStale(false);
@@ -290,6 +494,7 @@ export function CreationView({
 				data
 					? {
 							...data,
+							controls: initialControls.current,
 							drafts: data.drafts.filter((draft) => draft.id !== previous),
 						}
 					: data,
@@ -323,7 +528,14 @@ export function CreationView({
 		setSubmission(exact);
 		admissionPending.current = true;
 		try {
-			const job = await api<Job>("/api/creation/apply", exact.body);
+			const job = await api<Job>("/api/creation/apply", {
+				...exact.body,
+				...(cold.current
+					? { lookup_only: true }
+					: Object.keys(activeKeys()).length
+						? { search_private: activeKeys() }
+						: {}),
+			});
 			if (
 				job.id !== exact.body.review ||
 				job.invocation !== exact.body.invocation ||
@@ -337,6 +549,7 @@ export function CreationView({
 			admissionPending.current = false;
 			if (live.current) {
 				setSubmission(null);
+				clearKeys();
 				onJob(job);
 			}
 		} catch (reason) {
@@ -345,7 +558,10 @@ export function CreationView({
 				try {
 					clearCreationSubmission(exact);
 					admissionPending.current = false;
-					if (live.current) setSubmission(null);
+					if (live.current) {
+						cold.current = false;
+						setSubmission(null);
+					}
 				} catch (storageError) {
 					detail = String(storageError);
 				}
@@ -570,6 +786,21 @@ export function CreationView({
 					: []),
 			]
 		: [];
+	const subcontrols =
+		loadingChoices || choiceIssue ? [] : metadata?.controls || [];
+	for (const control of subcontrols) {
+		if (!sourceGroups.some((group) => group.id === control.category))
+			sourceGroups.push({
+				id: control.category,
+				label: control.label,
+				fields: [],
+			});
+	}
+	const displayedEdits: Record<string, Values> = { ...sectionEdits };
+	for (const [provider, key] of Object.entries(keys)) {
+		const id = `search-provider:${provider}`;
+		displayedEdits[id] = { ...displayedEdits[id], api_key: key };
+	}
 	const groups = orderCreationGroups(
 		sourceGroups,
 		String(values.primary_agent || "pi"),
@@ -599,7 +830,7 @@ export function CreationView({
 					: review
 						? "Check every section below, then create this sandbox. Your draft is kept."
 						: values.source
-							? `Copying settings from ${values.source}. Choose a new name and workspace. Private home files, saved chats and credentials are not copied.`
+							? `Copying settings from ${values.source}. Choose a new name and workspace. The copy gets a fresh private home. Search keys require an explicit selection.`
 							: "Choose your workspace, coding agent and container setup."}
 			</p>
 			{error ? (
@@ -613,10 +844,26 @@ export function CreationView({
 					<button type="button" onClick={() => writer.retry()}>
 						Retry saving
 					</button>
-					<button type="button" onClick={() => writer.fork(newID())}>
+					<button type="button" onClick={() => void forkDraft()}>
 						Save as new draft
 					</button>
 				</div>
+			) : null}
+			{choiceIssue ? (
+				<div role="alert" className="error">
+					{choiceIssue}{" "}
+					<button
+						type="button"
+						onClick={() =>
+							void reloadControls(snapshot.current, writer.identity.id)
+						}
+					>
+						Reload choices
+					</button>
+				</div>
+			) : null}
+			{loadingChoices ? (
+				<p role="status">Loading choices for this coding agent and profile…</p>
 			) : null}
 			{!metadata && !error ? (
 				<p role="status">Loading creation choices…</p>
@@ -706,7 +953,22 @@ export function CreationView({
 							>
 								<summary>
 									<h2>{group.label}</h2>
-									<span>{groupSummary(group.fields, values)}</span>
+									<span>
+										{groupSummary(
+											[
+												...group.fields,
+												...subcontrols
+													.filter((c) => c.category === group.id)
+													.flatMap((c) =>
+														c.fields.map((f) => ({
+															...f,
+															value: displayedEdits[c.id]?.[f.key] ?? f.value,
+														})),
+													),
+											],
+											values,
+										)}
+									</span>
 								</summary>
 								<ControlFields
 									showHeading={false}
@@ -721,6 +983,35 @@ export function CreationView({
 									edits={{ [group.label]: values }}
 									onChange={(_section, key, value) => change(key, value)}
 								/>
+								{!loadingChoices &&
+									!choiceIssue &&
+									subcontrols
+										.filter(
+											(c) =>
+												c.category === group.id &&
+												(c.id !== "destinations" ||
+													values.network === "allowlist"),
+										)
+										.map((c) => (
+											<ControlFields
+												key={c.id}
+												showHeading={c.label !== group.label}
+												control={
+													c.id === "features" && values.browser
+														? {
+																...c,
+																fields: c.fields.map((f) =>
+																	f.depends === "browser"
+																		? { ...f, depends: "" }
+																		: f,
+																),
+															}
+														: c
+												}
+												edits={displayedEdits}
+												onChange={changeChoice}
+											/>
+										))}
 							</details>
 						))}
 					</fieldset>
@@ -765,7 +1056,12 @@ export function CreationView({
 					disabled={
 						busy ||
 						(!submission &&
-							(!metadata || !!saveError || stale || !!sourceIssue))
+							(!metadata ||
+								!!saveError ||
+								stale ||
+								!!sourceIssue ||
+								!!choiceIssue ||
+								loadingChoices))
 					}
 					onClick={() => void (review || submission ? apply() : preview())}
 				>
@@ -777,6 +1073,22 @@ export function CreationView({
 							: "Review sandbox"}
 				</button>
 			</footer>
+			{leaving ? (
+				<LeavePasswords
+					description="Your public creation draft is saved. Leaving clears the Web Search keys entered in this tab."
+					onKeep={() => {
+						leave.current?.reject(new KeepEditing());
+						leave.current = null;
+						setLeaving(false);
+					}}
+					onLeave={() => {
+						clearKeys();
+						leave.current?.resolve();
+						leave.current = null;
+						setLeaving(false);
+					}}
+				/>
+			) : null}
 			{discard ? (
 				<DiscardDialog
 					kind="creation"

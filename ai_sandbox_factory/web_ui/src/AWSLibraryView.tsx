@@ -6,7 +6,9 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { ActionMenu } from "./ActionMenu";
 import { api, type LibrarySubmission, newID } from "./api";
+import { CollectionTable } from "./CollectionTable";
 import { DraftQueue } from "./draftQueue";
 import { ControlFields } from "./Fields";
 import { DiscardDialog } from "./SettingsView";
@@ -401,73 +403,101 @@ export function AWSLibraryView({
 					{data?.drafts.length ? (
 						<details className="form-section">
 							<summary>Saved AWS profile drafts</summary>
-							{data.drafts.map((draft) => (
-								<p key={draft.id}>
-									<button
-										type="button"
-										disabled={busy}
-										onClick={() => void recover(draft.id)}
-									>
-										{draft.label}
-									</button>
-								</p>
-							))}
-						</details>
-					) : null}
-					<div className="library-packages">
-						{data?.profiles.map((row) => (
-							<section className="library-package" key={row.id}>
-								<div>
-									<h3>{row.values.name}</h3>
-									<p>
-										{row.values.profile} · {row.values.region}
-									</p>
-									<p className="quiet">{row.values.role}</p>
-								</div>
-								<div className="group-actions">
-									<button
-										type="button"
-										disabled={busy}
-										onClick={() => void open(row.values)}
-									>
-										Edit {row.values.name}…
-									</button>
-									<button
-										type="button"
-										disabled={busy}
-										onClick={() =>
-											void open({
-												...row.values,
-												key: "",
-												baseline: "",
-												name: `${row.values.name} copy`,
-											})
-										}
-									>
-										Duplicate {row.values.name}…
-									</button>
-									{row.pending.length ? (
+							<CollectionTable
+								label="AWS profile drafts"
+								columnLabels={{
+									name: "Draft",
+									description: "Reference",
+									version: "Revision",
+								}}
+								searchHint="Draft name or reference…"
+								rows={data.drafts.map((draft) => ({
+									id: draft.id,
+									name: draft.label,
+									description: draft.id.slice(0, 12),
+									version: `r${draft.revision}`,
+									details: [
+										["Draft reference", draft.id],
+										["Revision", String(draft.revision)],
+									],
+									actions: (
 										<button
 											type="button"
+											aria-label={draft.label}
 											disabled={busy}
-											onClick={() =>
-												void open({
-													...row.values,
-													action: "apply",
-													targets: [],
-												})
-											}
+											onClick={() => void recover(draft.id)}
 										>
-											Apply saved update · {row.pending.length}{" "}
-											{row.pending.length === 1 ? "sandbox" : "sandboxes"}…
+											Resume
 										</button>
-									) : null}
-								</div>
-							</section>
-						))}
-					</div>
-					{data && !data.profiles.length ? (
-						<p>No AWS access profiles saved. Create one to reuse its grants.</p>
+									),
+								}))}
+							/>
+						</details>
+					) : null}
+					{data ? (
+						<CollectionTable
+							label="AWS profiles"
+							columnLabels={{
+								name: "Name",
+								description: "Host AWS profile",
+								version: "Region",
+							}}
+							searchHint="Name, AWS profile, role or region…"
+							emptyMessage="No AWS access profiles saved. Create one to reuse its grants."
+							rows={data.profiles.map((row) => ({
+								id: row.id,
+								name: row.values.name,
+								description: row.values.profile,
+								version: row.values.region,
+								details: [
+									["Host AWS profile", row.values.profile],
+									["IAM role", row.values.role],
+									["Region", row.values.region],
+									[
+										"Allowed actions and resources",
+										row.values.grants
+											.map((grant) => `${grant.action} · ${grant.resource}`)
+											.join("\n"),
+									],
+									["Pending sandbox updates", row.pending.join("\n") || "None"],
+								],
+								actions: (
+									<ActionMenu
+										name={row.values.name}
+										disabled={busy || loading || Boolean(metadataError)}
+										actions={[
+											{
+												label: `Edit ${row.values.name}…`,
+												onSelect: () => void open(row.values),
+											},
+											{
+												label: `Duplicate ${row.values.name}…`,
+												onSelect: () =>
+													void open({
+														...row.values,
+														key: "",
+														baseline: "",
+														name: `${row.values.name} copy`,
+													}),
+											},
+											...(row.pending.length
+												? [
+														{
+															label: `Apply saved update · ${row.pending.length} ${row.pending.length === 1 ? "sandbox" : "sandboxes"}…`,
+															onSelect: () =>
+																void open({
+																	...row.values,
+																	action: "apply",
+																	targets: [],
+																}),
+														},
+													]
+												: []),
+										]}
+									/>
+								),
+							}))}
+						/>
 					) : null}
 				</>
 			) : (

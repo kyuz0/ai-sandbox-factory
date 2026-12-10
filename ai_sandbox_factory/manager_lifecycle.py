@@ -156,6 +156,7 @@ def launch(store, job, lock_fd, *, private_input=None):
             log.truncate(0)
             module = {'creation': 'ai_sandbox_factory.manager_creation', 'models': 'ai_sandbox_factory.manager_models',
                       'connection': 'ai_sandbox_factory.manager_connections',
+                      'transfer': 'ai_sandbox_factory.manager_transfers',
                       'service-key': 'ai_sandbox_factory.manager_service_keys',
                       'defaults': 'ai_sandbox_factory.manager_defaults',
                       'library': 'ai_sandbox_factory.manager_library'}.get(job.get('kind'), 'ai_sandbox_factory.manager_lifecycle')

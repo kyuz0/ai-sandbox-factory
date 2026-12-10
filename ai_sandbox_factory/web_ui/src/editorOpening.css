@@ -1,0 +1,40 @@
+@import "../../browser_assets/brand.css";
+
+.editor-opening-page {
+	box-sizing: border-box;
+	font-size: 15px;
+	display: grid;
+	place-content: center;
+	min-height: 100vh;
+	padding: 24px;
+}
+.editor-opening-page > main {
+	max-width: 28rem;
+}
+.editor-opening-page h1 {
+	font-size: 24px;
+	margin: 0 0 16px;
+}
+.editor-opening-progress {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+}
+.editor-opening-progress > svg {
+	flex: 0 0 24px;
+	color: var(--brand-gold);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.editor-opening-progress circle {
+		transform-origin: center;
+		animation: opening-spin 1.2s linear infinite;
+	}
+}
+@keyframes opening-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}

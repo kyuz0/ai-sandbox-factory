@@ -181,7 +181,7 @@ def check(output):
                         milestone('Accepted creation job for ' + job['name'])
                         # Builds/downloads can take minutes; keep the actual job and
                         # its diagnostics rather than turning an observation into a retry.
-                        expect(card.locator('p').first).to_contain_text(re.compile(r'\b(succeeded|failed|cancelled|uncertain)\b'), timeout=600000)
+                        expect(card.locator('.job-status')).to_contain_text(re.compile(r'\b(Completed|Failed|Cancelled|Needs attention)\b'), timeout=600000)
                         receipt = manager_application.Application(state_root)
                         try:
                             result = receipt.job(job['id'])
@@ -264,7 +264,7 @@ def check(output):
                         assert response.value.status == 200, response.value.text()
                         job = response.value.json()
                         card = page.locator(f'[data-job-id="{job["id"]}"]')
-                        expect(card).to_contain_text(re.compile(r'\b(succeeded|failed|uncertain)\b'), timeout=60000)
+                        expect(card).to_contain_text(re.compile(r'\b(Completed|Failed|Needs attention)\b'), timeout=60000)
                         app = manager_application.Application(state_root)
                         try:
                             receipt = app.job(job['id'])
@@ -361,16 +361,22 @@ def check(output):
                         json={**finished, 'status': 'succeeded', 'cancel_requested': False}))
                     page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Jobs', exact=True).click()
                     card = page.locator(f'[data-job-id="{fake["id"]}"]')
-                    expect(card).to_contain_text('Preparing synthetic images')
-                    card.get_by_role('button', name='Cancel creation', exact=True).click()
-                    expect(card).to_contain_text('Cancellation accepted.')
+                    card.get_by_role('button', name='View details').click()
+                    details = page.locator(f'[data-job-details="{fake["id"]}"]')
+                    expect(details).to_contain_text('Preparing synthetic images')
+                    details.get_by_role('button', name='Cancel creation', exact=True).click()
+                    expect(details).to_contain_text('Cancellation accepted.')
+                    # A scheduled poll can deliver an older cancellation state.
                     with page.expect_response(lambda response: response.url.endswith('/api/jobs')):
-                        page.get_by_role('button', name='Refresh jobs', exact=True).click()
-                    expect(card).to_contain_text('Cancellation accepted.')
+                        pass
+                    expect(details).to_contain_text('Cancellation accepted.')
+                    details.get_by_role('button', name='Close details').click()
                     final_card = page.locator(f'[data-job-id="{finished["id"]}"]')
-                    final_card.get_by_role('button', name='Cancel creation', exact=True).click()
-                    expect(final_card).to_contain_text('Creation has finished (succeeded).')
-                    expect(final_card.get_by_role('button', name='Cancel creation', exact=True)).to_have_count(0)
+                    final_card.get_by_role('button', name='View details').click()
+                    details = page.locator(f'[data-job-details="{finished["id"]}"]')
+                    details.get_by_role('button', name='Cancel creation', exact=True).click()
+                    expect(details).to_contain_text('Creation has finished (Completed).')
+                    expect(details.get_by_role('button', name='Cancel creation', exact=True)).to_have_count(0)
                     page.screenshot(path=str(output / 'creation-complete.png'), full_page=True)
                     assert not errors, errors
                     report.write_text(json.dumps({'status': 'passed', 'flows': ['autosaved creation draft across navigation',

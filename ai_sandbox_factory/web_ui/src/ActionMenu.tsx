@@ -19,9 +19,11 @@ interface Action {
 export function ActionMenu({
 	name,
 	actions,
+	disabled = false,
 }: {
 	name: string;
 	actions: Action[];
+	disabled?: boolean;
 }) {
 	const id = useId();
 	const trigger = useRef<HTMLButtonElement>(null);
@@ -38,6 +40,9 @@ export function ActionMenu({
 		setPosition(null);
 		if (restoreFocus) trigger.current?.focus({ preventScroll: true });
 	}, []);
+	useEffect(() => {
+		if (disabled) close();
+	}, [disabled, close]);
 	const place = useCallback(() => {
 		const anchor = trigger.current?.getBoundingClientRect();
 		const menu = panel.current?.getBoundingClientRect();
@@ -116,6 +121,7 @@ export function ActionMenu({
 			<button
 				ref={trigger}
 				type="button"
+				disabled={disabled}
 				className="icon-button action-menu-trigger"
 				aria-label={`More actions for ${name}`}
 				aria-haspopup="menu"
@@ -178,6 +184,7 @@ export function ActionMenu({
 									type="button"
 									role="menuitem"
 									tabIndex={-1}
+									disabled={disabled}
 									className={action.danger ? "destructive-action" : undefined}
 									onClick={() => {
 										close();

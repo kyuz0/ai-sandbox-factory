@@ -1766,7 +1766,7 @@
 	width: 100%;
 }
 :where(.collection-table th, .collection-table td) {
-	padding: 12px;
+	padding: 6px 12px;
 	vertical-align: middle;
 	overflow-wrap: anywhere;
 	font-size: 14px;
@@ -1851,5 +1851,18 @@
 	:where(.collection-row-actions) {
 		flex-direction: column;
 		align-items: stretch;
+	}
+	:where(.collection-status-table .collection-version) {
+		display: table-cell;
+		width: 6.5rem;
+	}
+	:where(
+		.collection-status-table td:last-child,
+		.collection-status-table th:last-child
+	) {
+		width: 5rem;
+	}
+	:where(.collection-status-table th, .collection-status-table td) {
+		padding-inline: 4px;
 	}
 }

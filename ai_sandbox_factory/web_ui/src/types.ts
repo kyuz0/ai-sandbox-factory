@@ -100,6 +100,14 @@ export interface Sandbox {
 	request: RequestSummary;
 }
 export interface Job {
+	transfer_result?: {
+		path: string;
+		sha256?: string;
+		count?: number | null;
+		added?: number;
+		skipped?: number;
+		notices?: string[];
+	};
 	invocation?: string;
 	skill_discovery?: string;
 	skill_discovery_error?: string;
@@ -109,6 +117,7 @@ export interface Job {
 	status: string;
 	error?: string;
 	created: number;
+	updated?: number;
 	output?: string;
 	editor_ready?: boolean;
 	completion?: string;

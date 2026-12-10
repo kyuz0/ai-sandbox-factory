@@ -379,6 +379,10 @@ class Application:
         from . import manager_creation
         return manager_creation.metadata(self)
 
+    def creation_choices(self, body):
+        from . import manager_creation
+        return manager_creation.choices(self, body)
+
     def model_metadata(self, name):
         from . import manager_models
         return manager_models.metadata(self, name)
@@ -439,6 +443,30 @@ class Application:
     def model_apply(self, name, body, session):
         from . import manager_models
         return manager_models.apply(self, name, body, session)
+
+    def transfer_metadata(self, name, body):
+        from . import manager_transfers
+        return manager_transfers.metadata(self, name, body)
+
+    def transfer_draft(self, name, body):
+        from . import manager_transfers
+        return manager_transfers.save_draft(self, name, body)
+
+    def transfer_review(self, name, body, session):
+        from . import manager_transfers
+        return manager_transfers.preview(self, name, body, session)
+
+    def transfer_apply(self, name, body, session):
+        from . import manager_transfers
+        return manager_transfers.apply(self, name, body, session)
+
+    def discard_draft(self, key, revision):
+        from . import manager_transfers
+        with self.store.locked():
+            row = self.store.get('drafts', key)
+            if not row or not row['name'].startswith('@transfers:'):
+                return self.store.discard_draft(key, revision)
+        return manager_transfers.discard_draft(self.store, key, revision)
 
     def service_setup_metadata(self, name):
         from . import manager_service_keys

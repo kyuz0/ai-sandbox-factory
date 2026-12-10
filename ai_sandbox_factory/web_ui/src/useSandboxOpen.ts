@@ -243,7 +243,7 @@ export function useSandboxOpen() {
 		if (attempts.current.has(name)) return;
 		let attempt: EditorTab | null = null;
 		try {
-			attempt = reserveEditorTab();
+			attempt = reserveEditorTab(name);
 			if (!attempt) {
 				report(name, {
 					target,
@@ -268,8 +268,6 @@ export function useSandboxOpen() {
 				clearOpenSubmission(previous);
 				terminal.current.delete(name);
 			}
-			attempt.document.title = "Opening sandbox editor";
-			attempt.document.body.textContent = `Opening the editor for ${name}…`;
 		} catch (error) {
 			if (attempt) closeEditorTab(attempt);
 			report(name, {

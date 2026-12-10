@@ -628,9 +628,9 @@ class Service:
         with operation_locks.sandbox(name, "export chats from"):
             return chat_history.export_chats(self.chat_config(name), self.state / name, path)
 
-    def import_chats(self, name, path):
+    def import_chats(self, name, path, *, source=None):
         with operation_locks.sandbox(name, "import chats into"):
-            return chat_history.import_chats(self.chat_config(name), path, state=self.state / name)
+            return chat_history.import_chats(self.chat_config(name), path, state=self.state / name, source=source)
 
     def chat_config(self, name):
         config = self.config(name)
@@ -682,6 +682,10 @@ class Service:
                 args += ['--profile-digest', draft['_profile_digest']]
             if draft.get('_common_digest'):
                 args += ['--common-digest', draft['_common_digest']]
+            if '_reviewed_inputs' in draft:
+                reviewed_inputs = Path(temp) / 'reviewed-inputs.json'
+                write_json(reviewed_inputs, draft['_reviewed_inputs'])
+                args += ['--reviewed-creation-inputs', str(reviewed_inputs)]
             if draft.get('_frozen_inputs'):
                 frozen_file = Path(temp) / 'inputs.json'
                 write_json(frozen_file, {**draft['_frozen_inputs'], 'advisors': draft.get('advisors', {})})

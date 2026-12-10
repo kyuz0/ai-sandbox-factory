@@ -88,7 +88,7 @@ def check(output):
                     assert reply.value.status == 200, reply.value.text()
                     job_id = reply.value.json()['id']
                     card = page.locator(f'[data-job-id="{job_id}"]')
-                    expect(card.locator('p').first).to_contain_text(re.compile(r'\b(succeeded|failed|uncertain)\b'), timeout=900000)
+                    expect(card.locator('.job-status')).to_contain_text(re.compile(r'\b(Completed|Failed|Needs attention)\b'), timeout=900000)
                     job = store.get('jobs', job_id)
                     assert job['status'] == 'succeeded' and [(step['id'], step['status']) for step in job['steps']] == [
                         ('configuration', 'completed')], job

@@ -94,7 +94,9 @@ def check(output):
                         trigger.click()
                         menu = page.get_by_role('menu', name='Actions for example', exact=True)
                         expect(menu).to_be_visible()
-                        expect(menu.get_by_role('menuitem')).to_have_count(6)
+                        expect(menu.get_by_role('menuitem')).to_have_text([
+                            'Troubleshooting', 'Copy settings', 'Transfer settings and chats',
+                            'Models', 'Model connections', 'Provider keys', 'Delete sandbox'])
                         after = row.bounding_box()
                         assert after and abs(after['height'] - before['height']) <= 1, 'Opening actions changed the row layout'
                         assert_action_groups(page)
@@ -146,7 +148,26 @@ def check(output):
                         assert labels == ['Sandbox', *[settings_catalog.CATEGORIES[key].label for key in ids[1:]]], 'Creation labels differ from the terminal categories'
                         name.fill('retained-agent-order-draft')
                         for selected_agent in ('codex', 'claude', 'agy', 'pi'):
-                            agent.select_option(selected_agent)
+                            held_choices = []
+                            if selected_agent == 'pi':
+                                page.route('**/api/creation/choices', lambda route: held_choices.append(route))
+                            with page.expect_response(lambda response: response.url.endswith('/api/creation/choices')
+                                    and response.request.post_data_json['values']['primary_agent'] == selected_agent) as choices:
+                                agent.select_option(selected_agent)
+                                if selected_agent == 'pi':
+                                    expect(page.get_by_text('Loading choices for this coding agent and profile…', exact=True)).to_be_visible()
+                                    expect(sections.locator('[data-category-id="primary-approvals"]')).to_have_count(0)
+                                    expect(page.locator('details.creation-group[data-category-id="primary-approvals"]')).to_have_count(0)
+                                    expect(name).to_have_value('retained-agent-order-draft')
+                                    deadline = time.monotonic() + 10
+                                    while not held_choices:
+                                        assert time.monotonic() < deadline, 'Current agent choices request did not reach its gate'
+                                        page.wait_for_timeout(10)
+                                    held_choices.pop().continue_()
+                            assert choices.value.status == 200, choices.value.text()
+                            if selected_agent == 'pi':
+                                page.unroute('**/api/creation/choices')
+                            expect(page.get_by_text('Loading choices for this coding agent and profile…', exact=True)).to_have_count(0)
                             expected_categories = settings_catalog.categories(selected_agent)
                             if selected_agent != 'pi':
                                 expect(sections.filter(has=page.get_by_role('heading', name='Sign-in', exact=True))).to_be_visible()

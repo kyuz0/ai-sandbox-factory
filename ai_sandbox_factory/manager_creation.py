@@ -12,7 +12,8 @@ import time
 from types import SimpleNamespace
 
 from . import (cli_lifecycle, creation, creation_defaults, editor_settings, folders, manager_jobs, manager_lifecycle,
-               operations, operation_locks, primary_workspace, prompt_controls, registry, sandbox, settings_catalog)
+               operations, operation_locks, primary_workspace, prompt_controls, registry, sandbox, settings_catalog, web_access)
+from . import manager_creation_choices as creation_choices
 from .manager_store import atomic_json, identifier, sandbox_instance
 from .sandbox_options import SANDBOX_NAME, SANDBOX_NAME_ERROR, options
 
@@ -87,12 +88,50 @@ def form_choices(application):
     return {'profiles': profiles, 'agents': list(primary_workspace.AGENTS.items()), 'drafts': drafts}
 
 
+def _source_key_providers(config):
+    return [p for p, row in options(config.get('options'))['web_access']['providers'].items() if row['has_key']]
+
+
+def _controls(values, baseline, *, source_has_keys=()):
+    agent = primary_workspace.agent(values)
+    profile = sandbox.load_profile(values['profile'])
+    if values.get('source'):
+        draft = operations.copy_for_agent(baseline, agent)
+        draft['_source_has_search_keys'] = source_has_keys
+    else:
+        draft = operations.preset(values['profile'], baseline, profile.get('defaults'))
+        if agent != 'pi':
+            draft['options'] = options({key: draft['options'][key] for key in ('git_identity', 'website_groups')})
+    draft['primary_agent'] = agent
+    return creation_choices.controls(draft, profile)
+
+
+def choices(application, body):
+    if set(body) != {'values'}:
+        raise ValueError('Select a creation baseline, coding agent and profile.')
+    values = safe_values(body['values'])
+    if source := values.get('source'):
+        with application.sandbox(source, values.get('source_instance')) as (state, _, config):
+            manager_lifecycle.check_recovery(state)
+            record = {'name': source, 'config': config}
+            if operations.copy_revision(record, application.store.root) != values.get('source_revision'):
+                raise ValueError('The source sandbox changed. Its creation draft is kept.')
+            controls = _controls(values, operations.copy_draft(record, application.store.root),
+                                 source_has_keys=_source_key_providers(config))
+    else:
+        baseline = creation_defaults.snapshot(search_status=primary_workspace.agent(values) == 'pi')
+        if receipt_text(baseline['receipt']) != values.get('defaults_receipt'):
+            raise creation_defaults.DefaultsChanged('Workstation defaults changed. Copy the saved edits into a new draft.')
+        controls = _controls(values, baseline['values'])
+    return {'controls': controls}
+
+
 def metadata(application):
     snapshot = creation_defaults.snapshot(search_status=True)
     defaults = snapshot['values']
     values = project({**defaults, 'name': '', 'workspace': '', 'primary_agent': 'pi', 'primary_auth': 'login'})
     values['defaults_receipt'] = receipt_text(snapshot['receipt'])
-    return {**form_choices(application), 'values': values, 'prompt': prompt_controls.describe(defaults.get('system_prompt'))}
+    return {**form_choices(application), 'values': values, 'controls': _controls(values, defaults), 'prompt': prompt_controls.describe(defaults.get('system_prompt'))}
 
 
 def template(application, name):
@@ -103,15 +142,16 @@ def template(application, name):
         values = project(draft)
         values.update(name='', workspace='', source=name, source_instance=instance,
                       source_revision=operations.copy_revision({'name': name, 'config': config}, application.store.root))
-        return {**form_choices(application), 'values': values, 'prompt': prompt_controls.describe(draft.get('system_prompt')), 'profile': {'id': values['profile'],
+        return {**form_choices(application), 'values': values, 'controls': _controls(values, draft, source_has_keys=_source_key_providers(config)), 'prompt': prompt_controls.describe(draft.get('system_prompt')), 'profile': {'id': values['profile'],
             'label': 'Applied profile · ' + config['profile']['name'],
             'agents': config['profile'].get('agents', list(primary_workspace.AGENTS) if config['profile']['name'] == 'base' else ['pi'])}}
 
 
 def save_draft(application, body):
-    if set(body) != {'id', 'revision', 'values'}:
+    if set(body) - {'sections'} != {'id', 'revision', 'values'}:
         raise ValueError('Save a creation draft with its ID, saved revision and displayed field values.')
     values = safe_values(body['values'])
+    sections = creation_choices.public_sections(body.get('sections', []))
     store = application.store
     with store.locked():
         old = store.get('drafts', body['id'])
@@ -121,7 +161,7 @@ def save_draft(application, body):
                    for field in ('defaults_receipt', 'source', 'source_instance', 'source_revision')):
                 raise ValueError('Keep the saved creation baseline. Copy edits into a new draft to use current defaults.')
         return store.save_draft(body['id'], name=NAMESPACE, instance=store.identity,
-            revision=body['revision'], sections=[{'section': 'creation', 'values': values}])
+            revision=body['revision'], sections=[{'section': 'creation', 'values': values}, *sections])
 
 
 def draft_record(application, key, revision):
@@ -132,19 +172,25 @@ def draft_record(application, key, revision):
     return draft
 
 
-def compile_draft(application, values):
+def compile_draft(application, values, sections=(), entered=None):
     values = safe_values(values)
     name = values.get('name', '')
     if not SANDBOX_NAME.fullmatch(name):
         raise ValueError(SANDBOX_NAME_ERROR)
     source = values.get('source', '')
-    keys = {}
+    entered = private_keys({} if entered is None else entered)
+    keys, original_providers = {}, {}
     if source:
         with application.sandbox(source, values.get('source_instance')) as (state, instance, config):
             manager_lifecycle.check_recovery(state)
             if operations.copy_revision({'name': source, 'config': config}, application.store.root) != values.get('source_revision'):
                 raise ValueError('The source sandbox settings changed after this copy draft was opened. Start a fresh copy review; this draft is kept.')
             draft = operations.copy_draft({'name': source, 'config': config}, application.store.root)
+            original_providers = options(config.get('options'))['web_access']['providers']
+            draft['_source_has_search_keys'] = [p for p, row in original_providers.items() if row['has_key']]
+            copy_keys = any(row['section'] == 'copy-search' and row['values'].get('include_source_search_keys') for row in sections)
+            if primary_workspace.agent(values) == 'pi' and copy_keys and draft['_source_has_search_keys']:
+                keys = private_keys(web_access.matching_keys(application.service.search_keys(source), options(config.get('options'))['web_access']))
             target_agent = values.get('primary_agent') or primary_workspace.agent(draft)
             if target_agent != primary_workspace.agent(draft):
                 draft = operations.copy_for_agent(draft, target_agent)
@@ -155,6 +201,7 @@ def compile_draft(application, values):
         if values.get('defaults_receipt') != receipt_text(snapshot['receipt']):
             raise creation_defaults.DefaultsChanged('Workstation defaults changed or this draft predates defaults receipts. Copy the saved edits into a new draft to review them with current defaults.')
         defaults = snapshot['values']
+        original_providers = defaults['options']['web_access']['providers']
         keys = private_keys(snapshot.get('keys', {}))
         initial = {key: item for key, item in values.items()
             if key in cli_lifecycle.REQUEST_FIELDS and key not in ('memory', 'editor', 'local_model_ports','env_file','pi_config')}
@@ -196,8 +243,22 @@ def compile_draft(application, values):
         draft['system_prompt'] = prompt_controls.resolve({key: values[key] for key in prompt_controls.FIELDS if key in values}, current)
     draft['options'] = options(draft.get('options'))
     draft['options']['browser'] = values.get('browser', draft['options']['browser'])
+    profile = sandbox.load_profile(draft['profile'])
+    if sections or entered:
+        creation_choices.apply_sections(draft, profile, list(sections), entered)
+    draft.pop('_source_has_search_keys', None)
+    final = draft['options']['web_access']['providers']
+    actions = draft.get('_search_key_actions', {})
+    keys = {provider: secret for provider, secret in keys.items() if provider in final and provider not in actions
+            and provider in original_providers and final[provider]['endpoint'] == original_providers[provider]['endpoint']}
+    keys.update(entered)
     if draft['network'] == 'unrestricted':
         draft['allowlist'] = ''
+    else:
+        from . import curlie_catalog, network_groups
+        if any(network_groups.catalog()[key].get('curlie') for key in draft['options']['website_groups']):
+            if latest := curlie_catalog.metadata():
+                draft['_curlie_list'] = latest['revision']
     providers = draft.get('model_providers') or {}
     previous_providers = providers if isinstance(providers, list) else []
     if isinstance(providers, list):
@@ -224,16 +285,17 @@ def compile_draft(application, values):
                 rules.append(('local-model.internal', port))
         draft['allowlist'] = '\n'.join(f'{host}:{port}' for host, port in rules)
     if draft['network'] == 'allowlist':
-        rules = sandbox.parse_rules(draft.get('allowlist', ''))
+        from . import voice_input
+        rules = sandbox.parse_rules(voice_input.allowlist(draft, draft.get('allowlist', '')))
         for rule in sandbox.parse_rules('\n'.join(model_providers.required_rules(provider_rows))):
             if rule not in rules:
                 rules.append(rule)
         draft['allowlist'] = '\n'.join(f'{host}:{port}' for host, port in rules)
-    profile = sandbox.load_profile(draft['profile'])
     draft['profile'] = profile['path']
     draft['_profile_digest'] = profile['digest']
     draft['_common_digest'] = sandbox.common_profile()['digest']
     cli_lifecycle.validate_draft(draft, application.store.root)
+    draft['_reviewed_inputs'] = creation_choices.package_inputs(draft, profile, previous_providers)
     return draft, profile, keys
 
 
@@ -275,7 +337,7 @@ def review_groups(draft, profile):
         ('Website categories', ', '.join(network_groups.catalog()[key]['title'] for key in selected['website_groups']) or 'None'),
         ('Web Search', 'On' if search['enabled'] else 'Off'), ('Search mode', search['mode']),
         ('Search providers', ', '.join(web_access.SERVICES[key][0] for key in web_access.active(search)) or 'None')])
-    add(settings_catalog.CATEGORIES['approval-settings'].label, [(settings_catalog.CONTROL_LABELS[key],
+    add(settings_catalog.categories(agent)['approval-settings' if agent == 'pi' else 'primary-approvals'].label, [(settings_catalog.CONTROL_LABELS[key],
         'On' if selected[key] is True else 'Off' if selected[key] is False else selected[key])
         for key in ('approval', 'inner_sandbox', 'protect_credentials', 'protect_browser_credentials', 'native_approval')])
     add(settings_catalog.CATEGORIES['agent-tools'].label, [(settings_catalog.CONTROL_LABELS[key], 'On' if selected[key] else 'Off')
@@ -285,7 +347,7 @@ def review_groups(draft, profile):
     add(settings_catalog.CATEGORIES['models'].label, [('Host-local model ports', draft.get('local_model_ports') or 'None'),
         ('Provider plugins', ', '.join(providers if isinstance(providers, dict) else (row['name'] for row in providers)) or 'None'),
         ('Voice input', 'On' if selected['voice_input'] else 'Off'), ('Speech model', selected['voice_input_model'] or 'Not selected')])
-    add(settings_catalog.CATEGORIES['skills'].label, [('Additional skills', ', '.join(draft.get('library_skills', []) + [row['name'] for row in draft.get('extra_skills', [])]) or 'None'),
+    add(settings_catalog.CATEGORIES['skills'].label, [('Additional skills', ', '.join(draft.get('library_skills', []) + [row['name'] for row in draft.get('extra_skills', []) if row['name'] not in draft.get('remove_skills', [])]) or 'None'),
         ('Skill source', draft.get('skill_repo') or 'None'), ('Skill subfolder', draft.get('skill_path') or 'Repository root'),
         ('Disabled skills', ', '.join(selected['disabled_skills']) or 'None')])
     add(settings_catalog.CATEGORIES['connectors'].label, [('HTTPS connectors', '\n'.join(name + ': ' + ', '.join(draft.get('connector_operations', {}).get(name, ['All assigned operations'])) for name in draft.get('connector_ids', [])) or 'None'),
@@ -310,15 +372,26 @@ def review_groups(draft, profile):
     network_group['rows'].append({'label': 'Search provider settings', 'value': '\n'.join(
         f'{web_access.SERVICES[name][0]}: {row["endpoint"] or "Default endpoint"}; {row["model"] or "Automatic model"}; '
         + ('saved API key selected' if row['has_key'] else 'no saved API key') for name, row in search['providers'].items()) or 'None'})
+    if agent != 'pi':
+        native_search = primary_workspace.WEB_SEARCH_OPTIONS[agent]
+        shared_network = ('Network', 'Additional destinations', 'Website categories', REVIEW_OPTIONS['network-settings'][native_search])
+        network_group['rows'] = [row for row in network_group['rows'] if row['label'] in shared_network]
+        browser_group = next(row for row in groups if row['label'] == settings_catalog.CATEGORIES['agent-tools'].label)
+        browser_group.update(label=settings_catalog.PRIMARY_CATEGORIES['primary-browser'].label,
+            rows=[{'label':settings_catalog.CONTROL_LABELS['native_browser'], 'value':display(selected['browser'])}])
+        native_approvals = next(row for row in groups if row['label'] == settings_catalog.PRIMARY_CATEGORIES['primary-approvals'].label)
+        native_approvals['rows'] = [{'label':settings_catalog.CONTROL_LABELS['native_approval'], 'value':display(selected['native_approval'])}]
+        available = {category.label for category in settings_catalog.categories(agent).values()}
+        groups = [group for group in groups if group['label'] in available or group['label'] == 'Sandbox']
     order = {category.label: index for index, category in enumerate(settings_catalog.categories(primary_workspace.agent(draft)).values())}
     return sorted(groups, key=lambda group: -1 if group['label'] == 'Sandbox' else order.get(group['label'], len(order)))
 
 
 def preview(application, body, session):
-    if set(body) != {'draft', 'revision'}:
+    if set(body) - {'search_private'} != {'draft', 'revision'}:
         raise ValueError('Review the exact saved creation draft and revision.')
     row = draft_record(application, body['draft'], body['revision'])
-    draft, profile, keys = compile_draft(application, row['sections'][0]['values'])
+    draft, profile, keys = compile_draft(application, row['sections'][0]['values'], row['sections'][1:], body.get('search_private'))
     search = draft['options']['web_access']
     for provider, value in search['providers'].items():
         value['has_key'] = bool(keys.get(provider))
@@ -349,36 +422,49 @@ def check_inputs(application, saved):
             or sandbox.load_profile(draft['profile'])['digest'] != plan['profile_digest']
             or sandbox.common_profile()['digest'] != plan['common_digest']):
         raise ValueError('The reviewed creation inputs or Factory image sources changed. Review the current choices again; the previous draft is kept.')
+    provider_records = []
     if source := draft.get('reuse_from'):
         with application.sandbox(source, draft['_reuse_instance']) as (state, _, config):
             manager_lifecycle.check_recovery(state)
+            provider_records = config.get('model_providers', [])
             if operations.copy_revision({'name': source, 'config': config}, application.store.root) != draft['_reuse_state_revision']:
                 raise ValueError('The source sandbox settings changed after copy review. Start a new review; no copy was started.')
+    if expected := draft.get('_reviewed_inputs'):
+        current = creation_choices.package_inputs(draft, sandbox.load_profile(draft['profile']), provider_records, fetch=False)
+        if (any(current[role]['context'] != expected[role]['context'] for role in ('profile', 'common'))
+                or any(current[key] != expected[key] for key in ('providers', 'library', 'saved_skills'))):
+            raise ValueError('A selected creation package or skill changed after review. Review the current files; the draft is kept.')
     cli_lifecycle.validate_draft(draft, application.store.root)
     application.service.check_creation(draft).require_available()
 
 
 def apply(application, body, session):
-    if set(body) != {'review', 'invocation'}:
+    if set(body) - {'search_private', 'lookup_only'} != {'review', 'invocation'} or type(body.get('lookup_only', False)) is not bool:
         raise ValueError('Create the exact reviewed configuration using its review and invocation IDs.')
-    for value in body.values():
-        identifier(value)
-    fingerprint = manager_jobs.digest(body)
+    submission = {key: identifier(body[key]) for key in ('review', 'invocation')}
+    fingerprint = manager_jobs.digest(submission)
     prior = manager_jobs.existing(application.store, body['review'], body['invocation'], fingerprint)
     if prior:
         return manager_lifecycle.public(application.store, application.store.get('jobs', prior['id']))
     with ExitStack() as ownership:
         envelope = None
         with manager_jobs.review_validation(application.store, body['review'], body['invocation'], fingerprint):
+            if body.get('lookup_only'):
+                raise ValueError('This submission was not admitted. Resume the saved draft and review it again.')
             saved = application.store.get('reviews', body['review'])
             if (not saved or saved.get('kind') != 'creation' or saved['root'] != application.store.identity
                     or saved['session'] != manager_jobs.session_identity(session)):
                 raise ValueError('This creation review belongs to another session or Factory root. Review the saved draft again.')
             ownership.enter_context(operation_locks.sandbox(saved['name'], 'create'))
             fd = ownership.enter_context(manager_lifecycle.claim(application.store, saved['id']))
+            entered = private_keys(body.get('search_private', {}))
+            reviewed = saved['plan']['draft']
+            actions = reviewed.get('_search_key_actions', {})
+            if entered.keys() != {name for name, intent in actions.items() if intent == 'replace'}:
+                raise ValueError('Reenter the selected Web Search keys and review this creation draft.')
             if saved.get('credential_commitment'):
                 from . import manager_connections
-                keys = search_keys(saved['plan']['draft'])
+                keys = {**search_keys(reviewed, application), **entered}
                 verifier = manager_connections.verifier(application, saved['id'])
                 if not hmac.compare_digest(manager_connections.commitment(verifier, saved['operation_digest'], keys), saved['credential_commitment']):
                     raise ValueError('The saved Web Search keys changed or Factory restarted after review. Your creation draft is kept; review it again before creating the sandbox.')
@@ -409,12 +495,27 @@ def cancel(application, key):
         return manager_lifecycle.public(application.store, job)
 
 
-def search_keys(draft):
+def search_keys(draft, application=None):
     """New uses endpoint-matched workstation keys; Copy never falls back to them."""
-    from . import web_access
-    if draft.get('reuse_from') or primary_workspace.agent(draft) != 'pi':
+    if primary_workspace.agent(draft) != 'pi':
         return {}
-    return private_keys(operations.default_search_keys(draft['options']['web_access']))
+    selected = draft['options']['web_access']
+    inherited = {p for p, row in selected['providers'].items() if row['has_key'] and p not in draft.get('_search_key_actions', {})}
+    if not inherited:
+        return {}
+    if source := draft.get('reuse_from'):
+        if not draft.get('_include_source_search_keys'):
+            return {}
+        with application.sandbox(source, draft['_reuse_instance']) as (state, _, config):
+            manager_lifecycle.check_recovery(state)
+            if operations.copy_revision({'name': source, 'config': config}, application.store.root) != draft['_reuse_state_revision']:
+                raise ValueError('The source sandbox changed after its keys were reviewed.')
+            original = options(config.get('options'))['web_access']['providers']
+            inherited = {p for p in inherited if p in original and original[p]['endpoint'] == selected['providers'][p]['endpoint']}
+            keys = private_keys(web_access.matching_keys(application.service.search_keys(source), options(config.get('options'))['web_access']))
+    else:
+        keys = private_keys(operations.default_search_keys(selected))
+    return {p: key for p, key in keys.items() if p in inherited}
 
 
 def private_keys(value):

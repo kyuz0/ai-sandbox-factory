@@ -17,10 +17,34 @@ export function Tabs({
 	const prefix = useId();
 	const [focused, setFocused] = useState(selected);
 	const controls = useRef(new Map<string, HTMLButtonElement>());
+	const strip = useRef<HTMLDivElement>(null);
 	useEffect(() => setFocused(selected), [selected]);
+	useEffect(() => {
+		const list = strip.current;
+		if (!list) return;
+		const reveal = () => {
+			const active = document.activeElement;
+			const tab =
+				active instanceof HTMLButtonElement && list.contains(active)
+					? active
+					: controls.current.get(selected);
+			if (!tab) return;
+			const outer = list.getBoundingClientRect();
+			const inner = tab.getBoundingClientRect();
+			if (!outer.width || !inner.width) return;
+			if (inner.left < outer.left) list.scrollLeft += inner.left - outer.left;
+			else if (inner.right > outer.right)
+				list.scrollLeft += inner.right - outer.right;
+		};
+		reveal();
+		const observer = new ResizeObserver(reveal);
+		observer.observe(list);
+		return () => observer.disconnect();
+	}, [selected]);
 	return (
 		<div className="tabbed-surface">
 			<div
+				ref={strip}
 				className="content-tabs"
 				role="tablist"
 				aria-label={label}

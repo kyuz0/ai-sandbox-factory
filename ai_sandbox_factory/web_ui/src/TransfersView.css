@@ -1,0 +1,85 @@
+.transfers-view .transfer-panel {
+	display: grid;
+	gap: 1rem;
+	max-width: 64rem;
+	margin: 1rem 0;
+	padding: 1rem;
+	min-width: 0;
+	border: 1px solid var(--brand-panel-quiet);
+	border-radius: 0.5rem;
+	background: var(--brand-charcoal);
+}
+.transfer-panel h2,
+.transfer-panel ul,
+.transfer-facts {
+	margin: 0;
+}
+.transfer-panel li + li {
+	margin-top: 0.4rem;
+}
+.transfer-field,
+.transfer-facts {
+	display: grid;
+	gap: 0.4rem;
+	min-width: 0;
+}
+.transfer-field select {
+	width: min(100%, 20rem);
+}
+.transfer-field input {
+	width: 100%;
+	min-width: 0;
+}
+.transfer-fields {
+	display: grid;
+	grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+	gap: 1rem;
+}
+.transfer-field:first-child:last-child {
+	grid-column: 1 / -1;
+	max-width: 44rem;
+}
+.transfer-path {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem;
+}
+.transfer-path input {
+	flex: 1 1 12rem;
+}
+.transfer-path button {
+	flex: none;
+}
+.transfer-facts > div {
+	display: grid;
+	grid-template-columns: 10rem minmax(0, 1fr);
+	gap: 0.5rem;
+}
+.transfer-facts dd {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.transfer-drafts {
+	max-width: 64rem;
+	margin: 1rem 0;
+}
+.transfer-drafts tbody :is(th, td) {
+	padding-block: 6px;
+}
+.transfer-drafts summary {
+	cursor: pointer;
+	margin-bottom: 0.5rem;
+}
+.transfer-notice {
+	margin: 1rem 0;
+}
+.transfer-notice svg {
+	vertical-align: text-bottom;
+}
+@media (max-width: 700px) {
+	.transfer-fields,
+	.transfer-facts > div {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}

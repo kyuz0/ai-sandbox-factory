@@ -247,6 +247,8 @@ class HTTP:
                         value = await asyncio.to_thread(self.application.creation_metadata)
                     elif request.method == 'POST' and path == '/api/creation/template':
                         value = await asyncio.to_thread(self.application.creation_template, body)
+                    elif request.method == 'POST' and path == '/api/creation/choices':
+                        value = await asyncio.to_thread(self.application.creation_choices, body)
                     elif request.method == 'POST' and path == '/api/creation/draft':
                         value = await asyncio.to_thread(self.application.creation_draft, body)
                     elif request.method == 'POST' and path == '/api/creation/review':
@@ -270,8 +272,20 @@ class HTTP:
                     elif request.method == 'POST' and len(parts) == 4 and parts[:2] == ['api', 'drafts'] and parts[3] == 'discard':
                         if set(body) != {'revision'}:
                             raise ValueError('Discard requires the exact saved draft revision.')
-                        await asyncio.to_thread(self.application.store.discard_draft, parts[2], body['revision'])
+                        await asyncio.to_thread(self.application.discard_draft, parts[2], body['revision'])
                         value = {'discarded': True}
+                    elif request.method == 'POST' and len(parts) == 5 and parts[:2] == ['api', 'sandboxes'] and parts[3] == 'transfers':
+                        name, operation = parts[2], parts[4]
+                        if operation == 'metadata':
+                            value = await asyncio.to_thread(self.application.transfer_metadata, name, body)
+                        elif operation == 'draft':
+                            value = await asyncio.to_thread(self.application.transfer_draft, name, body)
+                        elif operation == 'review':
+                            value = await asyncio.to_thread(self.application.transfer_review, name, body, session)
+                        elif operation == 'apply':
+                            value = await asyncio.to_thread(self.application.transfer_apply, name, body, session)
+                        else:
+                            raise ValueError('Choose a listed transfer operation.')
                     elif len(parts) in (4, 5) and parts[:2] == ['api', 'sandboxes'] and parts[3] == 'service-setup':
                         name = parts[2]
                         if request.method == 'GET' and len(parts) == 4:

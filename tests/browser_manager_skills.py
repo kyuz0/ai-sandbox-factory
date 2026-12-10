@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -12,9 +13,63 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from manager_geometry import stub_application_update
+from manager_geometry import assert_action_groups, assert_page_width, settle_disclosures, stub_application_update
 from playwright.sync_api import expect, sync_playwright
 from ai_sandbox_factory import manager, manager_application, skill_library
+
+
+def inspect_collection(page, label, output, stem):
+    table = page.get_by_role('table', name=label, exact=True)
+    rows = table.locator('tbody tr')
+    measurements = {}
+    for width, height in ((1440, 900), (820, 900), (390, 844)):
+        page.set_viewport_size({'width': width, 'height': height})
+        settle_disclosures(page)
+        table.locator('thead').evaluate("element => element.scrollIntoView({block:'start', behavior:'instant'})")
+        assert_page_width(page)
+        assert_action_groups(page)
+        # The active source draft contains a full local path and can wrap across several lines.
+        row = rows.filter(has_text='fixture-25').first if label == 'Skill drafts' else rows.first
+        box = row.bounding_box()
+        assert box and box['width'] > 0 and box['height'] > 0
+        for control in row.get_by_role('button').all():
+            rect = control.bounding_box()
+            assert rect and rect['height'] > 0 and rect['width'] > 0
+            assert box['x'] - 1 <= rect['x'] and rect['x'] + rect['width'] <= box['x'] + box['width'] + 1
+            assert box['y'] - 1 <= rect['y'] and rect['y'] + rect['height'] <= box['y'] + box['height'] + 1
+        if label == 'Reviewed skills' and width == 390:
+            change = row.locator('.skill-version-change').inner_text()
+            assert 'Current · Not installed' in change and re.search(r'Proposed · Git [0-9a-f]{8}(?![0-9a-f])', change), change
+            assert box['height'] <= 90, box
+        if width == 1440 and rows.count() >= 8:
+            assert 48 <= box['height'] <= 56, (label, box)
+            eighth = rows.nth(7).bounding_box()
+            footer = page.locator('.draft-footer:visible')
+            limit = footer.bounding_box()['y'] if footer.count() else height
+            assert eighth and eighth['y'] + eighth['height'] < limit, (label, eighth, limit)
+        measurements[str(width)] = round(box['height'], 1)
+        page.screenshot(path=str(output / f'{stem}-{width}.png'))
+        footer = page.locator('.draft-footer:visible')
+        if footer.count():
+            page.evaluate("() => window.scrollTo({top:document.documentElement.scrollHeight,behavior:'instant'})")
+            pager = page.get_by_role('navigation', name=f'{label} pages')
+            last = pager.get_by_role('button').last.bounding_box()
+            footer_box = footer.bounding_box()
+            assert last and footer_box and last['y'] + last['height'] < footer_box['y'], (label, width, last, footer_box)
+    page.set_viewport_size({'width': 1440, 'height': 900})
+    return measurements
+
+
+def inspect_detail(page, trigger, *metadata):
+    trigger.focus()
+    page.keyboard.press('Enter')
+    details = page.get_by_role('dialog')
+    expect(details).to_be_visible()
+    for value in metadata:
+        expect(details).to_contain_text(value)
+    page.keyboard.press('Escape')
+    expect(details).to_have_count(0)
+    expect(trigger).to_be_focused()
 
 
 def check(output):
@@ -25,10 +80,13 @@ def check(output):
         root = Path(temporary)
         state, source = root / 'state', root / 'source'
         source.mkdir()
-        for name in ('first', 'second'):
+        names = ['first', 'second', *(f'zz-example-{index:02}' for index in range(26))]
+        first_description = 'Synthetic first skill. ' + 'Instructions for preserving exact selected entries. ' * 8
+        for name in names:
             folder = source / name
             folder.mkdir()
-            (folder / 'SKILL.md').write_text(f'---\nname: {name}\ndescription: Synthetic {name} skill.\n---\nKeep these instructions.\n')
+            description = first_description.strip() if name == 'first' else f'Synthetic {name} skill.'
+            (folder / 'SKILL.md').write_text(f'---\nname: {name}\ndescription: {description}\n---\nKeep these instructions.\n')
         invalid = source / 'invalid'
         invalid.mkdir()
         (invalid / 'SKILL.md').write_text('Missing frontmatter\n')
@@ -42,6 +100,13 @@ def check(output):
         git('init', '-q', '-b', 'main'); git('add', '.'); git('commit', '-qm', 'First synthetic skills')
         first_commit = git('rev-parse', 'HEAD')
         with patch.dict(os.environ, {'SANDBOX_REGISTRY_DIR': str(root / 'registry'), 'XDG_CONFIG_HOME': str(root / 'config')}):
+            app = manager_application.Application(state)
+            try:
+                for index in range(26):
+                    app.library_draft({'id': secrets.token_hex(16), 'revision': 0,
+                        'values': {'kind': 'skill', 'action': 'discover', 'source': f'fixture-{index:02}'}})
+            finally:
+                app.close()
             url = manager.start(state)
             errors, console_errors, jobs = [], [], []
             try:
@@ -66,8 +131,9 @@ def check(output):
                             assert response.value.status == 200, response.value.text()
                             job = response.value.json(); jobs.append(job['id'])
                             card = page.locator(f'[data-job-id="{job["id"]}"]')
-                            expect(card).to_contain_text('succeeded', timeout=30000)
-                            return card
+                            expect(card).to_contain_text('Completed', timeout=30000)
+                            card.get_by_role('button', name='View details').click()
+                            return page.locator(f'[data-job-details="{job["id"]}"]')
                         skills()
                         page.get_by_role('button', name='Add skills…', exact=True).click()
                         page.get_by_label('Git URL or local folder', exact=True).fill(str(source))
@@ -76,19 +142,61 @@ def check(output):
                         expect(page.get_by_role('button', name='Install profile…', exact=True)).to_be_visible()
                         areas.get_by_role('tab', name='Skills', exact=True).click()
                         page.get_by_text('Saved skill drafts', exact=True).click()
-                        page.get_by_role('button', name=re.compile('^Find and validate skills')).click()
+                        drafts = page.get_by_role('table', name='Skill drafts', exact=True)
+                        expect(drafts.locator('tbody tr')).to_have_count(25)
+                        sizes = {'drafts': inspect_collection(page, 'Skill drafts', output, 'drafts')}
+                        pages = page.get_by_role('navigation', name='Skill drafts pages')
+                        pages.get_by_role('button', name='Next page').click()
+                        expect(drafts.locator('tbody tr')).to_have_count(2)
+                        page.get_by_label('Search Skill drafts', exact=True).fill(str(source))
+                        expect(drafts.locator('tbody tr')).to_have_count(1)
+                        inspect_detail(page, drafts.get_by_role('button', name=re.compile('view details$')), str(source), 'Draft reference', 'Revision')
+                        drafts.get_by_role('button', name=f'Find and validate skills · {source}', exact=True).click()
                         expect(page.get_by_label('Git URL or local folder', exact=True)).to_have_value(str(source))
                         expect(page.get_by_label('Git ref (optional)', exact=True)).to_have_value('main')
                         card = accepted('Find and validate skills')
-                        expect(card).to_contain_text('2 valid skills and 1 invalid')
+                        expect(card).to_contain_text(f'{len(names)} valid skills and 1 invalid')
                         card.get_by_role('button', name='View found skills', exact=True).click()
                         expect(page.get_by_role('heading', name='Choose skills to install', exact=True)).to_be_visible()
                         expect(page.get_by_role('checkbox', name='invalid', exact=True)).to_be_disabled()
+                        candidates = page.get_by_role('table', name='Found skills', exact=True)
+                        expect(candidates.locator('tbody tr')).to_have_count(25)
+                        expect(page.get_by_text('1–25 of 29 skills', exact=True)).to_be_visible()
+                        expect(page.get_by_role('dialog')).to_have_count(0)
+                        sizes['candidates'] = inspect_collection(page, 'Found skills', output, 'candidates')
+                        first = candidates.get_by_role('row').filter(has=page.get_by_role('checkbox', name='first', exact=True))
+                        invalid_row = candidates.get_by_role('row').filter(has=page.get_by_role('checkbox', name='invalid', exact=True))
+                        inspect_detail(page, first.get_by_role('button'), first_description.strip(), str(source), first_commit)
+                        inspect_detail(page, invalid_row.get_by_role('button'), 'frontmatter', str(source))
+                        page.get_by_role('button', name='Select this page', exact=True).click()
+                        expect(page.get_by_text('24 selected', exact=True)).to_be_visible()
+                        page.get_by_role('button', name='Next page', exact=True).click()
+                        expect(candidates.locator('tbody tr')).to_have_count(4)
+                        page.get_by_role('button', name='Select this page', exact=True).click()
+                        expect(page.get_by_text('28 selected', exact=True)).to_be_visible()
+                        page.get_by_role('button', name='Review skill changes', exact=True).click()
+                        reviewed = page.get_by_role('table', name='Reviewed skills', exact=True)
+                        expect(reviewed.locator('tbody tr')).to_have_count(25)
+                        sizes['review'] = inspect_collection(page, 'Reviewed skills', output, 'review')
+                        page.get_by_role('button', name='Next page', exact=True).click()
+                        expect(reviewed.locator('tbody tr')).to_have_count(3)
+                        expect(page.get_by_text('26–28 of 28 skills', exact=True)).to_be_visible()
+                        page.get_by_label('Filter reviewed skills', exact=True).fill('first')
+                        expect(reviewed.locator('tbody tr')).to_have_count(1)
+                        inspect_detail(page, reviewed.get_by_role('button'), 'Not installed', first_commit, first_description.strip())
+                        page.get_by_role('button', name='Back to editing', exact=True).click()
+                        expect(page.get_by_text('26–29 of 29 skills', exact=True)).to_be_visible()
+                        expect(page.get_by_text('28 selected', exact=True)).to_be_visible()
+                        page.get_by_role('button', name='Clear this page', exact=True).click()
+                        expect(page.get_by_text('24 selected', exact=True)).to_be_visible()
+                        page.get_by_role('button', name='Previous page', exact=True).click()
+                        expect(page.get_by_role('checkbox', name='first', exact=True)).to_be_checked()
+                        page.get_by_role('button', name='Clear this page', exact=True).click()
                         page.get_by_role('checkbox', name='first', exact=True).check()
                         page.get_by_label('Filter found skills', exact=True).fill('second')
-                        page.get_by_role('button', name='Select all visible', exact=True).click()
+                        page.get_by_role('button', name='Select this page', exact=True).click()
                         expect(page.get_by_text('2 selected', exact=True)).to_be_visible()
-                        page.get_by_role('button', name='Clear visible', exact=True).click()
+                        page.get_by_role('button', name='Clear this page', exact=True).click()
                         expect(page.get_by_text('1 selected', exact=True)).to_be_visible()
                         page.get_by_label('Filter found skills', exact=True).fill('')
                         expect(page.get_by_role('checkbox', name='first', exact=True)).to_be_checked()
@@ -98,7 +206,8 @@ def check(output):
                         areas.get_by_role('tab', name='Skills', exact=True).click()
                         expect(page.get_by_role('button', name='Add skills…', exact=True)).to_be_visible()
                         page.get_by_text('Saved skill drafts', exact=True).click()
-                        page.get_by_role('button', name=re.compile('^Install selected skills')).click()
+                        page.get_by_label('Search Skill drafts', exact=True).fill('Install selected skills')
+                        drafts.get_by_role('button', name=f'Install selected skills · {source}', exact=True).click()
                         expect(page.get_by_role('checkbox', name='first', exact=True)).to_be_checked()
                         expect(page.get_by_role('checkbox', name='second', exact=True)).to_be_checked()
                         page.get_by_role('button', name='Review skill changes', exact=True).click()
@@ -132,7 +241,7 @@ def check(output):
                         expect(page.get_by_role('button', name='Install profile…', exact=True)).to_be_visible()
                         page.unroute('**/api/library/apply')
                         nav.get_by_role('button', name='Jobs', exact=True).click()
-                        expect(page.locator(f'[data-job-id="{original_job["id"]}"]')).to_contain_text('succeeded', timeout=30000)
+                        expect(page.locator(f'[data-job-id="{original_job["id"]}"]')).to_contain_text('Completed', timeout=30000)
                         page.reload()
                         pending = page.get_by_role('region', name='Unconfirmed Library submission', exact=True)
                         expect(pending).to_be_visible()
@@ -173,8 +282,9 @@ def check(output):
                         card.get_by_role('button', name='View found skills', exact=True).click()
                         page.get_by_role('checkbox', name='first', exact=True).check()
                         page.get_by_role('button', name='Review skill changes', exact=True).click()
-                        expect(page.get_by_text('Git commit ' + first_commit[:12], exact=True)).to_be_visible()
-                        expect(page.get_by_text('Git commit ' + second_commit[:12], exact=True)).to_be_visible()
+                        expect(reviewed.get_by_text('Current · Git commit ' + first_commit[:12], exact=True)).to_be_visible()
+                        expect(reviewed.get_by_text('Proposed · Git commit ' + second_commit[:12], exact=True)).to_be_visible()
+                        inspect_detail(page, reviewed.get_by_role('button'), first_commit, second_commit)
                         page.route('**/api/library/apply', lambda route: held_apply.append((route, route.fetch())))
                         page.get_by_role('button', name='Install selected skills', exact=True).click()
                         deadline = time.monotonic() + 10
@@ -200,7 +310,7 @@ def check(output):
                         page.get_by_role('button', name='Back to editing', exact=True).click()
                         expect(page.get_by_role('checkbox', name='first', exact=True)).to_be_checked()
                         nav.get_by_role('button', name='Jobs', exact=True).click()
-                        expect(page.locator(f'[data-job-id="{updated_job["id"]}"]')).to_contain_text('succeeded', timeout=30000)
+                        expect(page.locator(f'[data-job-id="{updated_job["id"]}"]')).to_contain_text('Completed', timeout=30000)
                         assert skill_library.entries()[first_id]['commit'] == second_commit
                         assert skill_library.entries()[second_id] == installed[second_id]
                         skills()
@@ -226,11 +336,15 @@ def check(output):
                         expect(page.get_by_role('region', name='Unconfirmed Library submission', exact=True)).to_have_count(0)
                         page.unroute('**/api/library/apply')
                         nav.get_by_role('button', name='Jobs', exact=True).click()
-                        expect(page.locator(f'[data-job-id="{removed_job["id"]}"]')).to_contain_text('succeeded', timeout=30000)
+                        expect(page.locator(f'[data-job-id="{removed_job["id"]}"]')).to_contain_text('Completed', timeout=30000)
                         assert first_id not in skill_library.entries() and second_id in skill_library.entries()
                         assert all(Path(row['path']).is_dir() for row in saved)
                         skills()
                         page.get_by_text('Found sources', exact=True).click()
+                        found = page.get_by_role('table', name='Found sources', exact=True)
+                        expect(found.locator('tbody tr')).to_have_count(2)
+                        sizes['sources'] = inspect_collection(page, 'Found sources', output, 'sources')
+                        inspect_detail(page, found.get_by_role('button', name=re.compile('view details$')).first, str(source), 'main')
                         held = []
                         page.route('**/api/library/skills/discoveries/*', lambda route: held.append((route, route.fetch())))
                         page.get_by_role('button', name='View found skills', exact=True).first.click()
@@ -254,7 +368,7 @@ def check(output):
                             assert len(app.skill_library()['discoveries']) == 2
                         finally:
                             app.close()
-                        result = {'status': 'passed', 'jobs': len(jobs), 'model_calls': 0,
+                        result = {'status': 'passed', 'jobs': len(jobs), 'model_calls': 0, 'ordinary_row_height': sizes,
                             'flows': ['native local Git discovery', 'invalid candidates disabled', 'source/selection drafts across Library areas',
                                 'filtered select-all/clear preserves other selections', 'reviewed commit retained after branch update',
                                 'native detached install/update/remove', 'unrelated entries and sandbox copies preserved',

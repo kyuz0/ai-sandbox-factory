@@ -64,6 +64,18 @@ It verifies actual container identities, retained workspace and private-home
 files, stopped-state preservation, and recovery of the same job after a lost
 reply. The fixture removes only its own disposable resources.
 
+Transfer checks use a cached Pi workspace image and a disposable stopped container:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_manager_transfers test_chat_history test_settings_transfer
+.venv/bin/python tests/browser_manager_transfers.py --image IMAGE --output /tmp/factory-web-transfers
+```
+
+The browser exports settings, imports a Pi conversation and exports the restored
+chat. It checks the files and job receipts, saved draft recovery, host filename
+aliases, late replies and responsive form geometry.
+
+
 Private service setup uses synthetic credentials and local status checks:
 
 ```sh
@@ -96,6 +108,8 @@ Shared browser layout and one-click Open regressions use disposable local state:
 ```sh
 .venv/bin/python tests/browser_manager_layout.py --output /tmp/factory-web-layout
 .venv/bin/python tests/browser_manager_open.py --output /tmp/factory-web-open
+.venv/bin/python tests/browser_manager_jobs.py --output /tmp/factory-web-jobs
+.venv/bin/python tests/browser_manager_collections.py --output /tmp/factory-web-collections
 ```
 
 Run changed harnesses on minimum and latest supported Python. Layout checks use
@@ -115,6 +129,13 @@ after refresh/removal, visible item errors and the native application update
 notice. Update detection is synthetic; it makes no external release request.
 The container-backed lifecycle check below remains required for actual editor and
 FrostPi readiness. Neither local fixture calls a model or external service.
+
+Jobs checks cover compact rows, every native status, search, pagination, explicit
+details, retained results and owned cancellation. Collection checks cover native
+AWS metadata and isolated container observations, record menus, draft recovery,
+full metadata, failed-refresh preservation and responsive status visibility.
+Open checks also verify the separate loading tab, reduced-motion progress and
+document ownership.
 
 Creation checks:
 

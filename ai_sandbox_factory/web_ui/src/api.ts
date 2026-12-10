@@ -302,18 +302,29 @@ export interface ServiceSubmission {
 	invocation: string;
 }
 
-function serviceSubmissionKey(name: string, instance: string) {
-	if (!session)
-		throw new Error("Pair this browser before applying service setup.");
-	return `factory-manager-service-setup-v1:${session.root}:${encodeURIComponent(name)}:${instance}`;
-}
+type SandboxOperation = "service-setup" | "transfer";
 
-export function readServiceSubmission(
+function sandboxSubmissionKey(
 	name: string,
 	instance: string,
+	operation: SandboxOperation,
+) {
+	if (!session)
+		throw new Error(
+			`Pair this browser before applying ${operation === "transfer" ? "a transfer" : "service setup"}.`,
+		);
+	return `factory-manager-${operation}-v1:${session.root}:${encodeURIComponent(name)}:${instance}`;
+}
+
+export function readSandboxSubmission(
+	name: string,
+	instance: string,
+	operation: SandboxOperation = "service-setup",
 ): ServiceSubmission | null {
-	const raw = sessionStorage.getItem(serviceSubmissionKey(name, instance));
-	if (!raw) return null;
+	const raw = sessionStorage.getItem(
+		sandboxSubmissionKey(name, instance, operation),
+	);
+	if (raw === null) return null;
 	try {
 		const value = JSON.parse(raw);
 		if (
@@ -336,35 +347,44 @@ export function readServiceSubmission(
 		/* Keep an unreadable record until the user checks Jobs. */
 	}
 	throw new Error(
-		"The saved service submission is unreadable. Check Jobs before applying another service change.",
+		`The saved ${operation === "transfer" ? "transfer" : "service"} submission is unreadable. Check Jobs before applying another change.`,
 	);
 }
 
-export function saveServiceSubmission({
-	name,
-	instance,
-	review,
-	invocation,
-}: ServiceSubmission) {
-	const existing = readServiceSubmission(name, instance);
+export function saveSandboxSubmission(
+	{ name, instance, review, invocation }: ServiceSubmission,
+	operation: SandboxOperation = "service-setup",
+) {
+	const existing = readSandboxSubmission(name, instance, operation);
 	if (
 		existing &&
 		(existing.review !== review || existing.invocation !== invocation)
 	)
 		throw new Error(
-			"Check the earlier service submission before applying another change.",
+			`Check the earlier ${operation === "transfer" ? "transfer" : "service"} submission before applying another change.`,
 		);
 	sessionStorage.setItem(
-		serviceSubmissionKey(name, instance),
+		sandboxSubmissionKey(name, instance, operation),
 		JSON.stringify({ root: session?.root, name, instance, review, invocation }),
 	);
 }
 
-export function clearServiceSubmission(value: ServiceSubmission) {
-	const previous = readServiceSubmission(value.name, value.instance);
+export function clearSandboxSubmission(
+	value: ServiceSubmission,
+	operation: SandboxOperation = "service-setup",
+) {
+	const previous = readSandboxSubmission(value.name, value.instance, operation);
 	if (
 		previous?.invocation === value.invocation &&
 		previous.review === value.review
 	)
-		sessionStorage.removeItem(serviceSubmissionKey(value.name, value.instance));
+		sessionStorage.removeItem(
+			sandboxSubmissionKey(value.name, value.instance, operation),
+		);
 }
+
+export {
+	clearSandboxSubmission as clearServiceSubmission,
+	readSandboxSubmission as readServiceSubmission,
+	saveSandboxSubmission as saveServiceSubmission,
+};

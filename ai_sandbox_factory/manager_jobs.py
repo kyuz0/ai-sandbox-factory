@@ -49,8 +49,11 @@ def session_identity(session):
 
 
 def public(job):
-    return {key: copy.deepcopy(job[key]) for key in
+    value = {key: copy.deepcopy(job[key]) for key in
             ('id', 'invocation', 'name', 'title', 'status', 'created', 'updated', 'error', 'steps', 'exit_code', 'completion', 'recording_error', 'dispatch_warning', 'kind', 'request_id', 'decision', 'delivery', 'request_state', 'delivery_error', 'editor_ready', 'cancel_requested', 'cancel_status', 'progress') if key in job}
+    if job.get('kind') == 'transfer' and job['status'] == 'succeeded' and 'transfer_result' in job:
+        value['transfer_result'] = copy.deepcopy(job['transfer_result'])
+    return value
 
 
 def _existing(store, review, invocation, fingerprint):
@@ -127,6 +130,8 @@ def publish(store, key, value, *, expected=None, refine=False):
         for field in ('error', 'exit_code', 'recording_error', 'delivery', 'request_state', 'completion', 'editor_ready', 'editor_container', 'cancel_status', 'progress'):
             if field in value:
                 job[field] = value[field]
+        if job.get('kind') == 'transfer' and value['status'] == 'succeeded':
+            job['transfer_result'] = value['transfer_result']
         atomic_json(store.path / 'jobs' / f'{key}.json', job)
         return public(job)
 
@@ -200,7 +205,7 @@ def observe(store, key):
     if job.get('kind') == 'library':
         from . import manager_library
         return manager_library.observe(store, job)
-    if job.get('kind') in ('lifecycle', 'creation', 'models', 'connection', 'service-key'):
+    if job.get('kind') in ('lifecycle', 'creation', 'models', 'connection', 'service-key', 'transfer'):
         from . import manager_lifecycle
         return manager_lifecycle.observe(store, job)
     if job['status'] in TERMINAL:

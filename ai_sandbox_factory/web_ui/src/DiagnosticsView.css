@@ -1,0 +1,61 @@
+.diagnostic-snapshot {
+	border: 0;
+	padding: 0;
+	margin: 0;
+	min-width: 0;
+}
+.container-status {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-weight: 600;
+	line-height: 1.4;
+	overflow-wrap: normal;
+}
+.container-status svg {
+	flex: none;
+}
+.container-status[data-status="running"] {
+	color: #90d9a9;
+}
+.container-status[data-status="paused"] {
+	color: #f7cd7d;
+}
+.diagnostic-alerts {
+	list-style: none;
+	padding: 0;
+	margin: 12px 0;
+}
+.diagnostic-alerts > li {
+	border-bottom: var(--brand-border);
+}
+.diagnostic-alerts summary {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 12px 4px;
+	cursor: pointer;
+	font-size: 14px;
+}
+.diagnostic-alerts summary::after {
+	content: "+";
+	margin-left: auto;
+}
+.diagnostic-alerts details[open] > summary::after {
+	content: "−";
+}
+.diagnostic-alerts summary > svg {
+	flex: none;
+}
+.diagnostic-blocking {
+	color: #f7cd7d;
+	font-size: 13px;
+}
+.diagnostic-alerts p {
+	font-size: 14px;
+	margin: 4px 4px 12px;
+	overflow-wrap: anywhere;
+}
+.diagnostic-alerts details > button {
+	margin: 0 4px 12px;
+}

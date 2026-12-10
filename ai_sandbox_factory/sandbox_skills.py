@@ -21,7 +21,7 @@ def validate_source(repo, folder):
     return path
 
 
-def snapshot(repo, folder, state, launcher):
+def snapshot(repo, folder, state, launcher, *, expected=None, review=False):
     relative = validate_source(repo, folder)
     with tempfile.TemporaryDirectory(prefix='.skill-', dir=state) as temp:
         checkout = Path(temp) / 'checkout'
@@ -40,11 +40,21 @@ def snapshot(repo, folder, state, launcher):
             raise ValueError('That skill is managed by a built-in profile; use its profile settings')
         revision = launcher.run(['git', '-C', str(checkout), 'rev-parse', 'HEAD'], capture=True).stdout.strip()
         digest = launcher.tree_digest(selected)
-        target = state / 'skills' / digest
-        from .sandbox import publish_snapshot
+        from .sandbox import build_context_digest, snapshot_destination, publish_snapshot
+        metadata = {'name': match[1], 'repo': repo, 'folder': folder, 'commit': revision, 'digest': digest}
+        if review or expected is not None:
+            status = launcher.run(['git', '-C', str(checkout), 'submodule', 'status', '--recursive'], capture=True).stdout
+            metadata.update(context_digest=build_context_digest(selected, all_permissions=True),
+                            submodules=[line.split(' (', 1)[0] for line in status.splitlines()])
+            if review:
+                return metadata
+            if metadata != expected:
+                raise ValueError('The additional skill source changed after review. Review its current commit and files.')
+        target = snapshot_destination(selected, state / 'skills', digest)
         publish_snapshot(selected, target)
-        return {'name': match[1], 'repo': repo, 'folder': folder, 'commit': revision,
-                'digest': digest, 'path': str(target)}
+        if expected is not None and build_context_digest(target, all_permissions=True) != expected['context_digest']:
+            raise ValueError('The additional skill destination differs from the reviewed files.')
+        return {**metadata, 'path': str(target)}
 
 
 def build(config, image, launcher, base_image=None):

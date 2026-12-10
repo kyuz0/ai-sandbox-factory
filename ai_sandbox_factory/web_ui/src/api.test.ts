@@ -5,13 +5,16 @@ import {
 	clearCopiedManagerSession,
 	clearLibrarySubmission,
 	clearOpenSubmission,
+	clearSandboxSubmission,
 	clearServiceSubmission,
 	pair,
 	readLibrarySubmission,
 	readOpenSubmission,
+	readSandboxSubmission,
 	readServiceSubmission,
 	saveLibrarySubmission,
 	saveOpenSubmission,
+	saveSandboxSubmission,
 	saveServiceSubmission,
 } from "./api";
 
@@ -337,7 +340,24 @@ test("service retries persist only exact public identifiers and keep malformed o
 	expect([...records.values()].join(" ")).not.toContain("synthetic-private");
 	expect(readServiceSubmission(receipt.name, "e".repeat(32))).toBeNull();
 	expect(readServiceSubmission("another", receipt.instance)).toBeNull();
+	const transfer = {
+		...receipt,
+		review: "f".repeat(32),
+		invocation: "1".repeat(32),
+	};
+	expect(
+		readSandboxSubmission(receipt.name, receipt.instance, "transfer"),
+	).toBeNull();
+	saveSandboxSubmission(transfer, "transfer");
+	expect(() => saveSandboxSubmission(receipt, "transfer")).toThrow();
+	clearSandboxSubmission(receipt, "transfer");
+	expect(
+		readSandboxSubmission(receipt.name, receipt.instance, "transfer"),
+	).toEqual(transfer);
 	await connect("second-root");
+	expect(
+		readSandboxSubmission(receipt.name, receipt.instance, "transfer"),
+	).toBeNull();
 	expect(readServiceSubmission(receipt.name, receipt.instance)).toBeNull();
 	await connect("first-root");
 	const newer = { ...receipt, invocation: "e".repeat(32) };

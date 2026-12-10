@@ -94,7 +94,7 @@ def check(output):
                     assert creation_reply.value.status == 200, creation_reply.value.text()
                     creation_job = creation_reply.value.json()
                     creation_card = page.locator(f'[data-job-id="{creation_job["id"]}"]')
-                    expect(creation_card.locator('p').first).to_contain_text(re.compile(r'\b(succeeded|failed|cancelled|uncertain)\b'), timeout=600000)
+                    expect(creation_card.locator('.job-status')).to_contain_text(re.compile(r'\b(Completed|Failed|Cancelled|Needs attention)\b'), timeout=600000)
                     app = manager_application.Application(state_root)
                     try:
                         receipt = app.job(creation_job['id'])
@@ -161,7 +161,7 @@ def check(output):
                         assert response.value.status == 200, response.value.text()
                         job = response.value.json()
                         card = page.locator(f'[data-job-id="{job["id"]}"]')
-                        expect(card.locator('p').first).to_contain_text(re.compile(r'\b(succeeded|failed|uncertain)\b'), timeout=120000)
+                        expect(card.locator('.job-status')).to_contain_text(re.compile(r'\b(Completed|Failed|Needs attention)\b'), timeout=120000)
                         app = manager_application.Application(state_root)
                         try:
                             receipt = app.job(job['id'])

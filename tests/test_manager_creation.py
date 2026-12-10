@@ -47,6 +47,196 @@ class Creation(unittest.TestCase):
         review = self.app.creation_review({'draft': saved['id'], 'revision': saved['revision']}, 'session')
         return saved, review, {'review': review['id'], 'invocation': secrets.token_hex(16)}
 
+    def choice_draft(self, values, fields):
+        from ai_sandbox_factory import manager_creation_choices
+        forms = manager_creation_choices.flatten(self.app.creation_choices({'values': values})['controls'])
+        sections = [{'section': section, 'values': {**changes,
+                     **({'settings_revision': forms[section]['settings_revision']} if 'settings_revision' in forms[section] else {})}}
+                    for section, changes in fields.items()]
+        return self.app.creation_draft({'id': secrets.token_hex(16), 'revision': 0, 'values': values, 'sections': sections})
+
+    def test_creation_choice_sections_review_apply_and_cold_key_recovery(self):
+        self.search_defaults()
+        fields = {'destinations': {'allowlist': 'docs.fixture.test:443', 'website_groups': ['auth-microsoft']},
+                  'approval-settings': {'approval':'manual', 'inner_sandbox':False},
+                  'features': {'scheduling': False, 'subagents': True},
+                  'web-search': {'enabled': True, 'search_mode': 'brave'},
+                  'search-provider:openai': {'remove_key': True},
+                  'search-provider:brave': {'included': True, 'replace_key': True}}
+        saved = self.choice_draft(self.values, fields)
+        request = {'draft':saved['id'], 'revision':saved['revision']}
+        entered = {'brave':'synthetic-entered-web-key'}
+        with self.assertRaisesRegex(ValueError, 'Reenter'):
+            self.app.creation_review(request, 'session')
+        review = self.app.creation_review({**request, 'search_private':entered}, 'session')
+        body = {'review':review['id'], 'invocation':secrets.token_hex(16)}
+        with self.assertRaisesRegex(ValueError, 'not admitted'):
+            self.app.creation_apply({**body,'lookup_only':True}, 'session')
+        for credentials in ({}, {'brave':'synthetic-different'}):
+            with self.assertRaises(ValueError):
+                self.app.creation_apply({**body,'search_private':credentials}, 'session')
+        self.assertFalse(self.app.store.list('jobs'))
+        operations.save_defaults({'memory':'16g'})
+        def leaf(service, candidate, keys, token, log):
+            self.assertEqual(keys, entered)
+            self.assertTrue(candidate['subagents'])
+            self.assertFalse(candidate['options']['scheduling'])
+            self.assertEqual(candidate['options']['approval'], 'manual')
+            self.assertEqual(candidate['allowlist'], 'docs.fixture.test:443')
+            self.assertEqual(candidate['options']['website_groups'], ['auth-microsoft'])
+            search = candidate['options']['web_access']
+            self.assertEqual(search['mode'], 'brave')
+            self.assertTrue(search['providers']['brave']['has_key'])
+            self.assertFalse(search['providers']['openai']['has_key'])
+            self.leaf(service, candidate, keys, token, log)
+        job = self.run_worker({**body,'search_private':entered}, leaf)
+        self.assertEqual(job['status'], 'succeeded', job.get('error'))
+        self.assertEqual(self.app.creation_apply({**body, 'lookup_only':True}, 'new session')['id'], job['id'])
+        for directory in ('drafts','reviews','jobs'):
+            self.assertNotIn(entered['brave'], json.dumps(self.app.store.list(directory)))
+
+    def test_copy_opt_in_binds_source_endpoints_and_rotated_keys(self):
+        self.search_defaults()
+        config = {**self.config, 'profile':sandbox.load_profile('base'), 'workspace':str(self.workspace),
+                  'options':{'web_access':{'providers':{'openai':{'endpoint':'https://copy.fixture.test/v1','has_key':True},
+                                                        'brave':{'has_key':True}}}}}
+        write_json(self.state / 'config.json', config)
+        root = {**self.app.creation_template({'source':'example'})['values'], 'name':'copy-example','workspace':str(self.workspace)}
+        source_keys = {'openai':{'endpoint':'https://copy.fixture.test/v1','key':'synthetic-source-openai'},
+                       'brave':{'endpoint':'','key':'synthetic-source-brave'}}
+        fields = {'copy-search':{'include_source_search_keys':True},
+                  'search-provider:openai':{'endpoint':'https://different.fixture.test/v1'}}
+        saved = self.choice_draft(root, fields)
+        inactive = self.app.creation_draft({'id':secrets.token_hex(16),'revision':0,'values':{**root,'primary_agent':'codex'},
+            'sections':saved['sections'][1:]})
+        with patch.object(operations.Service,'search_keys',side_effect=AssertionError('Read inactive Pi keys')):
+            reviewed = self.app.creation_review({'draft':inactive['id'],'revision':1},'session')
+            self.assertNotIn('credential_commitment',self.app.store.get('reviews',reviewed['id']))
+        with patch.object(operations.Service, 'search_keys', autospec=True, return_value=source_keys) as read:
+            _, _, no_keys = manager_creation.compile_draft(self.app, root)
+            self.assertEqual(no_keys, {})
+            read.assert_not_called()
+            explicit = self.choice_draft(root, {'copy-search':{'include_source_search_keys':True},
+                'search-provider:openai':{'included':True,'replace_key':True,'endpoint':'https://different.fixture.test/v1'},
+                'search-provider:brave':{'remove_key':True}})
+            _, _, resolved = manager_creation.compile_draft(self.app, root, explicit['sections'][1:],
+                {'openai':'synthetic-explicit-openai'})
+            self.assertEqual(resolved, {'openai':'synthetic-explicit-openai'})
+            # The receiver exports endpoint-bound records even before the form changes endpoints.
+            read.return_value = {**source_keys,'brave':{'endpoint':'https://elsewhere.fixture.test','key':'wrong-destination'}}
+            _, _, mismatched = manager_creation.compile_draft(self.app, root, saved['sections'][1:])
+            self.assertEqual(mismatched, {})
+            read.return_value = source_keys
+            read.reset_mock()
+            review = self.app.creation_review({'draft':saved['id'], 'revision':1}, 'session')
+            body = {'review':review['id'], 'invocation':secrets.token_hex(16)}
+            read.assert_called_once_with(self.app.service, 'example')
+            plan = self.app.store.get('reviews',review['id'])['plan']['draft']
+            self.assertFalse(plan['options']['web_access']['providers']['openai']['has_key'])
+            self.assertTrue(plan['options']['web_access']['providers']['brave']['has_key'])
+            read.return_value = {**source_keys, 'brave':{'endpoint':'','key':'synthetic-rotated'}}
+            with self.assertRaisesRegex(ValueError, 'keys changed'):
+                self.app.creation_apply(body, 'session')
+            read.return_value = source_keys
+            def leaf(service, candidate, keys, token, log):
+                self.assertEqual(keys, {'brave': source_keys['brave']['key']})
+                self.leaf(service, candidate, keys, token, log)
+            self.assertEqual(self.run_worker(body, leaf)['status'],'succeeded')
+
+    def test_network_edits_follow_enabled_mode_and_keep_required_speech_destination(self):
+        defaults = operations.load_defaults()
+        defaults['options'].update(voice_input=True,voice_input_source='local',voice_input_port='8021',voice_input_model='fixture')
+        write_json(operations.defaults_path(),defaults)
+        for mode, text, expected in (('allowlist','docs.fixture.test:443',{('docs.fixture.test',443),('local-model.internal',8021)}),
+                                     ('unrestricted','incomplete host:',set())):
+            # Local speech requires restricted networking in the native receiver.
+            defaults['options']['voice_input'] = mode == 'allowlist'
+            write_json(operations.defaults_path(),defaults)
+            self.refresh_baseline()
+            root = {**self.values,'network':mode}
+            saved = self.choice_draft(root,{'destinations':{'allowlist':text}})
+            compiled, _, _ = manager_creation.compile_draft(self.app,root,saved['sections'][1:])
+            self.assertEqual(set(sandbox.parse_rules(compiled['allowlist'])), expected)
+
+    def test_copy_uses_the_native_portable_profile_context_including_archive_only_members(self):
+        import shutil
+        path = self.state/'profiles'/'imported'
+        shutil.copytree(sandbox.load_profile('base')['path'],path)
+        hidden = path/'__pycache__'
+        hidden.mkdir(exist_ok=True)
+        member = hidden/'portable-member'
+        member.write_text('Retained from the settings archive.')
+        applied = {**sandbox.load_profile(str(path)),'imported_setup':True,'portable_files':True}
+        write_json(self.state/'config.json',{**self.config,'profile':applied,'workspace':str(self.workspace)})
+        root = {**self.app.creation_template({'source':'example'})['values'],'name':'copy-portable','workspace':str(self.workspace)}
+        _, review, body = self.reviewed(root)
+        expected = self.app.store.get('reviews',review['id'])['plan']['draft']['_reviewed_inputs']['profile']['context']
+        self.assertEqual(expected,sandbox.build_context_digest(path,portable=True,all_permissions=True))
+        member.write_text('Changed after review.')
+        with self.assertRaisesRegex(ValueError,'changed'):
+            self.app.creation_apply(body,'session')
+        self.assertFalse(self.app.store.list('jobs'))
+
+    def test_missing_library_default_can_be_removed_from_creation_only(self):
+        defaults = operations.load_defaults()
+        defaults['library_skills'] = ['missing-fixture']
+        write_json(operations.defaults_path(),defaults)
+        self.refresh_baseline()
+        forms = self.app.creation_choices({'values':self.values})['controls']
+        field = next(f for row in forms if row['id']=='skills' for f in row['fields'] if f['key']=='selected')
+        self.assertIn('library:missing-fixture',field['value'])
+        self.assertIn(('Missing Library skill · missing-fixture','library:missing-fixture'),field['choices'])
+        saved = self.choice_draft(self.values,{'skills':{'selected':[]}})
+        compiled, _, _ = manager_creation.compile_draft(self.app,self.values,saved['sections'][1:])
+        self.assertEqual(compiled['library_skills'],[])
+        self.assertEqual(operations.load_defaults()['library_skills'],['missing-fixture'])
+
+    def test_public_choice_drafts_reject_private_fields_and_hidden_provider_input(self):
+        for section, values in (('search-provider:openai', {'api_key':'synthetic-secret'}),
+                                ('search-provider:openai', {'endpoint':'https://u:password@fixture.test'}),
+                                ('features', {'browser':True}), ('features', {'subagents':'yes'})):
+            with self.subTest(section=section, values=values), self.assertRaises(ValueError):
+                self.app.creation_draft({'id':secrets.token_hex(16),'revision':0,'values':self.values,
+                    'sections':[{'section':section,'values':values}]})
+        native = {**self.values, 'primary_agent':'codex'}
+        saved = self.choice_draft(native, {'codex-search':{'codex_web_search':False},
+                                           'primary-approvals':{'native_approval':'manual'}})
+        request = {'draft':saved['id'],'revision':1}
+        with self.assertRaises(ValueError):
+            self.app.creation_review({**request,'search_private':{'brave':'synthetic-secret'}}, 'session')
+        review = self.app.creation_review(request, 'session')
+        compiled = self.app.store.get('reviews',review['id'])['plan']['draft']
+        self.assertEqual(compiled['options']['native_approval'], 'manual')
+        self.assertFalse(compiled['options']['codex_web_search'])
+
+    def test_reviewed_profile_directory_mode_and_library_drift_refuse_before_launch(self):
+        from ai_sandbox_factory import skill_library
+        import shutil
+        profile = self.workspace / 'profile'
+        shutil.copytree(sandbox.load_profile('base')['path'], profile)
+        selected = {**self.values,'profile':str(profile)}
+        skill = self.workspace / 'skill'
+        skill.mkdir()
+        (skill / 'SKILL.md').write_text('---\nname: synthetic-skill\ndescription: A synthetic skill.\n---\n')
+        rows = skill_library.discover(str(skill), self.workspace / 'fetched')
+        skill_library.install(rows)
+        key = rows[0]['id']
+        saved = self.choice_draft(selected, {'skills':{'selected':['library:'+key]}})
+        review = self.app.creation_review({'draft':saved['id'],'revision':1}, 'session')
+        body = {'review':review['id'], 'invocation':secrets.token_hex(16)}
+        reviewed = self.app.store.get('reviews',review['id'])['plan']['draft']['_reviewed_inputs']
+        self.assertEqual(reviewed['library'],{key: skill_library.selection_revision(skill_library.entries()[key])})
+        mode = profile.stat().st_mode
+        profile.chmod(mode ^ 0o020)
+        with self.assertRaisesRegex(ValueError, 'changed'):
+            self.app.creation_apply(body,'session')
+        profile.chmod(mode)
+        skill_library.remove(key)
+        with self.assertRaisesRegex(ValueError, 'no longer'):
+            self.app.creation_apply(body,'session')
+        self.assertFalse(self.app.store.list('jobs'))
+        self.assertEqual(self.app.draft(saved['id'])['revision'],1)
+
     def test_partial_edits_are_saved_but_invalid_review_cannot_create(self):
         value = {**self.values, 'workspace': '', 'name': 'not a valid name'}
         saved = self.app.creation_draft({'id': secrets.token_hex(16), 'revision': 0, 'values': value})
@@ -447,7 +637,8 @@ class Creation(unittest.TestCase):
         self.assertEqual(self.app.store.list('jobs'), [])
         (self.workspace / 'start').mkdir()
         with tempfile.TemporaryDirectory(prefix='factory-extra-data-') as data:
-            path = Path(data).resolve()
+            path = Path(data).resolve() / 'shared-data'
+            path.mkdir()
             path.chmod(0o775)
             value = {**self.values, 'extra_folders': [{'source': str(path), 'name': '', 'read_only': False}], 'working_directory': 'start'}
             _, review, _ = self.reviewed(value)
@@ -600,8 +791,11 @@ class Creation(unittest.TestCase):
             self.app.creation_apply(body, 'session')
 
     def test_copy_sidecar_edits_are_stale_and_retained_choices_are_reviewed(self):
+        skill = self.state / 'skills' / 'synthetic-skill'
+        skill.mkdir(parents=True)
+        (skill / 'SKILL.md').write_text('---\nname: synthetic-skill\ndescription: A saved skill.\n---\n')
         config = {**self.config, 'profile': sandbox.load_profile('base'), 'workspace': str(self.workspace),
-                  'extra_skills': [{'name': 'synthetic-skill', 'path': '/synthetic/skill'}],
+                  'extra_skills': [{'name': 'synthetic-skill', 'path': str(skill), 'digest': sandbox.tree_digest(skill)}],
                   'options': {'voice_input_language': 'it', 'codex_web_search': True}}
         write_json(self.state / 'config.json', config)
         from ai_sandbox_factory import editor_settings

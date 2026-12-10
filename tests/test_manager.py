@@ -366,13 +366,22 @@ class ManagerHTTP(ManagerFixture, unittest.IsolatedAsyncioTestCase):
         compiler.assert_not_called()
 
     async def test_creation_routes_require_pairing_and_preserve_partial_drafts(self):
+        self.enterContext(patch.dict(os.environ, XDG_CONFIG_HOME=str(self.root/'host-config'), SANDBOX_REGISTRY_DIR=str(self.root/'registry')))
         self.assertEqual((await self.client.get('/api/creation')).status_code, 403)
-        for path in ('/api/creation/draft', '/api/creation/template', '/api/creation/review',
+        for path in ('/api/creation/draft', '/api/creation/template', '/api/creation/choices', '/api/creation/review',
                      '/api/creation/apply', '/api/jobs/' + 'a' * 32 + '/cancel'):
             with self.subTest(path=path):
                 self.assertEqual((await self.client.post(path, json={}, headers=self.headers)).status_code, 403)
         self.assertFalse((self.state / '.manager-instance').exists())
         _, headers = await self.pair_browser()
+        metadata = (await self.client.get('/api/creation', headers=headers)).json()
+        selected = {**metadata['values'], 'primary_agent':'codex'}
+        response = await self.client.post('/api/creation/choices', json={'values':selected}, headers=headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        forms = {row['id']:row for row in response.json()['controls']}
+        self.assertIn('primary-approvals', forms)
+        self.assertEqual([f['key'] for f in forms['codex-search']['fields']], ['codex_web_search'])
+        self.assertNotIn('web-search', forms)
         body = {'id': secrets.token_hex(16), 'revision': 0, 'values': {'name': 'Still typing my name'}}
         response = await self.client.post('/api/creation/draft', json=body, headers=headers)
         self.assertEqual(response.status_code, 200, response.text)

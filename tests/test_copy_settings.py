@@ -65,6 +65,34 @@ class CopySettingsTests(unittest.TestCase):
             sandbox.create(args, state)
         return state, json.loads((state / 'config.json').read_text())
 
+    def test_creation_child_validates_reviewed_provider_and_library_at_actual_copy(self):
+        from ai_sandbox_factory import manager_creation_choices, skill_library
+        self.enterContext(patch.dict(os.environ, {'SANDBOX_REGISTRY_DIR':str(self.root/'registry')}))
+        skill = self.workspace/'new-skill'
+        skill.mkdir()
+        (skill/'SKILL.md').write_text('---\nname: second-skill\ndescription: Another saved skill.\n---\n')
+        rows = skill_library.discover(str(skill),self.workspace/'fetched')
+        skill_library.install(rows)
+        key = rows[0]['id']
+        draft = {'model_providers':{'local':{}}, 'library_skills':[key], 'extra_skills':self.config['extra_skills']}
+        expected = manager_creation_choices.package_inputs(draft, self.config['profile'], self.config['model_providers'])
+        receipts = self.root/'reviewed.json'
+        values = self.root/'providers.json'
+        values.write_text(json.dumps(draft['model_providers']))
+        for role, name, message in (('providers','local','changed while copying'),('library',key,'changed after review')):
+            with self.subTest(role=role):
+                changed = copy.deepcopy(expected)
+                changed[role][name] = 'different'
+                receipts.write_text(json.dumps(changed))
+                with self.assertRaisesRegex(ValueError,message):
+                    self.create(skills=[key], reviewed_creation_inputs=str(receipts), providers_file=str(values))
+                self.assertFalse((self.root/'target').exists())
+                self.assertTrue((self.source/'private-auth.json').is_file())
+        receipts.write_text(json.dumps(expected))
+        _, result = self.create(skills=[key], reviewed_creation_inputs=str(receipts), providers_file=str(values))
+        self.assertEqual([r['name'] for r in result['model_providers']], ['local'])
+        self.assertEqual([r['name'] for r in result['extra_skills']], ['example','second-skill'])
+
     def editable(self):
         path=Path(self.enterContext(tempfile.TemporaryDirectory()))/'editable-profile'
         shutil.copytree(self.config['profile']['path'],path)

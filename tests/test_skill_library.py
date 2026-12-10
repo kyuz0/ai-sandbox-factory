@@ -65,6 +65,32 @@ class SkillLibraryTests(unittest.TestCase):
         sandbox_skills.build({'extra_skills': selected, 'engine': 'podman'}, 'fixture', Launcher())
         self.assertEqual(commands, [['/opt/extra-skills/one', '/opt/extra-skills/two']])
 
+    def test_creation_skill_source_binds_fetched_commit_submodules_and_context(self):
+        import subprocess
+        from types import SimpleNamespace
+        self.skill('remote-skill')
+        def git(*args):
+            subprocess.run(['git','-C',str(self.source), *args], check=True, stdout=subprocess.DEVNULL)
+        git('init','-q')
+        git('add','.')
+        git('-c','user.name=Fixture','-c','user.email=fixture@example.test','commit','-qm','Fixture')
+        remote = 'https://synthetic.invalid/selected.git'
+        env = {'GIT_CONFIG_COUNT':'1','GIT_CONFIG_KEY_0':f'url.{self.source.as_uri()}.insteadOf',
+               'GIT_CONFIG_VALUE_0':remote, 'GIT_ALLOW_PROTOCOL':'file'}
+        state = self.root/'staging'
+        state.mkdir()
+        launcher = SimpleNamespace(run=sandbox.run, tree_digest=sandbox.tree_digest)
+        with patch.dict(os.environ,env):
+            reviewed = sandbox_skills.snapshot(remote,'remote-skill',state,launcher,review=True)
+            self.assertFalse((state/'skills').exists())
+            saved = sandbox_skills.snapshot(remote,'remote-skill',state,launcher,expected=reviewed)
+            self.assertEqual(reviewed['context_digest'],sandbox.build_context_digest(saved['path'],all_permissions=True))
+            self.assertEqual(saved['submodules'],[])
+            git('-c','user.name=Fixture','-c','user.email=fixture@example.test','commit','-q','--allow-empty','-m','Later commit')
+            with self.assertRaisesRegex(ValueError,'changed after review'):
+                sandbox_skills.snapshot(remote,'remote-skill',state,launcher,expected=reviewed)
+            self.assertTrue(Path(saved['path']).is_dir())
+
     def test_bad_frontmatter_and_reserved_names_not_selectable(self):
         self.skill('body-only', 'Instructions\nname: fake\ndescription: fake\n')
         self.skill('goal')

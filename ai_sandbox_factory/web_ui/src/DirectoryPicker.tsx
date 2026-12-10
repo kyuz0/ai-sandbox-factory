@@ -24,12 +24,14 @@ export function DirectoryPicker({
 	initial,
 	within,
 	mode = "directory",
+	preserveFileSelection = false,
 	onSelect,
 	onCancel,
 }: {
 	initial: string;
 	within?: string;
 	mode?: "directory" | "file";
+	preserveFileSelection?: boolean;
 	onSelect: (value: string) => void;
 	onCancel: () => void;
 }) {
@@ -60,7 +62,12 @@ export function DirectoryPicker({
 				...(mode === "file" ? { mode } : {}),
 			});
 			if (!mounted.current || request !== owner.current) return;
-			setListing(result);
+			// A chat archive's format belongs to the selected filename, including a host alias.
+			setListing(
+				preserveFileSelection && result.file
+					? { ...result, file: target }
+					: result,
+			);
 			// The path belongs to the editor. An asynchronous canonical path
 			// must not replace a selection between select-all and paste.
 		} catch (reason) {

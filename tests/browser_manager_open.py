@@ -138,6 +138,27 @@ def check(output):
                         page.route('**/editor-link', hold)
                         popup = start()
                         wait_held()
+                        progress = popup.get_by_role('status')
+                        expect(progress).to_contain_text('Preparing the editor for example')
+                        expect(progress).to_have_attribute('aria-busy', 'true')
+                        spinner = progress.locator('svg')
+                        expect(spinner).to_be_visible()
+                        arc = spinner.locator('circle')
+                        assert arc.evaluate('node => getComputedStyle(node).animationName') == 'none', 'Reduced-motion preference was ignored'
+                        popup.emulate_media(reduced_motion='no-preference')
+                        popup.wait_for_function('() => getComputedStyle(document.querySelector(".editor-opening-progress circle")).animationName !== "none"')
+                        for width in (1440, 820, 390):
+                            popup.set_viewport_size({'width': width, 'height': 900 if width > 390 else 844})
+                            assert_page_width(popup)
+                            box = spinner.bounding_box()
+                            assert box and box['width'] == box['height'] == 24
+                            assert popup.locator('body').evaluate('node => getComputedStyle(node).fontSize') == '15px'
+                            assert popup.locator('body').evaluate('node => getComputedStyle(node).backgroundColor') == 'rgb(23, 26, 29)'
+                            assert popup.locator('h1').evaluate('node => getComputedStyle(node).fontSize') == '24px'
+                            popup.screenshot(path=str(output / f'opening-{width}.png'))
+                        popup.emulate_media(reduced_motion='reduce')
+                        assert arc.evaluate('node => getComputedStyle(node).animationName') == 'none'
+                        assert popup.evaluate('window.opener === null')
                         assert popup.evaluate('sessionStorage.getItem("factory-manager-session-v1") === null'), 'Popup inherited the manager session'
                         assert page.evaluate('Boolean(sessionStorage.getItem("factory-manager-session-v1"))'), 'The original manager lost its session'
                         navigation.get_by_role('button', name='Library', exact=True).click()
@@ -261,7 +282,7 @@ def check(output):
                         assert popup.is_closed(), 'Closing the manager left an authorized placeholder alive'
                         assert all(job['status'] in ('succeeded', 'uncertain') for job in fixture.app.store.list('jobs'))
                         report.write_text(json.dumps({'status': 'passed', 'native_admissions': len(launches),
-                            'checks': ['one click; no review page', 'blocked popup submits nothing', 'no copied manager session',
+                            'checks': ['one click; no review page', 'styled pending editor with visible spinner', 'blocked popup submits nothing', 'no copied manager session',
                             'pre-admission retry keeps the original instance', 'navigation continues delivery',
                             'lost admission exact retry', 'explicit browser override keeps the default Open receipt', 'replacement Document preserved',
                             'same-name recreation and explicit new Open', 'terminal uncertainty never auto-replays',

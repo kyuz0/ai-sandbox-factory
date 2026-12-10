@@ -37,6 +37,7 @@ import { ModelsView } from "./ModelsView";
 import { RequestView } from "./RequestView";
 import { ServiceSetupView, type ServiceTab } from "./ServiceSetupView";
 import { SettingsView } from "./SettingsView";
+import { TransfersView } from "./TransfersView";
 import type { Inventory, Job, Sandbox, SettingsData } from "./types";
 import { useSandboxOpen } from "./useSandboxOpen";
 
@@ -48,6 +49,7 @@ type View =
 	| { kind: "service-setup"; data: SettingsData; tab: ServiceTab }
 	| { kind: "creation"; source: string }
 	| { kind: "diagnostics"; name: string }
+	| { kind: "transfers"; name: string; instance: string }
 	| { kind: "models"; name: string }
 	| { kind: "connections"; name: string; mode: "hosted" | "keys" }
 	| {
@@ -564,6 +566,15 @@ export function App() {
 						}
 						onJob={() => void navigate("jobs")}
 					/>
+				) : view.kind === "transfers" ? (
+					<TransfersView
+						key={`${view.name}:${view.instance}`}
+						name={view.name}
+						instance={view.instance}
+						guard={guard}
+						onBack={() => void navigate("sandboxes")}
+						onJob={showJob}
+					/>
 				) : view.kind === "diagnostics" ? (
 					<DiagnosticsView
 						key={view.name}
@@ -779,6 +790,21 @@ export function App() {
 																			void openCreation(row.name);
 																		},
 																	},
+																	...(row.instance
+																		? [
+																				{
+																					label: "Transfer settings and chats",
+																					onSelect: () => {
+																						if (row.instance)
+																							void transition({
+																								kind: "transfers",
+																								name: row.name,
+																								instance: row.instance,
+																							});
+																					},
+																				},
+																			]
+																		: []),
 																	...(row.agent === "pi"
 																		? [
 																				{

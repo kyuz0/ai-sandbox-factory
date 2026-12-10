@@ -81,8 +81,11 @@ def check(image, output, open_editor=False):
                     assert admitted.value.status == 200, admitted.value.text()
                     job = admitted.value.json()
                     card = page.locator(f'[data-job-id="{job["id"]}"]')
-                    expect(card).to_contain_text('succeeded', timeout=180000)
-                    expect(card).to_contain_text('completed')
+                    expect(card).to_contain_text('Completed', timeout=180000)
+                    card.get_by_role('button', name='View details').click()
+                    details = page.locator(f'[data-job-details="{job["id"]}"]')
+                    expect(details.locator('.job-steps')).to_contain_text('Completed')
+                    details.get_by_role('button', name='Close details').click()
                     page.screenshot(path=str(output / f'{action}-completed.png'), full_page=True)
                     return job
                 started = submit('start')
@@ -160,18 +163,21 @@ def check(image, output, open_editor=False):
                     editor.close()
                     page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Jobs', exact=True).click()
                     card = page.locator(f'[data-job-id="{opened["id"]}"]')
+                    card.get_by_role('button', name='View details').click()
+                    details = page.locator(f'[data-job-details="{opened["id"]}"]')
                     links.clear()
                     page.evaluate('() => { window.fixtureRealOpen = window.open; window.open = () => null; }')
-                    card.get_by_role('button', name='Open editor', exact=True).click()
-                    expect(card.get_by_role('alert')).to_contain_text('blocked the editor tab')
+                    details.get_by_role('button', name='Open editor', exact=True).click()
+                    expect(details.get_by_role('alert')).to_contain_text('blocked the editor tab')
                     assert not links, 'Jobs minted a pairing code for a blocked popup'
                     page.evaluate('() => { window.open = window.fixtureRealOpen; delete window.fixtureRealOpen; }')
                     assert len(page.context.pages) == 1
                     with page.expect_popup() as retry:
-                        card.get_by_role('button', name='Open editor', exact=True).click()
+                        details.get_by_role('button', name='Open editor', exact=True).click()
                     expect(retry.value.frame_locator('#editor').locator('.monaco-workbench')).to_be_visible(timeout=90000)
                     assert retry.value.evaluate('window.opener === null')
                     retry.value.close()
+                    details.get_by_role('button', name='Close details').click()
                 inventory()
                 stopped = submit('stop')
                 assert engine('inspect', '--format', '{{.State.Running}}', container) == 'false'

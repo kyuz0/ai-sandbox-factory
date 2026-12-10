@@ -141,10 +141,10 @@ def check(output):
                     button('Retry same submission').click()
                 job = retried.value.json()
                 assert job['id'] == review and job['invocation'] == exact[0]['invocation']
-                assert [body for path, body in requests if path == applied] == [exact[0], exact[0]]
+                assert [body for path, body in requests if path == applied] == [exact[0], {**exact[0], 'lookup_only': True}]
                 assert sum(path == '/api/creation/review' for path, _ in requests) == 2
                 card = page.locator(f'[data-job-id="{review}"]')
-                expect(card).to_contain_text('succeeded', timeout=600000)
+                expect(card).to_contain_text('Completed', timeout=600000)
                 assert store.get('jobs', review)['status'] == 'succeeded'
                 config = json.loads((state / name / 'config.json').read_text())
                 assert config['subagents'] and Path(config['workspace']) == project

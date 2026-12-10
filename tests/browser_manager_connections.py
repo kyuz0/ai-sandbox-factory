@@ -74,7 +74,7 @@ def check(output, key):
                         assert reply.value.status == 200, model_providers.diagnostic(reply.value.text(), key)
                         job = reply.value.json()
                         card = page.locator(f'[data-job-id="{job["id"]}"]')
-                        expect(card.locator('p').first).to_contain_text(re.compile(r'\b(succeeded|failed|cancelled|uncertain)\b'), timeout=600000)
+                        expect(card.locator('.job-status')).to_contain_text(re.compile(r'\b(Completed|Failed|Cancelled|Needs attention)\b'), timeout=600000)
                         application = manager_application.Application(state_root)
                         try:
                             result = application.job(job['id'])

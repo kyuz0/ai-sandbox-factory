@@ -123,7 +123,7 @@ def check(output):
                     assert job['id']==lost[0]['id']
                     jobs.append(job['id'])
                     card=page.locator(f'[data-job-id="{job["id"]}"]')
-                    expect(card.locator('p').first).to_contain_text(re.compile(r'\b(succeeded|failed|uncertain)\b'),timeout=30000)
+                    expect(card.locator('.job-status')).to_contain_text(re.compile(r'\b(Completed|Failed|Needs attention)\b'),timeout=30000)
                     app=manager_application.Application(state_root)
                     try:
                         saved=app.job(job['id'])

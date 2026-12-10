@@ -88,7 +88,7 @@ def check(output):
                     assert response.value.status == 200, response.value.text()
                     accepted = response.value.json()
                     card = page.locator(f'[data-job-id="{accepted["id"]}"]')
-                    expect(card.locator('p').first).to_contain_text('succeeded', timeout=60000)
+                    expect(card.locator('.job-status')).to_contain_text('Completed', timeout=60000)
                     page.wait_for_function('() => !Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom)')
                     result = application.job(accepted['id'])
                     assert result['status'] == 'succeeded', result

@@ -249,7 +249,7 @@ def check(output):
                 result = retried.value.json()
                 assert result['id'] == lost[0]['id'] and result['invocation'] == lost[0]['invocation']
                 assert set(retried.value.request.post_data_json) == {'invocation','review'}
-                expect(page.locator(f'[data-job-id="{result["id"]}"]')).to_contain_text('succeeded', timeout=60000)
+                expect(page.locator(f'[data-job-id="{result["id"]}"]')).to_contain_text('Completed', timeout=60000)
                 assert len(store.list('jobs')) == 1 and store.get('jobs', result['id'])['kind'] == 'defaults'
                 settings = operations.load_defaults()
                 search = settings['options']['web_access']

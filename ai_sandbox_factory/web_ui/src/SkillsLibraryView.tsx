@@ -11,6 +11,7 @@ import { CollectionTable } from "./CollectionTable";
 import { DirectoryPicker } from "./DirectoryPicker";
 import { DraftQueue } from "./draftQueue";
 import { DiscardDialog } from "./SettingsView";
+import { type Skill, type SkillPage, SkillRows, version } from "./SkillRows";
 import type { Draft, Job } from "./types";
 import { useFooterSpace } from "./useFooterSpace";
 
@@ -24,18 +25,6 @@ interface Values {
 	selected: string[];
 	entry: string;
 	name: string;
-}
-interface Skill {
-	id: string;
-	name: string;
-	description: string;
-	source?: string;
-	folder: string;
-	ref?: string | null;
-	commit: string;
-	digest: string;
-	context_digest?: string;
-	error?: string;
 }
 interface Discovery {
 	id: string;
@@ -70,11 +59,6 @@ const initial = (): Values => ({
 	entry: "",
 	name: "",
 });
-const version = (row: Skill) =>
-	row.commit !== "local"
-		? `Git commit ${row.commit.slice(0, 12)}`
-		: `Local snapshot ${(row.context_digest || row.digest).slice(0, 12)}`;
-
 export function SkillsLibraryView({
 	guard,
 	onJob,
@@ -106,7 +90,14 @@ export function SkillsLibraryView({
 	const [loading, setLoading] = useState(false);
 	const [review, setReview] = useState<Review | null>(null);
 	const [confirmation, setConfirmation] = useState("");
-	const [query, setQuery] = useState("");
+	const [candidatePage, setCandidatePage] = useState<SkillPage>({
+		query: "",
+		page: 0,
+	});
+	const [reviewPage, setReviewPage] = useState<SkillPage>({
+		query: "",
+		page: 0,
+	});
 	const [browsing, setBrowsing] = useState(false);
 	const [discard, setDiscard] = useState(false);
 	const live = useRef(true);
@@ -176,7 +167,7 @@ export function SkillsLibraryView({
 				setReview(null);
 				setConfirmation("");
 				invocation.current = newID();
-				setQuery("");
+				setCandidatePage({ query: "", page: 0 });
 			} catch (reason) {
 				if (live.current && owner === choiceRequest.current)
 					setError(String(reason));
@@ -296,6 +287,7 @@ export function SkillsLibraryView({
 			else {
 				const prepared = await getReview();
 				if (!live.current) return;
+				setReviewPage({ query: "", page: 0 });
 				setReview(prepared);
 				invocation.current = newID();
 				if (prepared.values.action === "discover") await submit(prepared);
@@ -344,12 +336,6 @@ export function SkillsLibraryView({
 		}
 	}
 	const candidates = discovery?.rows || [];
-	const visible = candidates.filter((row) =>
-		`${row.name} ${row.description} ${row.folder}`
-			.toLowerCase()
-			.includes(query.toLowerCase()),
-	);
-	const visibleIDs = visible.filter((row) => !row.error).map((row) => row.id);
 	const label =
 		values.action === "discover"
 			? "Find and validate skills"
@@ -357,7 +343,9 @@ export function SkillsLibraryView({
 				? "Remove Library skill"
 				: "Install selected skills";
 	return (
-		<div className="skills-library">
+		<div
+			className={editing ? "skills-library settings-page" : "skills-library"}
+		>
 			{data?.discovery_errors.length ? (
 				<p className="error" role="alert">
 					{data.discovery_errors[0]}
@@ -402,35 +390,18 @@ export function SkillsLibraryView({
 								<h3>Selected action</h3>
 								<p>{review.values.source || review.values.name}</p>
 								{review.values.ref ? <p>Git ref: {review.values.ref}</p> : null}
-								<div className="skill-candidates">
-									{review.rows.map((row) => (
-										<article key={row.id} className="library-package">
-											<h4>{row.name}</h4>
-											<p>{row.description}</p>
-											<p>
-												{row.source || review.values.source} · {row.folder}
-											</p>
-											<dl className="creation-summary">
-												<div>
-													<dt>Current version</dt>
-													<dd>
-														{review.before[row.id]
-															? version(review.before[row.id] as Skill)
-															: "Not installed"}
-													</dd>
-												</div>
-												<div>
-													<dt>
-														{values.action === "remove"
-															? "Removing"
-															: "Proposed version"}
-													</dt>
-													<dd>{version(row)}</dd>
-												</div>
-											</dl>
-										</article>
-									))}
-								</div>
+								{review.rows.length > 0 && (
+									<SkillRows
+										key={review.id}
+										rows={review.rows}
+										source={review.values.source}
+										gitRef={review.values.ref}
+										before={review.before}
+										view={reviewPage}
+										setView={setReviewPage}
+										removing={values.action === "remove"}
+									/>
+								)}
 							</section>
 							<section className="form-section">
 								<h3>What will happen</h3>
@@ -498,80 +469,20 @@ export function SkillsLibraryView({
 								{values.source}
 								{values.ref ? ` · ${values.ref}` : ""}
 							</p>
-							<div className="field">
-								<label htmlFor="skill-filter">Filter found skills</label>
-								<input
-									id="skill-filter"
-									type="search"
-									value={query}
-									onChange={(event) => setQuery(event.target.value)}
-								/>
-							</div>
-							<div className="group-actions">
-								<span>{values.selected.length} selected</span>
-								<button
-									type="button"
-									disabled={busy || !visibleIDs.length}
-									onClick={() =>
-										change({
-											...snapshot.current,
-											selected: [
-												...new Set([
-													...snapshot.current.selected,
-													...visibleIDs,
-												]),
-											],
-										})
-									}
-								>
-									Select all visible
-								</button>
-								<button
-									type="button"
-									disabled={busy}
-									onClick={() =>
-										change({
-											...snapshot.current,
-											selected: snapshot.current.selected.filter(
-												(key) => !visibleIDs.includes(key),
-											),
-										})
-									}
-								>
-									Clear visible
-								</button>
-							</div>
-							<div className="skill-candidates">
-								{visible.map((row) => (
-									<article key={row.id} className="library-package">
-										<label className="toggle-label">
-											<input
-												type="checkbox"
-												checked={values.selected.includes(row.id)}
-												disabled={busy || Boolean(row.error)}
-												onChange={(event) =>
-													change({
-														...snapshot.current,
-														selected: event.target.checked
-															? [...snapshot.current.selected, row.id]
-															: snapshot.current.selected.filter(
-																	(key) => key !== row.id,
-																),
-													})
-												}
-											/>
-											<strong>{row.name}</strong>
-										</label>
-										<p>{row.description}</p>
-										<p className="quiet">
-											{row.folder} ·{" "}
-											{row.error ? "Validation failed" : version(row)}
-										</p>
-										{row.error ? <p className="error">{row.error}</p> : null}
-									</article>
-								))}
-							</div>
-							{!visible.length ? <p>No skills match this filter.</p> : null}
+							<SkillRows
+								key={discovery?.id}
+								rows={candidates}
+								source={discovery?.source || ""}
+								gitRef={discovery?.ref || ""}
+								view={candidatePage}
+								setView={setCandidatePage}
+								selection={{
+									selected: values.selected,
+									busy,
+									change: (selected) =>
+										change({ ...snapshot.current, selected }),
+								}}
+							/>
 							{!candidates.some((row) => !row.error) ? (
 								<p>
 									No valid skills were found. Keep this draft and find a
@@ -695,38 +606,69 @@ export function SkillsLibraryView({
 					{data?.drafts.length ? (
 						<details className="form-section">
 							<summary>Saved skill drafts</summary>
-							{data.drafts.map((draft) => (
-								<p key={draft.id}>
-									<button
-										type="button"
-										disabled={busy}
-										onClick={() => void recover(draft.id)}
-									>
-										{draft.label}
-									</button>
-								</p>
-							))}
+							<CollectionTable
+								label="Skill drafts"
+								columnLabels={{
+									name: "Draft",
+									description: "Reference",
+									version: "Revision",
+								}}
+								searchHint="Draft name or reference…"
+								rows={data.drafts.map((draft) => ({
+									id: draft.id,
+									name: draft.label,
+									description: draft.id.slice(0, 12),
+									version: `r${draft.revision}`,
+									details: [
+										["Draft reference", draft.id],
+										["Revision", String(draft.revision)],
+									],
+									actions: (
+										<button
+											type="button"
+											aria-label={draft.label}
+											disabled={busy}
+											onClick={() => void recover(draft.id)}
+										>
+											Resume
+										</button>
+									),
+								}))}
+							/>
 						</details>
 					) : null}
 					{data?.discoveries.length ? (
 						<details className="form-section">
 							<summary>Found sources</summary>
-							{data.discoveries.map((row) => (
-								<article key={row.id} className="library-package">
-									<p>
-										{row.source} ·{" "}
-										{new Date(row.created * 1000).toLocaleString()}
-									</p>
-									{row.ref ? <p>Git ref: {row.ref}</p> : null}
-									<button
-										type="button"
-										disabled={busy}
-										onClick={() => void openDiscovery(row.id)}
-									>
-										View found skills
-									</button>
-								</article>
-							))}
+							<CollectionTable
+								label="Found sources"
+								columnLabels={{
+									name: "Source",
+									description: "Git ref",
+									version: "Found",
+								}}
+								searchHint="Source, ref or date…"
+								rows={data.discoveries.map((row) => ({
+									id: row.id,
+									name: row.source,
+									description: row.ref || "Default",
+									version: new Date(row.created * 1000).toLocaleString(),
+									details: [
+										["Source", row.source],
+										["Git ref", row.ref || "Default"],
+										["Found", new Date(row.created * 1000).toLocaleString()],
+									],
+									actions: (
+										<button
+											type="button"
+											disabled={busy}
+											onClick={() => void openDiscovery(row.id)}
+										>
+											View found skills
+										</button>
+									),
+								}))}
+							/>
 						</details>
 					) : null}
 					<CollectionTable
@@ -744,7 +686,7 @@ export function SkillsLibraryView({
 								["Folder", row.folder],
 								["Git ref", row.ref || ""],
 								["Revision", row.commit],
-								["Snapshot", row.context_digest || row.digest],
+								["Snapshot", row.context_digest || row.digest || ""],
 								["Status", row.error || "Ready"],
 							],
 							actions: (

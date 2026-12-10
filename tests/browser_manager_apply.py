@@ -61,8 +61,10 @@ def check(output):
                     assert admitted.value.status == 200, admitted.value.text()
                     job = admitted.value.json()
                     result = page.locator(f'[data-job-id="{job["id"]}"]')
-                    expect(result).to_contain_text('succeeded', timeout=30000)
-                    expect(result).to_contain_text('completed')
+                    expect(result).to_contain_text('Completed', timeout=30000)
+                    result.get_by_role('button', name='View details').click()
+                    details = page.locator(f'[data-job-details="{job["id"]}"]')
+                    expect(details.locator('.job-steps')).to_contain_text('Completed')
                     state = state_root / name
                     config = json.loads((state / 'config.json').read_text())
                     assert config['options']['native_approval'] == 'manual', config['options']['native_approval']
@@ -72,12 +74,13 @@ def check(output):
                         assert app.job(job['id'])['status'] == 'succeeded'
                     finally:
                         app.close()
-                    step = result.locator('.job-steps > li').first
+                    step = details.locator('.job-steps > li').first
                     label, outcome = step.locator('strong').bounding_box(), step.locator('span').bounding_box()
                     assert label and outcome and outcome['x'] - (label['x'] + label['width']) >= 16, 'Step status is attached to its label'
+                    details.get_by_role('button', name='Close details').click()
                     refresh_box = page.get_by_role('button', name='Refresh jobs', exact=True).bounding_box()
                     card_box = result.bounding_box()
-                    assert refresh_box and card_box and card_box['y'] - (refresh_box['y'] + refresh_box['height']) >= 24, 'Job cards are attached to the refresh control'
+                    assert refresh_box and card_box and card_box['y'] - (refresh_box['y'] + refresh_box['height']) >= 24, 'Job rows are attached to the refresh control'
                     page.screenshot(path=str(output / 'apply-complete.png'), full_page=True)
                     page.set_viewport_size({'width': 390, 'height': 844})
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'Jobs overflow the narrow viewport'
@@ -86,10 +89,10 @@ def check(output):
                     manager.stop(state_root)
                     page.goto(manager.start(state_root))
                     page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Jobs', exact=True).click()
-                    expect(page.locator(f'[data-job-id="{job["id"]}"]')).to_contain_text('succeeded')
+                    expect(page.locator(f'[data-job-id="{job["id"]}"]')).to_contain_text('Completed')
                     shutil.rmtree(state)
                     page.get_by_role('button', name='Refresh jobs', exact=True).click()
-                    expect(page.locator(f'[data-job-id="{job["id"]}"]')).to_contain_text('succeeded')
+                    expect(page.locator(f'[data-job-id="{job["id"]}"]')).to_contain_text('Completed')
                     assert sentinel.is_file()
                     assert not errors, errors
                     report.write_text(json.dumps({'status': 'passed', 'job': job['id'],

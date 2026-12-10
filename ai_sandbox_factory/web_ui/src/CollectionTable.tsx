@@ -5,6 +5,7 @@ interface Row {
 	name: string;
 	description: string;
 	version: string;
+	versionDisplay?: ReactNode;
 	details: [string, string][];
 	actions: ReactNode;
 	error?: string;
@@ -16,10 +17,20 @@ export function CollectionTable({
 	label,
 	rows,
 	emptyMessage = "No items in this collection.",
+	columnLabels = {
+		name: "Name",
+		description: "Description",
+		version: "Version",
+	},
+	searchHint = "Name, description or source…",
+	keepVersionOnNarrow = false,
 }: {
 	label: string;
 	rows: Row[];
 	emptyMessage?: string;
+	columnLabels?: { name: string; description: string; version: string };
+	searchHint?: string;
+	keepVersionOnNarrow?: boolean;
 }) {
 	const id = useId();
 	const [query, setQuery] = useState("");
@@ -73,7 +84,7 @@ export function CollectionTable({
 						id={`${id}-search`}
 						type="search"
 						value={query}
-						placeholder="Name, description or source…"
+						placeholder={searchHint}
 						onChange={(event) => {
 							setQuery(event.target.value);
 							setPage(0);
@@ -88,16 +99,18 @@ export function CollectionTable({
 					{query.trim() ? `matching (${rows.length} total)` : "items"}
 				</span>
 			</div>
-			<div className="table-wrap collection-table">
+			<div
+				className={`table-wrap collection-table${keepVersionOnNarrow ? " collection-status-table" : ""}`}
+			>
 				<table aria-label={label}>
 					<thead>
 						<tr>
-							<th scope="col">Name</th>
+							<th scope="col">{columnLabels.name}</th>
 							<th scope="col" className="collection-description">
-								Description
+								{columnLabels.description}
 							</th>
 							<th scope="col" className="collection-version">
-								Version
+								{columnLabels.version}
 							</th>
 							<th scope="col">Actions</th>
 						</tr>
@@ -127,7 +140,9 @@ export function CollectionTable({
 										? `${row.description.slice(0, 157)}…`
 										: row.description}
 								</td>
-								<td className="collection-version">{row.version}</td>
+								<td className="collection-version">
+									{row.versionDisplay ?? row.version}
+								</td>
 								<td>
 									<div className="collection-row-actions">{row.actions}</div>
 								</td>

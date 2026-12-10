@@ -175,7 +175,12 @@ def snapshot_destination(source, parent, digest):
     return target.with_name(f'{digest}-{variant}')
 
 
-def snapshot_profile(profile, state, *, expected_digest=None):
+def snapshot_profile(profile, state, *, expected_digest=None, expected_context=None, expected_output=None):
+    def context(path):
+        return build_context_digest(path, portable=profile.get('portable_files', False), all_permissions=True)
+
+    if expected_context is not None and context(profile['path']) != expected_context:
+        raise ValueError(f'Profile {profile["name"]!r} permissions or directory layout changed after review.')
     if expected_digest is not None and (profile['digest'] != expected_digest or tree_digest(Path(profile['path'])) != expected_digest):
         raise ValueError(f'Profile {profile["name"]!r} changed after review. Review its current files before creating the sandbox.')
     if profile.get('git_source'):
@@ -185,7 +190,8 @@ def snapshot_profile(profile, state, *, expected_digest=None):
             checkout = Path(temp) / 'checkout'
             shutil.copytree(profile['path'], staging,
                             ignore=shutil.ignore_patterns('.git', '__pycache__'))
-            if expected_digest is not None and tree_digest(staging) != expected_digest:
+            if (expected_digest is not None and tree_digest(staging) != expected_digest
+                    or expected_context is not None and context(staging) != expected_context):
                 raise ValueError(f'Profile {profile["name"]!r} changed while staging its reviewed files. Review the current profile before retrying.')
             # Authenticate on the host; never put Git credentials or metadata in images.
             run(['git', 'clone', '--recurse-submodules', '--', profile['git_source'], str(checkout)])
@@ -200,17 +206,23 @@ def snapshot_profile(profile, state, *, expected_digest=None):
                     {'commit': line[1:41], 'path': line[42:].split(' (', 1)[0]}
                     for line in submodules.splitlines()]}, indent=2) + '\n')
             digest = tree_digest(staging)
+            staged_context = context(staging)
+            if expected_output is not None and staged_context != expected_output:
+                raise ValueError(f'Profile {profile["name"]!r} fetched source changed after review.')
             destination = snapshot_destination(staging, state / 'profiles', digest)
             if not destination.exists():
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 staging.rename(destination)
+            if expected_context is not None and (tree_digest(destination) != digest or context(destination) != staged_context):
+                raise ValueError(f'Profile {profile["name"]!r} destination differs from its reviewed files.')
             # A saved snapshot builds offline from its fetched inputs. Only an explicit
             # recreate --profile fetches a new source version.
             return {key: value for key, value in dict(profile, path=str(destination),
                     digest=digest, source_commit=revision).items() if key != 'git_source'}
     destination = publish_package(profile['path'], state / 'profiles', profile['digest'],
                                   portable=profile.get('portable_files', False))
-    if expected_digest is not None and tree_digest(destination) != expected_digest:
+    if (expected_digest is not None and tree_digest(destination) != expected_digest
+            or expected_context is not None and context(destination) != expected_context):
         raise ValueError(f'Profile {profile["name"]!r} snapshot does not match its reviewed files. Review the current profile before retrying.')
     return dict(profile, path=str(destination))
 
@@ -1246,6 +1258,8 @@ def create(args, state):
 
 
 def _create(args, state):
+    reviewed_file = getattr(args, 'reviewed_creation_inputs', None)
+    expected_inputs = json.loads(Path(reviewed_file).read_text()) if reviewed_file else {}
     selected = primary_workspace.agent({'primary_agent': getattr(args, 'primary_agent', 'pi') or 'pi'})
     auth_method = primary_workspace.auth({'primary_auth': getattr(args, 'primary_auth', None) or primary_workspace.DEFAULT_AUTH})
     native = selected != 'pi'
@@ -1444,10 +1458,18 @@ def _create(args, state):
             providers = reuse.get('model_providers', [])
             if frozen:
                 providers = [dict(row, imported_setup=True) for row in frozen['model_providers'] if row['name'] != 'local']
-            config['model_providers'] = model_providers.prepare(values, state, saved=providers)
+            expected_providers = expected_inputs.get('providers')
+            if expected_providers is not None and expected_providers.keys() != values.keys():
+                raise ValueError('Selected provider packages differ from the reviewed creation inputs.')
+            config['model_providers'] = model_providers.prepare(values, state, saved=providers,
+                **({'expected': expected_providers} if expected_providers is not None else {}))
             model_providers.validate_network(config, rules)
-        config['profile'] = snapshot_profile(profile, state, **({'expected_digest': args.profile_digest} if getattr(args, 'profile_digest', None) is not None else {}))
-        config['common'] = snapshot_profile(common, state, **({'expected_digest': expected_common} if expected_common is not None else {}))
+        for role, package, legacy_digest in (('profile', profile, getattr(args, 'profile_digest', None)),
+                                              ('common', common, expected_common)):
+            guards = {'expected_digest': legacy_digest} if legacy_digest is not None else {}
+            if role in expected_inputs:
+                guards.update(expected_context=expected_inputs[role]['context'], expected_output=expected_inputs[role].get('output'))
+            config[role] = snapshot_profile(package, state, **guards)
         if saved_prompt:
             prompt_library.assign(state, saved_prompt)
         config['extra_skills'] = []
@@ -1469,11 +1491,20 @@ def _create(args, state):
                 target = snapshot_destination(source, state / 'skills', skill['digest'])
                 if not target.exists():
                     shutil.copytree(source, target)
+            if 'saved_skills' in expected_inputs and build_context_digest(target,
+                    portable=bool(retained.get('portable_files')), all_permissions=True) != expected_inputs['saved_skills'].get(skill['name']):
+                raise ValueError('The copied skill snapshot differs from the reviewed files: ' + skill['name'])
             config['extra_skills'].append(dict(retained, path=str(target)))
         from . import skill_library
-        config['extra_skills'] = skill_library.snapshot(getattr(args, 'skill', []) or [], state, config['extra_skills'])
+        library = getattr(args, 'skill', []) or []
+        expected_library = expected_inputs.get('library')
+        if expected_library is not None and set(library) != expected_library.keys():
+            raise ValueError('Selected Library skills differ from the reviewed creation inputs.')
+        config['extra_skills'] = skill_library.snapshot(library, state, config['extra_skills'],
+            **({'expected': expected_library} if expected_library is not None else {}))
         if getattr(args, 'skill_source', None):
-            added = sandbox_skills.snapshot(args.skill_source, args.skill_path, state, SimpleNamespace(run=run, tree_digest=tree_digest))
+            added = sandbox_skills.snapshot(args.skill_source, args.skill_path, state, SimpleNamespace(run=run, tree_digest=tree_digest),
+                **({'expected': expected_inputs['skill_source']} if 'skill_source' in expected_inputs else {}))
             config['extra_skills'] = [s for s in config['extra_skills'] if s['name'] != added['name']] + [added]
     except (Exception, KeyboardInterrupt):
         remove_state(state)  # This create owns the newly created, incomplete state.
@@ -2186,6 +2217,7 @@ def main(*, startup_notice=''):
     new.add_argument('--reuse-state-revision', help=argparse.SUPPRESS)
     new.add_argument('--profile-digest', help=argparse.SUPPRESS)
     new.add_argument('--common-digest', help=argparse.SUPPRESS)
+    new.add_argument('--reviewed-creation-inputs', help=argparse.SUPPRESS)
     new.add_argument('--reuse-config-revision', help='Require the source sandbox configuration revision when reusing its saved packages')
     new.add_argument('--reuse-editable-profile', action='store_true', help='With --reuse-from, share its editable profile folder. Starts with its applied profile; Apply updates each sandbox separately.')
     new.add_argument('--omit-skill', action='append', default=[], help='Omit an added skill when using --reuse-from or --from-settings')

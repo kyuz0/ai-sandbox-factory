@@ -109,7 +109,10 @@ def check(output):
                         confirm.click()
                     assert approval.value.status == 200, approval.value.text()
                     result = approval.value.json()
-                    expect(page.locator(f'[data-job-id="{result["id"]}"]')).to_contain_text('delivered')
+                    page.locator(f'[data-job-id="{result["id"]}"]').get_by_role('button', name='View details').click()
+                    details = page.locator(f'[data-job-details="{result["id"]}"]')
+                    expect(details).to_contain_text('delivered')
+                    details.get_by_role('button', name='Close details').click()
                     assert store.get(enrollment)['state'] == 'already_satisfied'
                     assert app.store.get('drafts', draft_id) == before
                     # A second request deliberately lacks setup. Its reason is
@@ -142,8 +145,10 @@ def check(output):
                     assert rejection.value.status == 200, rejection.value.text()
                     rejected = rejection.value.json()
                     rejected_card = page.locator(f'[data-job-id="{rejected["id"]}"]')
-                    expect(rejected_card).to_contain_text('rejected')
-                    expect(rejected_card).to_contain_text('delivered')
+                    rejected_card.get_by_role('button', name='View details').click()
+                    details = page.locator(f'[data-job-details="{rejected["id"]}"]')
+                    expect(details).to_contain_text('rejected')
+                    expect(details).to_contain_text('delivered')
                     assert store.get(enrollment)['state'] == 'rejected'
                     assert app.store.get('drafts', draft_id) == before
                     assert not errors, errors
