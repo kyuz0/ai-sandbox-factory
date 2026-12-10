@@ -1,5 +1,14 @@
 (async () => {
   const $ = selector => document.querySelector(selector);
+  function newID() {
+    if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+    // getRandomValues also works when HTTP does not qualify as a secure context.
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+    return [hex.slice(0,8), hex.slice(8,12), hex.slice(12,16), hex.slice(16,20), hex.slice(20)].join('-');
+  }
   const pairing = new URLSearchParams(location.hash.slice(1)).get('pair');
   history.replaceState(null, '', location.pathname);
   // Chromium copies sessionStorage into editor-opened windows. The random
@@ -178,7 +187,7 @@
     for (const key of ['api_key','remove_key']) if (current[key] && current[key] !== previous?.values[key]) bindings[key] = current.endpoint ?? null;
     if (previous?.staged || section.fields.some(field=>modified(field,current[field.key]))) drafts.set(section.id,{
       section,values:current,bindings,staged:previous?.staged || false,
-      stamp: previous && JSON.stringify(previous.values) === JSON.stringify(current) ? previous.stamp : crypto.randomUUID(),
+      stamp: previous && JSON.stringify(previous.values) === JSON.stringify(current) ? previous.stamp : newID(),
     });
     else drafts.delete(section.id);
   }
@@ -217,7 +226,7 @@
           status('The search endpoint changed. Re-enter its API key or review key removal for the current endpoint before applying.',true);
         }
       }
-      if (hasEdits(current,next)) drafts.set(id,{section:current,values:next,bindings:draft.bindings,staged:false,stamp:crypto.randomUUID()});
+      if (hasEdits(current,next)) drafts.set(id,{section:current,values:next,bindings:draft.bindings,staged:false,stamp:newID()});
       else drafts.delete(id);
     }
     if (submittedValues?.id === job.id) submittedValues = null;
@@ -609,7 +618,7 @@
       action.onclick = async () => {
         if (section.action === 'discover-skills') {
           const owner = ++generation, current = values();
-          const requestId = discoveryRequest = crypto.randomUUID();
+          const requestId = discoveryRequest = newID();
           pending = true; controls();
           try {
             const result = await request('/skills-discover',{...current,request:requestId});
@@ -623,7 +632,7 @@
         } else {
           remember();
           const current = values(), previous = drafts.get(section.id);
-          drafts.set(section.id,{section,values:current,bindings:previous?.bindings,staged:true,stamp:previous?.stamp || crypto.randomUUID()});
+          drafts.set(section.id,{section,values:current,bindings:previous?.bindings,staged:true,stamp:previous?.stamp || newID()});
           dirty(); navigation(); status(section.label + ' added to the review.');
         }
       };
@@ -968,8 +977,9 @@
   controls();
   try {
     if (pairing) {
+      const windowBinding = 'factory-' + newID();
       token = (await request('/pair',{code:pairing})).token;
-      window.name = 'factory-' + crypto.randomUUID();
+      window.name = windowBinding;
       sessionStorage.setItem('factory-window',window.name);
       sessionStorage.setItem('factory-control',token);
     }
