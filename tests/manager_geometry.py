@@ -46,6 +46,19 @@ def assert_page_width(page):
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), 'The page spills horizontally; intentional table scrolling must stay inside its wrapper'
 
 
+def assert_action_error_revealed(page, error):
+    """An explicit failed action must reveal its current error without manual scrolling."""
+    from playwright.sync_api import expect
+    expect(error).to_be_focused()
+    assert error.evaluate('''node => {
+        const box = node.getBoundingClientRect();
+        const footer = document.querySelector('.draft-footer');
+        const bottom = footer ? Math.min(innerHeight, footer.getBoundingClientRect().top) : innerHeight;
+        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return box.width > 0 && box.height > 0 && box.top >= 0 && box.bottom <= bottom && node.contains(hit);
+    }'''), 'The focused action error is clipped, covered or below the visible form'
+
+
 def expand_creation_sections(page):
     """Use the real disclosure controls before exercising optional creation fields."""
     from playwright.sync_api import expect
@@ -54,6 +67,9 @@ def expand_creation_sections(page):
     for group in groups.all():
         if group.get_attribute('open') is None:
             group.locator(':scope > summary').click()
+    for local in page.locator('details[data-local-model-server]').all():
+        if local.get_attribute('open') is None:
+            local.locator(':scope > summary').click()
 
 
 def stub_application_update(page):

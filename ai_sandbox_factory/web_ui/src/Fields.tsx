@@ -367,8 +367,34 @@ export function ControlFields({
 	);
 	const [choosingProvider, setChoosingProvider] = useState(false);
 	const providerPicker = useRef<HTMLDivElement>(null);
+	const providerChooser = useRef<HTMLElement>(null);
+	const providerAdd = useRef<HTMLButtonElement>(null);
+	const providerChooserId = useId();
 	const [providerFocus, setProviderFocus] = useState("");
 	const [editingProvider, setEditingProvider] = useState("");
+	const [editingConnector, setEditingConnector] = useState("");
+	const connectorTrigger = useRef<HTMLButtonElement | null>(null);
+	useEffect(() => {
+		if (choosingProvider)
+			providerChooser.current
+				?.querySelector<HTMLInputElement>('input[type="search"]')
+				?.focus();
+	}, [choosingProvider]);
+	useEffect(() => {
+		const current = control.children?.find(
+			(child) => child.id === editingProvider,
+		);
+		if (
+			current &&
+			!(
+				edits[current.id]?.enabled ??
+				current.fields.find((field) => field.key === "enabled")?.value
+			)
+		) {
+			setEditingProvider("");
+			providerAdd.current?.focus();
+		}
+	}, [control.children, edits, editingProvider]);
 	useEffect(() => {
 		if (!providerFocus) return;
 		const target = Array.from(
@@ -376,14 +402,41 @@ export function ControlFields({
 				[],
 		).find((element) => element.dataset.control === providerFocus);
 		if (target) {
-			target
-				.querySelector<HTMLInputElement>("input, select, textarea")
+			Array.from(
+				target.querySelectorAll<HTMLElement>(
+					"input, select, textarea, button, summary",
+				),
+			)
+				.find(
+					(element) =>
+						element.getClientRects().length > 0 &&
+						!element.matches(":disabled"),
+				)
 				?.focus();
 			setProviderFocus("");
 		}
 	}, [providerFocus]);
+	const visibleFields = (items: Field[]) =>
+		items.filter((field) => {
+			if (
+				control.id.startsWith("search-provider:") &&
+				values.included === false &&
+				field.key !== "included"
+			)
+				return false;
+			let dependency = field.depends;
+			const visited = new Set<string>();
+			while (dependency) {
+				if (!values[dependency] || visited.has(dependency)) return false;
+				visited.add(dependency);
+				dependency = control.fields.find(
+					(item) => item.key === dependency,
+				)?.depends;
+			}
+			return true;
+		});
 	const fields = (items: Field[]) =>
-		items.map((field) => (
+		visibleFields(items).map((field) => (
 			<Fragment key={field.key}>
 				<FieldInput
 					field={
@@ -451,7 +504,10 @@ export function ControlFields({
 				) : null}
 			</Fragment>
 		));
-	if (control.action === "choose-creation-provider") {
+	if (
+		control.action === "choose-creation-provider" ||
+		control.id === "provider-plugins"
+	) {
 		const children = control.children || [];
 		const selected = children.find((child) => child.id === editingProvider);
 		const enabled = (child: Control) =>
@@ -459,6 +515,45 @@ export function ControlFields({
 				edits[child.id]?.enabled ??
 					child.fields.find((field) => field.key === "enabled")?.value,
 			);
+		const configured = children.filter(enabled);
+		const available = children.filter((child) => !enabled(child));
+		const hosted = control.id === "hosted-providers";
+		const availableLabel = `Available ${control.label}`;
+		const columnLabels = {
+			name: "Provider",
+			description: "Connection",
+			version: "Status",
+		};
+		const rows = (items: Control[]) =>
+			items.map((child) => {
+				const active = enabled(child);
+				const action = active ? "Edit" : "Add";
+				return {
+					id: child.id,
+					name: child.label,
+					description: child.description || "",
+					version: active ? "Enabled" : "Off",
+					details: [
+						["Provider", child.label],
+						["Connection", child.description || "—"],
+						["Status", active ? "Enabled" : "Off"],
+					] as [string, string][],
+					actions: (
+						<button
+							type="button"
+							aria-label={`${action} ${child.label}`}
+							onClick={() => {
+								if (!active) onChange(child.id, "enabled", true);
+								setEditingProvider(child.id);
+								setProviderFocus(child.id);
+								setChoosingProvider(false);
+							}}
+						>
+							{action}
+						</button>
+					),
+				};
+			});
 		return (
 			<section
 				aria-label={control.label}
@@ -466,45 +561,118 @@ export function ControlFields({
 				ref={providerPicker}
 			>
 				<h3>{control.label}</h3>
+				{configured.length ? (
+					<CollectionTable
+						label={control.label}
+						keepVersionOnNarrow
+						columnLabels={columnLabels}
+						rows={rows(configured)}
+					/>
+				) : (
+					<p className="quiet">
+						No {hosted ? "hosted provider" : "provider plugin"} selected.
+					</p>
+				)}
+				<button
+					ref={providerAdd}
+					type="button"
+					disabled={!available.length}
+					aria-expanded={choosingProvider}
+					aria-controls={
+						choosingProvider && available.length ? providerChooserId : undefined
+					}
+					onClick={() => setChoosingProvider((current) => !current)}
+				>
+					{hosted ? "Add hosted provider…" : "Add provider plugin…"}
+				</button>
+				{choosingProvider && available.length > 0 && (
+					<section
+						id={providerChooserId}
+						ref={providerChooser}
+						className="form-section"
+						aria-label={availableLabel}
+					>
+						<CollectionTable
+							label={availableLabel}
+							keepVersionOnNarrow
+							columnLabels={columnLabels}
+							rows={rows(available)}
+						/>
+					</section>
+				)}
+				{selected && enabled(selected) && (
+					<ControlFields control={selected} edits={edits} onChange={onChange} />
+				)}
+			</section>
+		);
+	}
+	if (control.id === "connectors") {
+		const children = control.children || [];
+		const selected = children.find((child) => child.id === editingConnector);
+		return (
+			<section
+				className="form-section"
+				data-control={control.id}
+				aria-label={control.label}
+				ref={providerPicker}
+			>
+				{showHeading ? <h3>{control.label}</h3> : null}
 				<CollectionTable
 					label={control.label}
 					keepVersionOnNarrow
 					columnLabels={{
-						name: "Provider",
-						description: "Connection",
-						version: "Status",
+						name: "Connector",
+						description: "Description",
+						version: "Saved status",
 					}}
-					rows={children.map((child) => {
-						const active = enabled(child);
-						const action = active ? "Edit" : "Add";
-						return {
-							id: child.id,
-							name: child.label,
-							description: child.description || "",
-							version: active ? "Enabled" : "Off",
-							details: [
-								["Provider", child.label],
-								["Connection", child.description || "—"],
-								["Status", active ? "Enabled" : "Off"],
-							],
-							actions: (
-								<button
-									type="button"
-									aria-label={`${action} ${child.label}`}
-									onClick={() => {
-										if (!active) onChange(child.id, "enabled", true);
-										setEditingProvider(child.id);
-										setProviderFocus(child.id);
-									}}
-								>
-									{action}
-								</button>
-							),
-						};
-					})}
+					rows={children.map((child) => ({
+						id: child.id,
+						name: child.label,
+						description: child.description || "",
+						version: child.status || "—",
+						details: [
+							["Connector", child.label],
+							["Status", child.status || "—"],
+							["Description", child.description || "—"],
+						],
+						actions: (
+							<button
+								type="button"
+								className="text-button"
+								aria-label={`Configure ${child.label}`}
+								onClick={(event) => {
+									connectorTrigger.current = event.currentTarget;
+									setEditingConnector(child.id);
+									setProviderFocus(child.id);
+								}}
+							>
+								Configure
+							</button>
+						),
+					}))}
 				/>
-				{selected && enabled(selected) && (
-					<ControlFields control={selected} edits={edits} onChange={onChange} />
+				{selected && (
+					<div className="form-section">
+						<button
+							type="button"
+							onClick={() => {
+								setEditingConnector("");
+								(connectorTrigger.current?.isConnected
+									? connectorTrigger.current
+									: providerPicker.current?.querySelector<HTMLInputElement>(
+											'input[type="search"]',
+										)
+								)?.focus();
+							}}
+						>
+							Hide {selected.label} settings
+						</button>
+						<ControlFields
+							control={selected}
+							edits={edits}
+							onChange={onChange}
+						/>
+					</div>
 				)}
 			</section>
 		);
@@ -624,7 +792,13 @@ export function ControlFields({
 				<>
 					{fields(control.fields.filter((field) => !field.group))}
 					{(control.groups || [])
-						.filter((group) => grouped.has(group.id))
+						.filter(
+							(group) =>
+								grouped.has(group.id) &&
+								visibleFields(
+									control.fields.filter((field) => field.group === group.id),
+								).length > 0,
+						)
 						.map((group) => (
 							<FieldGroup
 								group={group}
@@ -642,14 +816,15 @@ export function ControlFields({
 						))}
 				</>
 			)}
-			{(control.children || []).map((child) => (
-				<ControlFields
-					key={child.id}
-					control={child}
-					edits={edits}
-					onChange={onChange}
-				/>
-			))}
+			{(control.id !== "web-search" || values.enabled) &&
+				(control.children || []).map((child) => (
+					<ControlFields
+						key={child.id}
+						control={child}
+						edits={edits}
+						onChange={onChange}
+					/>
+				))}
 			{control.help ? (
 				<details className="explanation">
 					<summary>About {control.label}</summary>

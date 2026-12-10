@@ -40,14 +40,29 @@ export const editable = (field: Field): boolean =>
 
 /** Short, non-secret current values for collapsed configuration groups. */
 export function groupSummary(fields: Field[], values: Values): string {
+	const current = Object.fromEntries(
+		fields.map((field) => [field.key, values[field.key] ?? field.value]),
+	);
 	return (
 		fields
 			.filter(
 				(field) =>
 					!field.secret &&
 					!field.private &&
+					(() => {
+						let dependency = field.depends;
+						const visited = new Set<string>();
+						while (dependency) {
+							if (!current[dependency] || visited.has(dependency)) return false;
+							visited.add(dependency);
+							dependency = fields.find(
+								(item) => item.key === dependency,
+							)?.depends;
+						}
+						return true;
+					})() &&
 					Object.entries(field.visible_when || {}).every(
-						([key, value]) => values[key] === value,
+						([key, value]) => (current[key] ?? values[key]) === value,
 					),
 			)
 			.map((field) => {

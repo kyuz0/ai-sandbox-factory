@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
 from playwright.sync_api import expect, sync_playwright
 
-from ai_sandbox_factory import manager, manager_application, prompt_library, sandbox
+from ai_sandbox_factory import manager, manager_application, model_providers, prompt_library, registry, sandbox
 from ai_sandbox_factory.sandbox_options import write_json
 from manager_geometry import assert_page_width, expand_creation_sections, stub_application_update
 
@@ -28,11 +28,20 @@ def check(output):
         source_name = 'source-' + uuid4().hex[:12]
         source = state/source_name
         source.mkdir(parents=True)
+        plugin = root/'provider'
+        plugin.mkdir()
+        (plugin/'adapter.mjs').write_text("export async function run() { return {state:'ready'}; }\n")
+        write_json(plugin/'provider.json', {'name':'copy-fixture', 'entry':'adapter.mjs',
+            'description':'Copied fixture provider', 'settings':{'region':{'type':'text',
+            'label':'Copy plugin region', 'default':'initial-region'}}})
+        registry.add('provider', 'copy-fixture', str(plugin))
+        providers = model_providers.prepare({'copy-fixture':{'region':'saved-region'}}, source)
         workspace = root/'project'
         workspace.mkdir()
         source_prompt = {'name':'Applied source instructions', 'text':'Use the source repository’s indexed specifications.'}
         write_json(source/'config.json', {'name':source_name, 'engine':'podman', 'network':'allowlist',
-            'workspace':str(workspace), 'options':{}, 'model_providers':[], 'memory':'4g', 'subagents':False,
+            'workspace':str(workspace), 'options':{}, 'model_providers':providers, 'memory':'4g', 'subagents':False,
+            'hosted_connections':{'azure':{'endpoint':'https://source-team.openai.azure.com'}},
             'profile':sandbox.load_profile('base')})
         (source/'allowlist.txt').write_text('example.test:443\n')
         prompt_library.assign(source, source_prompt)
@@ -66,6 +75,13 @@ def check(output):
                 expect(page.get_by_text(source_prompt['text'], exact=True)).to_be_visible()
                 expect(page.get_by_label('Container profile').locator('option:checked')).to_have_text('Applied profile · base')
                 expect(page.get_by_text(draft['prompt_text'], exact=True)).to_have_count(0)
+                expect(page.get_by_role('table', name='Built-in hosted providers', exact=True)).to_have_count(0)
+                providers = page.get_by_role('table', name='Provider plugins', exact=True)
+                expect(providers.get_by_role('row')).to_have_count(2)
+                expect(providers).to_contain_text('Copied fixture provider')
+                expect(page.get_by_role('button', name='Add OpenRouter', exact=True)).to_have_count(0)
+                button('Edit Copied fixture provider').click()
+                expect(page.get_by_label('Copy plugin region', exact=True)).to_have_value('saved-region')
                 assert app.draft(saved['id']) == saved
                 page.screenshot(path=str(output/'source-choices.png'))
                 nav = page.get_by_role('navigation', name='Main navigation')
@@ -76,6 +92,8 @@ def check(output):
                 expect(page.get_by_role('alert')).to_contain_text('Could not verify the saved Copy source')
                 expect(button('Review sandbox')).to_be_disabled()
                 expect(prompt).to_have_count(0)
+                expect(providers).to_have_count(0)
+                expect(page.get_by_role('button', name='Add hosted provider…', exact=True)).to_have_count(0)
                 assert app.draft(saved['id']) == saved
                 page.set_viewport_size({'width':390,'height':844})
                 assert_page_width(page)
@@ -97,6 +115,9 @@ def check(output):
                 expand_creation_sections(page)
                 expect(page.get_by_text(source_prompt['text'],exact=True)).to_be_visible()
                 expect(page.get_by_label('Sandbox name',exact=True)).to_have_value('edited-copy')
+                expect(providers).to_contain_text('Copied fixture provider')
+                button('Edit Copied fixture provider').click()
+                expect(page.get_by_label('Copy plugin region', exact=True)).to_have_value('saved-region')
                 expect(button('Review sandbox')).to_be_enabled()
                 assert app.draft(saved['id']) == edited and not app.store.list('jobs')
                 (output/'result.json').write_text(json.dumps({'status':'passed','exact_source_shown':True,

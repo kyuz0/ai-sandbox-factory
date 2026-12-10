@@ -56,6 +56,17 @@ class Library(unittest.TestCase):
             result = self.app.library_apply(body, self.session)
         return review, body, result
 
+    def test_saved_draft_summaries_identify_the_normalized_library_kind(self):
+        expected = {}
+        for values in ({'name': 'shared'}, self.values('provider', 'shared'),
+                       {'kind': 'prompt', 'name': 'shared', 'text': 'Retain these instructions.'}):
+            draft = self.app.library_draft({'id': secrets.token_hex(16), 'revision': 0, 'values': values})
+            expected[draft['id']] = (values.get('kind', 'profile'), draft['revision'])
+        rows = self.app.library()['drafts']
+        self.assertCountEqual([(row['id'], row['kind'], row['revision']) for row in rows],
+                              [(key, kind, revision) for key, (kind, revision) in expected.items()])
+        self.assertNotIn('Retain these instructions.', json.dumps(rows))
+
     def test_native_install_update_unregister_preserve_applied_snapshots_and_drafts(self):
         for kind in registry.KINDS:
             with self.subTest(kind=kind):

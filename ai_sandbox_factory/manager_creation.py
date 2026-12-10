@@ -265,6 +265,7 @@ def compile_draft(application, values, sections=(), entered=None, *, for_cleanup
             target_agent = values.get('primary_agent') or primary_workspace.agent(draft)
             if target_agent != primary_workspace.agent(draft):
                 draft = operations.copy_for_agent(draft, target_agent)
+            draft['local_model_ports'] = (values.get('local_model_ports') or None) if target_agent == 'pi' else None
             draft['_reuse_instance'] = instance
             draft['_reuse_state_revision'] = values['source_revision']
     else:
@@ -279,11 +280,11 @@ def compile_draft(application, values, sections=(), entered=None, *, for_cleanup
             if key in cli_lifecycle.REQUEST_FIELDS and key not in ('memory', 'editor', 'local_model_ports','env_file','pi_config')}
         # These displayed fields are normalized below. Suppress inherited paths
         # and generated rules before the CLI compiler validates its first draft.
-        initial.update(env_file='', pi_config='', local_model_ports=values.get('local_model_ports') or None,
-                       allowlist='')
+        initial.update(env_file='', pi_config='', local_model_ports=None, allowlist='')
         if primary_workspace.agent(initial) == 'pi':
             from . import voice_input
-            ports = sandbox.local_model_ports(values['local_model_ports']) if values.get('local_model_ports') else []
+            initial['local_model_ports'] = values.get('local_model_ports') or None
+            ports = sandbox.local_model_ports(initial['local_model_ports']) if initial['local_model_ports'] else []
             if speech_port := voice_input.port({'options': defaults['options']}):
                 ports = list(dict.fromkeys([*ports, speech_port]))
             initial['allowlist'] = '\n'.join(f'local-model.internal:{port}' for port in ports) if initial.get('network', defaults['network']) != 'unrestricted' else ''
@@ -295,7 +296,7 @@ def compile_draft(application, values, sections=(), entered=None, *, for_cleanup
             draft[key] = values[key]
     if pending:
         draft['_new_workspace'] = pending
-    draft.update(name=name, memory=values.get('memory') or None, local_model_ports=values.get('local_model_ports') or None,
+    draft.update(name=name, memory=values.get('memory') or None,
                  open_editor=values.get('open_editor',False), editor=editor_settings.copy_choice({**draft.get('editor', {}), 'mode': values.get('editor', 'browser')}))
     draft['editor']['allow_uploads'] = values.get('allow_uploads', draft['editor']['allow_uploads'])
     if 'env_file' in values:

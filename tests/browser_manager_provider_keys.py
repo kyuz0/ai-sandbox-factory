@@ -62,6 +62,9 @@ def check(output):
                             row.get_by_label('More actions for example').click()
                             page.get_by_role('menuitem', name='Provider keys', exact=True).click()
                             expect(page.get_by_role('heading', name='Provider keys', exact=True)).to_be_visible()
+                            expect(page.get_by_label('Model provider', exact=True)).to_have_count(0)
+                            page.get_by_role('button', name='Assign key…', exact=True).click()
+                            expect(page.get_by_label('Model provider', exact=True)).to_be_focused()
                             expect(page.get_by_label('Model provider', exact=True)).to_have_value('local-18080')
                         def submit(button, suffix='/provider-keys/apply'):
                             with page.expect_response(lambda response: response.url.endswith(suffix)) as response:

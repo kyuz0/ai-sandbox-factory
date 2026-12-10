@@ -104,11 +104,13 @@ section keeps its draft.
 The Pi folder needs a valid `models.json` for restricted networking. These host paths
 are left empty when copying a sandbox; file-upload permission is retained.
 Choose a Library prompt add-on,
-write custom instructions, or keep the agent’s usual prompt. Pi can connect to the listed
-host-local model ports, hosted providers and installed model providers. Choose
-**Add** beside a provider to open its settings. Enter its credentials or choose a
-saved key for its endpoint.
-Under **Connectors**, choose the operations each service may perform. Saving a
+write custom instructions, or keep the agent’s usual prompt. Under **Model Providers**,
+expand **Local model server** to enter ports, or choose **Add hosted provider…**
+or **Add provider plugin…**. Selected providers stay in the list; choose **Edit**
+to change their settings. Enter credentials or choose a saved key for the endpoint.
+Under **Connectors**, choose **Configure** for the service you want to use,
+then select its permitted operations. **Configure SSH & Git** also contains SSH
+key setup and repository token inputs. Saving a
 service token on this computer is a separate choice shown in the review.
 Private fields such as provider keys and the browser editor password stay in the
 current form. When you resume a draft, reenter the credentials its selections need.
@@ -587,7 +589,7 @@ inference calls.
 ## Local, plugin and saved keys
 
 Open **More actions → Provider keys**, or **Local, plugin and saved keys** from
-Model connections. Choose an already configured local server or provider plugin.
+Model connections. Choose **Assign key…**, then an already configured local server or provider plugin.
 Its endpoint is read-only here. Choose a key saved for that exact provider and
 endpoint, or enter a new API key. **Review assignment → Assign key** verifies the
 key through the private companion. The first assignment can also refresh the
@@ -617,7 +619,8 @@ system credential store must be unlocked before using or saving its keys.
 ## Hosted model connections
 
 Open **More actions → Model connections**, or **Manage connections** from Models
-or Settings. Choose a supported provider, its endpoint or AWS region where
+or Settings. Choose **Connect hosted provider…**, or **Edit** for a configured
+connection. Choose its provider, endpoint or AWS region where
 required, and enter credentials or choose a saved key for that exact provider
 and endpoint. Leave password fields empty to keep the assigned credentials when
 the connection settings are unchanged.

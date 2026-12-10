@@ -62,9 +62,11 @@ def check(output):
         try:
             metadata = app.settings(name)
             destination_b = 'https://search-b.example.test/v1/responses'
+            search_revision = browser_features.revision(web_access.settings(service.config(name).get('options', {}).get('web_access')))
             saved_b = app.save_draft(name, {'id':uuid.uuid4().hex, 'revision':0, 'instance':metadata['instance'],
-                'sections':[{'section':'search-provider:openai', 'values':{'included':True, 'endpoint':destination_b,
-                    'settings_revision':browser_features.revision(web_access.settings(service.config(name).get('options', {}).get('web_access')))}}]})
+                'sections':[{'section':'web-search', 'values':{'enabled':True, 'settings_revision':search_revision}},
+                            {'section':'search-provider:openai', 'values':{'included':True, 'endpoint':destination_b,
+                             'settings_revision':search_revision}}]})
         finally:
             app.close()
         url = manager.start(state)
@@ -107,12 +109,19 @@ def check(output):
                 # Resuming a different public draft cannot carry a key from
                 # this form to that draft's credential destination.
                 settings()
+                page.get_by_role('switch', name='Enable Web Search', exact=True).check()
                 page.get_by_role('button', name='Add provider…', exact=True).click()
                 page.get_by_role('button', name='Add OpenAI', exact=True).click()
                 openai = page.locator('[data-control="search-provider:openai"]')
                 destination_a = 'https://search-a.example.test/v1/responses'
                 openai.get_by_label('Responses endpoint', exact=True).fill(destination_a)
                 openai.get_by_label('API key', exact=True).fill('synthetic-cross-a')
+                page.get_by_role('switch', name='Enable Web Search', exact=True).uncheck()
+                expect(openai).to_have_count(0)
+                expect(page.get_by_role('button', name='Add provider…', exact=True)).to_have_count(0)
+                page.get_by_role('switch', name='Enable Web Search', exact=True).check()
+                expect(openai.get_by_label('Responses endpoint', exact=True)).to_have_value(destination_a)
+                expect(openai.get_by_label('API key', exact=True)).to_have_value('synthetic-cross-a')
                 page.locator('.saved-drafts > summary').click()
                 resume = page.locator(f'[data-draft-id="{saved_b["id"]}"]').get_by_role('button', name='Resume draft', exact=True)
                 resume.click()
@@ -202,6 +211,14 @@ def check(output):
                 original_container = identity()
                 settings()
                 key_input().fill(rotated)
+                provider = page.locator('[data-control="search-provider:brave"]')
+                included = provider.get_by_role('switch', name='Include this provider', exact=True)
+                included.uncheck()
+                expect(included).not_to_be_checked()
+                expect(key_input()).to_have_count(0)
+                expect(provider.get_by_role('switch', name='Remove saved API key', exact=True)).to_have_count(0)
+                included.check()
+                expect(key_input()).to_have_value(rotated)
                 page.set_viewport_size({'width':390,'height':844})
                 key_input().scroll_into_view_if_needed()
                 assert_page_width(page)

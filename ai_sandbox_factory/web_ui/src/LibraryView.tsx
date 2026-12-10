@@ -21,6 +21,7 @@ import { DiscardDialog } from "./SettingsView";
 import { SkillsLibraryView } from "./SkillsLibraryView";
 import { Tabs } from "./Tabs";
 import type { Draft, Job } from "./types";
+import { useActionError } from "./useActionError";
 import { useFooterSpace } from "./useFooterSpace";
 
 type Kind = "profile" | "provider" | "prompt";
@@ -40,7 +41,7 @@ interface Package {
 }
 interface Metadata {
 	packages: Package[];
-	drafts: { id: string; revision: number; label: string }[];
+	drafts: { id: string; revision: number; label: string; kind: Kind }[];
 }
 interface Review {
 	id: string;
@@ -105,7 +106,8 @@ export function LibraryView({
 	const [identity, setIdentity] = useState({ id: newID(), revision: 0 });
 	const [saving, setSaving] = useState(false);
 	const [saveError, setSaveError] = useState("");
-	const [error, setError] = useState("");
+	const [error, setError, errorRef] = useActionError<HTMLParagraphElement>();
+	const [readError, setReadError] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [loading, setLoading] = useState(false);
 	const [review, setReview] = useState<Review | null>(null);
@@ -116,8 +118,10 @@ export function LibraryView({
 	const request = useRef(0);
 	const [browsing, setBrowsing] = useState(false);
 	const [discard, setDiscard] = useState(false);
+	const [discardError, setDiscardError] = useState("");
 	const footer = useFooterSpace(editing);
 	const prompt = values.kind === "prompt";
+	const areaDrafts = data?.drafts.filter((draft) => draft.kind === kind) || [];
 	const actionLabel = prompt
 		? values.action === "remove"
 			? "Remove add-on"
@@ -140,21 +144,26 @@ export function LibraryView({
 	const writer = queue.current;
 	const flush = useCallback(() => writer.flush(), [writer]);
 	if (area !== "Skills" && area !== "AWS access") guard.current = flush;
-	const refresh = useCallback(async () => {
-		const owner = ++request.current;
-		setLoading(true);
-		try {
-			const next = await api<Metadata>("/api/library");
-			if (live.current && owner === request.current) {
-				setData(next);
-				setError("");
+	const refresh = useCallback(
+		async (manual = false) => {
+			const owner = ++request.current;
+			setLoading(true);
+			try {
+				const next = await api<Metadata>("/api/library");
+				if (live.current && owner === request.current) {
+					setData(next);
+					setReadError("");
+					if (manual) setError("");
+				}
+			} catch (reason) {
+				if (live.current && owner === request.current)
+					(manual ? setError : setReadError)(String(reason));
+			} finally {
+				if (live.current && owner === request.current) setLoading(false);
 			}
-		} catch (reason) {
-			if (live.current && owner === request.current) setError(String(reason));
-		} finally {
-			if (live.current && owner === request.current) setLoading(false);
-		}
-	}, []);
+		},
+		[setError],
+	);
 	useEffect(() => {
 		live.current = true;
 		void refresh();
@@ -245,7 +254,8 @@ export function LibraryView({
 			if (live.current) {
 				setEditing(false);
 				setReview(null);
-				await refresh();
+				setError("");
+				await refresh(true);
 			}
 		} catch (reason) {
 			if (live.current) setError(String(reason));
@@ -307,6 +317,7 @@ export function LibraryView({
 	async function discardDraft() {
 		setBusy(true);
 		setError("");
+		setDiscardError("");
 		try {
 			await writer.flush();
 			if (writer.identity.revision)
@@ -320,7 +331,7 @@ export function LibraryView({
 				await refresh();
 			}
 		} catch (reason) {
-			if (live.current) setError(String(reason));
+			if (live.current) setDiscardError(String(reason));
 		} finally {
 			if (live.current) setBusy(false);
 		}
@@ -328,8 +339,18 @@ export function LibraryView({
 	return (
 		<div className="library-page">
 			{error ? (
-				<p className="error" role="alert">
+				<p
+					className="error action-error"
+					role="alert"
+					tabIndex={-1}
+					ref={discard || browsing ? undefined : errorRef}
+				>
 					{error}
+				</p>
+			) : null}
+			{readError && !error ? (
+				<p className="error" role="alert">
+					{readError}
 				</p>
 			) : null}
 			{saveError ? (
@@ -441,7 +462,13 @@ export function LibraryView({
 					) : (
 						<fieldset disabled={busy} className="creation-fields">
 							<section className="form-section">
-								<h3>{prompt ? "Add-on instructions" : "Package source"}</h3>
+								<h3>
+									{prompt
+										? "Add-on instructions"
+										: values.action === "remove"
+											? `Unregister ${values.name}`
+											: "Package source"}
+								</h3>
 								{prompt && values.action === "remove" ? (
 									<>
 										<h4>{values.name}</h4>
@@ -619,7 +646,10 @@ export function LibraryView({
 								<button
 									type="button"
 									disabled={busy}
-									onClick={() => setDiscard(true)}
+									onClick={() => {
+										setDiscardError("");
+										setDiscard(true);
+									}}
 								>
 									Discard this draft…
 								</button>
@@ -648,7 +678,7 @@ export function LibraryView({
 							name={values.name || "this package"}
 							kind="library"
 							busy={busy}
-							error={error}
+							error={discardError}
 							onCancel={() => setDiscard(false)}
 							onDiscard={() => void discardDraft()}
 						/>
@@ -678,7 +708,7 @@ export function LibraryView({
 								<button
 									type="button"
 									disabled={busy || loading}
-									onClick={() => void refresh()}
+									onClick={() => void refresh(true)}
 								>
 									<RefreshCw size={18} /> Refresh Library
 								</button>
@@ -702,10 +732,10 @@ export function LibraryView({
 									<LoaderCircle size={18} className="spin" /> Reading Library…
 								</p>
 							) : null}
-							{data?.drafts.length ? (
+							{areaDrafts.length ? (
 								<details className="form-section">
 									<summary>Saved Library drafts</summary>
-									{data.drafts.map((draft) => (
+									{areaDrafts.map((draft) => (
 										<p key={draft.id}>
 											<button
 												type="button"

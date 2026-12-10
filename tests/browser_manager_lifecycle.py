@@ -52,7 +52,30 @@ def check(image, output, open_editor=False):
                 page = browser.new_page(viewport={'width': 1440, 'height': 1000})
                 errors = []
                 page.on('pageerror', lambda error: errors.append(str(error)))
+                link_responses, link_failures = [], []
+                def record_link(response):
+                    if response.url.endswith('/editor-link'):
+                        link_responses.append(response)
+                        (output / 'editor-link-responses.json').write_text(json.dumps([
+                            {'url': item.url, 'status': item.status} for item in link_responses], indent=2) + '\n')
+                page.on('response', record_link)
+                page.on('requestfailed', lambda request: link_failures.append(request) if request.url.endswith('/editor-link') else None)
                 page.goto(url)
+                def editor_link(job_id, first, failed):
+                    expected = f'/api/jobs/{job_id}/editor-link'
+                    deadline = time.monotonic() + 180
+                    index = first
+                    while True:
+                        assert len(link_failures) == failed, 'Editor link transport failed: ' + str(link_failures[-1].failure if link_failures else '')
+                        while index < len(link_responses):
+                            response = link_responses[index]
+                            index += 1
+                            assert response.url.endswith(expected), 'The editor link targeted another job'
+                            if response.status == 200:
+                                return response
+                            assert response.status == 409 and response.json().get('busy') is True, response.text()
+                        assert time.monotonic() < deadline, 'The same editor job never produced its ready link'
+                        page.wait_for_timeout(20)
                 def row():
                     return page.get_by_role('row').filter(has=page.get_by_text(name, exact=True))
                 def inventory():
@@ -114,9 +137,11 @@ def check(image, output, open_editor=False):
                     assert len(store.list('jobs')) == previous_jobs, 'A blocked popup submitted an Open operation'
                     page.evaluate('() => { window.open = window.fixtureRealOpen; delete window.fixtureRealOpen; }')
                     assert len(page.context.pages) == 1, 'Restoring the native opener created an unrelated tab'
-                    with page.expect_response(lambda response: response.url.endswith('/lifecycle-apply')) as admission, page.expect_response(lambda response: response.url.endswith('/editor-link'), timeout=180000) as link_response, page.expect_popup() as popup:
+                    first_link, failed_links = len(link_responses), len(link_failures)
+                    with page.expect_response(lambda response: response.url.endswith('/lifecycle-apply')) as admission, page.expect_popup() as popup:
                         row().get_by_role('button', name='Open', exact=True).click()
                     assert admission.value.status == 200, admission.value.text()
+                    response = editor_link(admission.value.json()['id'], first_link, failed_links)
                     opened = store.get('jobs', admission.value.json()['id'])
                     assert opened['status'] == 'succeeded', opened
                     assert [(step['id'], step['status']) for step in opened['steps']] == [('start', 'completed'), ('editor', 'completed')]
@@ -128,7 +153,6 @@ def check(image, output, open_editor=False):
                     expect(page.get_by_role('heading', name='What will happen', exact=True)).to_have_count(0)
                     editor = popup.value
                     editor.on('pageerror', lambda error: errors.append(str(error)))
-                    response = link_response.value
                     assert response.status == 200, response.text()
                     destination = response.json()['url']
                     editor.wait_for_url(lambda url: str(url).split('#')[0] == destination.split('#')[0], timeout=15000)
@@ -189,9 +213,12 @@ def check(image, output, open_editor=False):
                     retry.value.close()
                     details.get_by_role('button', name='Close details').click()
                     inventory()
-                    with page.expect_response(lambda response: response.url.endswith('/lifecycle-apply')) as admission, page.expect_response(lambda response: response.url.endswith('/editor-link'), timeout=180000), page.expect_popup() as current_popup:
+                    first_link, failed_links = len(link_responses), len(link_failures)
+                    with page.expect_response(lambda response: response.url.endswith('/lifecycle-apply')) as admission, page.expect_popup() as current_popup:
                         row().get_by_role('button', name='Open', exact=True).click()
                     assert admission.value.status == 200, admission.value.text()
+                    running_link = editor_link(admission.value.json()['id'], first_link, failed_links)
+                    assert running_link.status == 200, running_link.text()
                     running_opened = store.get('jobs', admission.value.json()['id'])
                     assert running_opened['status'] == 'succeeded', running_opened
                     assert [(step['id'], step['status']) for step in running_opened['steps']] == [('start', 'completed'), ('editor', 'completed')]
@@ -203,6 +230,7 @@ def check(image, output, open_editor=False):
                     row().get_by_role('button', name='Settings', exact=True).click()
                     expect(page.get_by_role('heading', name='Sandbox settings', exact=True)).to_be_visible()
                     page.get_by_role('navigation', name='Settings areas').get_by_role('button', name='Connectors', exact=False).click()
+                    page.get_by_role('button', name='Configure SSH & Git', exact=True).click()
                     page.get_by_text('Git commit identity · not set', exact=True).click()
                     page.get_by_label('Set Git commit identity', exact=True).check()
                     page.get_by_label('Commit author name', exact=True).fill('Lifecycle Fixture')
@@ -259,6 +287,10 @@ def check(image, output, open_editor=False):
                               'same-container resume', 'private home preserved', 'named deletion confirmation',
                               'workspace and drafts kept', 'terminal result after deletion', 'owned resources removed'],
                     'model_calls': 0, 'console_errors': errors}, indent=2) + '\n')
+                (output / 'editor-link-responses.json').write_text(json.dumps([
+                    {'url': response.url, 'status': response.status,
+                     **({'busy': response.json().get('busy')} if response.status != 200 else {})}
+                    for response in link_responses], indent=2) + '\n')
             finally:
                 browser.close()
 

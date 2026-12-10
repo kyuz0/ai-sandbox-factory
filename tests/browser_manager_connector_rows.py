@@ -13,6 +13,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from playwright.sync_api import expect,sync_playwright
 from ai_sandbox_factory import manager,manager_application,operations,sandbox
+from manager_geometry import assert_action_groups, assert_page_width
 
 
 def check(output):
@@ -57,6 +58,24 @@ def check(output):
                 page.get_by_role('row').filter(has=page.get_by_text(name,exact=True)).get_by_role('button',name='Settings',exact=True).click()
                 areas=page.get_by_role('navigation',name='Settings areas')
                 areas.get_by_role('button',name='Connectors',exact=False).click()
+                table=page.get_by_role('table',name='Connectors',exact=True)
+                expect(table).to_contain_text('SSH & Git')
+                expect(table).to_contain_text('AWS')
+                expect(page.get_by_role('button',name='Add repository',exact=True)).to_have_count(0)
+                expect(page.get_by_label('AWS access',exact=True)).to_have_count(0)
+                configure=page.get_by_role('button',name='Configure SSH & Git',exact=True)
+                for width in (1536,820,390):
+                    page.set_viewport_size({'width':width,'height':900})
+                    table.scroll_into_view_if_needed()
+                    assert_page_width(page)
+                    assert_action_groups(page)
+                    box=configure.bounding_box()
+                    assert box and box['width']>0 and box['height']>0 and box['x']>=0 and box['x']+box['width']<=width+1
+                    page.screenshot(path=str(output/f'connector-list-{width}.png'))
+                page.set_viewport_size({'width':1536,'height':1024})
+                configure.focus()
+                configure.press('Enter')
+                expect(page.get_by_role('button',name='Add repository',exact=True)).to_be_focused()
                 page.get_by_role('button',name='Add repository',exact=True).click()
                 repo=page.get_by_role('group',name='Repository 1',exact=True)
                 repo.get_by_label('Repository URL',exact=True).fill('https://github.com/example/fixture')
@@ -94,8 +113,21 @@ def check(output):
                 page.get_by_label('Set Git commit identity',exact=True).check()
                 page.get_by_label('Commit author name',exact=True).fill('Synthetic Author')
                 page.get_by_label('Commit author email',exact=True).fill('author@example.test')
+                search=page.get_by_role('searchbox',name='Search Connectors',exact=True)
+                search.fill('AWS')
+                expect(repo.get_by_label('Repository URL',exact=True)).to_have_value('https://github.com/example/fixture')
+                page.get_by_role('button',name='Hide SSH & Git settings',exact=True).click()
+                expect(search).to_be_focused()
+                expect(repo).to_have_count(0)
+                search.fill('')
+                configure.click()
+                expect(repo.get_by_label('Repository URL',exact=True)).to_have_value('https://github.com/example/fixture')
+                expect(page.get_by_label('Commit author name',exact=True)).to_have_value('Synthetic Author')
                 # Include a complete AWS review, then retain its public buffer
                 # while declining that grant before the real Apply.
+                page.get_by_role('button',name='Configure AWS',exact=True).click()
+                expect(repo).to_have_count(0)
+                expect(page.get_by_label('AWS access',exact=True)).to_be_focused()
                 page.get_by_label('AWS access',exact=True).select_option('custom')
                 for label,value in [('AWS profile on this computer','research'),('IAM role ARN','arn:aws:iam::123456789012:role/Sandbox'),('AWS region','eu-west-1')]:
                     page.get_by_label(label,exact=True).fill(value)
@@ -108,9 +140,12 @@ def check(output):
                 expect(page.get_by_text('ec2:DescribeRegions *',exact=True)).to_be_visible()
                 page.screenshot(path=str(output/'all-grants-review.png'),full_page=True)
                 page.get_by_role('button',name='Back to editing',exact=True).click()
+                page.get_by_role('button',name='Configure AWS',exact=True).click()
+                expect(page.get_by_label('IAM role ARN',exact=True)).to_have_value('arn:aws:iam::123456789012:role/Sandbox')
                 page.get_by_label('AWS access',exact=True).select_option('off')
                 areas.get_by_role('button',name='Resources & environment',exact=False).click()
                 areas.get_by_role('button',name='Connectors',exact=False).click()
+                configure.click()
                 expect(repo.get_by_label('Repository URL',exact=True)).to_have_value('https://github.com/example/fixture')
                 repo.get_by_label('Repository URL',exact=True).fill('https://user:synthetic-private-url-password@github.com/example/fixture')
                 expect(page.get_by_role('alert')).to_contain_text('without sign-in details')

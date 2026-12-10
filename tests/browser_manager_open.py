@@ -205,6 +205,48 @@ def check(output):
                         assert len(launches) == 1
                         inventory()
 
+                        # Terminal publication can precede the worker's lock
+                        # release. Retry only that explicit refusal for the same
+                        # completed job; never admit another Open.
+                        contended_links = []
+                        def contended_link(route):
+                            if len(contended_links) < 2:
+                                with manager_lifecycle.operation_locks.sandbox('example', 'finish the owned Open for'):
+                                    response = route.fetch()
+                                assert response.status == 409 and response.json().get('busy') is True, response.text()
+                            else:
+                                response = route.fetch()
+                                assert response.status == 200, response.text()
+                            contended_links.append(route.request.url)
+                            route.fulfill(response=response)
+                        page.route('**/editor-link', contended_link)
+                        before = len(launches)
+                        popup = start()
+                        expect(popup.get_by_role('status')).to_contain_text('Preparing the editor for example')
+                        proof(popup)
+                        assert len(launches) == before + 1
+                        assert len(contended_links) == 3 and len(set(contended_links)) == 1
+                        page.unroute('**/editor-link', contended_link)
+
+                        refused_links = []
+                        def refused_link(route):
+                            refused_links.append(route.request.url)
+                            if len(refused_links) == 1:
+                                with manager_lifecycle.operation_locks.sandbox('example', 'finish the owned Open for'):
+                                    response = route.fetch()
+                                assert response.status == 409 and response.json().get('busy') is True
+                                route.fulfill(response=response)
+                            else:
+                                route.fulfill(status=503, json={'error': 'Synthetic editor link transport refusal'})
+                        page.route('**/editor-link', refused_link)
+                        before = len(launches)
+                        popup = start()
+                        expect(page.get_by_role('alert')).to_contain_text('Synthetic editor link transport refusal')
+                        assert popup.is_closed() and len(launches) == before + 1
+                        assert len(refused_links) == 2 and len(set(refused_links)) == 1
+                        page.unroute('**/editor-link', refused_link)
+                        inventory()
+
                         def lose_admission(route):
                             response = route.fetch()
                             assert response.status == 200
@@ -436,6 +478,7 @@ def check(output):
                         report.write_text(json.dumps({'status': 'passed', 'native_admissions': len(launches),
                             'checks': ['one click; no review page', 'styled pending editor with visible spinner', 'blocked popup submits nothing', 'no copied manager session',
                             'pre-admission retry keeps the original instance', 'navigation continues delivery',
+                            'completed Open retries explicit native lock contention without readmission; other link errors stop',
                             'lost admission exact retry', 'lost admission followed by worker uncertainty requires distinct recovery and fresh actions',
                             'failed-instance notice cannot target a same-name replacement', 'failed override cannot consume or block ordinary Open', 'dismissal keeps receipt and job with keyboard focus return', 'explicit browser override keeps the default Open receipt', 'replacement Document preserved',
                             'same-name recreation and explicit new Open', 'terminal uncertainty never auto-replays', 'explicit Open retries completed failures once and keeps the prior job', 'ordinary native ownership is a busy state', 'dismissed polling errors stay hidden until explicit retry',

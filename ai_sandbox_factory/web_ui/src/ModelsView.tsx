@@ -4,6 +4,7 @@ import { APIError, api, newID } from "./api";
 import { DraftQueue } from "./draftQueue";
 import { DiscardDialog } from "./SettingsView";
 import type { Draft, Job, Values } from "./types";
+import { useActionError } from "./useActionError";
 import { useFooterSpace } from "./useFooterSpace";
 
 interface Model {
@@ -70,7 +71,7 @@ export function ModelsView({
 	const [identity, setIdentity] = useState({ id: newID(), revision: 0 });
 	const [saving, setSaving] = useState(false);
 	const [saveError, setSaveError] = useState("");
-	const [error, setError] = useState("");
+	const [error, setError, errorRef] = useActionError<HTMLParagraphElement>();
 	const [catalogueError, setCatalogueError] = useState("");
 	const [models, setModels] = useState<Model[]>([]);
 	const [loading, setLoading] = useState(false);
@@ -165,7 +166,7 @@ export function ModelsView({
 			catalogueRequest.current += 1;
 			window.removeEventListener("beforeunload", protect);
 		};
-	}, [base, writer, expectedInstance]);
+	}, [base, writer, expectedInstance, setError]);
 	const sourceID = String(values.source);
 	const adapter =
 		data?.sources.find((row) => row.id === sourceID)?.kind === "adapter";
@@ -210,7 +211,7 @@ export function ModelsView({
 		return () => {
 			active = false;
 		};
-	}, [base, sourceID, readRevision, adapter]);
+	}, [base, sourceID, readRevision, adapter, setError]);
 	function change(next: Values) {
 		snapshot.current = next;
 		setValues(next);
@@ -373,7 +374,12 @@ export function ModelsView({
 					: "Choose chat and approval models from this sandbox’s configured connections."}
 			</p>
 			{error ? (
-				<p role="alert" className="error">
+				<p
+					role="alert"
+					className="error action-error"
+					ref={errorRef}
+					tabIndex={-1}
+				>
 					{error}
 				</p>
 			) : null}
@@ -607,7 +613,7 @@ export function ModelsView({
 							) : null}
 						</section>
 					)}
-					{!adapter && (source?.provider === "azure" || values.deployment) ? (
+					{source?.kind === "hosted" && source.provider === "azure" ? (
 						<section className="form-section">
 							<h2>Azure deployment</h2>
 							<div className="field">
@@ -624,14 +630,12 @@ export function ModelsView({
 									}
 								/>
 								<p className="field-help">
-									Applies only to Azure. Clear this value when choosing another
-									source.
+									Use the deployment name configured for this Azure connection.
 								</p>
 							</div>
 						</section>
 					) : null}
-					{!adapter &&
-					(source?.provider === "amazon-bedrock" || values.profile_id) ? (
+					{source?.kind === "hosted" && source.provider === "amazon-bedrock" ? (
 						<section className="form-section">
 							<h2>Bedrock inference profile</h2>
 							<div className="field">
@@ -650,8 +654,7 @@ export function ModelsView({
 									}
 								/>
 								<p className="field-help">
-									Leave empty to use the catalogue model ID. Clear this value
-									for other sources.
+									Leave empty to use the catalogue model ID.
 								</p>
 							</div>
 						</section>

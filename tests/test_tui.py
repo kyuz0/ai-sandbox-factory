@@ -1796,6 +1796,7 @@ class TUITests(unittest.TestCase):
 
     async def test_sandbox_alerts_follow_selection_and_open_existing_actions(self):
         from ai_sandbox_factory.sandbox_tui import SSHScreen, SandboxAlerts
+        from test_sandbox_jobs import wait_for
         old = self.records[0]
         common = self.root / 'legacy-common'
         common.mkdir()
@@ -1829,9 +1830,24 @@ class TUITests(unittest.TestCase):
             self.assertEqual(app.focused.id, 'sandbox-alert-rebuild')
             await pilot.press('tab')
             self.assertEqual(app.focused.id, 'close-alerts')
-            self.assertTrue(await pilot.click('#sandbox-alert-ssh-key-alert'))
-            self.assertIsInstance(app.screen, SSHScreen)
-            self.assertEqual(app.focused.id, 'ssh-unlock')
+            # Pushing the selected screen precedes composing and focusing its controls.
+            composing, release = asyncio.Event(), asyncio.Event()
+            compose = SSHScreen._compose
+            async def delayed_compose(screen):
+                composing.set()
+                await release.wait()
+                await compose(screen)
+            with patch.object(SSHScreen, '_compose', delayed_compose):
+                click = asyncio.create_task(pilot.click('#sandbox-alert-ssh-key-alert'))
+                try:
+                    await asyncio.wait_for(composing.wait(), timeout=12)
+                    self.assertIsInstance(app.screen, SSHScreen)
+                    self.assertIsNone(app.focused)
+                finally:
+                    release.set()
+                    self.assertTrue(await click)
+            await wait_for(pilot, lambda: app.focused is not None and app.focused.id == 'ssh-unlock')
+            self.assertIs(app.focused, app.screen.query_one('#ssh-unlock', Button))
             await pilot.press('escape')
             await self.ready(app, pilot)
             table.move_cursor(row=cell.row, column=cell.column)

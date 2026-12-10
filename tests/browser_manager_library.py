@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from manager_geometry import stub_application_update, assert_action_groups, assert_page_width
+from manager_geometry import stub_application_update, assert_action_error_revealed, assert_action_groups, assert_page_width
 from ai_sandbox_factory import manager, manager_application, prompt_library, registry, sandbox
 from ai_sandbox_factory.sandbox_options import write_json
 
@@ -104,6 +104,10 @@ def check(output):
                 expect(page.get_by_role('alert')).to_contain_text('Git HTTPS/SSH')
                 expect(page.get_by_label('Git URL or local folder', exact=True)).to_have_value('unfinished folder')
                 page.locator('.library-page .breadcrumb').click()
+                areas.get_by_role('tab', name='Profiles', exact=True).click()
+                expect(page.get_by_role('heading', name='Profiles', exact=True)).to_be_visible()
+                expect(page.get_by_text('Saved Library drafts', exact=True)).to_have_count(0)
+                areas.get_by_role('tab', name='Provider plugins', exact=True).click()
                 page.get_by_text('Saved Library drafts', exact=True).click()
                 page.get_by_role('button', name='Install provider · browser-provider', exact=True).click()
                 expect(page.get_by_label('Git URL or local folder', exact=True)).to_have_value('unfinished folder')
@@ -174,6 +178,8 @@ def check(output):
                 assert (Path(applied['path']) / 'adapter.mjs').read_text() == old_adapter
                 library('provider')
                 page.get_by_role('button', name='Unregister browser-provider', exact=True).click()
+                expect(page.get_by_role('heading', name='Unregister browser-provider', exact=True)).to_be_visible()
+                expect(page.get_by_role('heading', name='Package source', exact=True)).to_have_count(0)
                 page.get_by_role('button', name='Review package action', exact=True).click()
                 expect(page.get_by_role('button', name='Unregister package', exact=True)).to_be_disabled()
                 page.get_by_label('Type browser-provider to unregister this package', exact=True).fill('browser-provider')
@@ -208,13 +214,50 @@ def check(output):
                 assert len(application.store.list('drafts')) == 6
                 library('prompt')
                 page.get_by_role('button', name='New add-on…', exact=True).click()
-                instructions = 'Use primary sources.\n\nTreat <script> and {{braces}} as literal text.'
-                page.get_by_label('Instructions', exact=True).fill(instructions)
-                page.get_by_role('button', name='Review add-on changes', exact=True).click()
-                expect(page.get_by_role('alert')).to_contain_text('Enter a name')
+                instructions = ('Use primary sources.\n\nTreat <script> and {{braces}} as literal text.\n'
+                    + '\n'.join(f'For chapter {n}, record the author, publication date and cited source.' for n in range(1, 25)))
+                field = page.get_by_label('Instructions', exact=True)
+                field.fill(instructions)
+                review_addon = page.get_by_role('button', name='Review add-on changes', exact=True)
+                for width in (1440, 820, 390):
+                    page.set_viewport_size({'width': width, 'height': 600})
+                    for _ in range(2):
+                        page.evaluate('window.scrollTo(0, document.documentElement.scrollHeight)')
+                        assert page.evaluate('scrollY > 0'), 'The Library validation fixture must start below the top of the form'
+                        with page.expect_response(lambda r: r.url.endswith('/api/library/review')) as rejected:
+                            review_addon.focus()
+                            review_addon.press('Enter')
+                        assert rejected.value.status == 409 and 'Enter a name' in rejected.value.json()['error']
+                        problem = page.locator('.library-page .action-error')
+                        expect(problem).to_contain_text('Enter a name')
+                        assert_action_error_revealed(page, problem)
+                        expect(field).to_have_value(instructions)
+                    assert_page_width(page)
+                    page.screenshot(path=str(output / f'library-validation-{width}.png'))
+                request = rejected.value.request.post_data_json
+                saved = application.store.get('drafts', request['draft'])
+                assert saved['revision'] == request['revision'] and saved['sections'][0]['values']['text'] == instructions
+                # Another tab saves the draft before this tab confirms Discard.
+                latest = application.library_draft({'id': saved['id'], 'revision': saved['revision'], 'values': saved['sections'][0]['values']})
+                page.get_by_role('button', name='Discard this draft…', exact=True).click()
+                dialog = page.get_by_role('dialog', name='Discard this library draft?', exact=True)
+                with page.expect_response(lambda r: r.url.endswith('/discard')) as refused:
+                    dialog.get_by_role('button', name='Discard this draft', exact=True).click()
+                assert refused.value.status == 409, refused.value.text()
+                expect(dialog.get_by_role('alert')).to_contain_text('newer saved edits')
+                expect(page.locator('.library-page > .action-error')).to_have_count(0)
+                dialog.get_by_role('button', name='Keep editing', exact=True).click()
+                expect(field).to_have_value(instructions)
                 page.locator('.library-page .breadcrumb').click()
                 page.get_by_text('Saved Library drafts', exact=True).click()
-                page.get_by_role('button', name='Save add-on · Untitled add-on', exact=True).click()
+                saved_drafts = page.locator('details').filter(has=page.get_by_text('Saved Library drafts', exact=True))
+                expect(saved_drafts.get_by_role('button')).to_have_count(1)
+                with page.expect_response(lambda response: '/api/drafts/' in response.url) as resumed:
+                    saved_drafts.get_by_role('button', name='Save add-on · Untitled add-on', exact=True).click()
+                resumed_draft = resumed.value.json()
+                assert resumed_draft['id'] == resumed.value.url.rsplit('/', 1)[-1]
+                assert (resumed_draft['id'], resumed_draft['revision']) == (latest['id'], latest['revision'])
+                assert resumed_draft['sections'][0]['values']['text'] == instructions
                 expect(page.get_by_label('Instructions', exact=True)).to_have_value(instructions)
                 page.get_by_label('Add-on name', exact=True).fill('Browser notes <literal>')
                 page.set_viewport_size({'width':390, 'height':844})

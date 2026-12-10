@@ -70,6 +70,39 @@ it("collapsed groups describe toggles, rows and instructions without revealing p
 	expect(groupSummary(fields.slice(0, 1), {})).toBe("Browser tools: Off");
 });
 
+it("collapsed summaries hide inactive dependent choices without losing their values", () => {
+	const fields: Field[] = [
+		{ key: "enabled", label: "Voice input", type: "checkbox", value: false },
+		{
+			key: "source",
+			label: "Service",
+			type: "select",
+			value: "local",
+			depends: "enabled",
+			choices: [["Local speech server", "local"]],
+		},
+		{
+			key: "custom",
+			label: "Custom service",
+			type: "checkbox",
+			value: true,
+			depends: "enabled",
+		},
+		{
+			key: "endpoint",
+			label: "Endpoint",
+			type: "text",
+			value: "https://speech.example.test",
+			depends: "custom",
+		},
+	];
+	expect(groupSummary(fields, {})).toBe("Voice input: Off");
+	expect(groupSummary(fields, { enabled: true })).toBe(
+		"Voice input: On · Local speech server · Custom service: On · Endpoint: set",
+	);
+	expect(fields[3].value).toBe("https://speech.example.test");
+});
+
 describe("combined draft contract", () => {
 	it("records key-only provider intent without putting credentials in the draft", () => {
 		const provider: Control = {

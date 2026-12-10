@@ -1,8 +1,10 @@
 """Compact layouts, bounded menus, accessible tabs and scalable Library lists."""
 import argparse
+from collections import Counter
 from contextlib import ExitStack
 import json
 import os
+import re
 from pathlib import Path
 import socket
 import sys
@@ -11,6 +13,7 @@ import threading
 import time
 import unittest
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -18,7 +21,7 @@ import uvicorn
 from playwright.sync_api import expect, sync_playwright
 from ai_sandbox_factory import manager_http, prompt_library, registry, sandbox, settings_catalog, settings_plan, web_access
 from ai_sandbox_factory.sandbox_options import write_json
-from manager_geometry import assert_action_groups, assert_modal_actions, assert_page_width, settle_disclosures
+from manager_geometry import assert_action_groups, assert_action_error_revealed, assert_modal_actions, assert_page_width, settle_disclosures
 from test_manager import ManagerFixture
 
 
@@ -37,9 +40,18 @@ def check(output):
             cleanup.enter_context(patch.dict(os.environ, XDG_CONFIG_HOME=str(fixture.root / 'host-config'), SANDBOX_REGISTRY_DIR=str(fixture.root / 'registry')))
             fixture.config['profile'] = sandbox.load_profile('base')
             fixture.config['options'] = {'web_access': web_access.settings({'enabled': True, 'providers': {'exa': {'has_key': True}}})}
+            fixture.config.update(local_model_ports='18080', hosted_connections={
+                'azure': {'endpoint': 'https://fixture.services.ai.azure.com/openai/v1'},
+                'amazon-bedrock': {'region': 'eu-west-1', 'method': 'bearer'}})
             write_json(fixture.state / 'config.json', fixture.config)
             cleanup.enter_context(patch.object(fixture.app.service, 'preview_settings', autospec=True,
                 return_value={'revision': settings_plan.revision(fixture.state), 'notes': [], 'runtime_effect': 'replace'}))
+            cleanup.enter_context(patch.object(fixture.app.service, 'local_models', autospec=True,
+                return_value={'models': [{'id': 'fixture-local-model', 'provider': 'fixture-provider', 'name': 'Fixture local model'}]}))
+            cleanup.enter_context(patch.object(fixture.app.service, 'hosted_request', autospec=True,
+                side_effect=lambda name, action, **fields: {'models': [{'id': 'fixture-hosted-model', 'provider': fields['provider']}]}))
+            cleanup.enter_context(patch.object(fixture.app.service, 'current_model', autospec=True,
+                return_value={'provider': 'fixture-provider', 'model': 'previous-model'}))
             source = fixture.root / 'source'
             source.mkdir()
             write_json(source / 'profile.json', {'name': 'fixture-profile', 'description': 'Development tools, reference libraries and presentation conversion tools for a realistic long Library description.'})
@@ -79,8 +91,9 @@ def check(output):
                     try:
                         page = browser.new_page(viewport={'width': 1536, 'height': 1024}, reduced_motion='reduce')
                         errors = []
+                        console_errors = []
                         page.on('pageerror', lambda error: errors.append(str(error)))
-                        page.on('console', lambda message: errors.append(message.text) if message.type == 'error' else None)
+                        page.on('console', lambda message: console_errors.append((urlsplit(message.location['url']).path, message.text)) if message.type == 'error' else None)
                         page.goto(http.pair())
                         expect(page).to_have_title('AI Sandbox Factory')
                         expect(page.get_by_role('heading', name='Sandboxes', exact=True)).to_be_visible()
@@ -150,6 +163,24 @@ def check(output):
                         labels = sections.locator(':scope > summary h2').all_text_contents()
                         assert labels == ['Sandbox', *[settings_catalog.CATEGORIES[key].label for key in ids[1:]]], 'Creation labels differ from the terminal categories'
                         name.fill('retained-agent-order-draft')
+                        workspace = page.get_by_label('Workspace folder', exact=True)
+                        expect(workspace).to_have_value('')
+                        review_creation = page.get_by_role('button', name='Review sandbox', exact=True)
+                        for width in (1440, 820, 390):
+                            page.set_viewport_size({'width': width, 'height': 850})
+                            for attempt in range(2):
+                                page.evaluate('window.scrollTo(0, document.documentElement.scrollHeight)')
+                                assert page.evaluate('scrollY > 0'), 'The error fixture did not start below the form heading'
+                                with page.expect_response(lambda r: r.url.endswith('/api/creation/review')) as rejected:
+                                    review_creation.focus()
+                                    review_creation.press('Enter')
+                                assert rejected.value.status == 409, rejected.value.text()
+                                problem = page.locator('.action-error')
+                                expect(problem).to_contain_text('Choose a workspace folder')
+                                assert_action_error_revealed(page, problem)
+                                expect(name).to_have_value('retained-agent-order-draft')
+                            page.screenshot(path=str(output / f'creation-validation-{width}.png'))
+                        page.set_viewport_size({'width': 1536, 'height': 1024})
                         for selected_agent in ('codex', 'claude', 'agy', 'pi'):
                             held_choices = []
                             if selected_agent == 'pi':
@@ -178,9 +209,10 @@ def check(output):
                             else:
                                 expect(sections.filter(has=page.get_by_role('heading', name='Model Providers', exact=True))).to_be_visible()
                             current_ids = sections.evaluate_all('elements => elements.map(element => element.dataset.categoryId)')
-                            assert current_ids == ['identity', *[key for key in expected_categories if key in current_ids]], f'{selected_agent} creation sections differ from the terminal order'
+                            assert current_ids == ['identity', *[key for key in expected_categories if key in current_ids]], f'{selected_agent} creation sections differ from the terminal order: {current_ids}; expected {list(expected_categories)}'
                             assert sections.locator(':scope > summary h2').all_text_contents() == ['Sandbox', *[expected_categories[key].label for key in current_ids[1:]]]
                             expect(name).to_have_value('retained-agent-order-draft')
+                        expect(page.get_by_label('Host-local model ports', exact=True)).to_have_value('18080')
                         panel = page.locator('details.creation-group').filter(has=name)
                         header = panel.locator(':scope > summary')
                         colors = panel.evaluate('element => ({panel:getComputedStyle(element).backgroundColor, header:getComputedStyle(element.querySelector(":scope > summary")).backgroundColor, page:getComputedStyle(document.body).backgroundColor})')
@@ -369,6 +401,16 @@ def check(output):
                         navigation.get_by_role('button', name='Sandboxes', exact=True).click()
                         row.get_by_role('button', name='Settings', exact=True).click()
                         expect(page.get_by_role('heading', name='Sandbox settings', exact=True)).to_be_visible()
+                        setup_areas = page.get_by_role('navigation', name='Settings areas')
+                        setup_areas.get_by_role('button', name='Connectors', exact=False).click()
+                        expect(page.get_by_role('button', name='Manage SSH key', exact=True)).to_have_count(0)
+                        expect(page.get_by_role('button', name='Manage repository tokens', exact=True)).to_be_visible()
+                        page.get_by_role('button', name='Configure SSH & Git', exact=True).click()
+                        page.get_by_text('Git commit identity · not set', exact=True).click()
+                        expect(page.get_by_label('Set Git commit identity', exact=True)).to_be_visible()
+                        setup_areas.get_by_role('button', name='Advisors', exact=False).click()
+                        expect(page.get_by_role('button', name='Manage advisor sign-ins', exact=True)).to_have_count(0)
+                        setup_areas.get_by_role('button', name='Network and Web Search', exact=False).click()
                         exa = page.locator('[data-control="search-provider:exa"]')
                         expect(exa.get_by_role('switch', name='Include this provider', exact=True)).to_be_checked()
                         help = exa.locator(':scope > details.explanation')
@@ -414,6 +456,22 @@ def check(output):
                         areas.get_by_role('button', name='Resources & environment', exact=False).click()
                         areas.get_by_role('button', name='Network and Web Search', exact=False).click()
                         expect(endpoint).to_have_value('https://search.example.test')
+                        endpoint.fill('')
+                        review_settings = page.get_by_role('button', name='Review all changes', exact=True)
+                        for width in (1440, 820, 390):
+                            page.set_viewport_size({'width': width, 'height': 850})
+                            for attempt in range(2):
+                                page.evaluate('window.scrollTo(0, document.documentElement.scrollHeight)')
+                                with page.expect_response(lambda r: r.url.endswith('/api/sandboxes/example/preview')) as rejected:
+                                    review_settings.focus()
+                                    review_settings.press('Enter')
+                                assert rejected.value.status == 409, rejected.value.text()
+                                problem = page.locator('.action-error')
+                                expect(problem).to_contain_text('Enter the SearXNG server URL before including this provider.')
+                                assert_action_error_revealed(page, problem)
+                                expect(endpoint).to_have_value('')
+                            page.screenshot(path=str(output / f'settings-validation-{width}.png'))
+                        endpoint.fill('https://search.example.test')
                         for width in (1536, 1024, 390):
                             page.set_viewport_size({'width': width, 'height': 1024 if width > 390 else 844})
                             endpoint.scroll_into_view_if_needed()
@@ -437,6 +495,7 @@ def check(output):
                         navigation.get_by_role('button', name='Sandboxes', exact=True).click()
                         row.get_by_role('button', name='Settings', exact=True).click()
                         areas.get_by_role('button', name='Connectors', exact=False).click()
+                        page.get_by_role('button', name='Configure SSH & Git', exact=True).click()
                         page.get_by_role('button', name='Add repository', exact=True).click()
                         repository = page.get_by_role('group', name='Repository 1', exact=True)
                         advanced = repository.locator('details.expand-group')
@@ -461,6 +520,39 @@ def check(output):
                         expect(navigation.get_by_role('button', name='Browser access', exact=True)).to_have_count(0)
                         navigation.get_by_role('button', name='Sandboxes', exact=True).click()
                         trigger.click()
+                        menu.get_by_role('menuitem', name='Models', exact=True).click()
+                        model_source = page.get_by_role('combobox', name='Model source', exact=True)
+                        def choose_source(value):
+                            with page.expect_response(lambda r: r.url.endswith('/models/catalogue') and r.request.post_data_json['source'] == value):
+                                model_source.select_option(value)
+                        for width in (1440, 820, 390):
+                            page.set_viewport_size({'width': width, 'height': 850})
+                            choose_source('hosted:azure')
+                            page.get_by_label('Deployment name', exact=True).fill('Retained Azure deployment')
+                            expect(page.get_by_label('Profile ID or ARN · optional', exact=True)).to_have_count(0)
+                            choose_source('hosted:amazon-bedrock')
+                            page.get_by_label('Profile ID or ARN · optional', exact=True).fill('Retained Bedrock profile')
+                            expect(page.get_by_label('Deployment name', exact=True)).to_have_count(0)
+                            choose_source('local')
+                            expect(page.get_by_label('Deployment name', exact=True)).to_have_count(0)
+                            expect(page.get_by_label('Profile ID or ARN · optional', exact=True)).to_have_count(0)
+                            page.screenshot(path=str(output / f'model-source-relevance-{width}.png'))
+                        page.get_by_role('radio', name=re.compile('Fixture local model')).check()
+                        with page.expect_response(lambda r: r.url.endswith('/models/review')) as reviewed_model:
+                            page.get_by_role('button', name='Review model choice', exact=True).click()
+                        assert reviewed_model.value.ok, reviewed_model.value.text()
+                        reviewed = reviewed_model.value.json()
+                        assert reviewed['deployment'] == reviewed['profile_id'] == ''
+                        saved_choice = fixture.app.store.get('drafts', reviewed_model.value.request.post_data_json['draft'])['sections'][0]['values']
+                        assert saved_choice['deployment'] == 'Retained Azure deployment'
+                        assert saved_choice['profile_id'] == 'Retained Bedrock profile'
+                        page.get_by_role('button', name='Back to models', exact=True).click()
+                        choose_source('hosted:azure')
+                        expect(page.get_by_label('Deployment name', exact=True)).to_have_value('Retained Azure deployment')
+                        choose_source('hosted:amazon-bedrock')
+                        expect(page.get_by_label('Profile ID or ARN · optional', exact=True)).to_have_value('Retained Bedrock profile')
+                        navigation.get_by_role('button', name='Sandboxes', exact=True).click()
+                        trigger.click()
                         menu.get_by_role('menuitem', name='Troubleshooting', exact=True).click()
                         cleanup.enter_context(patch('ai_sandbox_factory.manager_maintenance.workspace_status', autospec=True,
                             return_value={'status': 'running', 'container_id': 'synthetic-workspace'}))
@@ -482,6 +574,11 @@ def check(output):
                         page.keyboard.press('Escape')
                         expect(shell).to_be_focused()
                         assert not errors, errors
+                        expected_validation_console = Counter({
+                            ('/api/creation/review', 'Failed to load resource: the server responded with a status of 409 (Conflict)'): 6,
+                            ('/api/sandboxes/example/preview', 'Failed to load resource: the server responded with a status of 409 (Conflict)'): 6,
+                        })
+                        assert Counter(console_errors) == expected_validation_console, console_errors
                         report.write_text(json.dumps({'status': 'passed', 'browser': 'Chromium; Browser plugin not available',
                             'viewports': [1536, 1920, 1024, 390], 'checks': ['menu containment and unchanged row', 'keyboard and outside dismissal',
                             'one menu and correct Copy selection', 'single headings', 'short field width and responsive grouping',
@@ -492,7 +589,8 @@ def check(output):
                             'modal body scroll, persistent dismissal, focus containment/return across six entry points',
                             'independent package searches', 'native update command notice',
                             'provider navigation retention and actual serialized review', 'no redundant browser access screen'],
-                            'limits': 'Native draft/compiler/review; runtime-effect measurement simulated, no settings Apply or containers.', 'errors': errors}, indent=2))
+                            'limits': 'Native draft/compiler/review; runtime-effect measurement simulated, no settings Apply or containers.',
+                            'expected_validation_responses': 12, 'errors': errors}, indent=2))
                     finally:
                         browser.close()
             finally:

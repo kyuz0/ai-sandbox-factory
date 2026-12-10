@@ -14,7 +14,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from manager_geometry import expand_creation_sections
+from manager_geometry import assert_action_error_revealed, assert_action_groups, assert_page_width, expand_creation_sections, stub_application_update
 from ai_sandbox_factory import manager, manager_application, model_providers, operations, sandbox
 from ai_sandbox_factory.sandbox_options import write_json
 
@@ -91,6 +91,9 @@ def check(output, key):
                         page.get_by_role('menuitem', name='Model connections', exact=True).click()
                         expect(page.get_by_role('heading', name='Model connections', exact=True)).to_be_visible()
                     open_connections()
+                    expect(page.get_by_label('Model provider', exact=True)).to_have_count(0)
+                    page.get_by_role('button', name='Connect hosted provider…', exact=True).click()
+                    expect(page.get_by_label('Model provider', exact=True)).to_be_focused()
                     page.get_by_label('Model provider', exact=True).select_option('huggingface')
                     password = page.get_by_label('API key or bearer token', exact=True)
                     password.fill(key)
@@ -232,12 +235,67 @@ def check_render(output):
                     'status': 'configured', 'creation': None, 'error': None, 'request': {}}], 'jobs': [], 'capabilities': {}}
                 page.route('**/api/inventory', lambda route: route.fulfill(json=inventory))
                 try:
+                    stub_application_update(page)
                     page.goto(url)
                     expect(page).to_have_title('AI Sandbox Factory')
                     row = page.get_by_role('row').filter(has=page.get_by_text(name, exact=True))
                     row.get_by_label('More actions for ' + name).click()
                     page.get_by_role('menuitem', name='Model connections', exact=True).click()
-                    page.get_by_label('Model provider', exact=True).select_option('amazon-bedrock')
+                    expect(page.get_by_label('Model provider', exact=True)).to_have_count(0)
+                    connect = page.get_by_role('button', name='Connect hosted provider…', exact=True)
+                    expect(connect).to_be_visible()
+                    for width, height in ((1536, 1024), (768, 1024), (390, 844)):
+                        page.set_viewport_size({'width': width, 'height': height})
+                        connect.scroll_into_view_if_needed()
+                        rect = connect.bounding_box()
+                        assert rect and 0 < rect['width'] <= width and rect['height'] > 0 and rect['x'] >= 0 and rect['x'] + rect['width'] <= width
+                        assert_page_width(page)
+                        page.screenshot(path=str(output / f'hosted-connections-{width}.png'))
+                    connect.focus()
+                    connect.press('Enter')
+                    selector = page.get_by_label('Model provider', exact=True)
+                    expect(selector).to_be_focused()
+                    selector.select_option('azure')
+                    azure = page.get_by_label('Azure / Foundry endpoint', exact=True)
+                    with page.expect_response(lambda reply: reply.url.endswith('/connections/draft') and
+                            reply.request.post_data_json['values'].get('endpoint') == 'unfinished Azure endpoint') as invalid:
+                        azure.fill('unfinished Azure endpoint')
+                    assert 400 <= invalid.value.status < 500, invalid.value.status
+                    selector.select_option('huggingface')
+                    expect(azure).to_have_count(0)
+                    page.get_by_role('button', name='Review connection', exact=True).click()
+                    assert_action_error_revealed(page, page.locator('p.action-error'))
+                    page.get_by_role('button', name='Edit Azure endpoint', exact=True).click()
+                    expect(azure).to_be_focused()
+                    expect(azure).to_have_value('unfinished Azure endpoint')
+                    azure.fill('https://first.example.test')
+                    with page.expect_response(lambda reply: reply.url.endswith('/connections/draft') and
+                            reply.request.post_data_json['values'].get('endpoint') == 'https://first.example.test') as corrected:
+                        page.get_by_role('button', name='Retry saving', exact=True).click()
+                    assert corrected.value.status == 200, corrected.value.text()
+                    api_key = page.get_by_label('API key or bearer token', exact=True)
+                    api_key.fill('synthetic-azure-buffer')
+                    page.get_by_role('button', name='Hide setup', exact=True).click()
+                    expect(api_key).to_have_count(0)
+                    connect.click()
+                    expect(api_key).to_have_value('synthetic-azure-buffer')
+                    for width, height in ((390, 844), (768, 1024), (1536, 1024)):
+                        page.set_viewport_size({'width': width, 'height': height})
+                        assert_action_groups(page)
+                        assert_page_width(page)
+                    azure.fill('https://second.example.test')
+                    expect(api_key).to_have_value('')
+                    azure.fill('https://first.example.test')
+                    expect(api_key).to_have_value('synthetic-azure-buffer')
+                    selector.select_option('huggingface')
+                    expect(azure).to_have_count(0)
+                    expect(api_key).to_have_value('')
+                    selector.select_option('azure')
+                    expect(azure).to_have_value('https://first.example.test')
+                    expect(api_key).to_have_value('synthetic-azure-buffer')
+                    selector.select_option('amazon-bedrock')
+                    expect(azure).to_have_count(0)
+                    expect(api_key).to_have_value('')
                     expect(page.get_by_text('This authentication method uses a sandbox-only key.', exact=False)).to_be_visible()
                     expect(page.get_by_label('Save entered key on this computer as · optional', exact=True)).to_be_disabled()
                     expect(page.get_by_label('Replace a saved key · optional', exact=True)).to_be_disabled()
@@ -266,13 +324,14 @@ def check_render(output):
                     try:
                         assert application.store.list('jobs') == []
                         contents = json.dumps([application.store.list(kind) for kind in ('drafts', 'reviews')])
-                        for value in ('synthetic-retained-bearer', 'synthetic-retained-access', 'synthetic-retained-secret'):
+                        for value in ('synthetic-azure-buffer', 'synthetic-retained-bearer', 'synthetic-retained-access', 'synthetic-retained-secret'):
                             assert value not in contents, 'A password field entered a persistent form or review'
                     finally:
                         application.close()
                     assert not errors, errors
                     report.write_text(json.dumps({'status': 'passed', 'flows': ['native connection entry point',
-                        'Bedrock disables unsupported workstation keys', 'authentication changes preserve passwords',
+                        'explicit hosted connection setup, hide and reopen', 'provider and endpoint changes isolate password inputs',
+                        'desktop, tablet and narrow setup controls', 'Bedrock disables unsupported workstation keys', 'authentication changes preserve passwords',
                         'only selected credential fields enter the actual review API', 'nonsecret storage', 'narrow review'],
                         'native_effects': 0, 'inference_calls': 0, 'console_errors': errors}, indent=2) + '\n')
                 except Exception:

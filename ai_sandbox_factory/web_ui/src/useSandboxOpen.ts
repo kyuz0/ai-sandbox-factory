@@ -207,11 +207,37 @@ export function useSandboxOpen() {
 				throw new Error(
 					"The editor tab was closed or changed. Use Open editor in Jobs when ready.",
 				);
-			const result = await api<{ url: string }>(
-				`/api/jobs/${job.id}/editor-link`,
-				{},
-				signal,
-			);
+			let result: { url: string };
+			for (;;) {
+				if (!ownsEditorTab(attempt))
+					throw new Error(
+						"The editor tab was closed or changed. Its job remains in Jobs.",
+					);
+				try {
+					result = await api<{ url: string }>(
+						`/api/jobs/${job.id}/editor-link`,
+						{},
+						signal,
+					);
+					break;
+				} catch (reason) {
+					// Explicit lock contention refuses the link before minting a code.
+					// The completed Open job is never submitted again here.
+					if (
+						!(
+							reason instanceof APIError &&
+							reason.status === 409 &&
+							reason.busy
+						)
+					)
+						throw reason;
+					update({
+						busy: true,
+						message: "Waiting for the sandbox to finish opening…",
+					});
+					await wait(signal);
+				}
+			}
 			if (signal.aborted || !ownsEditorTab(attempt))
 				throw new Error(
 					"The editor tab was closed or changed while its link was prepared. Use Open editor in Jobs when ready.",

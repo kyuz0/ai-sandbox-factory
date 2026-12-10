@@ -7,6 +7,7 @@ import {
 	changedCategories,
 	changedForms,
 	display,
+	flatten,
 	withSearchKeyForms,
 } from "./forms";
 import { KeepEditing, LeavePasswords } from "./LeavePasswords";
@@ -20,6 +21,7 @@ import type {
 	Value,
 	Values,
 } from "./types";
+import { useActionError } from "./useActionError";
 import { useFooterSpace } from "./useFooterSpace";
 
 export function ReviewRows({ groups }: { groups: ReviewGroup[] }) {
@@ -166,7 +168,17 @@ export function SettingsView({
 		revision: 0,
 	}));
 	const [saving, setSaving] = useState(false);
-	const [error, setError] = useState("");
+	const [error, setError, errorRef] = useActionError<HTMLDivElement>();
+	const savedControls = flatten(data.controls);
+	const savedHosts = savedControls
+		.find((control) => control.id === "connector:ssh")
+		?.fields.find((field) => field.key === "hosts")?.value;
+	const savedAdvisors = savedControls
+		.find((control) => control.id === "advisors")
+		?.fields.find((field) => field.key === "providers")?.value;
+	const hasSavedSSH = Array.isArray(savedHosts) && savedHosts.length > 0;
+	const hasSavedAdvisors =
+		Array.isArray(savedAdvisors) && savedAdvisors.length > 0;
 	const [saveError, setSaveError] = useState("");
 	const [review, setReview] = useState<Review | null>(null);
 	const [reviewing, setReviewing] = useState(false);
@@ -501,7 +513,12 @@ export function SettingsView({
 					: "Changes stay in your draft until you review and apply them."}
 			</p>
 			{error ? (
-				<div className="error" role="alert">
+				<div
+					className="error action-error"
+					role="alert"
+					ref={errorRef}
+					tabIndex={-1}
+				>
 					{error}
 				</div>
 			) : null}
@@ -625,7 +642,8 @@ export function SettingsView({
 							</div>
 						)}
 						{onServiceSetup &&
-						["communications", "connectors", "advisors"].includes(area) ? (
+						(["communications", "connectors"].includes(area) ||
+							(area === "advisors" && hasSavedAdvisors)) ? (
 							<section
 								className="settings-panel"
 								aria-label="Service sign-in and keys"
@@ -647,12 +665,14 @@ export function SettingsView({
 									) : null}
 									{area === "connectors" ? (
 										<>
-											<button
-												type="button"
-												onClick={() => onServiceSetup("ssh")}
-											>
-												Manage SSH key
-											</button>
+											{hasSavedSSH && (
+												<button
+													type="button"
+													onClick={() => onServiceSetup("ssh")}
+												>
+													Manage SSH key
+												</button>
+											)}
 											<button
 												type="button"
 												onClick={() => onServiceSetup("repositories")}

@@ -14,9 +14,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
 from playwright.sync_api import expect, sync_playwright
 
-from ai_sandbox_factory import manager, operations
+from ai_sandbox_factory import manager, operations, registry
 from ai_sandbox_factory.manager_store import Store
-from manager_geometry import assert_action_groups, assert_page_width, expand_creation_sections, stub_application_update
+from ai_sandbox_factory.sandbox_options import write_json
+from manager_geometry import assert_action_groups, assert_action_error_revealed, assert_page_width, expand_creation_sections, stub_application_update
 
 
 def check(output):
@@ -36,6 +37,14 @@ def check(output):
         final_key = 'synthetic-reentered-defaults-key'
         endpoint = 'https://search.example.test/v1/responses'
         workspace = str(root / 'Workspace parent for shared engineering projects')
+        plugin = root / 'defaults-provider'
+        plugin.mkdir()
+        (plugin / 'adapter.mjs').write_text("export async function run() { return {state:'ready'}; }\n")
+        write_json(plugin / 'provider.json', {'name':'defaults-fixture', 'entry':'adapter.mjs',
+            'description':'Defaults fixture plugin', 'settings':{'region':{'type':'text',
+            'label':'Default plugin region', 'default':'initial-region'}}})
+        registry.add('provider', 'defaults-fixture', str(plugin))
+        operations.save_defaults({'model_providers':{'local':{}, 'defaults-fixture':{'region':'source-region'}}})
         operations.save_web_defaults({'enabled': True, 'providers': {'brave': {}}}, {'brave': previous_key})
         url = manager.start(state)
         cleanup.callback(manager.stop, state)
@@ -80,6 +89,24 @@ def check(output):
                     assert not any(key in browser_data for key in (previous_key, first_key, final_key))
 
                 open_defaults()
+                area('Model Providers')
+                providers = page.get_by_role('table', name='Provider plugins', exact=True)
+                expect(providers.get_by_role('row')).to_have_count(2)
+                expect(providers).to_contain_text('Defaults fixture plugin')
+                expect(page.get_by_label('Default plugin region', exact=True)).to_have_count(0)
+                button('Edit Defaults fixture plugin').click()
+                region = page.get_by_label('Default plugin region', exact=True)
+                expect(region).to_have_value('source-region')
+                for width in (1440,820,390):
+                    page.set_viewport_size({'width':width,'height':1000})
+                    region.scroll_into_view_if_needed()
+                    assert_page_width(page)
+                    assert_action_groups(page)
+                    box = region.bounding_box()
+                    assert box and box['width'] > 0 and box['x'] >= 0 and box['x'] + box['width'] <= width + 1
+                    page.screenshot(path=str(output / f'defaults-selected-provider-{width}.png'))
+                page.set_viewport_size({'width':1440,'height':1000})
+                area('New sandboxes')
                 # The page can still show a different baseline when a saved
                 # draft's original defaults have been restored on the host.
                 starting_memory = operations.load_defaults()['memory']
@@ -126,8 +153,18 @@ def check(output):
                 key.fill(first_key)
                 review = button('Review defaults')
                 expect(review).to_be_enabled()
-                review.click()
-                expect(page.get_by_role('alert')).to_contain_text('changed after this draft')
+                for width in (1440, 820, 390):
+                    page.set_viewport_size({'width': width, 'height': 850})
+                    for attempt in range(2):
+                        page.evaluate('window.scrollTo(0, document.documentElement.scrollHeight)')
+                        with reply('/api/defaults/review'):
+                            review.focus()
+                            review.press('Enter')
+                        expect(page.locator('.action-error')).to_contain_text('changed after this draft')
+                        assert_action_error_revealed(page, page.locator('.action-error'))
+                        expect(key).to_have_value(first_key)
+                    page.screenshot(path=str(output / f'defaults-validation-{width}.png'))
+                page.set_viewport_size({'width': 1440, 'height': 1000})
                 assert not store.list('jobs')
                 original_record = store.get('drafts', original)
                 assert payload(original_record)['search_key_providers'] == ['openai']
@@ -254,6 +291,7 @@ def check(output):
                 settings = operations.load_defaults()
                 search = settings['options']['web_access']
                 assert settings['memory'] == '16g' and settings['workspace_parent'] == workspace
+                assert settings['model_providers']['defaults-fixture'] == {'region':'source-region'}
                 assert search['mode'] == 'openai' and search['providers']['openai']['endpoint'] == endpoint
                 assert operations.default_search_keys(search) == {'brave':previous_key, 'openai':final_key}
                 assert store.get('drafts', original) == original_record

@@ -97,6 +97,7 @@ def check(output):
                 network = category('network-settings')
                 expect(network.get_by_label('Enable Web Search',exact=True)).to_be_enabled()
                 form(names[0], work[0])
+                network.get_by_label('Enable Web Search',exact=True).check()
                 network.get_by_role('button',name='Add provider…').click()
                 network.get_by_role('button',name='Add Brave Search',exact=True).click()
                 provider = network.locator('[data-control="search-provider:brave"]')
@@ -107,6 +108,14 @@ def check(output):
                         for row in response.request.post_data_json.get('sections', []))
                 with page.expect_response(draft_with_key_intent) as saved_key:
                     key_field.fill(secret)
+                network.get_by_label('Enable Web Search',exact=True).uncheck()
+                expect(key_field).to_have_count(0)
+                expect(network.get_by_role('button',name='Add provider…')).to_have_count(0)
+                with page.expect_response(lambda response: response.url.endswith('/api/creation/draft') and any(
+                        row['section'] == 'web-search' and row['values'].get('enabled') is True
+                        for row in response.request.post_data_json.get('sections', []))):
+                    network.get_by_label('Enable Web Search',exact=True).check()
+                expect(key_field).to_have_value(secret)
                 assert saved_key.value.ok, saved_key.value.text()
                 expect(page.get_by_text('Draft saved on this computer',exact=True)).to_be_visible()
                 original = store.get('drafts', saved_key.value.json()['id'])

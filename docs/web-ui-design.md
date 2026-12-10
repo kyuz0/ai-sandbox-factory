@@ -31,6 +31,18 @@ cannot authorize a bypass. Fix a failed gate; do not weaken its assertion.
   tables. Expanded record cards, equal-height tiles and repeated full-detail
   panels are forbidden. Grouped configuration panels are for editing related
   controls, not for displaying each collection record.
+- [ ] **Keep the current decision clear.** Show selected or configured items and
+  the controls needed for the current task. Put other providers, inactive feature
+  configuration, advanced choices and reference text behind a clearly named Add,
+  Configure or disclosure control. Check every view and menu against its terminal
+  counterpart. Opening a group must not expose every unused alternative. Preserve
+  drafts and selections when hiding content; retain required consequences and
+  errors beside the choice that needs them.
+- [ ] **Reveal action errors.** A failed Review or other explicit form action
+  brings its error into view and moves keyboard focus to it, including repeated
+  identical failures. Never leave the only feedback above the viewport. Preserve
+  the draft, the actual diagnostic and a useful next step. Passive refresh and
+  autosave must not repeatedly move focus while the user is editing.
 - [ ] **Make status immediately clear.** Each job and step shows a distinct icon
   and plain-language label, with color as additional information: green check
   **Completed**, progress **Running**, clock **Queued**, red cross **Failed**,
@@ -166,3 +178,8 @@ Factory's compact type and spacing. Action feedback follows
 [Carbon's notification guidance](https://www.carbondesignsystem.com/building-blocks/core/components/notification/guidelines):
 use concise messages, an explicit next action and a dismissal control; retain
 full operation details in Jobs.
+
+Form errors follow the [GOV.UK error-summary guidance](https://design-system.service.gov.uk/components/error-summary/):
+bring the error into view and focus it after an unsuccessful submission, including
+a repeated attempt. Keep optional configuration behind explicit choices, following
+[Carbon's form guidance](https://www.carbondesignsystem.com/building-blocks/core/patterns/forms).

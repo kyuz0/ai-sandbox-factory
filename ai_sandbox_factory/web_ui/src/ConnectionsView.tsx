@@ -5,6 +5,7 @@ import { DraftQueue } from "./draftQueue";
 import { KeepEditing, LeavePasswords } from "./LeavePasswords";
 import { DiscardDialog } from "./SettingsView";
 import type { Draft, Job, Values } from "./types";
+import { useActionError } from "./useActionError";
 import { useFooterSpace } from "./useFooterSpace";
 
 interface Connection {
@@ -63,6 +64,11 @@ const emptyPasswords = {
 	session_token: "",
 };
 type Passwords = typeof emptyPasswords;
+function hasPasswords(entries: Record<string, Passwords>) {
+	return Object.values(entries).some((entry) =>
+		Object.values(entry).some(Boolean),
+	);
+}
 const initialKeys: Values = {
 	provider: "",
 	ref: "",
@@ -95,14 +101,22 @@ export function ConnectionsView({
 	const [data, setData] = useState<Metadata | null>(null);
 	const [values, setValues] = useState<Values>(defaults),
 		snapshot = useRef<Values>(defaults);
-	const [passwords, setPasswords] = useState<Passwords>(emptyPasswords),
-		privateValues = useRef<Passwords>(emptyPasswords);
+	const [editing, setEditing] = useState(false);
+	const [focusField, setFocusField] = useState<"provider" | "endpoint" | null>(
+		null,
+	);
+	const endpointInput = useRef<HTMLInputElement>(null);
+	const providerSelect = useRef<HTMLSelectElement>(null);
+	const [passwordEntries, setPasswordEntries] = useState<
+		Record<string, Passwords>
+	>({});
+	const privateValues = useRef(passwordEntries);
 	const [identity, setIdentity] = useState({ id: newID(), revision: 0 });
 	const generation = useRef("");
 	const [saving, setSaving] = useState(false),
 		[saveError, setSaveError] = useState("");
-	const [error, setError] = useState(""),
-		[busy, setBusy] = useState(false);
+	const [error, setError, errorRef] = useActionError<HTMLParagraphElement>();
+	const [busy, setBusy] = useState(false);
 	const [keys, setKeys] = useState<{ ref: string; label: string }[]>([]),
 		[keyError, setKeyError] = useState("");
 	const [reusableKey, setReusableKey] = useState<boolean | null>(null);
@@ -127,7 +141,7 @@ export function ConnectionsView({
 		admissionPending = useRef(false),
 		invocation = useRef(newID());
 	const catalogueTail = useRef<Promise<void>>(Promise.resolve());
-	const footer = useFooterSpace();
+	const footer = useFooterSpace(editing || Boolean(review), true);
 	const queue = useRef<DraftQueue | null>(null);
 	if (!queue.current)
 		queue.current = new DraftQueue(
@@ -168,10 +182,7 @@ export function ConnectionsView({
 	const writer = queue.current;
 	guard.current = async () => {
 		await writer.flush();
-		if (
-			!submitted.current &&
-			Object.values(privateValues.current).some(Boolean)
-		) {
+		if (!submitted.current && hasPasswords(privateValues.current)) {
 			if (!leave.current) {
 				let resolve!: () => void, reject!: () => void;
 				const promise = new Promise<void>((yes, no) => {
@@ -216,7 +227,7 @@ export function ConnectionsView({
 				writer.pending ||
 				writer.failure ||
 				admissionPending.current ||
-				Object.values(privateValues.current).some(Boolean)
+				hasPasswords(privateValues.current)
 			) {
 				event.preventDefault();
 				event.returnValue = "";
@@ -228,7 +239,7 @@ export function ConnectionsView({
 			live.current = false;
 			window.removeEventListener("beforeunload", protect);
 		};
-	}, [base, writer, managed, expectedInstance]);
+	}, [base, writer, managed, expectedInstance, setError]);
 	const forgetID = forgetJob?.id;
 	useEffect(() => {
 		if (!forgetID) return;
@@ -272,8 +283,35 @@ export function ConnectionsView({
 		region = String(values.region),
 		method = String(values.method);
 	const currentInstance = data?.instance || "";
+	const recipient = JSON.stringify([
+		identity.id,
+		provider,
+		managed
+			? data?.providers.find((row) => row.id === provider)?.endpoint
+			: provider === "azure"
+				? endpoint
+				: provider === "amazon-bedrock"
+					? region
+					: "",
+	]);
+	const passwords = passwordEntries[recipient] || emptyPasswords;
 	useEffect(() => {
-		if (!currentInstance) return;
+		if (!focusField || !editing || busy || review) return;
+		const input =
+			focusField === "endpoint"
+				? endpointInput.current
+				: providerSelect.current;
+		if (input) {
+			input.focus();
+			setFocusField(null);
+		}
+	}, [focusField, editing, busy, review]);
+	function showEditor(field: "provider" | "endpoint" = "provider") {
+		setEditing(true);
+		setFocusField(field);
+	}
+	useEffect(() => {
+		if (!editing || !currentInstance || !provider) return;
 		keyRefresh.current = keyRevision;
 		const revision = keyRevision;
 		let active = true;
@@ -307,6 +345,7 @@ export function ConnectionsView({
 		};
 	}, [
 		base,
+		editing,
 		currentInstance,
 		provider,
 		endpoint,
@@ -321,17 +360,23 @@ export function ConnectionsView({
 		writer.queue([{ section: "connection", values: next }]);
 	}
 	function password(field: keyof Passwords, value: string) {
-		const next = { ...privateValues.current, [field]: value };
+		const next = {
+			...privateValues.current,
+			[recipient]: {
+				...(privateValues.current[recipient] || emptyPasswords),
+				[field]: value,
+			},
+		};
 		privateValues.current = next;
-		setPasswords(next);
+		setPasswordEntries(next);
 	}
 	function finishLeave(confirmed: boolean) {
 		const current = leave.current;
 		leave.current = null;
 		setLeaving(false);
 		if (confirmed) {
-			privateValues.current = emptyPasswords;
-			setPasswords(emptyPasswords);
+			privateValues.current = {};
+			setPasswordEntries({});
 			current?.resolve();
 		} else current?.reject();
 	}
@@ -358,6 +403,7 @@ export function ConnectionsView({
 			);
 			snapshot.current = { ...defaults, ...saved.sections[0].values };
 			setValues(snapshot.current);
+			showEditor();
 			if (asNew)
 				writer.queue([{ section: "connection", values: snapshot.current }]);
 		} catch (reason) {
@@ -374,6 +420,7 @@ export function ConnectionsView({
 			if (!live.current) return;
 			writer.adopt({ id: newID(), revision: 0 });
 			change({ ...initial, ...connection });
+			showEditor();
 		} catch (reason) {
 			if (live.current) setError(String(reason));
 		} finally {
@@ -502,8 +549,8 @@ export function ConnectionsView({
 	function activePasswords(removing = false): Passwords {
 		if (removing || (!iam && snapshot.current.ref)) return emptyPasswords;
 		return iam
-			? { ...privateValues.current, key: "" }
-			: { ...emptyPasswords, key: privateValues.current.key };
+			? { ...passwords, key: "" }
+			: { ...emptyPasswords, key: passwords.key };
 	}
 	return (
 		<div className="settings-page connections-detail">
@@ -559,13 +606,31 @@ export function ConnectionsView({
 				</section>
 			) : null}
 			{error ? (
-				<p role="alert" className="error">
+				<p
+					role="alert"
+					className="error action-error"
+					ref={errorRef}
+					tabIndex={-1}
+				>
 					{error}
 				</p>
 			) : null}
 			{saveError ? (
 				<div role="alert" className="error">
 					<p>{saveError}</p>
+					{!managed && !review && provider !== "azure" && endpoint && (
+						<button
+							type="button"
+							disabled={busy}
+							onClick={() => {
+								setError("");
+								change({ ...snapshot.current, provider: "azure" });
+								showEditor("endpoint");
+							}}
+						>
+							Edit Azure endpoint
+						</button>
+					)}
 					<button type="button" onClick={() => writer.retry()}>
 						Retry saving
 					</button>
@@ -760,356 +825,398 @@ export function ConnectionsView({
 							))}
 						</section>
 					) : null}
-					<fieldset disabled={busy || !data} className="connection-fields">
-						<section className="form-section">
-							<h2>Provider</h2>
-							<div className="field">
-								<label htmlFor="connection-provider">Model provider</label>
-								<select
-									id="connection-provider"
-									value={provider}
-									onChange={(event) =>
-										change({
-											...snapshot.current,
-											provider: event.target.value,
-										})
-									}
-								>
-									{managed && !data?.providers.length ? (
-										<option value="">
-											No local/plugin provider configured
-										</option>
-									) : null}
-									{data?.providers.map((row) => (
-										<option value={row.id} key={row.id}>
-											{row.label}
-										</option>
-									))}
-								</select>
-							</div>
-							{managed ? (
-								<p className="field-help">
-									{data?.providers.find((row) => row.id === provider)
-										?.endpoint ||
-										"Configure a local server or provider plugin in Model Providers first."}
+					{data && (
+						<div className="form-section">
+							{!managed && !data.connections.length && (
+								<p>No hosted providers connected.</p>
+							)}
+							{managed && !data.providers.length && !editing ? (
+								<p>
+									Configure a local server or provider plugin in Model Providers
+									to assign a key.
 								</p>
-							) : null}
-							{!managed && (provider === "azure" || endpoint) ? (
+							) : (
+								<button
+									type="button"
+									disabled={busy}
+									aria-expanded={editing}
+									onClick={() => (editing ? setEditing(false) : showEditor())}
+								>
+									{editing
+										? "Hide setup"
+										: managed
+											? "Assign key…"
+											: "Connect hosted provider…"}
+								</button>
+							)}
+						</div>
+					)}
+					{editing && (
+						<fieldset disabled={busy || !data} className="connection-fields">
+							<section className="form-section">
+								<h2>Provider</h2>
 								<div className="field">
-									<label htmlFor="connection-endpoint">
-										Azure / Foundry endpoint
-									</label>
-									<input
-										id="connection-endpoint"
-										value={endpoint}
+									<label htmlFor="connection-provider">Model provider</label>
+									<select
+										id="connection-provider"
+										ref={providerSelect}
+										value={provider}
 										onChange={(event) =>
 											change({
 												...snapshot.current,
-												endpoint: event.target.value,
+												provider: event.target.value,
 											})
 										}
-									/>
-									<p className="field-help">
-										Use the HTTPS inference endpoint without credentials or a
-										query string. An incomplete endpoint stays in this tab until
-										it is valid and saved.
-									</p>
-								</div>
-							) : null}
-							{!managed && provider === "amazon-bedrock" ? (
-								<>
-									<div className="field">
-										<label htmlFor="connection-region">AWS region</label>
-										<input
-											id="connection-region"
-											value={region}
-											onChange={(event) =>
-												change({
-													...snapshot.current,
-													region: event.target.value,
-												})
-											}
-										/>
-									</div>
-									<div className="field">
-										<label htmlFor="connection-method">
-											AWS authentication
-										</label>
-										<select
-											id="connection-method"
-											value={method}
-											onChange={(event) =>
-												change({
-													...snapshot.current,
-													method: event.target.value,
-												})
-											}
-										>
-											<option value="bearer">Bedrock bearer token</option>
-											<option value="iam">AWS access keys</option>
-										</select>
-									</div>
-								</>
-							) : null}
-						</section>
-						<section className="form-section">
-							<h2>Credentials</h2>
-							<p className="field-help">
-								Password fields stay in this form and are never saved in drafts.{" "}
-								{managed
-									? "Choose an endpoint-matched saved key or enter a new API key."
-									: "Leave them empty to keep an assigned credential when the connection is unchanged."}
-							</p>
-							{managed ? (
-								<div className="field">
-									<label className="check-choice">
-										<input
-											type="checkbox"
-											checked={values.refresh !== "no"}
-											onChange={(event) =>
-												change({
-													...snapshot.current,
-													refresh: event.target.checked ? "yes" : "no",
-												})
-											}
-										/>
-										<span>
-											Refresh the catalogue when connecting this provider’s
-											first key
-										</span>
-									</label>
-								</div>
-							) : null}
-							{Object.values(passwords).some(Boolean) ? (
-								<div className="notice">
-									<p>
-										Entered credentials remain in this form, including fields
-										for another authentication method. Only the selected
-										credential source is used.
-									</p>
-									<button
-										type="button"
-										onClick={() => {
-											privateValues.current = emptyPasswords;
-											setPasswords(emptyPasswords);
-										}}
 									>
-										{managed
-											? "Clear entered API key"
-											: "Clear entered API key and AWS credentials"}
-									</button>
-								</div>
-							) : null}
-							{keyError ? (
-								<p role="alert" className="error">
-									{keyError}
-								</p>
-							) : null}
-							{reusableKey === false && !iam ? (
-								<p className="field-help">
-									This authentication method uses a sandbox-only key. Saving a
-									reusable key on this computer is not supported.
-								</p>
-							) : null}
-							{iam ? (
-								(
-									[
-										["access_key", "AWS access key ID"],
-										["secret_key", "AWS secret access key"],
-										["session_token", "AWS session token · optional"],
-									] as const
-								).map(([field, label]) => (
-									<div className="field" key={field}>
-										<label htmlFor={`connection-${field}`}>{label}</label>
-										<input
-											id={`connection-${field}`}
-											type="password"
-											autoComplete="off"
-											value={passwords[field]}
-											onChange={(event) => password(field, event.target.value)}
-										/>
-									</div>
-								))
-							) : (
-								<>
-									<div className="field">
-										<label htmlFor="connection-key-ref">API key source</label>
-										<select
-											id="connection-key-ref"
-											value={String(values.ref)}
-											onChange={(event) =>
-												change({ ...snapshot.current, ref: event.target.value })
-											}
-										>
+										{managed && !data?.providers.length ? (
 											<option value="">
-												{managed
-													? "Enter a new API key"
-													: "Enter a key or keep the assigned key"}
+												No local/plugin provider configured
 											</option>
-											{keys.map((row) => (
-												<option value={row.ref} key={row.ref}>
-													{row.label}
-												</option>
-											))}
-											{values.ref &&
-											!keys.some((row) => row.ref === values.ref) ? (
-												<option value={String(values.ref)}>
-													Saved choice unavailable for this endpoint
-												</option>
-											) : null}
-										</select>
-									</div>
+										) : null}
+										{data?.providers.map((row) => (
+											<option value={row.id} key={row.id}>
+												{row.label}
+											</option>
+										))}
+									</select>
+								</div>
+								{managed ? (
+									<p className="field-help">
+										{data?.providers.find((row) => row.id === provider)
+											?.endpoint ||
+											"Configure a local server or provider plugin in Model Providers first."}
+									</p>
+								) : null}
+								{!managed && provider === "azure" ? (
 									<div className="field">
-										<label htmlFor="connection-api-key">
-											API key or bearer token
+										<label htmlFor="connection-endpoint">
+											Azure / Foundry endpoint
 										</label>
 										<input
-											id="connection-api-key"
-											type="password"
-											autoComplete="off"
-											value={passwords.key}
-											onChange={(event) => password("key", event.target.value)}
-										/>
-									</div>
-									<div className="field">
-										<label htmlFor="connection-key-label">
-											Save entered key on this computer as · optional
-										</label>
-										<input
-											id="connection-key-label"
-											disabled={reusableKey !== true}
-											value={String(values.label)}
+											id="connection-endpoint"
+											ref={endpointInput}
+											value={endpoint}
 											onChange={(event) =>
 												change({
 													...snapshot.current,
-													label: event.target.value,
+													endpoint: event.target.value,
 												})
 											}
 										/>
 										<p className="field-help">
-											A name saves the entered key in the system credential
-											store for reuse with this provider and endpoint. Leave
-											empty to use it only in this sandbox.
+											Use the HTTPS inference endpoint without credentials or a
+											query string. An incomplete endpoint stays in this tab
+											until it is valid and saved.
 										</p>
 									</div>
+								) : null}
+								{!managed && provider === "amazon-bedrock" ? (
+									<>
+										<div className="field">
+											<label htmlFor="connection-region">AWS region</label>
+											<input
+												id="connection-region"
+												value={region}
+												onChange={(event) =>
+													change({
+														...snapshot.current,
+														region: event.target.value,
+													})
+												}
+											/>
+										</div>
+										<div className="field">
+											<label htmlFor="connection-method">
+												AWS authentication
+											</label>
+											<select
+												id="connection-method"
+												value={method}
+												onChange={(event) =>
+													change({
+														...snapshot.current,
+														method: event.target.value,
+													})
+												}
+											>
+												<option value="bearer">Bedrock bearer token</option>
+												<option value="iam">AWS access keys</option>
+											</select>
+										</div>
+									</>
+								) : null}
+							</section>
+							<section className="form-section">
+								<h2>Credentials</h2>
+								<p className="field-help">
+									Password fields stay in this form and are never saved in
+									drafts.{" "}
+									{managed
+										? "Choose an endpoint-matched saved key or enter a new API key."
+										: "Leave them empty to keep an assigned credential when the connection is unchanged."}
+								</p>
+								{managed ? (
 									<div className="field">
-										<label htmlFor="connection-key-replace">
-											Replace a saved key · optional
+										<label className="check-choice">
+											<input
+												type="checkbox"
+												checked={values.refresh !== "no"}
+												onChange={(event) =>
+													change({
+														...snapshot.current,
+														refresh: event.target.checked ? "yes" : "no",
+													})
+												}
+											/>
+											<span>
+												Refresh the catalogue when connecting this provider’s
+												first key
+											</span>
 										</label>
-										<select
-											id="connection-key-replace"
-											disabled={reusableKey !== true}
-											value={String(values.replace)}
-											onChange={(event) =>
-												change({
-													...snapshot.current,
-													replace: event.target.value,
-												})
-											}
+									</div>
+								) : null}
+								{hasPasswords(passwordEntries) ? (
+									<div className="notice">
+										<p>
+											Entered credentials stay with their provider and endpoint
+											in this tab. Only the selected authentication method is
+											used.
+										</p>
+										<button
+											type="button"
+											onClick={() => {
+												privateValues.current = {};
+												setPasswordEntries({});
+											}}
 										>
-											<option value="">Save as a separate key</option>
-											{keys.map((row) => (
-												<option value={row.ref} key={row.ref}>
-													{row.label}
-												</option>
-											))}
-											{values.replace &&
-											!keys.some((row) => row.ref === values.replace) ? (
-												<option value={String(values.replace)}>
-													Saved replacement unavailable for this endpoint
-												</option>
-											) : null}
-										</select>
-										<p className="field-help">
-											Other sandbox connections keep their currently assigned
-											credentials.
-										</p>
+											{managed
+												? "Clear entered API key"
+												: "Clear entered API key and AWS credentials"}
+										</button>
 									</div>
-								</>
-							)}
-						</section>
-					</fieldset>
+								) : null}
+								{keyError ? (
+									<p role="alert" className="error">
+										{keyError}
+									</p>
+								) : null}
+								{reusableKey === false && !iam ? (
+									<p className="field-help">
+										This authentication method uses a sandbox-only key. Saving a
+										reusable key on this computer is not supported.
+									</p>
+								) : null}
+								{iam ? (
+									(
+										[
+											["access_key", "AWS access key ID"],
+											["secret_key", "AWS secret access key"],
+											["session_token", "AWS session token · optional"],
+										] as const
+									).map(([field, label]) => (
+										<div className="field" key={field}>
+											<label htmlFor={`connection-${field}`}>{label}</label>
+											<input
+												id={`connection-${field}`}
+												type="password"
+												autoComplete="off"
+												value={passwords[field]}
+												onChange={(event) =>
+													password(field, event.target.value)
+												}
+											/>
+										</div>
+									))
+								) : (
+									<>
+										<div className="field">
+											<label htmlFor="connection-key-ref">API key source</label>
+											<select
+												id="connection-key-ref"
+												value={String(values.ref)}
+												onChange={(event) =>
+													change({
+														...snapshot.current,
+														ref: event.target.value,
+													})
+												}
+											>
+												<option value="">
+													{managed
+														? "Enter a new API key"
+														: "Enter a key or keep the assigned key"}
+												</option>
+												{keys.map((row) => (
+													<option value={row.ref} key={row.ref}>
+														{row.label}
+													</option>
+												))}
+												{values.ref &&
+												!keys.some((row) => row.ref === values.ref) ? (
+													<option value={String(values.ref)}>
+														Saved choice unavailable for this endpoint
+													</option>
+												) : null}
+											</select>
+										</div>
+										<div className="field">
+											<label htmlFor="connection-api-key">
+												API key or bearer token
+											</label>
+											<input
+												id="connection-api-key"
+												type="password"
+												autoComplete="off"
+												value={passwords.key}
+												onChange={(event) =>
+													password("key", event.target.value)
+												}
+											/>
+										</div>
+										<div className="field">
+											<label htmlFor="connection-key-label">
+												Save entered key on this computer as · optional
+											</label>
+											<input
+												id="connection-key-label"
+												disabled={reusableKey !== true}
+												value={String(values.label)}
+												onChange={(event) =>
+													change({
+														...snapshot.current,
+														label: event.target.value,
+													})
+												}
+											/>
+											<p className="field-help">
+												A name saves the entered key in the system credential
+												store for reuse with this provider and endpoint. Leave
+												empty to use it only in this sandbox.
+											</p>
+										</div>
+										<div className="field">
+											<label htmlFor="connection-key-replace">
+												Replace a saved key · optional
+											</label>
+											<select
+												id="connection-key-replace"
+												disabled={reusableKey !== true}
+												value={String(values.replace)}
+												onChange={(event) =>
+													change({
+														...snapshot.current,
+														replace: event.target.value,
+													})
+												}
+											>
+												<option value="">Save as a separate key</option>
+												{keys.map((row) => (
+													<option value={row.ref} key={row.ref}>
+														{row.label}
+													</option>
+												))}
+												{values.replace &&
+												!keys.some((row) => row.ref === values.replace) ? (
+													<option value={String(values.replace)}>
+														Saved replacement unavailable for this endpoint
+													</option>
+												) : null}
+											</select>
+											<p className="field-help">
+												Other sandbox connections keep their currently assigned
+												credentials.
+											</p>
+										</div>
+									</>
+								)}
+							</section>
+						</fieldset>
+					)}
 				</>
 			)}
-			<footer ref={footer} className="draft-footer lifecycle-actions">
-				<span>
-					{saving
-						? "Saving connection draft…"
-						: identity.revision
-							? "Connection draft saved"
-							: "Password fields are not saved in drafts"}
-				</span>
-				{review ? (
-					<>
-						<button
-							type="button"
-							disabled={busy || admissionPending.current}
-							onClick={() => setReview(null)}
-						>
-							Back to editing
-						</button>
-						<button
-							type="button"
-							className={review.confirmation ? "danger" : "primary"}
-							disabled={busy || confirmation !== review.confirmation}
-							onClick={() => void apply()}
-						>
-							{busy
-								? "Submitting…"
-								: admissionPending.current
-									? "Retry submission"
-									: review.confirmation
-										? review.action === "forget"
-											? "Forget saved key"
+			{(editing || review) && (
+				<footer ref={footer} className="draft-footer lifecycle-actions">
+					<span>
+						{saving
+							? "Saving connection draft…"
+							: identity.revision
+								? "Connection draft saved"
+								: "Password fields are not saved in drafts"}
+					</span>
+					{review ? (
+						<>
+							<button
+								type="button"
+								disabled={busy || admissionPending.current}
+								onClick={() => setReview(null)}
+							>
+								Back to editing
+							</button>
+							<button
+								type="button"
+								className={review.confirmation ? "danger" : "primary"}
+								disabled={busy || confirmation !== review.confirmation}
+								onClick={() => void apply()}
+							>
+								{busy
+									? "Submitting…"
+									: admissionPending.current
+										? "Retry submission"
+										: review.confirmation
+											? review.action === "forget"
+												? "Forget saved key"
+												: managed
+													? "Disconnect key"
+													: "Remove connection"
 											: managed
-												? "Disconnect key"
-												: "Remove connection"
-										: managed
-											? review.action === "remember"
-												? "Save workstation key"
-												: "Assign key"
-											: "Save connection"}
-						</button>
-					</>
-				) : (
-					<>
-						<button type="button" disabled={busy} onClick={onBack}>
-							Back
-						</button>
-						{managed ? (
+												? review.action === "remember"
+													? "Save workstation key"
+													: "Assign key"
+												: "Save connection"}
+							</button>
+						</>
+					) : (
+						<>
+							<button type="button" disabled={busy} onClick={onBack}>
+								Back
+							</button>
+							{managed ? (
+								<button
+									type="button"
+									disabled={busy || !provider || !values.label || !!values.ref}
+									onClick={() => void preview("remember")}
+								>
+									Review save on this computer
+								</button>
+							) : null}
+							{managed ||
+							data?.connections.some((row) => row.provider === provider) ? (
+								<button
+									type="button"
+									disabled={busy || !provider}
+									onClick={() =>
+										void preview(managed ? "disconnect" : "remove")
+									}
+								>
+									{managed ? "Review disconnection" : "Review removal"}
+								</button>
+							) : null}
 							<button
 								type="button"
-								disabled={busy || !provider || !values.label || !!values.ref}
-								onClick={() => void preview("remember")}
+								className="primary"
+								disabled={busy || !data || (managed && !provider)}
+								onClick={() => void preview(managed ? "assign" : "save")}
 							>
-								Review save on this computer
+								{busy
+									? "Preparing review…"
+									: managed
+										? "Review assignment"
+										: "Review connection"}
 							</button>
-						) : null}
-						{managed ||
-						data?.connections.some((row) => row.provider === provider) ? (
-							<button
-								type="button"
-								disabled={busy || !provider}
-								onClick={() => void preview(managed ? "disconnect" : "remove")}
-							>
-								{managed ? "Review disconnection" : "Review removal"}
-							</button>
-						) : null}
-						<button
-							type="button"
-							className="primary"
-							disabled={busy || !data || (managed && !provider)}
-							onClick={() => void preview(managed ? "assign" : "save")}
-						>
-							{busy
-								? "Preparing review…"
-								: managed
-									? "Review assignment"
-									: "Review connection"}
-						</button>
-					</>
-				)}
-			</footer>
+						</>
+					)}
+				</footer>
+			)}
 			{discard ? (
 				<DiscardDialog
 					name={name}

@@ -398,6 +398,13 @@
 	border-color: #e48e80;
 	color: #ffd4cd;
 }
+:where(.action-error) {
+	scroll-margin-block: 24px;
+}
+:where(.action-error:focus) {
+	outline: 2px solid var(--brand-gold);
+	outline-offset: 3px;
+}
 :where(.error button),
 :where(.notice button) {
 	margin-left: auto;
@@ -586,6 +593,17 @@
 }
 :where(.connections-detail .form-section) {
 	margin-top: 32px;
+}
+:where(.connections-detail .notice, .connections-detail > div.error) {
+	flex-wrap: wrap;
+}
+:where(
+	.connections-detail .notice button,
+	.connections-detail > div.error button
+) {
+	margin-left: 0;
+	max-width: 100%;
+	white-space: normal;
 }
 :where(.connection-fields) {
 	border: 0;

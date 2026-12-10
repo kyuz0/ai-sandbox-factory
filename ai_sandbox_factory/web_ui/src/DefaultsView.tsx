@@ -21,6 +21,7 @@ import { changedForms, flatten, withSearchKeyForms } from "./forms";
 import { KeepEditing, LeavePasswords } from "./LeavePasswords";
 import { DiscardDialog, ReviewRows } from "./SettingsView";
 import type { Control, Draft, Form, Job, Review, Value, Values } from "./types";
+import { useActionError } from "./useActionError";
 import { useFooterSpace } from "./useFooterSpace";
 
 interface Receipt {
@@ -58,7 +59,7 @@ export function DefaultsView({
 	const privateKeys = useRef<Record<string, string>>({});
 	const [keyIntent, setKeyIntent] = useState<string[]>([]);
 	const keyProviders = useRef<string[]>([]);
-	const [error, setError] = useState("");
+	const [error, setError, errorRef] = useActionError<HTMLParagraphElement>();
 	const [saveError, setSaveError] = useState("");
 	const [saving, setSaving] = useState(false);
 	const [busy, setBusy] = useState(false);
@@ -160,7 +161,7 @@ export function DefaultsView({
 				if (live.current && request === owner.current) setBusy(false);
 			}
 		},
-		[writer, guard],
+		[writer, guard, setError],
 	);
 	useEffect(() => {
 		live.current = true;
@@ -485,7 +486,12 @@ export function DefaultsView({
 				settings.
 			</p>
 			{error ? (
-				<p className="error" role="alert">
+				<p
+					className="error action-error"
+					role="alert"
+					ref={errorRef}
+					tabIndex={-1}
+				>
 					{error}
 				</p>
 			) : null}

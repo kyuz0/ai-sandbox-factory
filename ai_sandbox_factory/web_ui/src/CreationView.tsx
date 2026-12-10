@@ -24,6 +24,7 @@ import { KeepEditing, LeavePasswords } from "./LeavePasswords";
 import { DiscardDialog } from "./SettingsView";
 import { orderCreationGroups } from "./settingsCategories";
 import type { Control, Draft, Field, Form, Job, Values } from "./types";
+import { useActionError } from "./useActionError";
 import { useFooterSpace } from "./useFooterSpace";
 
 interface Profile {
@@ -102,6 +103,8 @@ export function CreationView({
 	const epoch = useRef(0);
 	const [loadingChoices, setLoadingChoices] = useState(false);
 	const [choiceIssue, setChoiceIssue] = useState("");
+	const pendingSelection = useRef<Promise<void> | null>(null);
+	const [selecting, setSelecting] = useState(false);
 	const [leaving, setLeaving] = useState(false);
 	const leave = useRef<{
 		promise: Promise<void>;
@@ -112,8 +115,9 @@ export function CreationView({
 	const [identity, setIdentity] = useState({ id: newID(), revision: 0 });
 	const [saving, setSaving] = useState(false);
 	const [saveError, setSaveError] = useState("");
-	const [error, setError] = useState("");
-	const [busy, setBusy] = useState(false);
+	const [error, setError, errorRef] = useActionError<HTMLParagraphElement>();
+	const [working, setBusy] = useState(false);
+	const busy = working || selecting;
 	const [review, setReview] = useState<Review | null>(null);
 	const [submission, setSubmission] = useState<CreationSubmission | null>(null);
 	const [stale, setStale] = useState(false);
@@ -171,6 +175,7 @@ export function CreationView({
 		await leave.current.promise;
 	}
 	guard.current = async () => {
+		while (pendingSelection.current) await pendingSelection.current;
 		await writer.flush();
 		await confirmLeaveKeys();
 	};
@@ -348,6 +353,7 @@ export function CreationView({
 			});
 		function protect(event: BeforeUnloadEvent) {
 			if (
+				pendingSelection.current ||
 				writer.pending ||
 				writer.failure ||
 				Object.keys(privateKeys.current).length ||
@@ -365,27 +371,44 @@ export function CreationView({
 			live.current = false;
 			window.removeEventListener("beforeunload", protect);
 		};
-	}, [source, writer]);
-	async function change(key: string, value: Values[string]) {
-		if (key === "profile" || key === "primary_agent" || key === "editor") {
-			const draftID = writer.identity.id;
-			try {
-				await writer.flush();
-				if (!live.current || writer.identity.id !== draftID) return;
-				if (key !== "editor") await confirmLeaveKeys();
-			} catch (reason) {
-				if (!(reason instanceof KeepEditing) && live.current)
-					setError(String(reason));
-				return;
-			}
-			if (!live.current) return;
+	}, [source, writer, setError]);
+	function change(key: string, value: Values[string]) {
+		if (key !== "profile" && key !== "primary_agent" && key !== "editor") {
+			saveChoice(key, value);
+			return;
 		}
+		const draftID = writer.identity.id;
+		const previous = pendingSelection.current;
+		setSelecting(true);
+		const selected = (async () => {
+			if (previous) await previous;
+			await writer.flush();
+			if (!live.current || writer.identity.id !== draftID) return;
+			if (key !== "editor") await confirmLeaveKeys();
+			if (!live.current || writer.identity.id !== draftID) return;
+			saveChoice(key, value);
+			void reloadControls(snapshot.current, draftID);
+		})().catch((reason) => {
+			if (
+				!(reason instanceof KeepEditing) &&
+				live.current &&
+				writer.identity.id === draftID
+			)
+				setError(String(reason));
+		});
+		pendingSelection.current = selected;
+		void selected.then(() => {
+			if (pendingSelection.current === selected) {
+				pendingSelection.current = null;
+				if (live.current) setSelecting(false);
+			}
+		});
+	}
+	function saveChoice(key: string, value: Values[string]) {
 		const next = { ...snapshot.current, [key]: value };
 		snapshot.current = next;
 		setValues(next);
 		writer.queue(forms());
-		if (key === "profile" || key === "primary_agent" || key === "editor")
-			void reloadControls(next, writer.identity.id);
 	}
 	function pickArchive(path: string) {
 		snapshot.current = {
@@ -962,7 +985,7 @@ export function CreationView({
 						} as Field,
 					],
 				},
-				...(values.primary_agent === "pi" || values.local_model_ports
+				...(values.primary_agent === "pi"
 					? [
 							{
 								id: "models",
@@ -1010,6 +1033,46 @@ export function CreationView({
 		sourceGroups,
 		String(values.primary_agent || "pi"),
 	);
+	const visibleSubcontrols = subcontrols
+		.filter(
+			(control) =>
+				control.id !== "destinations" || values.network === "allowlist",
+		)
+		.map((control) =>
+			control.id === "features" && values.browser
+				? {
+						...control,
+						fields: control.fields.map((field) =>
+							field.depends === "browser" ? { ...field, depends: "" } : field,
+						),
+					}
+				: control,
+		);
+	const categorySummary = (group: (typeof groups)[number]) => {
+		const parts = group.fields.length
+			? [groupSummary(group.fields, values)]
+			: [];
+		for (const control of visibleSubcontrols.filter(
+			(item) => item.category === group.id,
+		)) {
+			if (control.action === "choose-creation-provider") {
+				for (const child of control.children || []) {
+					const enabled =
+						displayedEdits[child.id]?.enabled ??
+						child.fields.find((field) => field.key === "enabled")?.value;
+					if (enabled) parts.push(child.label);
+				}
+			} else if (control.fields.length) {
+				parts.push(
+					groupSummary(control.fields, displayedEdits[control.id] || {}),
+				);
+			}
+		}
+		return (
+			parts.filter((part) => part !== "Not configured").join(" · ") ||
+			"Not configured"
+		);
+	};
 	return (
 		<div className="settings-page creation-detail">
 			<button
@@ -1041,7 +1104,12 @@ export function CreationView({
 								: "Choose your workspace, coding agent and container setup."}
 			</p>
 			{error ? (
-				<p role="alert" className="error">
+				<p
+					role="alert"
+					className="error action-error"
+					ref={errorRef}
+					tabIndex={-1}
+				>
 					{error}
 				</p>
 			) : null}
@@ -1261,36 +1329,56 @@ export function CreationView({
 							>
 								<summary>
 									<h2>{group.label}</h2>
-									<span>
-										{groupSummary(
-											[
-												...group.fields,
-												...subcontrols
-													.filter((c) => c.category === group.id)
-													.flatMap((c) =>
-														c.fields.map((f) => ({
-															...f,
-															value: displayedEdits[c.id]?.[f.key] ?? f.value,
-														})),
-													),
-											],
-											values,
-										)}
-									</span>
+									<span>{categorySummary(group)}</span>
 								</summary>
-								<ControlFields
-									showHeading={false}
-									control={{
-										id: group.label,
-										category: "creation",
-										label: group.label,
-										description: group.description,
-										fields: group.fields,
-										prompt_previews: group.prompt_previews,
-									}}
-									edits={{ [group.label]: values }}
-									onChange={(_section, key, value) => change(key, value)}
-								/>
+								{group.id === "models" ? (
+									<details
+										className="expand-group"
+										data-local-model-server
+										open={
+											expanded.localModelServer ??
+											Boolean(values.local_model_ports)
+										}
+										onToggle={(event) => {
+											const open = event.currentTarget.open;
+											setExpanded((current) =>
+												current.localModelServer === open
+													? current
+													: { ...current, localModelServer: open },
+											);
+										}}
+									>
+										<summary>
+											Local model server ·{" "}
+											{String(values.local_model_ports || "Not configured")}
+										</summary>
+										<ControlFields
+											showHeading={false}
+											control={{
+												id: group.label,
+												category: "creation",
+												label: group.label,
+												fields: group.fields,
+											}}
+											edits={{ [group.label]: values }}
+											onChange={(_section, key, value) => change(key, value)}
+										/>
+									</details>
+								) : (
+									<ControlFields
+										showHeading={false}
+										control={{
+											id: group.label,
+											category: "creation",
+											label: group.label,
+											description: group.description,
+											fields: group.fields,
+											prompt_previews: group.prompt_previews,
+										}}
+										edits={{ [group.label]: values }}
+										onChange={(_section, key, value) => change(key, value)}
+									/>
+								)}
 								{(group.id === "models" || group.id === "connectors") && (
 									<button
 										type="button"
@@ -1307,29 +1395,13 @@ export function CreationView({
 								)}
 								{!loadingChoices &&
 									!choiceIssue &&
-									subcontrols
-										.filter(
-											(c) =>
-												c.category === group.id &&
-												(c.id !== "destinations" ||
-													values.network === "allowlist"),
-										)
+									visibleSubcontrols
+										.filter((c) => c.category === group.id)
 										.map((c) => (
 											<ControlFields
 												key={c.id}
 												showHeading={c.label !== group.label}
-												control={
-													c.id === "features" && values.browser
-														? {
-																...c,
-																fields: c.fields.map((f) =>
-																	f.depends === "browser"
-																		? { ...f, depends: "" }
-																		: f,
-																),
-															}
-														: c
-												}
+												control={c}
 												edits={displayedEdits}
 												onChange={changeChoice}
 											/>

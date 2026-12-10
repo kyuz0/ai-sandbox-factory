@@ -138,9 +138,11 @@ def validate_choice(application, name, config, values, action):
                   if row['id'] == values.get('model') and row['provider'] == values.get('provider')), None)
     if model is None:
         raise ValueError('The selected model is no longer in this source’s catalogue. Refresh the list and review a current choice.')
-    if values.get('deployment') and source['provider'] != 'azure' or values.get('profile_id') and source['provider'] != 'amazon-bedrock':
+    azure = source['kind'] == 'hosted' and source['provider'] == 'azure'
+    bedrock = source['kind'] == 'hosted' and source['provider'] == 'amazon-bedrock'
+    if values.get('deployment') and not azure or values.get('profile_id') and not bedrock:
         raise ValueError('Deployment names apply only to Azure; inference profile IDs apply only to AWS Bedrock. Clear those fields for this source.')
-    if source['provider'] == 'azure' and not values.get('deployment'):
+    if azure and not values.get('deployment'):
         raise ValueError('Enter the Azure deployment name for the selected model before reviewing it.')
     return source, model
 
@@ -161,6 +163,14 @@ def preview(application, name, body, session):
         values = safe_values(sections[0]['values'])
         if body['action'] in ('refresh', 'configure'):
             values = {'source': values.get('source', '')}
+        else:
+            selected = source_choice(config, values.get('source'))
+            # Keep other sources' typed values in the draft, while reviewing
+            # only the routing fields used by this selected connection.
+            if selected['kind'] != 'hosted' or selected['provider'] != 'azure':
+                values['deployment'] = ''
+            if selected['kind'] != 'hosted' or selected['provider'] != 'amazon-bedrock':
+                values['profile_id'] = ''
         source, model = validate_choice(application, name, config, values, body['action'])
         expected = application.service.current_model(name) if body['action'] == 'select' else None
         key = secrets.token_hex(16)

@@ -109,9 +109,14 @@ def metadata(application):
         values = safe_values({'kind': 'prompt', 'action': 'update', 'key': key, **value})
         packages.append({'kind': 'prompt', 'name': value['name'], 'description': value['text'][:160] + ('…' if len(value['text']) > 160 else ''), 'builtin': False,
                          'values': values, 'remove_values': {**values, 'action': 'remove'}})
-    return {'packages': packages, 'drafts': [{key: row[key] for key in ('id', 'revision', 'updated')}
-        | {'label': title(row['sections'][0]['values'])}
-        for row in application.store.list('drafts') if row['name'] == NAMESPACE and row['sections'][0]['values'].get('kind') not in ('skill', 'aws')]}
+    drafts = []
+    for row in application.store.list('drafts'):
+        if row['name'] == NAMESPACE:
+            values = row['sections'][0]['values']
+            if values['kind'] not in ('skill', 'aws'):
+                drafts.append({key: row[key] for key in ('id', 'revision', 'updated')}
+                              | {'kind': values['kind'], 'label': title(values)})
+    return {'packages': packages, 'drafts': drafts}
 
 
 def save_draft(application, body):

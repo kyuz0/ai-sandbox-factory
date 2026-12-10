@@ -14,10 +14,45 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from manager_geometry import expand_creation_sections
+from manager_geometry import expand_creation_sections, stub_application_update
 from ai_sandbox_factory import inference, manager, manager_application, operation_locks, operations, registry, sandbox
 from ai_sandbox_factory.sandbox_options import write_json
 from local_model_keys import model_server
+
+
+def check_editor_selection_before_review(page, name):
+    from playwright.sync_api import expect
+    editor = page.get_by_role('combobox', name='Editor', exact=True)
+    review = page.get_by_role('button', name='Review sandbox', exact=True)
+    expect(editor).to_have_value('browser')
+    expect(page.get_by_text('Draft saved on this computer', exact=True)).to_be_visible()
+    held_save, held_choices = [], []
+    page.route('**/api/creation/draft', lambda route: held_save.append(route), times=1)
+    page.route('**/api/creation/choices', lambda route: held_choices.append(route), times=1)
+    with page.expect_request(lambda r: r.url.endswith('/api/creation/draft') and r.post_data_json['values']['name'] == name):
+        page.get_by_role('textbox', name='Sandbox name', exact=True).fill(name)
+    editor.select_option('pi')
+    expect(review).to_be_disabled()
+    assert len(held_save) == 1
+    with page.expect_request(lambda r: r.url.endswith('/api/creation/choices') and r.post_data_json['values']['editor'] == 'pi'):
+        held_save[0].continue_()
+    expect(page.get_by_text('Loading choices for this coding agent and profile…', exact=True)).to_be_visible()
+    expect(review).to_be_disabled()
+    assert len(held_choices) == 1
+    held_choices[0].continue_()
+    with page.expect_response(lambda r: r.url.endswith('/api/creation/review')) as reviewed:
+        review.click()
+    assert reviewed.value.ok, reviewed.value.text()
+    assert [('Editor', 'Pi CLI')] == [
+        (row['label'], row['value']) for group in reviewed.value.json()['groups']
+        for row in group['rows'] if row['label'] == 'Editor'
+    ]
+    expect(page.get_by_text('Pi CLI', exact=True)).to_be_visible()
+    page.get_by_role('button', name='Back to editing', exact=True).click()
+    with page.expect_response(lambda r: r.url.endswith('/api/creation/choices') and r.request.post_data_json['values']['editor'] == 'browser') as restored:
+        editor.select_option('browser')
+    assert restored.value.ok, restored.value.text()
+    expect(editor).to_have_value('browser')
 
 
 def check(output):
@@ -77,13 +112,14 @@ def check(output):
             errors = []
             page.on('pageerror', lambda error: errors.append(str(error)))
             try:
+                stub_application_update(page)
                 page.goto(url)
                 page.get_by_role('button', name='New sandbox', exact=True).click()
                 expand_creation_sections(page)
-                for label, value in (('Sandbox name', name),
+                for label, value in (('Sandbox name', name + '-draft'),
                                      ('Memory limit', '4g'), ('Host-local model ports', '')):
                     page.get_by_label(label, exact=True).fill(value)
-                page.get_by_role('button', name='Browse workspace folder…', exact=True).click()
+                page.get_by_role('button', name='Browse for Workspace folder', exact=True).click()
                 page.get_by_label('Folder path', exact=True).fill(str(workspace))
                 with page.expect_response(lambda response: response.url.endswith('/api/folders/list') and response.request.post_data_json.get('path') == str(workspace)) as listed:
                     page.get_by_role('button', name='Go', exact=True).click()
@@ -98,8 +134,17 @@ def check(output):
                 expect(grant.get_by_role('switch', name='Read-only', exact=True)).to_be_checked()
                 for label, value in (('Coding agent', 'pi'), ('Container profile', 'base'), ('Container engine', 'podman'),
                                      ('Image setup', 'prebuilt'), ('Network mode', 'allowlist'), ('Editor', 'browser')):
-                    page.get_by_label(label, exact=True).select_option(value)
+                    control = page.get_by_role('combobox', name=label, exact=True)
+                    if control.input_value() != value:
+                        if label in ('Coding agent', 'Container profile', 'Editor'):
+                            with page.expect_response(lambda response: response.url.endswith('/api/creation/choices')) as choices:
+                                control.select_option(value)
+                            assert choices.value.status == 200, choices.value.text()
+                        else:
+                            control.select_option(value)
+                    expect(control).to_have_value(value)
                 page.get_by_label('Browser tools', exact=True).uncheck()
+                check_editor_selection_before_review(page, name)
                 page.get_by_role('button', name='Review sandbox', exact=True).click()
                 expect(page.get_by_role('heading', name='Review new sandbox', exact=True)).to_be_visible()
                 def submit(button, suffix):
@@ -147,11 +192,11 @@ def check(output):
                 destinations = page.get_by_label('Additional allowed destinations', exact=True)
                 destinations.fill(destinations.input_value() + '\nfixture-preserved.example:443')
                 page.get_by_role('navigation', name='Settings areas').get_by_role('button', name='Folders', exact=False).click()
-                page.get_by_role('button', name='Browse starting directory…', exact=True).click()
+                page.get_by_role('button', name='Browse for Starting directory', exact=True).click()
                 page.get_by_role('button', name='demo-start', exact=True).click()
                 expect(page.get_by_text('Selected folder:', exact=False)).to_contain_text('demo-start')
                 page.get_by_role('button', name='Use this folder', exact=True).click()
-                expect(page.get_by_label('Starting directory', exact=True)).to_have_value('demo-start')
+                expect(page.get_by_role('textbox', name='Starting directory', exact=True)).to_have_value('demo-start')
                 page.locator('.folder-grant').first.get_by_role('switch', name='Read-only', exact=True).uncheck()
                 page.get_by_role('button', name='Review all changes', exact=True).click()
                 expect(page.get_by_role('heading', name='Review changes', exact=True)).to_be_visible()
@@ -178,6 +223,9 @@ def check(output):
                     row.get_by_label('More actions for ' + name).click()
                     page.get_by_role('menuitem', name='Provider keys', exact=True).click()
                     expect(page.get_by_role('heading', name='Provider keys', exact=True)).to_be_visible()
+                    expect(page.get_by_label('Model provider', exact=True)).to_have_count(0)
+                    page.get_by_role('button', name='Assign key…', exact=True).click()
+                    expect(page.get_by_label('Model provider', exact=True)).to_be_focused()
                 open_keys()
                 provider = 'local-' + str(server.server_port)
                 page.get_by_label('Model provider', exact=True).select_option(provider)
@@ -207,11 +255,15 @@ def check(output):
                 saved = ''.join(path.read_text(errors='replace') for path in (state / '.manager').rglob('*') if path.is_file() and path.suffix in ('.json', '.log'))
                 assert key not in saved, 'The entered key reached a manager record or log'
                 open_model_settings()
-                page.get_by_role('switch', name='Enable Fixture plugin', exact=True).check()
+                expect(page.get_by_label('Plugin region', exact=True)).to_have_count(0)
+                page.get_by_role('button', name='Add provider plugin…', exact=True).click()
+                page.get_by_role('button', name='Add Fixture plugin', exact=True).click()
+                expect(page.get_by_role('switch', name='Enable Fixture plugin', exact=True)).to_be_checked()
                 page.get_by_label('Plugin region', exact=True).fill('selected-region')
                 page.get_by_role('navigation', name='Settings areas').get_by_role('button', name='Resources & environment', exact=False).click()
                 page.get_by_label('Memory limit', exact=True).fill('6g')
                 page.get_by_role('navigation', name='Settings areas').get_by_role('button', name='Model Providers', exact=False).click()
+                page.get_by_role('button', name='Edit Fixture plugin', exact=True).click()
                 expect(page.get_by_label('Plugin region', exact=True)).to_have_value('selected-region')
                 region = page.get_by_label('Plugin region', exact=True)
                 region.scroll_into_view_if_needed()
@@ -260,7 +312,13 @@ def check(output):
                 updated_rules.add(('fixture-plugin.test', 443))
                 assert set(sandbox.parse_rules((state / name / 'allowlist.txt').read_text())) == updated_rules
                 open_model_settings()
-                page.get_by_role('switch', name='Enable Fixture plugin', exact=True).uncheck()
+                page.get_by_role('button', name='Edit Fixture plugin', exact=True).click()
+                enabled_plugin = page.get_by_role('switch', name='Enable Fixture plugin', exact=True)
+                expect(enabled_plugin).to_be_checked()
+                enabled_plugin.focus()
+                enabled_plugin.press('Space')
+                expect(enabled_plugin).to_have_count(0)
+                expect(page.get_by_role('button', name='Add provider plugin…', exact=True)).to_be_focused()
                 page.get_by_label('Host-local model ports', exact=True).fill('')
                 page.get_by_role('navigation', name='Settings areas').get_by_role('button', name='Folders', exact=False).click()
                 page.get_by_role('button', name='Remove /mnt/reference, folder 1', exact=True).click()

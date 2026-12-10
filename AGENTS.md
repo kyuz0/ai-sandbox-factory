@@ -645,6 +645,20 @@ CI confirms that candidate; it must not be the first execution of its Python tes
 
 ### Relevance and cognitive load
 
+- HARD GATE — assess cognitive load in every browser view and menu. Show the
+  current selection and controls relevant to the user's present decision. Keep
+  unused providers, inactive-feature settings, advanced choices and reference
+  material behind clearly named Add, Configure or disclosure controls. Compare
+  with the terminal workflow; opening a section is not permission to dump all
+  unselected alternatives into it. Hiding content must preserve drafts and saved
+  choices. Required consequences, blocking errors and the primary next action
+  remain discoverable. Record rendered evidence for the applicable states and
+  widths in the existing mandatory checklist; do not add CI infrastructure.
+- HARD GATE — failed Review and other explicit form actions must reveal their
+  error and move keyboard focus to it, even when the same error repeats. An error
+  above the viewport with no automatic reveal is forbidden. Preserve the form
+  and diagnostic; passive refresh and autosave must not steal editing focus.
+
 - HARD GATE — keep review forms to the current choices and concise summaries.
   Put background explanations and lifecycle reference text behind a nearby
   More information… control. Do not fill ordinary forms with help paragraphs

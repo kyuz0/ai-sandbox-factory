@@ -6,8 +6,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from ai_sandbox_factory import (creation_workspace, hosted_models, manager_creation_setup as setup,
-                                manager_creation_choices, provider_credentials)
+from ai_sandbox_factory import (connectors, creation_workspace, hosted_models, manager_creation_services,
+                                manager_creation_setup as setup,
+                                manager_creation_choices, provider_credentials, repositories)
 from ai_sandbox_factory.sandbox_options import options
 
 
@@ -25,6 +26,37 @@ class Setup(unittest.TestCase):
 
     def forms(self, **values):
         return manager_creation_choices.flatten(setup.controls(self.draft, [], **values))
+
+    def test_connector_list_reuses_native_saved_status_and_public_package_description(self):
+        for identity in (None, {'name':'Fixture Author', 'email':'author@example.test'}):
+            self.draft['options']['git_identity'] = identity
+            forms = self.forms()
+            plugins, _ = manager_creation_services.catalogue(self.draft)
+            for name in ('ssh', 'aws'):
+                with self.subTest(connector=name, identity=bool(identity)):
+                    native = connectors.ADAPTERS[name]
+                    row = forms['connector:' + name]
+                    self.assertEqual(row['status'], native.status(self.draft))
+                    self.assertEqual(row['description'], plugins[name].description)
+                    self.assertEqual(row['fields'], native.browser_describe(self.draft, None)['fields'])
+            self.assertEqual(forms['connector:ssh']['status'], 'Git commit identity set' if identity else 'Off')
+
+    def test_ssh_children_keep_original_sections_and_private_recipient_binding(self):
+        self.draft['repositories'] = repositories.settings([{'url':'https://github.com/example/project',
+            'mode':'read', 'branch_prefix':''}])
+        target = next(iter(repositories.public_connections(self.draft)))
+        controls = setup.controls(self.draft, [])
+        forms = manager_creation_choices.flatten(controls)
+        private_ids = ['repository-key:' + target, 'ssh-setup']
+        self.assertEqual([row['id'] for row in forms['connector:ssh']['children']], private_ids)
+        self.assertFalse(any(row['id'] in private_ids for row in controls))
+        setup.apply_sections(self.draft, [
+            {'section':private_ids[0], 'values':{'set_token':True}},
+            {'section':'ssh-setup', 'values':{'method':'later'}}], [])
+        supplied = {'repository_tokens':{target:'fixture-repository-token'}}
+        bound = setup.bind_private(self.draft, supplied)
+        self.assertEqual(bound.proof['native']['repository_tokens'], supplied['repository_tokens'])
+        self.assertNotIn('fixture-repository-token', json.dumps(self.draft))
 
     def test_iam_and_local_key_bind_to_native_setup_without_durable_values(self):
         sections = [{'section': 'hosted:amazon-bedrock',

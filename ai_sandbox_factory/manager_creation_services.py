@@ -41,24 +41,28 @@ def controls(draft, model_config, *, recipients=None):
     for name, plugin in plugins.items():
         if not plugin.external:
             adapter = connectors.ADAPTERS[name]
-            data = adapter.browser_describe(draft, None)
+            data = {'status': adapter.status(draft), **adapter.browser_describe(draft, None)}
         else:
             data = connector_controls._external(plugin, draft)
             data.pop('setup_command', None)
             data['fields'] += [
                 field('write_token', 'Save a service token on this computer', 'checkbox', False, depends='enabled'),
                 _private('token', 'Service token', 'write_token')]
-        children.append({'id': 'connector:' + name, 'label': plugin.title, 'category': 'connectors', **data})
-    result.append({**_form('connectors', 'connectors', 'Connectors', []), 'children': children, 'errors': list(errors)})
+        children.append({'id': 'connector:' + name, 'label': plugin.title, 'category': 'connectors', **data,
+                         'description': data.get('description') or plugin.description})
+    ssh_controls = []
     for identifier, row in repositories.public_connections(recipients or draft).items():
-        result.append(_form('repository-key:' + identifier, 'connectors', repositories.label(row), [
+        ssh_controls.append(_form('repository-key:' + identifier, 'connectors', repositories.label(row), [
             field('set_token', 'Set a repository token', 'checkbox', False),
             _private('token', 'Repository token', 'set_token')]))
-    result.append(_form('ssh-setup', 'connectors', 'SSH key setup', [
+    ssh_controls.append(_form('ssh-setup', 'connectors', 'SSH key setup', [
         field('method', 'After creation', 'select', 'later', choices=[
             ('Set up later', 'later'), ('Generate a new key', 'generate'), ('Import and unlock a key', 'import')]),
         field('duration', 'Unlock duration', value=sandbox_ssh.DEFAULT_UNLOCK_DURATION, visible_when={'method': 'import'},
               help='Choose the key when you open the interactive import after creation.')]))
+    if ssh := next((child for child in children if child['id'] == 'connector:ssh'), None):
+        ssh['children'] = ssh_controls
+    result.append({**_form('connectors', 'connectors', 'Connectors', []), 'children': children, 'errors': list(errors)})
     if primary_workspace.agent(draft) != 'pi':
         return result
     selected = options(draft.get('options'))

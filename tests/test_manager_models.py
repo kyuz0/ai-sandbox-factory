@@ -327,10 +327,38 @@ class Models(unittest.TestCase):
                     return dict(self.current)
                 with patch.object(operations.Service, 'hosted_request', autospec=True, side_effect=catalogue), \
                         patch.object(operations.Service, 'hosted_select', autospec=True, side_effect=select):
-                    draft, review, body = self.reviewed({'source': 'hosted:' + provider, 'provider': provider,
-                        'model': self.model['id'], 'deployment': deployment, 'profile_id': profile_id})
+                    typed = {'source': 'hosted:' + provider, 'provider': provider,
+                        'model': self.model['id'], 'deployment': deployment or 'Retained Azure draft',
+                        'profile_id': profile_id or 'Retained Bedrock draft'}
+                    draft, review, body = self.reviewed(typed)
+                    self.assertEqual((review['deployment'], review['profile_id']), (deployment, profile_id))
+                    self.assertEqual(self.app.draft(draft['id'])['sections'][0]['values'], typed)
                     result = self.execute(body)
                 self.assertEqual(result['status'], 'succeeded', result.get('error'))
+                self.assertEqual(self.app.draft(draft['id'])['sections'][0]['values'], typed)
+
+    def test_plugin_names_do_not_enable_hosted_routing_fields(self):
+        route = {'origin': 'https://models.example.invalid', 'basePath': '/v1', 'auth': {'type': 'bearer'},
+                 'operations': [{'method': 'GET', 'path': '/v1/models'}]}
+        for provider in ('azure', 'amazon-bedrock'):
+            with self.subTest(provider=provider):
+                self.config['model_providers'] = [{'name': provider, 'manifest': {'inference': route}}]
+                write_json(self.state / 'config.json', self.config)
+                model = {**self.model, 'provider': provider}
+                def plugin(service, name, action, *, provider, refresh=False, model=None, expected_selection=None):
+                    if action == 'catalogue':
+                        return {'models': [{**self.model, 'provider': provider}]}
+                    self.assertEqual((name, action, model), ('example', 'select', self.model['id']))
+                    self.current = {'provider': provider, 'model': model}
+                    return dict(self.current)
+                typed = {'source': 'plugin:' + provider, 'provider': provider, 'model': model['id'],
+                         'deployment': 'Retained Azure draft', 'profile_id': 'Retained Bedrock draft'}
+                with patch.object(operations.Service, 'plugin_model', autospec=True, side_effect=plugin):
+                    draft, review, body = self.reviewed(typed)
+                    self.assertEqual((review['deployment'], review['profile_id']), ('', ''))
+                    result = self.execute(body)
+                self.assertEqual(result['status'], 'succeeded', result.get('error'))
+                self.assertEqual(self.app.draft(draft['id'])['sections'][0]['values'], typed)
 
     def test_managed_plugin_uses_its_own_catalogue_and_selection(self):
         route = {'origin': 'https://models.example.invalid', 'basePath': '/v1', 'auth': {'type': 'bearer'},

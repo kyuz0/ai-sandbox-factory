@@ -474,6 +474,7 @@ class Creation(unittest.TestCase):
                 self.assertNotIn('local-model.internal', draft['allowlist'])
 
     def test_native_agent_new_omits_pi_only_workstation_choices(self):
+        from ai_sandbox_factory import model_providers
         defaults = operations.load_defaults()
         defaults.update(subagents=True, local_model_ports='18080', model_providers={'local': {}})
         write_json(operations.defaults_path(), defaults)
@@ -483,6 +484,32 @@ class Creation(unittest.TestCase):
         self.assertFalse(draft['subagents'])
         self.assertFalse(draft['model_providers'])
         self.assertFalse(draft['local_model_ports'])
+        config = {**self.config, 'profile': sandbox.load_profile('base'), 'workspace': str(self.workspace),
+                  'local_model_ports': '18080', 'model_providers': model_providers.prepare({'local': {}}, self.state)}
+        write_json(self.state / 'config.json', config)
+        (self.state / 'allowlist.txt').write_text('local-model.internal:18080\n')
+        for source, values in [('new', self.app.creation_metadata()['values']),
+                               ('copy', self.app.creation_template({'source': 'example'})['values'])]:
+            with self.subTest(source=source):
+                self.assertEqual(values['local_model_ports'], '18080')
+                values = {**values, 'primary_agent': 'codex', 'name': source + '-codex', 'workspace': str(self.workspace)}
+                saved, _, body = self.reviewed(values)
+                def leaf(service, candidate, key, token, log):
+                    self.assertEqual(candidate['primary_agent'], 'codex')
+                    self.assertFalse(candidate['local_model_ports'])
+                    self.assertFalse(candidate['model_providers'])
+                    self.assertNotIn('local-model.internal', candidate['allowlist'])
+                    self.leaf(service, candidate, key, token, log)
+                job = self.run_worker(body, leaf)
+                self.assertEqual(job['status'], 'succeeded', job.get('error'))
+                retained = self.app.draft(saved['id'])
+                self.assertEqual(retained, saved)
+                resumed = self.app.creation_draft({'id': saved['id'], 'revision': retained['revision'],
+                    'values': {**retained['sections'][0]['values'], 'primary_agent': 'pi', 'name': source + '-pi'}})
+                review = self.app.creation_review({'draft': resumed['id'], 'revision': resumed['revision']}, 'session')
+                restored = self.app.store.get('reviews', review['id'])['plan']['draft']
+                self.assertEqual(restored['local_model_ports'], '18080')
+                self.assertIn(('local-model.internal', 18080), sandbox.parse_rules(restored['allowlist']))
 
     def search_defaults(self):
         defaults = operations.load_defaults()
