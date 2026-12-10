@@ -20,9 +20,47 @@ spec.loader.exec_module(release)
 
 
 class ReleaseImageRetention(unittest.TestCase):
-    def promotion_commit(self, candidate='42'):
+
+    def test_invalid_complete_index_fails_before_any_registry_operation(self):
+        valid = {'linux/amd64': self.reference}
+        cases = [[], {'version': 2, 'images': {'recipe': valid}}, {'version': 1, 'images': {}},
+                 {'version': 1, 'images': {'first': valid, 'later': []}},
+                 {'version': 1, 'images': {'first': valid, 'later': {'linux/amd64': 'untrusted.invalid/other@sha256:' + 'b' * 64}}},
+                 {'version': 1, 'images': {'first': valid, 'stale-recipe': valid}},
+                 {'version': 1, 'images': {'recipe': {
+                     'linux/amd64': self.reference,
+                     'linux/arm64': self.reference.replace('a' * 64, 'b' * 64)}}}]
+        for value in cases:
+            with self.subTest(value=value):
+                self.index.write_text(json.dumps(value))
+                run = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps({'Digest': self.digest}), ''))
+                with self.assertRaises(ValueError):
+                    release.retain('v2026.11.27.123456', self.auth, run=run)
+                run.assert_not_called()
+
+    def test_identical_manifest_for_multiple_platform_keys_remains_valid(self):
+        self.index.write_text(json.dumps({'version': 1, 'images': {'recipe': {
+            'linux/amd64': self.reference, 'linux/arm64': self.reference}}}))
+        run = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps({'Digest': self.digest}), ''))
+        release.retain('v2026.11.27.123456', self.auth, run=run)
+        self.assertEqual(run.call_count, 2)
+        for call in run.call_args_list:
+            self.assertEqual(call.args[0][:2], ['skopeo', 'inspect'])
+            self.assertEqual(call.args[0][-1],
+                             'docker://' + self.reference.split('@')[0] + ':release-v2026.11.27.123456')
+
+    def test_release_metadata_validation_imports_without_an_installed_factory(self):
+        import os
+        env = {name: value for name, value in os.environ.items() if name not in ('PYTHONPATH', 'PYTHONHOME')}
+        result = subprocess.run([sys.executable, '-S', str(ROOT / 'scripts/release_factory_images.py'), '--help'],
+                                cwd=self.root, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Retain released image tags', result.stdout)
+
+    def promotion_commit(self, candidate='42', **fields):
         (self.root / '.github').mkdir(exist_ok=True)
-        (self.root / evidence.REPORT).write_text(json.dumps({'candidate_run': candidate}))
+        report = {'candidate_run': candidate, 'components': {'pi': {'status': 'updated', 'changed': True}}}
+        (self.root / evidence.REPORT).write_text(json.dumps({**report, **fields}))
         if not (self.root / '.git').exists():
             self.git('init', '-q')
         self.git('add', evidence.INDEX, evidence.REPORT)
@@ -52,6 +90,25 @@ class ReleaseImageRetention(unittest.TestCase):
         run = self.candidate_run(json.loads(self.index.read_text()))
         self.assertTrue(evidence.verify_promotion_change(self.root, run=run))
         self.assertEqual(len(run.call_args_list), 3)
+
+    def test_changed_report_rejects_empty_results_failed_rows_and_wrong_index_hash(self):
+        base = self.promotion_commit('41')
+        for fields, diagnostic in [
+                ({'components': {}}, 'nonempty component report'),
+                ({'components': {'pi': 'current'}}, 'result object'),
+                ({'components': {'pi': {'status': 'unchecked'}}}, 'unchecked'),
+                ({'components': {'pi': {'status': 'failed', 'error': 'registry offline'}}}, 'registry offline'),
+                ({'image_index_sha256': '0' * 64}, 'image index hash differs')]:
+            with self.subTest(fields=fields):
+                self.promotion_commit(**fields)
+                run = Mock()
+                with self.assertRaisesRegex(ValueError, diagnostic):
+                    evidence.verify_promotion_change(self.root, base, run=run)
+                run.assert_not_called()
+        self.promotion_commit(image_index_sha256=evidence.hashlib.sha256(self.index.read_bytes()).hexdigest(),
+                              components={'pi': {'status': 'current', 'changed': False}})
+        self.assertTrue(evidence.verify_promotion_change(
+            self.root, base, run=self.candidate_run(json.loads(self.index.read_text()))))
 
     def test_unchanged_pair_needs_no_live_actions_artifact_after_expiration(self):
         base = self.promotion_commit()
@@ -235,7 +292,7 @@ class ReleaseImageEvidence(unittest.TestCase):
         }
         self.index = self.root / 'ai_sandbox_factory/images.lock.json'
         self.index.parent.mkdir()
-        self.index.write_text(json.dumps({'images': {
+        self.index.write_text(json.dumps({'version': 1, 'images': {
             role: {'linux/amd64': ref} for role, ref in self.refs.items()
         }}))
         self.report = self.root / '.github/image-maintenance.json'

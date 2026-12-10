@@ -155,22 +155,38 @@ def smoke(role, reference):
     return versions
 
 
-def validate_index(path, roles=None):
+def validate_index(path, roles=None, *, allow_empty=False):
     """Reject a missing/stale role before any candidate can be promoted."""
     value = json.loads(Path(path).read_text())
-    if value.get('version') != 1 or not isinstance(value.get('images'), dict):
+    if not isinstance(value, dict) or value.get('version') != 1 or not isinstance(value.get('images'), dict):
         raise ValueError(f'{path}: expected a version 1 Factory image index')
+    if allow_empty and not value['images']:
+        return {}
     config = public_config()
     references = {}
+    expected_recipes = set()
     for role in roles or SMOKE:
         recipe = image_sources.recipe(config, role)
-        reference = value['images'].get(recipe, {}).get(PLATFORM)
+        expected_recipes.add(recipe)
+        platforms = value['images'].get(recipe)
+        reference = platforms.get(PLATFORM) if isinstance(platforms, dict) else None
         expected = re.escape(REPOSITORY + role + '@') + DIGEST
         if not isinstance(reference, str) or not re.fullmatch(expected, reference):
             raise ValueError(f'{path}: no tested {role} image matches recipe {recipe} for {PLATFORM}. '
                              'Rebuild the candidate after the source or pins changed.')
         references[role] = reference
+    if set(references) == set(SMOKE) and set(value['images']) != expected_recipes:
+        raise ValueError(f'{path}: unexpected image recipes remain in the complete Factory index. '
+                         'Rebuild the complete candidate index from its selected role records.')
     return references
+
+
+def validate_preflight_index(path, *, candidate=None):
+    """Require every candidate consumer to test the index from this checkout."""
+    if candidate is not None and candidate.read_bytes() != path.read_bytes():
+        raise ValueError('The candidate image artifact differs from the committed image index. '
+                         'Record the verified candidate index and test that commit.')
+    validate_index(path, allow_empty=candidate is None)
 
 
 def verify_index(path, roles=None):

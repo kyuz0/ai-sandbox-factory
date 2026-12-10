@@ -41,7 +41,7 @@ concurrency:
 jobs:
   release-preflight:
     name: Release dependency preflight
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       actions: read
@@ -108,16 +108,22 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python scripts/check_dependency_main.py
+      - uses: actions/download-artifact@v8
+        if: inputs.candidate_index != ''
+        with:
+          name: ${{ inputs.candidate_index }}
+          path: /tmp/factory-published-candidate
       - name: Require the promoted index to match current build sources
+        env:
+          CANDIDATE_INDEX_FILE: ${{ inputs.candidate_index != '' && '/tmp/factory-published-candidate/images.lock.json' || '' }}
         run: |
           python - <<'PYTHON'
-          import json, sys
+          import os, sys
           from pathlib import Path
           sys.path.insert(0, 'scripts')
-          from build_factory_images import validate_index
-          path = Path('ai_sandbox_factory/images.lock.json')
-          if json.loads(path.read_text())['images']:
-              validate_index(path)
+          from build_factory_images import validate_preflight_index
+          artifact = os.environ['CANDIDATE_INDEX_FILE']
+          validate_preflight_index(Path('ai_sandbox_factory/images.lock.json'), candidate=Path(artifact) if artifact else None)
           PYTHON
       - name: Require changed promotion records to identify the verified index
         if: inputs.candidate_index == ''
@@ -584,7 +590,10 @@ jobs:
       - name: Recheck current advisories before promotion
         env:
           AGENT: ${{ matrix.agent }}
-        run: python scripts/scan_factory_images.py --index ai_sandbox_factory/images.lock.json --roles "controller-$AGENT" native-common --output /tmp/factory-native-scan
+        run: |
+          roles=("controller-$AGENT")
+          if [[ "$AGENT" == codex ]]; then roles+=(native-common); fi
+          python scripts/scan_factory_images.py --index ai_sandbox_factory/images.lock.json --roles "${roles[@]}" --output /tmp/factory-native-scan
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -648,7 +657,7 @@ jobs:
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.candidate_index == '' && needs.release-preflight.outputs.package_changed == 'true'
     needs: [test, release-preflight]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
       actions: read
@@ -676,11 +685,6 @@ jobs:
         if: steps.release.outputs.version != ''
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           VERSION: ${{ steps.release.outputs.version }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y skopeo
-          printf '%s' "$DOCKERHUB_TOKEN" | skopeo login --authfile "$RUNNER_TEMP/release-image-auth.json" --username "$DOCKERHUB_USERNAME" --password-stdin docker.io
-          python3 scripts/release_factory_images.py --version "$VERSION" --authfile "$RUNNER_TEMP/release-image-auth.json"
+          python3 scripts/release_factory_images.py --version "$VERSION" --authfile "$REGISTRY_AUTH_FILE"

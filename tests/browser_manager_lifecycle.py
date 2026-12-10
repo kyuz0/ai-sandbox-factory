@@ -1,9 +1,11 @@
 """Real browser lifecycle against an existing prepared Pi image, without models."""
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import argparse
 import json
 from pathlib import Path
 import secrets
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,24 +14,45 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
-from playwright.sync_api import Error as PlaywrightError, expect, sync_playwright
 from ai_sandbox_factory import editor_settings, manager, manager_store, sandbox
 from ai_sandbox_factory.sandbox_options import write_json
-from browser_manager_runtime import engine
+
+
+@contextmanager
+def fixture_directory(output, *, name):
+    """Keep failed or interrupted lifecycle work available for native recovery."""
+    root = Path(tempfile.mkdtemp(prefix='factory-manager-lifecycle-'))
+    receipt = output / 'fixture-recovery.json'
+    record = {'root': str(root), 'status': 'active', 'name': name,
+              'state_root': str(root / 'state'), 'state': str(root / 'state' / name)}
+    write_json(receipt, record)
+    try:
+        yield root
+    except BaseException:
+        write_json(receipt, {**record, 'status': 'retained'})
+        raise
+    else:
+        # check() reaches this only after its explicit named Delete and all
+        # resource-removal and preservation assertions have passed.
+        shutil.rmtree(root)
+        write_json(receipt, {**record, 'status': 'removed'})
 
 
 def check(image, output, open_editor=False):
+    from playwright.sync_api import Error as PlaywrightError, expect, sync_playwright
+    from browser_manager_runtime import engine
+    from ai_sandbox_factory.manager_jobs import TERMINAL
+
     output.mkdir(parents=True, exist_ok=True)
     report = output / 'lifecycle-result.json'
     report.unlink(missing_ok=True)
     engine('image', 'exists', image)
-    with tempfile.TemporaryDirectory(prefix='factory-manager-lifecycle-') as temporary, ExitStack() as resources:
-        root = Path(temporary)
+    name = 'manager-lifecycle-' + uuid.uuid4().hex[:10]
+    with fixture_directory(output, name=name) as root, ExitStack() as resources:
         state_root, workspace = root / 'state', root / 'workspace'
         workspace.mkdir()
         sentinel = workspace / 'user-work.txt'
         sentinel.write_text('Keep the synthetic project.\n')
-        name = 'manager-lifecycle-' + uuid.uuid4().hex[:10]
         def cli(*args):
             value = subprocess.run([sys.executable, '-m', 'ai_sandbox_factory', '--state-dir', str(state_root), *args],
                 cwd=ROOT, capture_output=True, text=True)
@@ -43,9 +66,9 @@ def check(image, output, open_editor=False):
         # image-reference field. No image recipe or worker effect is substituted.
         config['image_refs'] = {**config.get('image_refs', {}), 'workspace': image}
         write_json(state / 'config.json', config)
-        resources.callback(lambda: cli('delete', name) if state.exists() else None)
         url = manager.start(state_root)
         resources.callback(manager.stop, state_root)
+        store = manager_store.Store(state_root)
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             try:
@@ -104,7 +127,11 @@ def check(image, output, open_editor=False):
                     assert admitted.value.status == 200, admitted.value.text()
                     job = admitted.value.json()
                     card = page.locator(f'[data-job-id="{job["id"]}"]')
-                    expect(card).to_contain_text('Completed', timeout=180000)
+                    expect(card.locator('.job-status')).to_have_attribute(
+                        'data-status', re.compile('^(?:' + '|'.join(sorted(TERMINAL)) + ')$'), timeout=180000)
+                    job = store.get('jobs', job['id'])
+                    assert job['status'] == 'succeeded', job
+                    expect(card.locator('.job-status')).to_contain_text('Completed')
                     card.get_by_role('button', name='View details').click()
                     details = page.locator(f'[data-job-details="{job["id"]}"]')
                     expect(details.locator('.job-steps')).to_contain_text('Completed')
@@ -115,7 +142,6 @@ def check(image, output, open_editor=False):
                 container = sandbox.names(config)[0]
                 original = engine('inspect', '--format', '{{.Id}}', container)
                 engine('exec', container, 'sh', '-c', 'printf "Synthetic saved home" > /home/node/preserved-home.txt')
-                store = manager_store.Store(state_root)
                 instance = json.loads((state / '.manager-instance').read_text())
                 draft = store.save_draft(secrets.token_hex(16), name=name, instance=instance,
                     revision=0, sections=[{'section': 'resources', 'values': {'memory': '8g'}}])
@@ -250,9 +276,11 @@ def check(image, output, open_editor=False):
                     assert applied.value.status == 200, applied.value.text()
                     settings_id = applied.value.json()['id']
                     settings_row = page.locator(f'[data-job-id="{settings_id}"]')
-                    expect(settings_row.locator('.job-status')).to_contain_text('Completed', timeout=180000)
+                    expect(settings_row.locator('.job-status')).to_have_attribute(
+                        'data-status', re.compile('^(?:' + '|'.join(sorted(TERMINAL)) + ')$'), timeout=1200000)
                     settings_saved = store.get('jobs', settings_id)
                     assert settings_saved['status'] == 'succeeded', settings_saved
+                    expect(settings_row.locator('.job-status')).to_contain_text('Completed')
                     saved = json.loads((state / 'config.json').read_text())
                     assert saved['options']['git_identity'] == {'name': 'Lifecycle Fixture', 'email': 'lifecycle@example.test'}
                     assert engine('exec', '--env', 'HOME=/home/node', container, 'git', 'config', 'user.email') == 'lifecycle@example.test'

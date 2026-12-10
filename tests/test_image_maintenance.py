@@ -1,7 +1,9 @@
 """Weekly updates may be promoted only from the exact verified candidate commit."""
+from contextlib import chdir
 from datetime import datetime, timezone, timedelta
 import base64
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -17,6 +19,8 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts'))
 import image_maintenance as maintenance
 import build_factory_images as publisher
+import scan_factory_images as scanner
+import native_image_candidates
 
 SHA='a'*40
 OTHER='b'*40
@@ -26,6 +30,123 @@ RUN='https://github.com/kyuz0/ai-sandbox-factory/actions/runs/123'
 
 
 class MaintenanceCLI(unittest.TestCase):
+
+    def test_index_commit_records_exact_hash_and_preserves_scoped_report_records(self):
+        import hashlib
+        config = publisher.public_config()
+        images = {publisher.image_sources.recipe(config, role):
+                  {'linux/amd64': publisher.REPOSITORY + role + '@sha256:' + 'a' * 64}
+                  for role in publisher.SMOKE}
+        names = ('pi', 'codex', 'claude', 'agy', 'editor', 'tools', 'npm', 'python',
+                 'bases', 'security', 'extensions', 'host', 'ci-tools', 'installers')
+        for count in (1, 3, 14):
+            with self.subTest(count=count), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                artifact = root / 'candidate.json'
+                artifact.write_text(json.dumps({'version': 1, 'images': images}))
+                (root / maintenance.INDEX).parent.mkdir(parents=True)
+                target = root / maintenance.REPORT
+                target.parent.mkdir(parents=True)
+                original = {'checked_at': '2026-12-10T00:00:00Z', 'candidate_run': '123',
+                            'base_commit': SHA, 'review_head': OLD,
+                            'components': {name: {'status': 'current', 'changed': False}
+                                           for name in names[:count]},
+                            'preserved-record': {'value': ['unchanged', count]}}
+                target.write_text(json.dumps(original))
+                def command(*args, **kwargs):
+                    return maintenance.INDEX + '\n' + maintenance.REPORT if args[:3] == ('git', 'diff', '--cached') else SHA
+                with patch.object(maintenance, 'ROOT', root), \
+                        patch.object(maintenance, 'git_author'), \
+                        patch.object(maintenance, 'command', autospec=True, side_effect=command) as commands, \
+                        patch.object(maintenance, 'output'):
+                    maintenance.index_commit(artifact, STAGING)
+                self.assertEqual((root / maintenance.INDEX).read_bytes(), artifact.read_bytes())
+                self.assertEqual(json.loads(target.read_text()),
+                                 {**original, 'image_index_sha256': hashlib.sha256(artifact.read_bytes()).hexdigest()})
+                commands.assert_any_call('git', 'add', maintenance.INDEX, maintenance.REPORT)
+
+    def test_published_jobs_scan_each_complete_image_role_once(self):
+        workflow = yaml.safe_load((ROOT / '.github/workflows/checks.yml').read_text())
+        native = workflow['jobs']['published-native']
+        helpers = workflow['jobs']['published-helpers']
+        def commands(job):
+            # Preserve workflow order so the selected local images must be pulled first.
+            return '\n'.join(step['run'] for step in job['steps']
+                             if any(script in step.get('run', '') for script in (
+                                 'tests/native_image_candidates.py', 'scripts/build_factory_images.py',
+                                 'scripts/scan_factory_images.py')))
+
+        def pulled(argv):
+            if argv[0] == 'tests/native_image_candidates.py':
+                index = Path(argv[argv.index('--candidate-index') + 1])
+                agent = argv[argv.index('--agent') + 1]
+                with patch.object(native_image_candidates.image_sources, 'INDEX'), patch.object(
+                        native_image_candidates.publisher, 'verify_index', autospec=True, side_effect=StopIteration
+                ) as verify, self.assertRaises(StopIteration):
+                    native_image_candidates.check(index, agent)
+            else:
+                self.assertEqual(argv[0], 'scripts/build_factory_images.py')
+                with patch.object(publisher, 'verify_index', autospec=True, side_effect=StopIteration
+                ) as verify, self.assertRaises(StopIteration):
+                    publisher.main(argv[1:])
+            return verify.call_args.args
+
+        # The scan consumes a local Podman image, even though the scan argument is
+        # a registry digest. Give each job its own local store of verified roles.
+        config = publisher.public_config()
+        references = {role: publisher.REPOSITORY + role + '@sha256:' + 'a' * 64 for role in publisher.SMOKE}
+        images = {publisher.image_sources.recipe(config, role): {'linux/amd64': ref}
+                  for role, ref in references.items()}
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            index = folder / 'images.lock.json'
+            index.write_text(json.dumps({'version': 1, 'images': images}))
+            captured = folder / 'calls.jsonl'
+            python = folder / 'python'
+            python.write_text('#!' + sys.executable + '\nimport json,os,sys\n'
+                              'with open(os.environ["SCAN_CALLS"],"a") as stream:\n'
+                              ' stream.write(json.dumps(sys.argv[1:])+"\\n")\n')
+            python.chmod(0o755)
+            environment = {**os.environ, 'PATH': str(folder) + os.pathsep + os.environ['PATH'],
+                           'SCAN_CALLS': str(captured)}
+            scanned = []
+            for agent in [*native['strategy']['matrix']['agent'], None]:
+                with self.subTest(lane=agent or 'helpers'):
+                    captured.write_text('')
+                    job = native if agent else helpers
+                    REAL_RUN(['bash', '-eu', '-c', commands(job)], check=True, stdin=subprocess.DEVNULL,
+                             env={**environment, 'AGENT': agent or ''})
+                    pull_call, scan_call = map(json.loads, captured.read_text().splitlines())
+                    selected_index, available = pulled(pull_call)
+                    self.assertEqual(scan_call[0], 'scripts/scan_factory_images.py')
+                    self.assertEqual(scan_call[scan_call.index('--index') + 1], str(selected_index))
+                    self.assertEqual(str(selected_index), 'ai_sandbox_factory/images.lock.json')
+                    roles = scan_call[scan_call.index('--roles') + 1:scan_call.index('--output')]
+                    local_images = {references[role] for role in available}
+
+                    def podman_service(argv, **kwargs):
+                        Path(argv[-1].removeprefix('unix:')).touch()
+                        return Mock()
+
+                    def trivy(argv, *, check):
+                        self.assertTrue(check)
+                        if argv[1] == 'image':
+                            self.assertEqual(argv[argv.index('--image-src') + 1], 'podman')
+                            self.assertIn(argv[-1], local_images)
+                            scanned.append(argv[-1])
+                        else:
+                            self.assertEqual(argv[1], 'sbom')
+                            report = {'Results': [{'Target': 'fixture', 'Packages': [{'Name': 'test', 'Version': '1'}]}]}
+                            Path(argv[argv.index('--output') + 1]).write_text(json.dumps(report))
+
+                    feed = io.BytesIO(b'{"vulnerabilities":[{"cveID":"CVE-2026-1234"}]}')
+                    with chdir(ROOT), patch.object(scanner.urllib.request, 'urlopen', return_value=feed), \
+                            patch.object(scanner, 'subprocess') as processes:
+                        processes.Popen.side_effect = podman_service
+                        processes.run.side_effect = trivy
+                        scanner.scan(index, roles, folder / (agent or 'helpers'))
+        self.assertCountEqual(scanned, references.values())
+
     def test_verification_link_names_the_actual_run_attempt(self):
         environment = {'GITHUB_SERVER_URL': 'https://github.com',
                        'GITHUB_REPOSITORY': maintenance.REPOSITORY, 'GITHUB_RUN_ID': '123'}
@@ -44,7 +165,7 @@ class MaintenanceCLI(unittest.TestCase):
                 root = Path(temporary)
                 (root / '.github').mkdir()
                 report = root / 'updates.json'
-                report.write_text('{}')
+                report.write_text(json.dumps({'pi': {'status': 'current', 'changed': False}}))
                 def git(*args, **kwargs):
                     if args[:2] == ('git', 'rev-parse'):
                         return SHA
@@ -224,12 +345,77 @@ class Promotion(unittest.TestCase):
         self.assertTrue(maintenance.meaningful_update(report, directory))
 
     def test_rerun_preparation_uses_an_independent_attempt_branch(self):
-        report=self.root/'updates.json';report.write_text('{}')
+        report=self.root/'updates.json';report.write_text(json.dumps({'pi': {'status': 'current', 'changed': False}}))
         self.command.side_effect=None;self.command.return_value=''
         with patch.dict(os.environ,{'GITHUB_RUN_ID':'123','GITHUB_RUN_ATTEMPT':'2'}):
             maintenance.prepare(report,test=True)
         branches=[call.args[-1] for call in self.command.call_args_list if call.args[:3]==('git','checkout','-B')]
         self.assertEqual(branches,[maintenance.BRANCH+'-test-123-2'])
+
+    def test_promotion_installs_factory_before_comparing_os_only_updates(self):
+        workflow = yaml.safe_load((ROOT / '.github/workflows/maintenance.yml').read_text())
+        steps = workflow['jobs']['review']['steps']
+        setup = next(i for i, step in enumerate(steps) if step.get('uses') == './.github/actions/setup-python')
+        install = next(i for i, step in enumerate(steps) if step.get('run') == 'python -m pip install -e .')
+        promote = next(i for i, step in enumerate(steps) if 'python scripts/image_maintenance.py pr ' in step.get('run', ''))
+        self.assertLess(setup, install)
+        self.assertLess(install, promote)
+
+    def test_failed_daily_discovery_cannot_start_another_resolver(self):
+        import re
+        import update_image_dependencies as dependencies
+
+        report = self.root / 'daily.json'
+        output = self.root / 'outputs'
+        partial = {'codex': {'changed': True, 'status': 'available'},
+                   'security': {'changed': False, 'status': 'failed', 'error': 'unavailable'}}
+        with patch.object(dependencies, 'update', autospec=True, return_value=partial), \
+                patch.object(sys, 'argv', ['update_image_dependencies.py', '--output', str(report)]), \
+                patch.dict(os.environ, {'GITHUB_OUTPUT': str(output)}):
+            self.assertEqual(dependencies.main(), 1)
+        self.assertEqual(json.loads(report.read_text()), partial)
+        self.assertEqual(output.read_text().strip(), 'available=true')
+
+        jobs = yaml.safe_load((ROOT / '.github/workflows/maintenance.yml').read_text())['jobs']
+        def eligible(job, *, cancelled=False, weekly=False, available=False, urgent=False,
+                     plan='success', daily='success', security='success'):
+            # These are the only workflow fields this set of maintenance gates consumes.
+            fields = {f'needs.{stage}.result': 'success' for stage in
+                      ('scan', 'prepare', 'candidates', 'index', 'verify')}
+            fields.update({'needs.plan.result': plan, 'needs.daily-check.result': daily,
+                           'needs.security-update.result': security,
+                           'needs.plan.outputs.weekly': str(weekly).lower(),
+                           'needs.daily-check.outputs.available': str(available).lower(),
+                           'needs.security-update.outputs.urgent': str(urgent).lower()})
+            expression = re.sub(r'\bneeds\.[\w.-]+', lambda m: repr(fields[m[0]]), jobs[job]['if'])
+            expression = expression.replace('always()', 'True').replace('cancelled()', str(cancelled))
+            expression = re.sub(r'!(?!=)', ' not ', expression).replace('&&', ' and ').replace('||', ' or ')
+            return eval(expression.strip(), {'__builtins__': {}})
+
+        cases = (
+            ('cancelled weekly', {'cancelled': True, 'weekly': True, 'daily': 'skipped'}, False),
+            ('partial daily discovery', {'daily': 'failure', 'available': True}, False),
+            ('weekly refresh', {'weekly': True, 'daily': 'skipped'}, True),
+            ('repair after failed current scan', {'security': 'failure', 'available': True}, True),
+            ('urgent image fix', {'urgent': True}, True),
+            ('failed plan', {'plan': 'failure', 'available': True}, False),
+            ('no change', {}, False))
+        for case, inputs, expected in cases:
+            with self.subTest(case=case):
+                self.assertEqual(eligible('prepare', **inputs), expected)
+        for name in ('security-update', 'candidates', 'index', 'verify', 'review'):
+            with self.subTest(job=name):
+                self.assertTrue(eligible(name))
+                self.assertFalse(eligible(name, cancelled=True))
+
+    def test_release_inspection_uses_the_rootless_podman_runner(self):
+        jobs = yaml.safe_load((ROOT / '.github/workflows/checks.yml').read_text())['jobs']
+        consumers = {name for name, job in jobs.items() if any(
+            step.get('uses') == './.github/actions/setup-release-inspection' for step in job.get('steps', []))}
+        self.assertEqual(consumers, {'release', 'release-preflight'})
+        for name in consumers:
+            with self.subTest(job=name):
+                self.assertEqual(jobs[name]['runs-on'], 'ubuntu-24.04')
 
     def test_promotion_has_git_authentication_and_runs_only_after_verification(self):
         import yaml
@@ -309,6 +495,34 @@ class Promotion(unittest.TestCase):
 
 
 class CandidateIndex(unittest.TestCase):
+
+    def test_full_index_rejects_stale_extra_recipe_but_selected_roles_remain_valid(self):
+        config = publisher.public_config()
+        images = {publisher.image_sources.recipe(config, role):
+                  {'linux/amd64': publisher.REPOSITORY + role + '@sha256:' + 'a' * 64}
+                  for role in publisher.SMOKE}
+        with tempfile.TemporaryDirectory() as folder:
+            index = Path(folder) / 'index.json'
+            index.write_text(json.dumps({'version': 1, 'images': images}))
+            self.assertEqual(set(publisher.validate_index(index)), set(publisher.SMOKE))
+            self.assertEqual(set(publisher.validate_index(index, list(publisher.SMOKE))), set(publisher.SMOKE))
+            self.assertEqual(set(publisher.validate_index(index, ['pi-stock'])), {'pi-stock'})
+            images['stale-extra-recipe'] = dict(images[publisher.image_sources.recipe(config, 'gateway')])
+            index.write_text(json.dumps({'version': 1, 'images': images}))
+            with self.assertRaisesRegex(ValueError, 'unexpected image recipes'):
+                publisher.validate_index(index)
+            with self.assertRaisesRegex(ValueError, 'unexpected image recipes'):
+                publisher.validate_preflight_index(index)
+            with patch.object(publisher.sandbox, 'run', autospec=True) as engine:
+                with self.assertRaisesRegex(ValueError, 'unexpected image recipes'):
+                    publisher.main(['--verify-index', str(index), '--output', str(Path(folder) / 'verify.json')])
+                engine.assert_not_called()
+            self.assertEqual(set(publisher.validate_index(index, ['pi-stock'])), {'pi-stock'})
+            images[publisher.image_sources.recipe(config, 'pi-stock')] = None
+            index.write_text(json.dumps({'version': 1, 'images': images}))
+            with self.assertRaisesRegex(ValueError, 'no tested pi-stock image'):
+                publisher.validate_index(index, ['pi-stock'])
+
     def test_source_drift_missing_role_and_wrong_platform_fail_before_pulling(self):
         config=publisher.public_config()
         images={publisher.image_sources.recipe(config,role):{'linux/amd64':publisher.REPOSITORY+role+'@sha256:'+'a'*64} for role in publisher.SMOKE}
@@ -325,6 +539,34 @@ class CandidateIndex(unittest.TestCase):
             del images[key];file.write_text(json.dumps({'version':1,'images':images}))
             with self.assertRaisesRegex(ValueError,'Rebuild'):
                 publisher.validate_index(file)
+
+    def test_reusable_checks_require_the_same_complete_artifact_as_the_checkout(self):
+        config = publisher.public_config()
+        images = {publisher.image_sources.recipe(config, role):
+                  {'linux/amd64': publisher.REPOSITORY + role + '@sha256:' + 'a' * 64}
+                  for role in publisher.SMOKE}
+        with tempfile.TemporaryDirectory() as folder:
+            committed = Path(folder) / 'committed.json'
+            artifact = Path(folder) / 'artifact.json'
+            committed.write_text(json.dumps({'version': 1, 'images': images}))
+            artifact.write_bytes(committed.read_bytes())
+            publisher.validate_preflight_index(committed, candidate=artifact)
+            role = publisher.image_sources.recipe(config, 'gateway')
+            images[role]['linux/amd64'] = publisher.REPOSITORY + 'gateway@sha256:' + 'b' * 64
+            artifact.write_text(json.dumps({'version': 1, 'images': images}))
+            self.assertEqual(set(publisher.validate_index(artifact)), set(publisher.SMOKE))
+            with self.assertRaisesRegex(ValueError, 'differs from the committed image index'):
+                publisher.validate_preflight_index(committed, candidate=artifact)
+            committed.write_text('{"version":1,"images":{}}')
+            artifact.write_bytes(committed.read_bytes())
+            with self.assertRaisesRegex(ValueError, 'no tested'):
+                publisher.validate_preflight_index(committed, candidate=artifact)
+            publisher.validate_preflight_index(committed)
+            for malformed in ([], {'version': 2, 'images': {}}, {'version': 1, 'images': []}, {'version': 1}):
+                with self.subTest(malformed=malformed):
+                    committed.write_text(json.dumps(malformed))
+                    with self.assertRaisesRegex(ValueError, 'version 1 Factory image index'):
+                        publisher.validate_preflight_index(committed)
 
     def test_wrong_installed_version_fails_even_when_the_process_exits_zero(self):
         result=subprocess.CompletedProcess([],0,'Claude Code 0.0.1','')

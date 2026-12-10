@@ -874,6 +874,8 @@ class TUITests(unittest.TestCase):
 
     async def test_git_identity_is_optional_validated_and_saved_with_ssh_settings(self):
         from ai_sandbox_factory.sandbox_tui import SSHScreen, preset
+        from ai_sandbox_factory.repository_ui import CreateSSHDialog
+        from test_sandbox_jobs import wait_for
         from ai_sandbox_factory.repository_ui import GitIdentityFields
         from textual.widgets import Collapsible
         for size in ((80, 24), (120, 40), (220, 50)):
@@ -910,12 +912,19 @@ class TUITests(unittest.TestCase):
                 await app.push_screen(SettingsForm(draft))
                 review = app.screen
                 self.assertEqual(review.collect()[0]['options']['git_identity']['email'], 'fixture@example.test')
+                group = review.query_one('#connectors-section', Collapsible)
+                group.collapsed = False
+                await settle_scroll(pilot, group, review.query_one('.form'))
                 review.query_one('#connector-ssh', Button).press()
-                await pilot.pause()
+                await wait_for(pilot, lambda: isinstance(app.screen, CreateSSHDialog)
+                               and app.screen.is_mounted
+                               and app.screen.focused is app.screen.query_one('#repository-add', Button))
+                await settle_scroll(pilot, app.screen, app.screen.query_one('VerticalScroll'))
+                self.assertEqual(app.screen.focused.id, 'repository-add')
                 self.assertEqual(app.screen.query_one(GitIdentityFields).collect()['name'], 'Fixture Author')
                 app.screen.query_one('#git-identity-enabled', Checkbox).value = False
                 app.screen.query_one('#create-ssh-save', Button).press()
-                await pilot.pause()
+                await wait_for(pilot, lambda: app.screen is review)
                 self.assertIs(app.screen, review)
                 self.assertIsNone(review.collect()[0]['options']['git_identity'])
 

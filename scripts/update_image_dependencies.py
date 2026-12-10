@@ -220,8 +220,11 @@ def security_sources(edits):
         raise ValueError(f'{repository} has newer dependencies or mismatched native sources despite its main revision. '
                          + '; '.join(dict.fromkeys(outdated))
                          + f'. Run its dependency refresh and compatibility checks: https://github.com/{repository}/actions/workflows/compat-latest.yml. Factory left its source pin unchanged.')
-    runs = request(f'https://api.github.com/repos/{repository}/actions/workflows/compat-latest.yml/runs?head_sha={commit}&status=completed&per_page=100')['workflow_runs']
-    if not any(run['head_sha'] == commit and run['conclusion'] == 'success' for run in runs):
+    runs = request(f'https://api.github.com/repos/{repository}/actions/workflows/compat-latest.yml/runs?head_sha={commit}&per_page=100')['workflow_runs']
+    # The remote status filter can omit a completed run in the exact-commit
+    # listing. Check completion on the returned record itself.
+    if not any(run.get('head_sha') == commit and run.get('status') == 'completed'
+               and run.get('conclusion') == 'success' for run in runs):
         raise ValueError(f'{repository} {commit}: no successful compatibility workflow for this exact main revision. Complete its checks before Factory consumes it.')
     if commit != old['commit']:
         sources['pi-packages'] = {'commit': commit, 'url': url, 'sha256': checksum}
@@ -659,8 +662,15 @@ def ci_tools(edits):
             revised, count = re.subn(pattern, lambda match: match[1] + lint_version, revised)
             if count != original.count(lint_prefix):
                 raise ValueError(f'{name}: cannot identify every actionlint version; update its version resolver.')
-        pattern = r'(uses: aquasecurity/setup-trivy@)[^\n]+\n(\s+with:\n\s+version: )v[\d.]+'
-        revised, count = re.subn(pattern, lambda match: match[1] + ref['sha'] + ' # ' + tag + '\n' + match[2] + 'v' + latest, revised)
+        pattern = r'(uses: aquasecurity/setup-trivy@)([^\n]+)\n(\s+with:\n\s+version: )v([\d.]+)'
+        for current in re.finditer(pattern, original):
+            newer(latest, current[4])
+            selected = re.search(r'#\s*v?(\d+\.\d+\.\d+)\s*$', current[2])
+            if selected is not None:
+                newer(tag.removeprefix('v'), selected[1])
+            elif re.match(ref['sha'] + r'(?:\s|$)', current[2].strip()) is None:
+                raise ValueError(f'{name}: setup-trivy needs its selected release version beside the commit pin to check for downgrades.')
+        revised, count = re.subn(pattern, lambda match: match[1] + ref['sha'] + ' # ' + tag + '\n' + match[3] + 'v' + latest, revised)
         if count != original.count('uses: aquasecurity/setup-trivy@'):
             raise ValueError(f'{name}: scanner setup format changed; update its version resolver before claiming current.')
         if revised != original:
@@ -787,7 +797,7 @@ def update(root=ROOT, *, apply=False, components=None, refresh_os=False, check_l
                  'editor': editor, 'tools': tools, 'npm': lambda edits: npm_packages(edits, apply=apply, check_lock=check_lock),
                  'python': lambda edits: python_packages(edits, apply=apply), 'bases': base_images,
                  'security': security_sources, 'extensions': extensions, 'host': host_packages, 'ci-tools': ci_tools, 'installers': installer_packages}
-    if apply and (refresh_os or components is not None and 'bases' in components):
+    if apply and refresh_os:
         refresh_os_cache(all_edits)
     for name in components or resolvers:
         edits = Edits(root)

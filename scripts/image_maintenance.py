@@ -1,6 +1,7 @@
 """Coordinate Factory's weekly candidate branch, reviewed PR and image retention."""
 import argparse
 import base64
+import hashlib
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -63,6 +64,10 @@ def published_components(report, run_id):
 
 
 def require_complete(components):
+    if not isinstance(components, dict) or not components:
+        raise ValueError('Dependency update is incomplete: expected a nonempty component report.')
+    if any(not isinstance(row, dict) for row in components.values()):
+        raise ValueError('Dependency update is incomplete: expected one result object per component.')
     incomplete = [name for name, row in components.items() if row.get('status') not in ('current', 'updated')]
     if incomplete:
         details = '; '.join(f'{name}: {components[name].get("error") or components[name].get("status", "unchecked")}' for name in incomplete)
@@ -102,10 +107,15 @@ def index_commit(index, branch):
         raise ValueError(f'Unexpected maintenance branch {branch!r}')
     from build_factory_images import validate_index
     validate_index(index)
+    from factory_image_evidence import read_object
+    contents = index.read_bytes()
+    report = read_object(ROOT / REPORT)
+    report['image_index_sha256'] = hashlib.sha256(contents).hexdigest()
     git_author()
     command('git', 'checkout', '-B', branch)
-    (ROOT / INDEX).write_bytes(index.read_bytes())
-    command('git', 'add', INDEX)
+    (ROOT / INDEX).write_bytes(contents)
+    (ROOT / REPORT).write_text(json.dumps(report, indent=2) + '\n')
+    command('git', 'add', INDEX, REPORT)
     if command('git', 'diff', '--cached', '--name-only'):
         command('git', 'commit', '-m', 'Record published container candidates for verification')
     command('git', 'push', 'origin', 'HEAD:refs/heads/' + branch)

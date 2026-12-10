@@ -9,7 +9,7 @@ import tempfile
 
 from factory_image_evidence import (
     ARCHIVE, INDEX, REPORT, REPOSITORY, SUFFIXES, collect_roles, download_release,
-    download_run, read_object, release_matches, release_tags,
+    download_run, index_roles, read_object, release_matches, release_tags,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,11 +18,10 @@ ROOT = Path(__file__).resolve().parents[1]
 def retain(version, authfile, *, run=subprocess.run):
     if not re.fullmatch(r'v\d+\.\d+\.\d+\.\d+', version):
         raise ValueError(f'Expected a Factory CalVer release tag, got {version!r}')
-    value = json.loads((ROOT / 'ai_sandbox_factory/images.lock.json').read_text())
+    value = read_object(ROOT / INDEX)
+    index_roles(value, ROOT / INDEX)
     for platforms in value['images'].values():
         for reference in platforms.values():
-            if not re.fullmatch(r'docker.io/kyuz0/ai-sandbox-factory-[a-z-]+@sha256:[0-9a-f]{64}', reference):
-                raise ValueError(f'Invalid released image reference {reference!r}')
             repository, digest = reference.split('@')
             tag = repository + ':release-' + version
             # A retry may reuse the tag only for the identical manifest.
@@ -61,15 +60,7 @@ def evidence(version, *, run=subprocess.run):
         if not run_id.isdecimal():
             raise ValueError('The promoted image report has no candidate run ID; rebuild and verify the candidates')
     index = ROOT / INDEX
-    expected = {}
-    for recipe, platforms in read_object(index)['images'].items():
-        reference = platforms.get('linux/amd64', '')
-        match = re.fullmatch(r'docker.io/kyuz0/ai-sandbox-factory-([a-z-]+)@sha256:[a-f0-9]{64}', reference)
-        if not match or match[1] in expected:
-            raise ValueError(f'{index}: expected one linux/amd64 digest per Factory role, got {reference!r} for {recipe}')
-        expected[match[1]] = (recipe, reference)
-    if not expected:
-        raise ValueError(f'{index}: cannot publish release evidence for an empty image set')
+    expected = index_roles(read_object(index), index)
     with tempfile.TemporaryDirectory(prefix='factory-release-evidence-') as temporary:
         folder = Path(temporary)
         staged = folder / 'roles'
