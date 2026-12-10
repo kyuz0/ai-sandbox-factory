@@ -1,23 +1,23 @@
 {
-  "checked_at": "2026-12-10T14:47:32.414359+00:00",
-  "source_commit": "90e6fb1fd9f0038d7fa6fe606fa794dcc01597be",
-  "image_index_sha256": "35f31ada36bbce866ca56db459c82e6641b8a30a57989e823bc3fb8f74743079",
+  "checked_at": "2026-12-10T23:27:23.479629+00:00",
+  "source_commit": "495600007581aab85e682010844518eb749fe8cc",
+  "image_index_sha256": "8bf678caf099351fa7dceb1f14d2003aa9bdad29471f6406a1273754a0f65edb",
   "components": {
     "pi": {
-      "current": "1.9.0",
-      "available": "1.9.0",
+      "current": "1.9.1",
+      "available": "1.9.1",
       "changed": false,
       "status": "current"
     },
     "codex": {
-      "current": "0.175.0",
-      "available": "0.175.0",
+      "current": "0.176.0",
+      "available": "0.176.0",
       "changed": false,
       "status": "current"
     },
     "claude": {
-      "current": "2.1.341",
-      "available": "2.1.341",
+      "current": "2.1.345",
+      "available": "2.1.345",
       "changed": false,
       "status": "current"
     },
@@ -58,20 +58,20 @@
       "status": "current"
     },
     "security": {
-      "current": "47728ff513ad2de753c26f0fb9092ed225850efb",
-      "available": "47728ff513ad2de753c26f0fb9092ed225850efb",
+      "current": "e1193807fc42ed0c1b96b9e7328c2f8b57449a07",
+      "available": "e1193807fc42ed0c1b96b9e7328c2f8b57449a07",
       "changed": false,
       "checked_dependencies": {
         "@anthropic-ai/sandbox-runtime": "0.0.83",
-        "@earendil-works/pi-ai": "1.9.0",
-        "@earendil-works/pi-coding-agent": "1.9.0",
+        "@earendil-works/pi-ai": "1.9.1",
+        "@earendil-works/pi-coding-agent": "1.9.1",
         "@gotgenes/pi-permission-system": "49.0.0",
-        "@earendil-works/pi-tui": "1.9.0",
+        "@earendil-works/pi-tui": "1.9.1",
         "jiti": "2.7.0",
         "pi-goal": "0.1.7",
         "pi-schedule-prompt": "0.5.1",
         "pi-subagents": "0.90.0",
-        "typebox": "1.4.8",
+        "typebox": "1.4.9",
         "@types/node": "26.6.12",
         "typescript": "7.0.2"
       },
@@ -93,7 +93,7 @@
       "changed": false,
       "checked_paths": {
         "pi-session-naming": {
-          "main": "8bbe900b2b9454877730456f45f6215fbf6f0112",
+          "main": "0414d71e69339baf3f46149c1478f49498cb2d45",
           "paths": [
             "LICENSE",
             "pi-packages/session-naming/config.ts",
@@ -129,5 +129,5 @@
       "status": "current"
     }
   },
-  "candidate_run": "48569497803"
+  "candidate_run": "48668846089"
 }
