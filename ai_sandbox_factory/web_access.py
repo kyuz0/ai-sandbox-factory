@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 from .settings_catalog import NETWORK_PATH
+from .containers.dev.shared import request_contract
 
 
 SERVICES = {
@@ -138,13 +139,15 @@ def extension_config(value, restricted=True):
     return config
 
 
-def guidance(value, restricted=True):
+def guidance(value, restricted=True, *, request_capabilities=()):
     if not settings(value)['enabled']:
         return ''
+    blocked = ('If a page needed for the task is blocked, request its exact hostname and port with sandbox_request; '
+               if request_contract.DESTINATIONS in request_capabilities else
+               f'If a page is blocked, report the hostname and ask the user to change {NETWORK_PATH}; ')
     network = ('Reading a page directly requires that destination to be allowed by the sandbox network policy. '
                'A search result does not grant network access to its website. '
-               f'If a page is blocked, report the hostname and ask the user to change {NETWORK_PATH}; '
-               'do not bypass the policy through another proxy or hosted page reader. '
+               + blocked + 'do not bypass the policy through another proxy or hosted page reader. '
                if restricted else 'The container network is Unrestricted. Fetch pages using the configured tools without adding a Restricted gateway proxy. ')
     search = ('Use web_search with includeContent=false and workflow=none for searches. '
               if active(value) else

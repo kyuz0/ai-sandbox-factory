@@ -78,8 +78,9 @@ Other settings remain available through Factory’s ordinary Settings controls.
 
 ## Agent tool
 
-Use the `sandbox_request` tool with `action: "schema"` to read the current fields.
-For example:
+Check the installed `sandbox_request` tool’s advertised parameters for its request
+version and fields. Use `action: "schema"` to see the available changes. This
+example uses the version 2 `changes` format:
 
 ```json
 {
@@ -98,6 +99,16 @@ For example:
 Use `{"action":"status"}` to check the current result, or
 `{"action":"cancel","id":"REQUEST_ID"}` to cancel a pending request.
 Submitting the same request again while pending or applying returns its existing ID.
+
+To request Web Search, include this change with a reason explaining the task:
+
+```json
+{"type":"set_web_search_enabled","enabled":true}
+```
+
+For Pi, the request uses the sandbox’s configured search provider; provider setup
+and credentials remain in Factory. Opening a search result still follows the
+sandbox’s network rules.
 
 To request packages, include this change in the same `changes` list, with a reason
 that explains why the task needs it:

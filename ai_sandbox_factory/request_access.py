@@ -20,28 +20,66 @@ class UnsupportedHelper(ValueError):
     """A custom or older image cannot expose the dedicated request tool."""
 
 
-def guidance(config, state):
+def capabilities(config, state):
+    """Describe the enrolled helper without granting or changing its authority."""
     if not (runtime(state, config) / 'settings-request.json').is_file():
-        return []
+        return ()
     try:
         value = enrollment(config, state) or {}
     except (OSError, ValueError):
         # Optional request setup already reports this through availability.
         # It must not prevent ordinary agent context from being published.
         value = {}
-    capabilities = value.get('capabilities', [contract.DESTINATIONS, contract.SEARCH])
+    available = value.get('capabilities', [contract.DESTINATIONS, contract.SEARCH])
+    return tuple(name for name in contract.INTENTS if name in available)
+
+
+def guidance(config, state, *, request_capabilities=None):
+    available = capabilities(config, state) if request_capabilities is None else request_capabilities
     choices = [text for capability, text in (
         (contract.DESTINATIONS, 'ask for additional destination access'),
         (contract.SEARCH, 'turn Web Search on or off'),
-        (contract.PACKAGES, 'request installation of Debian packages')) if capability in capabilities]
+        (contract.PACKAGES, 'request installation of Debian packages')) if capability in available]
     if not choices:
         return []
     description = choices[0] if len(choices) == 1 else ', '.join(choices[:-1]) + ' or ' + choices[-1]
     return ['Use sandbox_request to ' + description + '. '
-            'Call action=schema for its fields, submit the smallest change with a task-specific reason, '
+            'Use the request version and fields advertised by the installed tool; call action=schema to check '
+            'available changes. Submit the smallest change with a task-specific reason, '
             'and wait for its status before relying on the change. One pending or applying request is shared '
             'by this sandbox’s sessions. Use status to check it; cancel requires its exact ID and works only while pending. '
             'Use this dedicated tool directly; ordinary sandboxed shell commands do not carry these requests.']
+
+
+def examples(request_capabilities):
+    """Keep complete, validated request examples in the read-only reference."""
+    if not request_capabilities:
+        return []
+    lines = ['### Request a settings change',
+             'Read sandbox_request’s advertised parameters and call {"action":"schema"} for the available changes. '
+             'The examples below apply only when the installed tool advertises request version 2 with a changes list. '
+             'For an older tool, use its advertised request version and wrapper instead.',
+             'Submitting a request does not enable access. Check {"action":"status"} and wait until the requested '
+             'change is applied before using it. Do not edit managed settings or use another proxy to bypass a block.']
+    samples = (
+        (contract.DESTINATIONS, 'Request the exact hostname and port needed for the task:',
+         {'type': contract.DESTINATIONS, 'destinations': [{'host': 'docs.python.org', 'port': 443}]},
+         'Read the Python API documentation needed for this task.'),
+        (contract.SEARCH, 'Request Web Search for the task:',
+         {'type': contract.SEARCH, 'enabled': True},
+         'Search the public documentation needed for this task.'),
+        (contract.PACKAGES, 'Request a Debian package needed for the task:',
+         {'type': contract.PACKAGES, 'packages': ['jq']},
+         'Use jq to inspect the JSON files for this task.'),
+    )
+    for capability, description, change, reason in samples:
+        if capability not in request_capabilities:
+            continue
+        request = contract.validate({'version': contract.REQUEST_VERSION, 'changes': [change], 'reason': reason})
+        lines.extend([description, '```json', json.dumps({'action': 'submit', 'request': request}, indent=2), '```'])
+    if contract.SEARCH in request_capabilities:
+        lines.append('Opening a search result still follows the sandbox’s network rules.')
+    return lines
 
 
 def directory(state):

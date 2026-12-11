@@ -30,8 +30,10 @@ def _switch(enabled):
 
 def pi_security(config, selected, network, state=None):
     from . import request_access
-    lines = guidance(selected, config.get('subagents', False), network=network) + folders.guidance(config)
-    extra = request_access.guidance(config, state) if state is not None else []
+    available_requests = request_access.capabilities(config, state) if state is not None else ()
+    lines = guidance(selected, config.get('subagents', False), network=network,
+                     request_capabilities=available_requests) + folders.guidance(config)
+    extra = request_access.guidance(config, state, request_capabilities=available_requests) if state is not None else []
     return lines + ('\n' + '\n'.join(extra) if extra else '')
 
 
@@ -177,10 +179,12 @@ def publish_saved(state):
 
 def reference_text(config, state, current):
     """Describe only agent-visible choices and instructions, never the private config object."""
-    from . import primary_agents, profile_runtime, profile_services
+    from . import primary_agents, profile_runtime, profile_services, request_access
     from .connectors import context
+    from .containers.dev.shared import request_contract
     state = Path(state)
     selected = options(config.get('options'))
+    available_requests = request_access.capabilities(config, state)
     pi = primary_workspace.agent(config) == 'pi'
     values = {**current['values'], **current.get('details', {})}
     lines = ['# Current sandbox configuration', '',
@@ -215,14 +219,25 @@ def reference_text(config, state, current):
     shell = 'bash_escalate' if pi and selected['inner_sandbox'] and selected['approval'] != 'off' else 'bash'
     lines.extend(['## Examples for this sandbox', '',
                   'Inspect the project with the shell or file tools:', '', '```sh', 'pwd', 'ls /workspace', '```', '',
-                  'If a system package is missing, tell the user its Debian package name and why it is needed. '
-                  'Ask them to use Actions → Install system packages… in Factory.'])
+                  ('If a Debian package is needed for the task, request its installation with sandbox_request.'
+                   if request_contract.PACKAGES in available_requests else
+                   'If a system package is missing, tell the user its Debian package name and why it is needed. '
+                   'Ask them to use Actions → Install system packages… in Factory.')])
     if current['network'] == 'unrestricted':
         lines.extend(['', 'Use an ordinary network request, for example:', '', '```sh',
                       'curl --head --fail-with-body https://example.com', '```'])
     else:
         lines.extend(['', 'Use the inherited proxy settings for HTTP and HTTPS. If a required destination is blocked, '
-                      'ask the user to allow its hostname and port in Settings → Network and Web Search → Network.'])
+                      + ('request its exact hostname and port with sandbox_request.'
+                         if request_contract.DESTINATIONS in available_requests else
+                         'ask the user to allow its hostname and port in Settings → Network and Web Search → Network.')])
+    examples_for = tuple(name for name in available_requests
+                         if name != request_contract.DESTINATIONS or current['network'] == 'allowlist')
+    lines.extend(request_access.examples(examples_for))
+    if pi and request_contract.SEARCH in examples_for:
+        lines.append('Pi Web Search requests use the sandbox’s configured provider; they cannot supply credentials '
+                     'or configure a new provider. If setup is missing, ask the user to configure Web Search in Factory, '
+                     'then review the request again.')
     if selected['browser']:
         launch = shell if not (pi and selected['inner_sandbox'] and selected['approval'] == 'off') else 'the editor terminal'
         lines.extend(['', f'To preview a web page, start a server through {launch}, then open '
