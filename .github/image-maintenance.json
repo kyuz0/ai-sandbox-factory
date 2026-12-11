@@ -1,7 +1,8 @@
 {
-  "checked_at": "2026-12-11T08:48:32.969422+00:00",
-  "source_commit": "c1ca2e3b3c4ce9c7d581a5cfc800d614744e50bc",
-  "image_index_sha256": "4b72a6b43bd3cc6f9feafb8c4f01394758fbde6f9be6a5b583bb699704ebb3fa",
+  "checked_at": "2026-12-11T16:56:40.016757+00:00",
+  "source_commit": "655294345a2791f52ea90e21bd026365b99bfbce",
+  "image_index_sha256": "450e02a2cc8d346e1eec52da6b6e108b5b8bb02d6bb19975554f5be65c1a65ed",
+  "candidate_run": "48827683224",
   "components": {
     "pi": {
       "current": "1.9.1",
@@ -93,7 +94,7 @@
       "changed": false,
       "checked_paths": {
         "pi-session-naming": {
-          "main": "58c5c0dba65481a0a7cb8f3364baa483f30ba765",
+          "main": "560c12e72122fff4bd6b3b7f20e0285f6cd40ad8",
           "paths": [
             "LICENSE",
             "pi-packages/session-naming/config.ts",
@@ -122,12 +123,17 @@
       },
       "status": "current"
     },
+    "ci-tools": {
+      "current": "CI scanner, setup action and workflow linter",
+      "available": "Trivy 0.77.0, setup-trivy v0.3.1, actionlint 1.7.12",
+      "changed": false,
+      "status": "current"
+    },
     "installers": {
       "current": "recipe installer versions and verified npm archives",
       "available": "unchanged",
       "changed": false,
       "status": "current"
     }
-  },
-  "candidate_run": "48744432866"
+  }
 }
