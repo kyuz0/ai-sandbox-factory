@@ -21,6 +21,11 @@ Requires **rootless Podman**, **Python 3.11+**, **Git**, and **pipx**. Use WSL2
 on Windows or a rootless Podman Machine on macOS. Linux also supports Docker for
 Pi CLI. [Platform setup](docs/platforms.md)
 
+**On a Mac:** follow the [macOS setup guide](docs/platforms.md#macos) to install
+Homebrew, Podman and Factory. Run `ai-sandbox-factory doctor` to check your setup
+and see commands for anything missing. The managers also show Mac setup problems
+when you open them.
+
 ```sh
 pipx ensurepath
 pipx install git+https://github.com/kyuz0/ai-sandbox-factory.git

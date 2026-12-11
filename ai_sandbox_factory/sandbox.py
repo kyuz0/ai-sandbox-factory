@@ -1613,6 +1613,7 @@ def prepare_options(config, state):
     guide = target / 'security.md'
     guide.write_text(runtime_context.pi_security(config, selected, network_mode(config)))
     guide.chmod(0o600)
+    host_platform.wait_for_runtime_config(config, state)
 
 
 def aws_installation(config, state, access):
@@ -2166,6 +2167,7 @@ def main(*, startup_notice=''):
     parser.add_argument('--web-ui', action='store_true', help='Open the browser manager')
     sub = parser.add_subparsers(dest='command')
     sub.add_parser('tui', help='Open the terminal manager')
+    sub.add_parser('doctor', help='Check required host tools and show setup commands')
     web = sub.add_parser('web', help='Open the local web manager prototype')
     web.add_argument('web_action', choices=('open', 'status', 'stop'), nargs='?', default='open')
     web.add_argument('--port', type=int, default=0, help='Loopback port; automatic when omitted')
@@ -2390,6 +2392,15 @@ def main(*, startup_notice=''):
 
     if startup_notice and args.command != 'tui':
         print(startup_notice, file=sys.stderr)
+    if args.command == 'doctor':
+        issues = host_platform.setup_issues()
+        if not issues:
+            print('Factory setup is ready.')
+            return
+        print('Factory setup needs attention:\n\n' + '\n\n'.join(issues))
+        if host_platform.is_mac():
+            print('\nMac setup guide: https://github.com/kyuz0/ai-sandbox-factory/blob/main/docs/platforms.md#macos')
+        raise SystemExit(1)
     if hasattr(args, 'cli_handler'):
         return args.cli_handler(args)
     if args.command == 'web':

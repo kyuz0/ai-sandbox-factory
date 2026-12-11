@@ -268,6 +268,9 @@ class CreationInterruptTests(LifecycleTestCase):
         super().setUp()
         engine = patch.object(sandbox.host_platform, "check_engine", return_value=None)
         engine.start(); self.addCleanup(engine.stop)
+        from ai_sandbox_factory import creation
+        self.enterContext(patch.object(creation, 'resource_conflicts', autospec=True,
+            return_value=creation.ResourceConflicts('docker', None, (), ())))
 
     def test_reviewed_environment_retarget_is_rejected_before_native_snapshot_allocation(self):
         with tempfile.TemporaryDirectory() as temporary:

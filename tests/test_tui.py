@@ -16,7 +16,7 @@ from ai_sandbox_factory.sandbox_jobs_ui import JobDetails
 from ai_sandbox_factory.sandbox_tui import Cockpit, Confirm, NewSandbox, SettingsForm, CreationRequest, DEFAULT_SETTINGS, Service, SettingsMenu, MoreActions, SandboxTable
 from textual.widgets import Input, Button, Collapsible, DataTable, Checkbox, TextArea, OptionList, Static, Label
 from textual_fspicker.parts import DirectoryNavigation
-from tui_geometry import check_table_layout, settle_scroll
+from tui_geometry import check_table_layout, settle_capture, settle_scroll
 
 class FakeService:
     def __init__(self,records): self.records=records;self.calls=[]
@@ -55,6 +55,25 @@ class FakeService:
         return 2, 1
 
 class TUITests(unittest.TestCase):
+    async def test_dashboard_resize_updates_layout_and_keeps_actions_clickable(self):
+        app = Cockpit(self.root, FakeService(self.records))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.ready(app, pilot)
+            for width, height in ((120, 40), (220, 50), (80, 24), (120, 24), (80, 40), (80, 24)):
+                await pilot.resize_terminal(width, height)
+                await settle_capture(pilot, app.screen)
+                self.assertEqual(app.has_class('compact-terminal'), height < 32)
+                self.assertEqual(app.has_class('tall-terminal'), height >= 32)
+                self.assertEqual(app.has_class('narrow-terminal'), width < 100)
+                button = app.screen.query_one('#more', Button)
+                self.assertGreater(button.region.width, 0)
+                self.assertTrue(app.screen.region.contains_region(button.region))
+                self.assertTrue(await pilot.click('#more'), (width, height, button.region))
+                await pilot.pause()
+                self.assertIsInstance(app.screen, MoreActions)
+                await pilot.press('escape')
+                await settle_capture(pilot, app.screen)
+
     async def test_ssh_import_diagnostic_stays_with_the_alias_control(self):
         from ai_sandbox_factory.repository_ui import CreateSSHDialog
         from ai_sandbox_factory.sandbox_tui import preset
@@ -389,6 +408,35 @@ class TUITests(unittest.TestCase):
                     which.return_value = '/usr/bin/dependency'
                     app.action_refresh_inventory()
                     await self.ready(app, pilot)
+                    self.assertFalse(warning.display)
+
+    async def test_mac_startup_shows_setup_commands_and_refresh_checks_again(self):
+        from ai_sandbox_factory import host_platform
+        messages = [
+            'Podman was not found. Install Homebrew from https://brew.sh, then run: brew install podman. '
+            'Then run podman machine init --cpus 4 --memory 8192 --disk-size 60 and podman machine start.',
+            'Git was not found. Run: brew install git.',
+        ]
+        for size in ((80, 24), (120, 40), (220, 50)):
+            app = Cockpit(self.root, FakeService(self.records))
+            with patch.object(host_platform, 'is_mac', return_value=True), \
+                    patch.object(host_platform, 'setup_issues', return_value=messages.copy()) as check:
+                async with app.run_test(size=size) as pilot:
+                    await self.ready(app, pilot)
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    warning = app.query_one('#startup-dependencies')
+                    self.assertIn('brew install podman', str(warning.render()))
+                    for identifier in ('new', 'settings', 'more', 'jobs'):
+                        control = app.query_one('#' + identifier, Button)
+                        self.assertLessEqual(control.region.bottom, size[1] - 1)
+                        self.assertGreater(control.region.width, 0)
+                    self.assertTrue(await pilot.click('#settings'))
+                    await pilot.press('escape')
+                    check.return_value = []
+                    app.action_refresh_inventory()
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
                     self.assertFalse(warning.display)
 
     async def test_successful_update_relaunches_and_source_install_disables_button(self):

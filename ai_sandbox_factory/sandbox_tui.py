@@ -4985,7 +4985,8 @@ class Cockpit(App):
 
     def on_resize(self):
         if self.dashboard_live() and self.is_mounted:
-            self.resize_banner()
+            # Textual applies the new App size after this message handler.
+            self.call_after_refresh(self.resize_banner)
 
     def dashboard_live(self):
         return bool(self.screen_stack) and live_ui_owner(self.screen_stack[0])
@@ -5082,15 +5083,27 @@ class Cockpit(App):
         self.refresh_inventory()
 
     def check_dependencies(self):
-        missing = []
-        try:
-            host_platform.find_engine(self.defaults['engine'])
-        except ValueError as error:
-            missing.append(str(error))
-        if not shutil.which('git'):
-            missing.append('Git was not found. Install Git to use Git repositories.')
+        if host_platform.is_mac():
+            self.check_mac_dependencies(self.defaults['engine'])
+        else:
+            self.show_dependencies(host_platform.setup_issues(self.defaults['engine']))
+
+    @work(thread=True, exclusive=True, group='host-setup', exit_on_error=False)
+    def check_mac_dependencies(self, engine):
+        worker = get_current_worker()
+        issues = host_platform.setup_issues(engine)
+        self.call_from_thread(self.finish_mac_dependencies, worker, issues)
+
+    def finish_mac_dependencies(self, worker, issues):
+        if not worker.is_cancelled and self.dashboard_live():
+            self.show_dependencies(issues)
+
+    def show_dependencies(self, missing):
+        messages = [message.split('\n', 1)[0] for message in missing]
+        if any('\n' in message for message in missing):
+            messages.append('Run ai-sandbox-factory doctor for details.')
         self.screen_stack[0].query_one('#startup-dependencies', Feedback).update(
-            '\n'.join('• ' + message for message in missing))
+            '\n'.join('• ' + message for message in messages))
         self.set_class(bool(missing), 'missing-dependencies')
 
     def receive_inventory(self, records, only_if_changed=False):

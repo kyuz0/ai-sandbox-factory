@@ -83,34 +83,60 @@ and [Ubuntu’s installation guide](https://ubuntu.com/wsl/docs/latest/howto/ins
 
 ## macOS
 
-You need an Apple Silicon Mac with macOS 15 or newer, [Homebrew](https://docs.brew.sh/Installation),
-Podman 5.6 or newer, Git and pipx. Homebrew installs Python with pipx. Safari works
-with the browser editor.
+You need an Apple Silicon Mac with macOS 15 or newer and administrator access.
+16 GB RAM is recommended for the setup below. Safari works with the browser editor.
 
-The commands below allocate four CPU cores and 8 GB RAM to Podman Machine.
-Allow additional memory for models running on the Mac.
+1. **Install Homebrew**, if you do not already have it. In Terminal, run the
+   [official installer](https://docs.brew.sh/Installation) and follow its prompts:
 
-```sh
-brew install podman pipx git
-podman machine init --cpus 4 --memory 8192 --disk-size 60
-podman machine start
-pipx ensurepath
-pipx install git+https://github.com/kyuz0/ai-sandbox-factory.git
-mkdir -p ~/Projects
-```
+   ```sh
+   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+   eval "$(/opt/homebrew/bin/brew shellenv)"
+   ```
 
-Open a new Terminal window and run `ai-sandbox-factory`. Choose **New sandbox**,
-a project folder under `~/Projects`, then **Create and start sandbox**. The browser editor
-opens automatically.
+2. **Install the tools and start Podman.** Homebrew installs a supported Python
+   with pipx. The machine below uses four CPU cores, 8 GB RAM and a 60 GB virtual
+   disk. Skip `machine init` if you already have a machine; keep its rootless connection.
 
-If a Podman Machine already exists, skip `machine init`. Use its rootless
-connection. Keep workspaces, additional folders and sandbox state under your Mac
-home directory, which the default machine shares. See [Podman installation](https://podman.io/docs/installation)
+   ```sh
+   brew install podman pipx git
+   podman machine init --cpus 4 --memory 8192 --disk-size 60
+   podman machine start
+   pipx ensurepath
+   mkdir -p ~/Projects
+   ```
+
+3. **Open a new Terminal window**, then install and check Factory:
+
+   ```sh
+   pipx install git+https://github.com/kyuz0/ai-sandbox-factory.git
+   ai-sandbox-factory doctor
+   ai-sandbox-factory
+   ```
+
+Choose **New sandbox**, a project folder under `~/Projects`, then **Create and
+start sandbox**. To use the experimental browser manager instead, run
+`ai-sandbox-factory --web-ui`.
+
+Factory checks for missing tools and an unavailable Podman Machine. Follow the
+commands it shows, then choose **Refresh** in the terminal manager or **Check
+again** in the browser. `ai-sandbox-factory doctor` runs the same checks without
+opening either manager. It does not install software or change your machine.
+
+Keep workspaces, additional folders and sandbox state under your Mac home
+directory, which the default machine shares. Allow additional RAM for models
+running on the Mac. See [Podman installation](https://podman.io/docs/installation)
 and [machine settings](https://docs.podman.io/en/stable/markdown/podman-machine-init.1.html).
 
-If a build tool watches files edited by Mac applications, enable its polling
-option. Changes are visible inside the container, but native file-watch events
-may not cross the VM share. See [Node's file-watching caveats](https://nodejs.org/api/fs.html#availability).
+For a rented Mac, confirm that local Linux virtual machines are supported before
+paying. Administrator access alone does not establish this: Podman Machine needs
+working hardware virtualization. A physical Apple Silicon Mac avoids needing
+nested virtualization inside a hosted macOS VM.
+
+The browser editor checks shared folders for file changes every two seconds,
+so edits by Mac applications appear without reloading the editor. Other build
+tools may need their own polling option: native file-watch events may not cross
+the VM share. See [Node's file-watching caveats](https://nodejs.org/api/fs.html#availability).
 
 After restarting your Mac, run `podman machine start` before opening the manager.
 To update Factory, run `pipx upgrade ai-sandbox-factory`.

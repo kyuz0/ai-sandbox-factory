@@ -1845,6 +1845,29 @@
 	border: 0;
 	background: transparent;
 }
+:where(.mac-setup-notice > strong, .mac-setup-notice .setup-issue) {
+	flex-basis: 100%;
+	min-width: 0;
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+:where(.mac-setup-notice p) {
+	margin: 0;
+}
+:where(.mac-setup-notice pre) {
+	max-height: 160px;
+	overflow: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+:where(.mac-setup-notice .buttons) {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 12px;
+	width: 100%;
+}
 :where(.application-update) {
 	display: flex;
 	flex-wrap: wrap;

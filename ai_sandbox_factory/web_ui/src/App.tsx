@@ -247,9 +247,11 @@ export function App() {
 			if (identity === request.current) {
 				setInventory(value);
 				setError("");
-				setDismissedNotices((current) =>
-					current.inventory ? { ...current, inventory: "" } : current,
-				);
+				setDismissedNotices((current) => ({
+					...current,
+					inventory: "",
+					setup: value.setup_issues?.length ? current.setup : "",
+				}));
 				try {
 					setCreationSubmission(readCreationSubmission());
 					setCreationRecoveryError("");
@@ -494,6 +496,46 @@ export function App() {
 					) : null}
 				</div>
 				<ApplicationUpdate connected={connected} />
+				{inventory?.setup_issues?.length &&
+				dismissedNotices.setup !== JSON.stringify(inventory.setup_issues) ? (
+					<section
+						className="opening-status mac-setup-notice"
+						aria-label="Mac setup"
+					>
+						{noticeClose(
+							"setup",
+							JSON.stringify(inventory.setup_issues),
+							"Dismiss Mac setup guidance",
+						)}
+						<strong>Finish Mac setup</strong>
+						{inventory.setup_issues.map((issue) => {
+							const [message, ...diagnostic] = issue.split("\n");
+							return (
+								<div className="setup-issue" key={issue}>
+									<p>{message}</p>
+									{diagnostic.length ? (
+										<details>
+											<summary>Technical details</summary>
+											<pre>{diagnostic.join("\n")}</pre>
+										</details>
+									) : null}
+								</div>
+							);
+						})}
+						<div className="buttons">
+							<a
+								href="https://github.com/kyuz0/ai-sandbox-factory/blob/main/docs/platforms.md#macos"
+								target="_blank"
+								rel="noreferrer"
+							>
+								Mac setup guide
+							</a>
+							<button type="button" onClick={() => void refresh(true)}>
+								Check again
+							</button>
+						</div>
+					</section>
+				) : null}
 				{inventory ? (
 					<CleanupRecovery root={inventory.root} onOpen={setCleanupTarget} />
 				) : null}

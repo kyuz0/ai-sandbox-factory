@@ -18,6 +18,22 @@ def is_mac():
     return platform.system() == 'Darwin'
 
 
+def prepare_browser_process():
+    """Allow a Mac editor's sockets and helper pipes without changing system limits."""
+    if not is_mac():
+        return
+    import resource
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    wanted = 4096 if hard == resource.RLIM_INFINITY else min(4096, hard)
+    if soft != resource.RLIM_INFINITY and soft < wanted:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (wanted, hard))
+
+
+def editor_launch_options():
+    """Enable polling for file watchers on shared Mac folders."""
+    return {'poll_files': True} if is_mac() else {}
+
+
 def is_wsl():
     return platform.system() == 'Linux' and 'microsoft' in platform.release().lower()
 
@@ -164,7 +180,8 @@ def find_engine(requested):
             raise ValueError('On macOS, use rootless Podman Machine.')
         if shutil.which('podman'):
             return 'podman'
-        raise ValueError('Podman was not found. Install Podman and start a rootless Podman Machine.')
+        homebrew = '' if shutil.which('brew') else 'Install Homebrew from https://brew.sh, then '
+        raise ValueError('Podman was not found. ' + homebrew + 'run: brew install podman.')
     if requested == 'auto':
         for engine in ('podman', 'docker'):
             if shutil.which(engine):
@@ -179,6 +196,41 @@ def find_engine(requested):
     raise ValueError('Docker was not found. Install Docker or select Podman as the container engine.')
 
 
+def _mac_podman_json(arguments, advice):
+    try:
+        reply = subprocess.check_output(['podman', *arguments], text=True,
+                                        stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10)
+    except (OSError, subprocess.SubprocessError) as error:
+        diagnostic = getattr(error, 'stderr', None)
+        if isinstance(diagnostic, bytes):
+            diagnostic = diagnostic.decode(errors='replace')
+        diagnostic = (diagnostic or '').strip() or str(error).strip()
+        raise ValueError(advice + ('\n' + diagnostic if diagnostic else '')) from error
+    try:
+        return json.loads(reply)
+    except ValueError as error:
+        raise ValueError('Podman returned an unreadable reply. ' + advice) from error
+
+
+def setup_issues(requested='auto'):
+    """Read-only setup guidance shared by the launchers and their setup check."""
+    issues = []
+    try:
+        engine = find_engine(requested)
+    except ValueError as error:
+        issues.append(str(error))
+    else:
+        if is_mac():
+            try:
+                check_engine(engine)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                issues.append(str(error))
+    if not shutil.which('git'):
+        issues.append('Git was not found. Run: brew install git.' if is_mac()
+                      else 'Git was not found. Install Git to use Git repositories.')
+    return issues
+
+
 def check_engine(engine, expected=None, *, full=True):
     """Check the selected local Mac VM before touching any saved container."""
     if platform.system() != 'Darwin':
@@ -187,18 +239,25 @@ def check_engine(engine, expected=None, *, full=True):
         raise ValueError('On macOS, use rootless Podman Machine.')
     if os.environ.get('CONTAINER_HOST'):
         raise ValueError('Use a local Podman Machine connection, without CONTAINER_HOST.')
-    connections = json.loads(subprocess.check_output(['podman', 'system', 'connection', 'list', '--format', 'json'], text=True))
+    connections = _mac_podman_json(['system', 'connection', 'list', '--format', 'json'],
+        'Cannot read Podman connections. Check them with: podman system connection list.')
     selected = os.environ.get('CONTAINER_CONNECTION')
     connection = next((c for c in connections if c['Name'] == selected), None) if selected else next((c for c in connections if c.get('Default')), None)
     uri = connection.get('URI', '') if connection else ''
     parsed = urlsplit(uri)
     if parsed.scheme != 'ssh' or parsed.hostname not in ('localhost', '127.0.0.1', '::1'):
-        raise ValueError('Start a local Podman Machine and select its rootless connection with podman system connection default NAME.')
+        if not connections:
+            raise ValueError('No Podman Machine is configured. Run: '
+                             'podman machine init --cpus 4 --memory 8192 --disk-size 60. '
+                             'Then run: podman machine start.')
+        raise ValueError('Select a local rootless Podman Machine connection with '
+                         'podman system connection default NAME, then run podman machine start.')
     if expected and expected != uri:
         raise ValueError('This sandbox belongs to a different Podman connection. Select its original connection before continuing.')
     if not full:
         return uri
-    info = json.loads(subprocess.check_output(['podman', 'info', '--format', 'json'], text=True))
+    info = _mac_podman_json(['info', '--format', 'json'],
+        'Cannot connect to Podman Machine. Run: podman machine start.')
     if not info['host']['security']['rootless']:
         raise ValueError('Use rootless Podman Machine: podman machine set --rootful=false')
     from packaging.version import Version
@@ -353,3 +412,44 @@ for target, readonly, expected, token in json.loads(sys.argv[1]):
         for source, (_, readonly, _, token) in zip(sources, checks):
             if not readonly and (source / 'container').read_text() != token:
                 raise ValueError('Container writes are not visible in the selected host folder.')
+
+
+def wait_for_runtime_config(config, state):
+    """Wait for a running Mac VM to see atomically published Pi settings.
+
+    A shared directory can briefly retain old lookups after a host rename.
+    Confirm the actual bytes before a helper or the next Pi turn reads them.
+    """
+    if not is_mac() or config.get('engine') != 'podman' or not config.get('podman_connection'):
+        return
+    from . import sandbox
+    current = sandbox.inspect(config, sandbox.names(config)[0])
+    if not current or not current['State']['Running']:
+        return
+    root = Path(state) / 'runtime-config'
+    expected = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                for path in root.iterdir() if path.is_file() and not path.name.endswith('.new')}
+    script = """import hashlib,json,sys,time
+from pathlib import Path
+root=Path('/opt/pi-security/config'); expected=json.loads(sys.argv[1]); deadline=time.monotonic()+15
+while True:
+    missing=[]
+    for name,digest in expected.items():
+        try: actual=hashlib.sha256((root/name).read_bytes()).hexdigest()
+        except FileNotFoundError: actual=None
+        if actual!=digest: missing.append(name)
+    if not missing: print('ready'); break
+    if time.monotonic()>=deadline: raise TimeoutError('Updated settings are not visible: '+', '.join(sorted(missing)))
+    time.sleep(.02)
+"""
+    try:
+        result = subprocess.run(['podman', 'exec', current['Id'], 'python3', '-c', script,
+                                 json.dumps(expected, sort_keys=True)], stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=25)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError(f'The Mac VM could not load the saved sandbox settings: {error}. '
+                         'The saved settings are kept.') from error
+    if result.returncode or result.stdout.strip() != 'ready':
+        detail = result.stderr.strip() or result.stdout.strip() or 'No diagnostic output.'
+        raise ValueError(f'The Mac VM could not load the saved sandbox settings '
+                         f'(exit {result.returncode}): {detail}. The saved settings are kept.')

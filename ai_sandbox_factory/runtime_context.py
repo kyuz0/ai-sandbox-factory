@@ -176,6 +176,10 @@ def publish_saved(state):
                              'Check the saved context before retrying.') from error
         raise
 
+    if primary_workspace.agent(config) == 'pi':
+        from . import host_platform
+        host_platform.wait_for_runtime_config(config, state)
+
 
 def reference_text(config, state, current):
     """Describe only agent-visible choices and instructions, never the private config object."""

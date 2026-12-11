@@ -147,6 +147,7 @@ export interface Job {
 	steps?: { id: string; label: string; status: string; error?: string }[];
 }
 export interface Inventory {
+	setup_issues?: string[];
 	sandboxes: Sandbox[];
 	jobs: Job[];
 	root: string;

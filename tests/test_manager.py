@@ -172,6 +172,15 @@ class ManagerTests(ManagerFixture, unittest.TestCase):
         self.assertNotIn('synthetic-secret', json.dumps(result))
         self.assertNotIn('config', result['sandboxes'][0])
 
+    def test_inventory_exposes_mac_setup_guidance_without_installing_tools(self):
+        from ai_sandbox_factory import host_platform
+        with patch.object(self.app.service, 'inventory', return_value=[]), \
+                patch.object(host_platform, 'is_mac', return_value=True), \
+                patch.object(host_platform, 'setup_issues', return_value=['Run: podman machine start.']) as check:
+            result = self.app.inventory()
+        self.assertEqual(result['setup_issues'], ['Run: podman machine start.'])
+        check.assert_called_once_with()
+
     def test_inventory_marks_owned_client_lookup_busy_without_reading_unowned_settings(self):
         from ai_sandbox_factory import editor_settings, manager_creation_cleanup
         entered, release = threading.Event(), threading.Event()

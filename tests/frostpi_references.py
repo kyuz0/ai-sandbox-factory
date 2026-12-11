@@ -21,7 +21,7 @@ def check(page, frame, inside, output, cwd):
     page.context.grant_permissions(['clipboard-read', 'clipboard-write'], origin=f'{url.scheme}://{url.netloc}')
 
     def open_file():
-        page.keyboard.press('Control+p')
+        page.keyboard.press('ControlOrMeta+p')
         quick = page.locator('.quick-input-widget input')
         expect(quick).to_be_visible()
         quick.fill(str(source))
@@ -45,7 +45,7 @@ def check(page, frame, inside, output, cwd):
         chip = frame.get_by_role('button', name='Edit file reference ' + path, exact=True)
         expect(chip).to_be_visible()
         composer.focus()
-        page.keyboard.press('Control+Home')
+        page.keyboard.press('ControlOrMeta+Home')
         page.keyboard.insert_text('Factory file reference fixture ' + kind + ' ')
         frame.get_by_role('button', name='Send to Pi', exact=True).click()
         expect(frame.get_by_text('FACTORY FILE REFERENCE ' + kind + ' VERIFIED', exact=True)).to_be_visible(timeout=30000)
@@ -101,7 +101,7 @@ def check(page, frame, inside, output, cwd):
     expect(copy).not_to_be_visible()
     page.wait_for_function('expected => navigator.clipboard.readText().then(text => text === expected)', arg=selected_answer)
     page.evaluate('navigator.clipboard.writeText("FACTORY CLIPBOARD SENTINEL")')
-    page.keyboard.press('Control+c')
+    page.keyboard.press('ControlOrMeta+c')
     page.wait_for_function('expected => navigator.clipboard.readText().then(text => text === expected)', arg=selected_answer)
 
     open_file()
@@ -129,26 +129,26 @@ def check(page, frame, inside, output, cwd):
     remove.click()
     expect(frame.locator('.cm-file-reference')).to_have_count(1)
     composer.focus()
-    page.keyboard.press('Control+z')
+    page.keyboard.press('ControlOrMeta+z')
     expect(frame.locator('.cm-file-reference')).to_have_count(2)
 
     def copy_draft(expected):
         page.evaluate('navigator.clipboard.writeText("FACTORY CLIPBOARD SENTINEL")')
-        composer.press('Control+a')
-        composer.press('Control+c')
+        composer.press('ControlOrMeta+a')
+        composer.press('ControlOrMeta+c')
         page.wait_for_function('expected => navigator.clipboard.readText().then(text => text === expected)', arg=expected)
 
     # Replace the draft through the editor's normal text-input path. Both drafts
     # have the same chips, so their count alone cannot acknowledge the replacement.
     keyboard_text = 'ref:`' + selected + '` between ref:`other file.md`'
-    composer.press('Control+a')
+    composer.press('ControlOrMeta+a')
     page.keyboard.insert_text(keyboard_text)
     copy_draft(keyboard_text)
 
     for key, boundary, removed, survivor, remaining in (
-        ('Backspace', 'Control+End', 'other file.md', selected,
+        ('Backspace', 'ControlOrMeta+End', 'other file.md', selected,
          'ref:`' + selected + '` between '),
-        ('Delete', 'Control+Home', selected, 'other file.md',
+        ('Delete', 'ControlOrMeta+Home', selected, 'other file.md',
          ' between ref:`other file.md`'),
     ):
         composer.press(boundary)
@@ -157,21 +157,21 @@ def check(page, frame, inside, output, cwd):
         expect(frame.get_by_role('button', name='Edit file reference ' + survivor, exact=True)).to_be_visible()
         expect(frame.locator('.cm-file-reference')).to_have_count(1)
         copy_draft(remaining)
-        composer.press('Control+z')
+        composer.press('ControlOrMeta+z')
         expect(frame.locator('.cm-file-reference')).to_have_count(2)
         copy_draft(keyboard_text)
-        composer.press('Control+y')
+        composer.press('ControlOrMeta+Shift+z')
         copy_draft(remaining)
-        composer.press('Control+z')
+        composer.press('ControlOrMeta+z')
         copy_draft(keyboard_text)
 
-    composer.press('Control+a')
+    composer.press('ControlOrMeta+a')
     page.keyboard.insert_text(text)
     copy_draft(text)
     composer.fill('')
-    page.keyboard.press('Control+v')
+    page.keyboard.press('ControlOrMeta+v')
     expect(frame.locator('.cm-file-reference')).to_have_count(2)
-    page.keyboard.press('Control+End')
+    page.keyboard.press('ControlOrMeta+End')
     expect(frame.locator('.cm-file-reference')).to_have_count(2)
     edit = frame.get_by_role('button', name='Edit file reference other file.md', exact=True)
     edit.click()
@@ -188,7 +188,7 @@ def check(page, frame, inside, output, cwd):
             page.get_by_role('button', name='Maximize Secondary Side Bar', exact=True).click()
             frame.wait_for_function('window.innerWidth > 1100')
         composer.focus()
-        page.keyboard.press('Control+End')
+        page.keyboard.press('ControlOrMeta+End')
         bounds = frame.locator('.composer-box').evaluate('''box => {
           const reference=box.querySelector('.cm-file-reference');
           return {width:box.clientWidth, scrollWidth:box.scrollWidth,

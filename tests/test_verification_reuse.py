@@ -516,6 +516,7 @@ class VerificationReuse(unittest.TestCase):
                         'digest': 'sha256:' + (sha256(content).hexdigest() if correct_digest else '0' * 64)}
             response = subprocess.CompletedProcess([], 0, content, b'')
             with self.subTest(filenames=filenames, digest=correct_digest), \
+                    patch.object(reuse, 'receipt_limit', return_value=1024 * 1024), \
                     patch.object(reuse.subprocess, 'run', return_value=response) as run:
                 if filenames == ['receipt.json'] and correct_digest:
                     self.assertEqual(reuse.download(artifact), self.receipt)
@@ -571,6 +572,7 @@ sys.path.insert(0,sys.argv[1])
 import verification_reuse as reuse
 reuse.ROOT=Path(os.environ['FAKE_GITHUB_ROOT'])
 reuse.environment=lambda environ:json.loads((reuse.ROOT/'host.json').read_text())
+reuse.receipt_limit=lambda:1024*1024
 def probe(root):
     if (root/'cleanup-error').exists():raise reuse.HostProbeCleanupError('probe-owned cache restoration denied')
     if (root/'probe-error').exists():raise ValueError('rootless fixture probe denied')

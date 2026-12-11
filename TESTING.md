@@ -2490,6 +2490,47 @@ Use a workspace shared with Podman Machine. Check password login, reopening the
 same saved chat, read-only mounts and browser tools. Closing the launcher must
 preserve a deliberately detached editor; stopping its sandbox must close it.
 
+For native Safari, enable **Develop → Allow Remote Automation** and install
+Selenium in the browser-test environment, separate from the fresh unit-test
+environments. Install Factory normally so the fixture exercises its installed
+command, then run:
+
+```sh
+export TMPDIR="$HOME/Projects/factory-test-tmp"
+mkdir -p "$TMPDIR"
+.venv-browser/bin/python tests/browser_safari.py --image FACTORY_IMAGE \
+  --output "$HOME/Projects/factory-safari-results"
+.venv-browser/bin/python tests/browser_safari_manager.py \
+  --output "$HOME/Projects/factory-safari-manager-results"
+```
+
+This creates two real sandboxes through the installed CLI. Native Safari checks
+password login on separate hosts, FrostPi's webview, a Pi turn, the sandbox's
+browser tool, saved-chat reload and editor reopening. The fixture also checks
+container-to-host writes, atomic host edits appearing in the open editor,
+private-home preservation and public Stop/Delete. Check keyboard editing separately
+in a normal Safari window: edit a file and choose **File → Save**, then verify its
+contents on the Mac. Use **Edit → Select All** when a remote desktop maps shortcuts
+differently. Record this manual result separately from the automated fixture.
+Failed fixtures retain their recovery record and owned resources for inspection.
+Successful fixtures remove their resources and keep test evidence outside the
+checkout. The model is synthetic; no account or paid inference is needed.
+The manager check uses synthetic missing-tool diagnostics and two records. It
+checks desktop, tablet and narrow layouts, long details, keyboard dismissal,
+refresh, recovery and recurrence in native Safari.
+
+Run the real terminal lifecycle separately:
+
+```sh
+.venv-browser/bin/python tests/tui_lifecycle.py \
+  --output "$HOME/Projects/factory-terminal-results"
+```
+
+It creates a real sandbox through the terminal controls, opens the saved browser
+client from stopped and running states, saves Settings, stops and resumes the
+same container, resizes the dashboard and deletes the named fixture. It checks
+project and private-home preservation and removes only owned test resources.
+
 Historical client-independent baseline: on a 16 GB M1 with macOS 27 and Podman
 6.1.4, container creation, browser tools, editor authentication, network isolation
 and folder permissions passed.

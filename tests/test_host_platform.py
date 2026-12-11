@@ -11,6 +11,181 @@ from ai_sandbox_factory import host_platform as host, editor_settings, browser_e
 
 
 class HostTests(unittest.TestCase):
+    def test_mac_connection_probes_leave_pipe_input_for_the_credential_handoff(self):
+        import sys
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            consumed = root / 'probe-input'
+            podman = root / 'podman'
+            podman.write_text('#!/bin/sh\n/bin/cat >> "$FACTORY_PROBE_INPUT"\n'
+                'if [ "$1" = system ]; then echo \'[{"Name":"local","URI":"ssh://core@127.0.0.1:53111/run/user/1000/podman/podman.sock","Default":true}]\'; '
+                'else echo \'{"host":{"security":{"rootless":true}},"version":{"Version":"6.2.1"}}\'; fi\n')
+            podman.chmod(0o700)
+            script = (f'import sys;sys.path.insert(0,{str(Path(host.__file__).resolve().parents[1])!r});'
+                'import platform;platform.system=lambda:"Darwin";'
+                'from ai_sandbox_factory.host_platform import check_engine;'
+                'check_engine("podman");'
+                'assert sys.stdin.read()=="synthetic-private-handoff";print("handoff preserved")')
+            environment = {**os.environ, 'PATH': str(root), 'FACTORY_PROBE_INPUT': str(consumed)}
+            for key in ('CONTAINER_HOST', 'CONTAINER_CONNECTION'):
+                environment.pop(key, None)
+            reply = subprocess.run([sys.executable, '-I', '-c', script], input='synthetic-private-handoff',
+                                   env=environment, capture_output=True, text=True)
+            self.assertEqual(reply.returncode, 0, reply.stderr)
+            self.assertEqual(reply.stdout.strip(), 'handoff preserved')
+            self.assertEqual(consumed.read_bytes(), b'')
+
+    def test_mac_runtime_config_waits_for_actual_published_bytes_without_stdin(self):
+        import hashlib, sys, threading, time
+        from ai_sandbox_factory import sandbox
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state = root / 'state'
+            folder = state / 'runtime-config'
+            folder.mkdir(parents=True)
+            (folder / 'settings.json').write_text('{"enabled":true}')
+            replica = root / 'vm'
+            replica.mkdir()
+            (replica / 'settings.json').write_text('{"enabled":false}')
+            observed = root / 'observed'
+            published = threading.Event()
+            def publish():
+                deadline = time.monotonic() + 10
+                while not observed.exists() and time.monotonic() < deadline:
+                    published.wait(.01)
+                if observed.exists():
+                    (replica / 'settings.json').write_bytes((folder / 'settings.json').read_bytes())
+                    published.set()
+            producer = threading.Thread(target=publish)
+            producer.start()
+            execute = subprocess.run
+            def run(command, **kwargs):
+                self.assertEqual(command[:5], ['podman', 'exec', 'a' * 64, 'python3', '-c'])
+                self.assertEqual(kwargs['stdin'], subprocess.DEVNULL)
+                expected = json.loads(command[-1])
+                self.assertEqual(expected, {'settings.json': hashlib.sha256((folder / 'settings.json').read_bytes()).hexdigest()})
+                self.assertNotIn('enabled', command[-1])
+                # Use the shipped probe against a real delayed VM-file replica.
+                prefix = ('from pathlib import Path\noriginal=Path.read_bytes\n'
+                    'def read(path):\n value=original(path)\n'
+                    f' Path({str(observed)!r}).write_text("read")\n return value\n'
+                    'Path.read_bytes=read\n')
+                script = command[-2].replace("Path('/opt/pi-security/config')", f'Path({str(replica)!r})')
+                return execute([sys.executable, '-c', prefix + script, command[-1]], **kwargs)
+            config = {'name': 'fixture', 'engine': 'podman', 'podman_connection': 'ssh://local-vm'}
+            try:
+                with patch.object(host, 'is_mac', return_value=True), \
+                        patch.object(sandbox, 'inspect', return_value={'Id': 'a' * 64, 'State': {'Running': True}}), \
+                        patch.object(host.subprocess, 'run', side_effect=run):
+                    host.wait_for_runtime_config(config, state)
+                self.assertTrue(published.is_set(), 'Probe returned before the new settings reached the VM')
+            finally:
+                producer.join(timeout=12)
+                self.assertFalse(producer.is_alive())
+
+    def test_runtime_config_probe_preserves_engine_errors_and_skips_other_hosts(self):
+        from ai_sandbox_factory import sandbox
+        config = {'name': 'fixture', 'engine': 'podman', 'podman_connection': 'ssh://local-vm'}
+        with tempfile.TemporaryDirectory() as temporary:
+            state = Path(temporary)
+            (state / 'runtime-config').mkdir()
+            with patch.object(host, 'is_mac', return_value=False), patch.object(sandbox, 'inspect') as inspect:
+                host.wait_for_runtime_config(config, state)
+                inspect.assert_not_called()
+            with patch.object(host, 'is_mac', return_value=True), \
+                    patch.object(sandbox, 'inspect', return_value={'Id': 'a' * 64, 'State': {'Running': False}}), \
+                    patch.object(host.subprocess, 'run') as run:
+                host.wait_for_runtime_config(config, state)
+                run.assert_not_called()
+            with patch.object(host, 'is_mac', return_value=True), \
+                    patch.object(sandbox, 'inspect', return_value={'Id': 'a' * 64, 'State': {'Running': True}}), \
+                    patch.object(host.subprocess, 'run', return_value=subprocess.CompletedProcess([], 125, '', 'VM connection refused')):
+                with self.assertRaisesRegex(ValueError, r'exit 125.*VM connection refused'):
+                    host.wait_for_runtime_config(config, state)
+
+    def test_mac_editor_raises_only_its_own_file_limit(self):
+        import resource, sys
+        script = '''
+import resource
+from unittest.mock import patch
+from ai_sandbox_factory import browser_editor, host_platform
+soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+low = 256 if hard == resource.RLIM_INFINITY else min(256, hard)
+resource.setrlimit(resource.RLIMIT_NOFILE, (low, hard))
+with patch.object(host_platform, 'is_mac', return_value=False):
+    browser_editor.Relay('a' * 64)
+    assert resource.getrlimit(resource.RLIMIT_NOFILE) == (low, hard)
+with patch.object(host_platform, 'is_mac', return_value=True):
+    browser_editor.Relay('a' * 64)
+    actual = resource.getrlimit(resource.RLIMIT_NOFILE)
+    wanted = 4096 if hard == resource.RLIM_INFINITY else min(4096, hard)
+    assert actual == (wanted, hard), actual
+'''
+        before = resource.getrlimit(resource.RLIMIT_NOFILE)
+        prefix = f'import sys; sys.path.insert(0, {str(Path(host.__file__).resolve().parents[1])!r}); '
+        subprocess.run([sys.executable, '-I', '-c', prefix + script], check=True, capture_output=True, text=True)
+        self.assertEqual(resource.getrlimit(resource.RLIMIT_NOFILE), before)
+
+    def test_mac_setup_messages_cover_missing_tools_and_machine_states(self):
+        with patch.object(host, 'is_mac', return_value=True), patch.object(host.shutil, 'which', return_value=None):
+            issues = host.setup_issues()
+        self.assertIn('Install Homebrew from https://brew.sh', issues[0])
+        self.assertIn('brew install podman', issues[0])
+        self.assertIn('brew install git', issues[1])
+        with patch('platform.system', return_value='Darwin'), patch.dict(os.environ, {}, clear=True), \
+                patch.object(host.shutil, 'which', return_value='/fixture/bin/tool'), \
+                patch.object(host.subprocess, 'check_output', return_value='[]'):
+            issues = host.setup_issues()
+        self.assertEqual(len(issues), 1)
+        self.assertIn('podman machine init --cpus 4 --memory 8192 --disk-size 60', issues[0])
+        connection = json.dumps([dict(Name='local', URI='ssh://core@127.0.0.1:53111/run/user/1000/podman/podman.sock', Default=True)])
+        failure = subprocess.CalledProcessError(125, ['podman', 'info'], stderr='fixture connection refused')
+        with patch('platform.system', return_value='Darwin'), patch.dict(os.environ, {}, clear=True), \
+                patch.object(host.shutil, 'which', return_value='/fixture/bin/tool'), \
+                patch.object(host.subprocess, 'check_output', side_effect=[connection, failure]):
+            issues = host.setup_issues()
+        self.assertIn('podman machine start', issues[0])
+        self.assertIn('fixture connection refused', issues[0])
+
+    def test_mac_setup_preserves_timeout_bytes_and_empty_error_diagnostics(self):
+        connection = json.dumps([dict(Name='local', URI='ssh://core@127.0.0.1:53111/run/user/1000/podman/podman.sock', Default=True)])
+        failures = [
+            (subprocess.TimeoutExpired(['podman', 'info'], 10, stderr=b'ssh warning\n'), 'ssh warning'),
+            (subprocess.CalledProcessError(125, ['podman', 'info'], stderr=' \n'), 'exit status 125'),
+        ]
+        for failure, diagnostic in failures:
+            with self.subTest(failure=type(failure).__name__), \
+                    patch('platform.system', return_value='Darwin'), patch.dict(os.environ, {}, clear=True), \
+                    patch.object(host.shutil, 'which', return_value='/fixture/bin/tool'), \
+                    patch.object(host.subprocess, 'check_output', side_effect=[connection, failure]):
+                issues = host.setup_issues()
+                self.assertEqual(len(issues), 1)
+                self.assertIn('podman machine start', issues[0])
+                self.assertIn(diagnostic, issues[0])
+                self.assertEqual(issues[0], issues[0].rstrip())
+
+    def test_doctor_uses_real_tool_subprocesses_and_never_starts_a_machine(self):
+        import sys
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            calls = root / 'calls'
+            podman = root / 'podman'
+            podman.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FACTORY_FIXTURE_CALLS"\n'
+                'if [ "$1" = system ]; then echo \'[{"Name":"local","URI":"ssh://core@127.0.0.1:53111/run/user/1000/podman/podman.sock","Default":true}]\'; '
+                'else echo "fixture machine stopped" >&2; exit 125; fi\n')
+            podman.chmod(0o700)
+            git = root / 'git'; git.write_text('#!/bin/sh\nexit 0\n'); git.chmod(0o700)
+            script = (f"import sys; sys.path.insert(0, {str(Path(host.__file__).resolve().parents[1])!r}); "
+                "import platform,runpy; platform.system=lambda:'Darwin'; sys.argv=['factory','doctor']; runpy.run_module('ai_sandbox_factory',run_name='__main__')")
+            environment = {**os.environ, 'PATH': str(root), 'FACTORY_FIXTURE_CALLS': str(calls)}
+            for key in ('CONTAINER_HOST', 'CONTAINER_CONNECTION'): environment.pop(key, None)
+            result = subprocess.run([sys.executable, '-I', '-c', script], env=environment, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn('podman machine start', result.stdout)
+            self.assertIn('fixture machine stopped', result.stdout)
+            self.assertNotIn('Traceback', result.stderr)
+            self.assertEqual(calls.read_text().splitlines(), ['system connection list --format json', 'info --format json'])
+
     def test_detached_child_is_retained_and_reaped_without_blocking(self):
         import sys
         child = subprocess.Popen([sys.executable,'-c','print("ready",flush=True); input()'],
@@ -111,7 +286,7 @@ class HostTests(unittest.TestCase):
                 host.find_engine('podman')
         with patch('platform.system', return_value='Darwin'), \
                 patch.object(host.shutil, 'which', return_value=None):
-            with self.assertRaisesRegex(ValueError, 'Install Podman and start a rootless Podman Machine'):
+            with self.assertRaisesRegex(ValueError, 'brew install podman'):
                 host.find_engine('auto')
             with self.assertRaisesRegex(ValueError, 'On macOS'):
                 host.find_engine('docker')

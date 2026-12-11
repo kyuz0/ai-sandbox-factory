@@ -170,7 +170,9 @@ class Application:
                            'error': row.get('error') or row.get('inspection_error'),
                            'request': {key: request[key] for key in
                                        ('id', 'state', 'attention', 'label', 'summary', 'status_label') if key in request}})
+        from . import host_platform
         return {'sandboxes': result, 'root': self.store.identity, 'jobs': self.jobs(),
+                'setup_issues': host_platform.setup_issues() if host_platform.is_mac() else [],
                 'capabilities': {'settings': True, 'apply': True, 'lifecycle': True, 'creation': True},
                 'preview': 'Local development build: settings, New, Copy, Start, Stop, browser Open and Delete run as reviewed durable jobs. Dedicated setup forms and application updates are still being implemented.'}
 

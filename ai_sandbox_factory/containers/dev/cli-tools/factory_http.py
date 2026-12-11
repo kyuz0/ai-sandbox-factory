@@ -1,6 +1,6 @@
 """Streaming HTTP plumbing shared by the repository client and companion."""
 import base64
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import gzip
 from http.client import HTTPException, IncompleteRead
 import json
@@ -151,6 +151,35 @@ def redact(text, tokens):
     return b''.join(redact_chunks((str(text).encode('utf-8', errors='replace'),), tokens)).decode('utf-8', errors='replace')
 
 
+def _wait_disconnect(client, stop):
+    if hasattr(select, 'kqueue') and client.family == socket.AF_UNIX:
+        # Darwin reports POLLHUP for a peer that only stopped sending. Its
+        # write filter reports EOF when the peer stops receiving as well.
+        with closing(select.kqueue()) as queue:
+            queue.control([
+                select.kevent(stop.fileno(), filter=select.KQ_FILTER_READ, flags=select.KQ_EV_ADD),
+                select.kevent(client.fileno(), filter=select.KQ_FILTER_WRITE,
+                              flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR),
+            ], 0, 0)
+            while True:
+                for event in queue.control(None, 2):
+                    if event.ident == stop.fileno():
+                        return False
+                    if event.flags & (select.KQ_EV_EOF | select.KQ_EV_ERROR):
+                        return True
+    # Linux POLLHUP identifies a fully closed Unix peer without consuming body
+    # bytes. poll also handles descriptors above select()'s FD_SETSIZE.
+    poll = select.poll()
+    poll.register(stop, select.POLLIN)
+    poll.register(client, select.POLLHUP | select.POLLERR)
+    while True:
+        for descriptor, events in poll.poll():
+            if descriptor == stop.fileno():
+                return False
+            if events & (select.POLLHUP | select.POLLERR | select.POLLNVAL):
+                return True
+
+
 @contextmanager
 def watch_disconnect(client, upstream):
     """Cancel an upstream wait when its caller leaves, without a duration cutoff.
@@ -165,23 +194,12 @@ def watch_disconnect(client, upstream):
         cancel = lambda: socket.socket.shutdown(connection_socket, socket.SHUT_RDWR)
 
     def watch():
-        # Unix peers can close their write side while still reading the reply.
-        # POLLHUP identifies a fully closed Unix peer without stealing body bytes.
-        # poll also handles descriptors above select()'s FD_SETSIZE.
-        poll = select.poll()
-        poll.register(stop, select.POLLIN)
-        poll.register(client, select.POLLHUP | select.POLLERR)
         try:
-            while True:
-                for descriptor, events in poll.poll():
-                    if descriptor == stop.fileno():
-                        return
-                    if events & (select.POLLHUP | select.POLLERR | select.POLLNVAL):
-                        try:
-                            cancel()
-                        except (AttributeError, OSError):
-                            pass
-                        return
+            if _wait_disconnect(client, stop):
+                try:
+                    cancel()
+                except (AttributeError, OSError):
+                    pass
         except OSError:
             return
 
