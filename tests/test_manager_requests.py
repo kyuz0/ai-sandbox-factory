@@ -285,10 +285,10 @@ class ManagerRequests(TestCase):
         finally:
             for process in processes:
                 try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                process.wait()
+                    process.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    self.assertTrue(host_platform.stop_process_group(process), 'Owned fixture process group did not stop')
+                    process.wait(timeout=20)
 
     def test_pre_fork_failure_still_publishes_failed_without_any_worker(self):
         key, view, decision = self.reviewed()

@@ -1093,7 +1093,7 @@ class Creation(unittest.TestCase):
                 try:
                     process.wait(timeout=20)
                 except subprocess.TimeoutExpired:
-                    os.killpg(process.pid, signal.SIGKILL)
+                    self.assertTrue(host_platform.stop_process_group(process), 'Owned fixture process group did not stop')
                     process.wait(timeout=20)
             if not released and mode != 'cancel' and (self.root / 'leaf-pid').exists():
                 try:

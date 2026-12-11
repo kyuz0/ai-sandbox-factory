@@ -666,7 +666,7 @@ def _execute(state, plan, revision, identifier, lock_fd, keys=None, *, publish=N
                 elif current['id'] == 'editor':
                     service.save_editor(state.name, editor_value, expected=plan['editor']['expected'])
                 else:
-                    system_packages.install(service.config(state.name), plan['packages'], None, pass_fds=child['pass_fds'])
+                    system_packages.install(service.config(state.name), plan['packages'], None, state=state, pass_fds=child['pass_fds'])
                 current['status'] = 'completed'
                 save_receipt()
             receipt['status'] = 'succeeded'

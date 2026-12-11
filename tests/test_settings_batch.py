@@ -415,7 +415,8 @@ raise SystemExit(settings_batch.main())
             observed.append('configuration')
             write_json(state / 'config.json', {**config, **changes, 'applied_container': 'replacement'})
 
-        def install(config, packages, gate, *, pass_fds=()):
+        def install(config, packages, gate, *, state, pass_fds=()):
+            self.assertEqual(state, self.state)
             self.assertGreaterEqual(len(pass_fds), 2)
             observed.append(('install', config['memory'], config['applied_container'], packages))
             raise ValueError('Synthetic APT failure (exit 100): package index unavailable. Retry after checking the repository.')

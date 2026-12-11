@@ -45,7 +45,9 @@ def guidance(config, state, *, request_capabilities=None):
     description = choices[0] if len(choices) == 1 else ', '.join(choices[:-1]) + ' or ' + choices[-1]
     return ['Use sandbox_request to ' + description + '. '
             'Use the request version and fields advertised by the installed tool; call action=schema to check '
-            'available changes. Submit the smallest change with a task-specific reason, '
+            'available changes. Package requests also review any missing APT repository network access before installation. '
+            'Do not retry a blocked install with fewer packages or bypass the gateway; check request status and its diagnostic. '
+            'Submit the smallest change with a task-specific reason, '
             'and wait for its status before relying on the change. One pending or applying request is shared '
             'by this sandbox’s sessions. Use status to check it; cancel requires its exact ID and works only while pending. '
             'Use this dedicated tool directly; ordinary sandboxed shell commands do not carry these requests.']
@@ -77,6 +79,10 @@ def examples(request_capabilities):
             continue
         request = contract.validate({'version': contract.REQUEST_VERSION, 'changes': [change], 'reason': reason})
         lines.extend([description, '```json', json.dumps({'action': 'submit', 'request': request}, indent=2), '```'])
+    if contract.PACKAGES in request_capabilities:
+        lines.append('Factory checks the configured APT repositories and includes any missing HTTP/HTTPS destinations '
+                     'in the same review before installation. Wait for Applied before using the packages. '
+                     'If installation fails, check its status and ask the user to review the diagnostic; do not guess a smaller package set.')
     if contract.SEARCH in request_capabilities:
         lines.append('Opening a search result still follows the sandbox’s network rules.')
     return lines

@@ -16,6 +16,7 @@ class PackageActions(ManagerFixture, TestCase):
         self.runtime = [['owned-container', sandbox.names(self.config)[0], 'running']]
         self.enterContext(patch.object(manager_lifecycle, 'containers', autospec=True, side_effect=lambda config: self.runtime))
         self.launch = self.enterContext(patch.object(manager_lifecycle, 'launch', autospec=True))
+        self.enterContext(patch.object(system_packages, 'repository_destinations', autospec=True, return_value=[]))
         self.container = {'Id': 'owned-container', 'State': {'Running': True}, 'Config': {'Env': []}}
 
     def review(self, packages=None):

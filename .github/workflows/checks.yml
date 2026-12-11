@@ -577,8 +577,11 @@ jobs:
       - uses: ./.github/actions/setup-python
       - name: Install native-client test prerequisites
         run: |
-          sudo apt-get update
-          sudo apt-get install -y podman
+          if ! command -v podman >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y podman
+          fi
+          podman --version
           python -m pip install -e .
       - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with:

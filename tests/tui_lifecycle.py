@@ -81,7 +81,17 @@ async def check(output):
                     await wait_for(lambda: len(app.jobs) > previous, 'Terminal action did not launch its job')
                     job = app.jobs[-1]
                     await wait_for(lambda: job.result is not None, 'Real terminal lifecycle job did not finish')
-                    assert job.result == 'Complete', (job.title, job.result, job.read(0)[0])
+                    if job.result != 'Complete':
+                        lines, position = [], 0
+                        while True:
+                            chunk, following = job.read(position)
+                            lines.extend(chunk)
+                            if following == position:
+                                break
+                            position = following
+                        diagnostic = output / f'failed-job-{previous}.log'
+                        diagnostic.write_text('\n'.join(lines) + '\n')
+                        raise AssertionError((job.title, job.result, job.error, str(diagnostic)))
                     await app.workers.wait_for_complete()
                     if app.screen.query('#job-hide'):
                         await click('#job-hide')

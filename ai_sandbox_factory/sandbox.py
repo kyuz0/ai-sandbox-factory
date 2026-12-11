@@ -2669,7 +2669,7 @@ def sandbox_command(args, state, parser):
         try:
             from . import settings_plan
             settings_plan.check(state, args.revision)
-            system_packages.install(config, args.packages, args.apply_gate)
+            system_packages.install(config, args.packages, args.apply_gate, state=state)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             raise SystemExit(f'Error: {error}') from None
     elif args.command == 'recreate':

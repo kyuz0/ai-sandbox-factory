@@ -130,6 +130,10 @@ class HostRequests(unittest.TestCase):
         self.control = patch.object(request_access, 'control', side_effect=lambda config, root, value, **kw: self.receiver.control(value)).start()
         self.addCleanup(patch.stopall)
         self.requests = settings_requests.Requests(operations.Service(self.root))
+        # Ordinary request fixtures already grant their configured repository.
+        # The prerequisite-specific cases below deliberately revoke that grant.
+        self.repositories = patch.object(system_packages, 'repository_destinations', autospec=True,
+            return_value=[{'host': 'existing.example', 'port': 443}]).start()
         self.request = {'version': 1, 'intent': {'type': contract.DESTINATIONS,
             'destinations': [{'host': 'docs.example', 'port': 443}]}, 'reason': 'Read the task documentation.'}
 
@@ -139,6 +143,97 @@ class HostRequests(unittest.TestCase):
     def packages(self, names=None):
         return {'version': 1, 'intent': {'type': contract.PACKAGES, 'packages': names or ['hello']},
                 'reason': 'The task needs this command-line program.'}
+
+    def test_package_prerequisites_share_the_exact_review_and_bound_batch(self):
+        self.repositories.return_value = [{'host': 'deb.debian.org', 'port': 80},
+                                         {'host': 'security.debian.org', 'port': 443}]
+        identifier = self.submit(self.packages(['jq']))
+        with patch.object(sandbox, 'inspect', return_value={'State': {'Running': True}}):
+            review = self.requests.review('example', identifier)
+            self.assertTrue(review['ready'])
+            self.assertEqual(review['approve_label'], 'Approve changes')
+            self.assertEqual([row['label'] for row in review['groups']], ['Allowed destinations', 'Install system packages'])
+            self.assertEqual(review['groups'][0]['summary'], ['Allow deb.debian.org:80', 'Allow security.debian.org:443'])
+            self.assertIn('before APT runs', ' '.join(review['notes']))
+            self.assertEqual((self.state / 'allowlist.txt').read_text(), '# Keep this comment\nexisting.example:443\n')
+            with patch.object(settings_jobs, 'start_job', autospec=True, return_value={'status': 'running'}) as launch:
+                self.requests.approve('example', review['review_id'])
+        plan = launch.call_args.args[1]
+        self.assertEqual(plan['operation'], 'batch')
+        self.assertEqual(plan['section_steps'], {contract.DESTINATIONS: ['configuration'], contract.PACKAGES: ['packages']})
+        self.assertNotIn('network', plan['changes'])
+        self.assertIn('# Keep this comment\nexisting.example:443\n', plan['changes']['allowlist'])
+        self.assertIn('deb.debian.org:80\n', plan['changes']['allowlist'])
+        binding = launch.call_args.kwargs['request_binding']
+        settings_requests.verify_worker(self.state, binding, settings_requests.execution(plan), review['revision'])
+        changed = {**plan, 'changes': {**plan['changes'], 'allowlist': 'evil.example:443\n'}}
+        with self.assertRaisesRegex(ValueError, 'no longer matches'):
+            settings_requests.verify_worker(self.state, binding, settings_requests.execution(changed), review['revision'])
+
+    def test_changed_repositories_invalidate_approval_and_keep_request_pending(self):
+        self.repositories.return_value = [{'host': 'deb.debian.org', 'port': 80}]
+        identifier = self.submit(self.packages())
+        with patch.object(sandbox, 'inspect', return_value={'State': {'Running': True}}):
+            review = self.requests.review('example', identifier)
+            self.repositories.return_value = [{'host': 'other.example', 'port': 443}]
+            with patch.object(settings_jobs, 'start_job') as launch, self.assertRaisesRegex(ValueError, 'effects changed'):
+                self.requests.approve('example', review['review_id'])
+            launch.assert_not_called()
+        self.assertEqual(self.store.get(self.instance)['state'], 'pending')
+        self.assertNotIn('deb.debian.org', (self.state / 'allowlist.txt').read_text())
+
+    def test_missing_network_capability_blocks_prerequisite_review_without_install(self):
+        self.repositories.return_value = [{'host': 'deb.debian.org', 'port': 80}]
+        enrolled = request_access.enrollment(self.config, self.state)
+        request_access._write(request_access.directory(self.state) / 'enrollment.json',
+            {**enrolled, 'capabilities': [contract.PACKAGES]})
+        identifier = self.submit(self.packages())
+        with patch.object(settings_jobs, 'start_job') as launch:
+            review = self.requests.review('example', identifier)
+            self.assertFalse(review['ready'])
+            self.assertIn('deb.debian.org:80', review['message'])
+            self.assertEqual(review['setup_section'], 'network')
+            launch.assert_not_called()
+
+    def test_rejection_does_not_apply_derived_repository_grants(self):
+        self.repositories.return_value = [{'host': 'deb.debian.org', 'port': 80}]
+        identifier = self.submit(self.packages())
+        with patch.object(sandbox, 'inspect', return_value={'State': {'Running': True}}):
+            self.requests.review('example', identifier)
+        self.requests.reject('example', identifier)
+        self.assertNotIn('deb.debian.org', (self.state / 'allowlist.txt').read_text())
+
+    def test_explicit_destinations_and_apt_prerequisites_form_one_group(self):
+        self.repositories.return_value = [{'host': 'deb.debian.org', 'port': 80}]
+        identifier = self.submit({'version': 2, 'changes': [self.request['intent'],
+            {'type': contract.PACKAGES, 'packages': ['jq']}], 'reason': self.request['reason']})
+        with patch.object(sandbox, 'inspect', return_value={'State': {'Running': True}}):
+            review = self.requests.review('example', identifier)
+        self.assertEqual([row['label'] for row in review['groups']], ['Allowed destinations', 'Install system packages'])
+        self.assertEqual(review['groups'][0]['summary'], ['Allow deb.debian.org:80', 'Allow docs.example:443'])
+
+    def test_network_capability_revocation_prevents_admission_of_derived_grant(self):
+        self.repositories.return_value = [{'host': 'deb.debian.org', 'port': 80}]
+        identifier = self.submit(self.packages())
+        with patch.object(sandbox, 'inspect', return_value={'State': {'Running': True}}):
+            review = self.requests.review('example', identifier)
+            enrolled = request_access.enrollment(self.config, self.state)
+            request_access._write(request_access.directory(self.state) / 'enrollment.json',
+                {**enrolled, 'capabilities': [contract.PACKAGES]})
+            with patch.object(settings_jobs, 'start_job') as launch, self.assertRaisesRegex(ValueError, 'Network requests are unavailable'):
+                self.requests.approve('example', review['review_id'])
+            launch.assert_not_called()
+        self.assertEqual(self.store.get(self.instance)['state'], 'pending')
+
+    def test_existing_repository_grant_does_not_require_network_request_capability(self):
+        enrolled = request_access.enrollment(self.config, self.state)
+        request_access._write(request_access.directory(self.state) / 'enrollment.json',
+            {**enrolled, 'capabilities': [contract.PACKAGES]})
+        identifier = self.submit(self.packages())
+        review = self.requests.review('example', identifier)
+        self.assertTrue(review['ready'])
+        self.assertEqual(review['approve_label'], 'Approve installation')
+        self.assertNotIn('groups', review)
 
     def test_combined_request_reviews_every_area_and_launches_one_bound_job(self):
         bundle = {'version': 2, 'changes': [self.request['intent'],
