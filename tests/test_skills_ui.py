@@ -3,6 +3,7 @@ import copy
 import os
 from pathlib import Path
 import tempfile
+from threading import Event
 import unittest
 from unittest.mock import patch
 
@@ -10,6 +11,7 @@ from textual.widgets import Button, Input, Collapsible
 from ai_sandbox_factory import skill_library
 from ai_sandbox_factory.sandbox_tui import Cockpit, DEFAULT_SETTINGS, PackagesScreen, SettingsForm, preset
 from ai_sandbox_factory.skills_ui import ImportSkills, SkillSelection
+from ai_sandbox_factory.sandbox_jobs_ui import JobDetails
 from ai_sandbox_factory.tui_widgets import Checkbox
 from test_tui import FakeService
 
@@ -40,7 +42,36 @@ class SkillsUITests(unittest.TestCase):
                 await pilot.pause()
                 save=app.screen.query_one('#skill-import-save',Button)
                 self.assertLess(save.region.bottom,24)
-                save.focus();await pilot.press('enter');await pilot.pause()
+                entered, release = Event(), Event()
+                resume_requested = asyncio.Event()
+                resumed = []
+                install = skill_library.install
+                resume_job = app.resume_job
+                def delayed_install(selected):
+                    entered.set()
+                    if not release.wait(12):
+                        raise RuntimeError('Skill installation was not released by its fixture')
+                    return install(selected)
+                def queued_resume(job, *args):
+                    resumed.append((job, args))
+                    resume_requested.set()
+                with patch.object(skill_library, 'install', autospec=True, side_effect=delayed_install), \
+                     patch.object(app, 'resume_job', autospec=True, side_effect=queued_resume):
+                    try:
+                        save.focus();await pilot.press('enter');await pilot.pause()
+                        self.assertTrue(await asyncio.to_thread(entered.wait, 12))
+                        self.assertIsInstance(app.screen, JobDetails)
+                    finally:
+                        release.set()
+                    await app.workers.wait_for_complete()
+                    await asyncio.wait_for(resume_requested.wait(), 12)
+                    self.assertEqual(len(resumed), 1)
+                    self.assertEqual(resumed[0][0].result, 'Complete')
+                    self.assertIsInstance(app.screen, JobDetails)
+                resume_job(resumed[0][0], *resumed[0][1])
+                async with asyncio.timeout(12):
+                    while not isinstance(app.screen, PackagesScreen):
+                        await pilot.pause()
                 self.assertIsInstance(app.screen,PackagesScreen)
                 rows=skill_library.entries();self.assertEqual(len(rows),2)
                 selected=skill_library.snapshot(list(rows),Path(temp)/'sandbox')
