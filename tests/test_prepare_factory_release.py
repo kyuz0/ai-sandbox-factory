@@ -27,6 +27,7 @@ class ReleaseRetry(unittest.TestCase):
         self.git('checkout','-b','main')
         (self.checkout/'ai_sandbox_factory').mkdir()
         (self.checkout/'ai_sandbox_factory/test.py').write_text('original\n')
+        (self.checkout/'ai_sandbox_factory/images.lock.json').write_text('{"version":1,"images":{}}')
         (self.checkout/'MANIFEST.in').write_text('include test\n')
         (self.checkout/'pyproject.toml').write_text('[project]\nname = "fixture"\nversion = "2026.1.1.0"\n')
         self.git('add','.');self.git('commit','-qm','Fixture package');self.git('push','-q','origin','HEAD:main')
@@ -49,8 +50,6 @@ class ReleaseRetry(unittest.TestCase):
         self.assertEqual(self.output.read_text().count('version='+version),2)
 
     def test_resolution_failure_and_real_update_have_different_next_steps(self):
-        index = self.checkout / 'ai_sandbox_factory/images.lock.json'
-        index.write_text('{"version":1,"images":{}}')
         report = self.root / 'freshness.json'
         cases = [({'status': 'failed', 'error': 'Stale nested dependency. Refresh source and run compatibility checks.', 'changed': False},
                   'Refresh source and run compatibility checks', 'Stale nested'),
@@ -69,7 +68,6 @@ class ReleaseRetry(unittest.TestCase):
     def test_cli_preflight_checks_current_checkout_without_preparing_a_release(self):
         report = self.root / 'preflight.json'
         index = self.checkout / 'ai_sandbox_factory/images.lock.json'
-        index.write_text('{"version":1,"images":{}}')
         with patch.object(release.Path, 'cwd', return_value=self.checkout), \
                 patch.object(release, 'prepare', side_effect=AssertionError('publication from preflight')), \
                 patch.object(dependency_updates, 'update', return_value={'tools': {'status': 'current'}}):
@@ -82,7 +80,6 @@ class ReleaseRetry(unittest.TestCase):
 
     def test_cli_preflight_rejects_stale_inputs_and_retains_the_receipt(self):
         report = self.root / 'preflight.json'
-        (self.checkout / 'ai_sandbox_factory/images.lock.json').write_text('{}')
         row = {'status': 'available', 'available': ['tool 1 → 2']}
         with patch.object(release.Path, 'cwd', return_value=self.checkout), \
                 patch.object(release, 'prepare', side_effect=AssertionError('publication from preflight')), \
@@ -91,6 +88,71 @@ class ReleaseRetry(unittest.TestCase):
                 release.main(['--check-only', '--freshness-report', str(report)])
         self.assertEqual(json.loads(report.read_text())['components'], {'tools': row})
         self.assertEqual(self.git('ls-remote', 'origin', 'refs/tags/v*'), '')
+
+    def test_dirty_release_inputs_fail_before_resolution_and_are_preserved(self):
+        path = self.checkout / 'ai_sandbox_factory/test.py'
+        original = path.read_bytes()
+        report = self.root / 'preflight.json'
+        for state in ('unstaged', 'staged', 'untracked'):
+            target = path if state != 'untracked' else path.with_name('Dockerfile-new')
+            with self.subTest(state=state), patch.object(dependency_updates, 'update', autospec=True) as resolve:
+                target.write_text('fixture edit\n')
+                if state == 'staged':
+                    self.git('add', target)
+                with self.assertRaisesRegex(ValueError, 'committed candidate'):
+                    release.check_freshness(self.checkout, report, preflight=True)
+                resolve.assert_not_called()
+                self.assertFalse(report.exists())
+                self.assertEqual(target.read_text(), 'fixture edit\n')
+            if state == 'untracked':
+                target.unlink()
+            else:
+                path.write_bytes(original)
+                self.git('add', path)
+
+    def test_stale_committed_index_fails_before_dependency_resolution(self):
+        index = self.checkout / 'ai_sandbox_factory/images.lock.json'
+        index.write_text('{"version":1,"images":{"outdated":{}}}')
+        self.git('add', index)
+        self.git('commit', '-qm', 'Stale candidate index')
+        report = self.root / 'preflight.json'
+        with patch.object(dependency_updates, 'update', autospec=True) as resolve:
+            with self.assertRaisesRegex(ValueError, 'no tested'):
+                release.check_freshness(self.checkout, report, preflight=True)
+            resolve.assert_not_called()
+        self.assertFalse(report.exists())
+
+    def test_final_freshness_uses_checked_source_without_importing_image_build_tools(self):
+        report = self.root / 'final.json'
+        with patch.dict(sys.modules, {'build_factory_images': None}), patch.object(
+                dependency_updates, 'update', autospec=True,
+                return_value={'tools': {'status': 'current'}}) as resolve:
+            release.check_freshness(self.checkout, report)
+        resolve.assert_called_once()
+        self.assertEqual(json.loads(report.read_text())['source_commit'], self.tested)
+
+    def test_changed_source_during_resolution_cannot_produce_a_receipt(self):
+        report = self.root / 'preflight.json'
+        def resolve(*args, **kwargs):
+            self.git('commit', '--allow-empty', '-qm', 'New candidate head')
+            return {'tools': {'status': 'current'}}
+        with patch.object(dependency_updates, 'update', side_effect=resolve):
+            with self.assertRaisesRegex(ValueError, 'candidate changed during'):
+                release.check_freshness(self.checkout, report)
+        self.assertFalse(report.exists())
+
+    def test_external_report_keeps_unrelated_local_notes_outside_checked_inputs(self):
+        notes = self.checkout / 'notes.txt'
+        notes.write_text('private notes\n')
+        with patch.object(dependency_updates, 'update', autospec=True) as resolve:
+            with self.assertRaisesRegex(ValueError, 'outside the checkout'):
+                release.check_freshness(self.checkout, notes)
+            resolve.assert_not_called()
+            resolve.return_value = {'tools': {'status': 'current'}}
+            report = self.root / 'receipt.json'
+            release.check_freshness(self.checkout, report)
+        self.assertEqual(json.loads(report.read_text())['source_commit'], self.tested)
+        self.assertEqual(notes.read_text(), 'private notes\n')
 
     def test_preflight_blocks_long_jobs_but_does_not_replace_final_freshness(self):
         import yaml
@@ -106,7 +168,13 @@ class ReleaseRetry(unittest.TestCase):
         setup = next(step for step in preflight if step.get('uses') == './.github/actions/setup-python')
         self.assertEqual(setup['with']['minimum'], 'true')
         self.assertNotIn('if', setup)
-        for command in ('scripts/check_dependency_main.py', 'validate_index(path)'):
+        download = next(step for step in preflight if 'actions/download-artifact@' in step.get('uses', ''))
+        self.assertEqual(download['if'], "inputs.candidate_index != ''")
+        self.assertEqual(download['with']['name'], '${{ inputs.candidate_index }}')
+        comparison = next(step for step in preflight if 'validate_preflight_index(' in step.get('run', ''))
+        self.assertIn(download['with']['path'] + '/images.lock.json', comparison['env']['CANDIDATE_INDEX_FILE'])
+        self.assertLess(preflight.index(download), preflight.index(comparison))
+        for command in ('scripts/check_dependency_main.py', 'validate_preflight_index('):
             check_input = next(step for step in preflight if command in step.get('run', ''))
             self.assertNotIn('if', check_input)
         self.assertTrue(any(step.get('uses', '').startswith('docker://rhysd/actionlint:') for step in preflight))

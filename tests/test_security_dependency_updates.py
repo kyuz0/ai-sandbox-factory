@@ -52,7 +52,7 @@ class SourceUpdates(unittest.TestCase):
         if url.endswith('/releases/latest'): return {'tag_name': 'v0.13.1'}
         if '/git/ref/tags/' in url: return {'object': {'type': 'commit', 'sha': ('b' if 'sandbox-runtime' in url else 'c') * 40}}
         if 'actions/workflows' in url:
-            return {'workflow_runs': [{'head_sha': self.selected, 'conclusion': 'success'}] if self.workflow else []}
+            return {'workflow_runs': [{'head_sha': self.selected, 'status': 'completed', 'conclusion': 'success'}] if self.workflow else []}
         raise AssertionError(url)
 
     def test_unchanged_fork_head_does_not_hide_newer_nested_dependency(self):
@@ -88,6 +88,33 @@ class SourceUpdates(unittest.TestCase):
             self.assertEqual(result['security']['status'], 'failed')
             self.assertEqual(self.pin.read_bytes(), before)
             self.assertIn('freshness resolver' if extra else 'no successful compatibility workflow', result['security']['error'])
+
+    def test_exact_commit_listing_requires_completed_success_without_remote_status_filter(self):
+        self.runtime = self.available
+        self.selected = 'd' * 40
+        before = self.pin.read_bytes()
+        cases = [
+            {'head_sha': self.selected, 'status': 'in_progress', 'conclusion': None},
+            {'head_sha': self.selected, 'status': 'completed', 'conclusion': 'failure'},
+            {'head_sha': 'e' * 40, 'status': 'completed', 'conclusion': 'success'},
+            {'head_sha': self.selected, 'conclusion': 'success'},
+        ]
+        for accepted in (False, True):
+            def fetch(url, **kwargs):
+                if 'actions/workflows' in url:
+                    self.assertIn('head_sha=' + self.selected, url)
+                    self.assertNotIn('status=', url)
+                    rows = list(cases)
+                    if accepted:
+                        rows.append({'head_sha': self.selected, 'status': 'completed', 'conclusion': 'success'})
+                    return {'workflow_runs': rows}
+                return self.fetch(url, **kwargs)
+            with self.subTest(accepted=accepted), patch.object(updates, 'request', side_effect=fetch):
+                result = updates.update(self.root, apply=True, components=['security'])
+            self.assertEqual(result['security']['status'], 'updated' if accepted else 'failed')
+            if not accepted:
+                self.assertEqual(self.pin.read_bytes(), before)
+        self.assertEqual(json.loads(self.pin.read_text())['pi-packages']['commit'], self.selected)
 
     def test_missing_lockfile_is_not_a_silent_npm_skip(self):
         path = self.root / 'ai_sandbox_factory/new-tool/package.json'

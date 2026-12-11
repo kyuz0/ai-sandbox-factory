@@ -1,4 +1,5 @@
 """Read exact-role build and scan records from promoted Factory evidence."""
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -24,6 +25,30 @@ def read_object(path):
     if not isinstance(value, dict):
         raise ValueError(f'{path}: expected a JSON object')
     return value
+
+
+def index_roles(value, path=INDEX):
+    """Read role identities without importing Factory or permitting partial tags."""
+    if (not isinstance(value, dict) or value.get('version') != 1 or
+            not isinstance(value.get('images'), dict) or not value['images']):
+        raise ValueError(f'{path}: expected a nonempty version 1 Factory image index')
+    expected = {}
+    pattern = re.escape('docker.io/' + REPOSITORY + '-') + r'([a-z-]+)@sha256:[a-f0-9]{64}'
+    for recipe, platforms in value['images'].items():
+        if not isinstance(platforms, dict) or 'linux/amd64' not in platforms:
+            raise ValueError(f'{path}: expected one linux/amd64 digest per Factory role for {recipe}')
+        roles = set()
+        for reference in platforms.values():
+            match = re.fullmatch(pattern, reference) if isinstance(reference, str) else None
+            if not match:
+                raise ValueError(f'{path}: invalid Factory image reference {reference!r} for {recipe}')
+            roles.add(match[1])
+        if len(set(platforms.values())) != 1:
+            raise ValueError(f'{path}: expected one released manifest per Factory role for {recipe}')
+        if len(roles) != 1 or next(iter(roles)) in expected:
+            raise ValueError(f'{path}: expected one linux/amd64 digest per Factory role for {recipe}')
+        expected[next(iter(roles))] = (recipe, platforms['linux/amd64'])
+    return expected
 
 
 def role_evidence(inventory, record, role, recipe, reference, *, fresh=False):
@@ -188,7 +213,15 @@ def verify_promotion_change(root, base=None, *, run=subprocess.run):
                                  'Restore the verified index; this is not an initial bootstrap.')
         print('The bootstrap index contains no prebuilt images to promote.')
         return False
-    run_id = str(read_object(root / REPORT).get('candidate_run') or '')
+    from image_maintenance import require_complete
+    report = read_object(root / REPORT)
+    require_complete(report.get('components'))
+    if 'image_index_sha256' in report:
+        actual = hashlib.sha256((root / INDEX).read_bytes()).hexdigest()
+        if report['image_index_sha256'] != actual:
+            raise ValueError(f'{root / REPORT}: its image index hash differs from {INDEX}. '
+                             'Record the verified index and its matching report.')
+    run_id = str(report.get('candidate_run') or '')
     verify_candidate_index(run_id, snapshot, run=run)
     print(f'Promoted image index matches verified candidate run {run_id}.')
     return True

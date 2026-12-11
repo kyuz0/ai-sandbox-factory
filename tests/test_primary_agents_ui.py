@@ -17,6 +17,9 @@ from ai_sandbox_factory.sandbox_tui import (
 from ai_sandbox_factory.tui_widgets import Checkbox
 from test_tui import FakeService
 from test_sandbox_jobs import wait_for
+from tui_geometry import settle_scroll
+from ai_sandbox_factory.repository_ui import CreateSSHDialog
+from ai_sandbox_factory.connector_fields import ConnectorFields
 
 
 class PrimaryAgentsUI(unittest.TestCase):
@@ -264,6 +267,68 @@ class PrimaryAgentsUI(unittest.TestCase):
                 self.assertNotIsInstance(app.screen, SettingsForm)
 
 
+    async def test_creation_ssh_waits_for_queued_press_configuration_and_mount(self):
+        for delayed in ('button', 'configure', 'mount'):
+            with self.subTest(delayed=delayed):
+                app = Cockpit(self.state, FakeService([]))
+                async with app.run_test(size=(80, 24)) as pilot:
+                    await app.workers.wait_for_complete()
+                    draft = preset('base', copy.deepcopy(DEFAULT_SETTINGS))
+                    draft.update(name='ssh-fixture', workspace=str(self.state))
+                    review = SettingsForm(draft)
+                    await app.push_screen(review)
+                    group = review.query_one('#connectors-section', Collapsible)
+                    group.collapsed = False
+                    await settle_scroll(pilot, group, review.query_one('.form', VerticalScroll))
+                    button = group.query_one('#connector-ssh', Button)
+                    fields = review.query_one(ConnectorFields)
+                    reached, release, polled = asyncio.Event(), asyncio.Event(), asyncio.Event()
+                    held = []
+                    mounted = CreateSSHDialog.on_mount
+
+                    async def mount_later(dialog):
+                        reached.set()
+                        await release.wait()
+                        mounted(dialog)
+
+                    owner = button if delayed == 'button' else fields
+                    post = owner.post_message
+
+                    def hold(message):
+                        selected = (isinstance(message, Button.Pressed) if delayed == 'button'
+                                    else isinstance(message, ConnectorFields.Configure))
+                        if selected:
+                            held.append(message)
+                            reached.set()
+                            return True
+                        return post(message)
+
+                    context = (patch.object(CreateSSHDialog, 'on_mount', mount_later) if delayed == 'mount'
+                               else patch.object(owner, 'post_message', side_effect=hold))
+                    def focused():
+                        polled.set()
+                        return (isinstance(app.screen, CreateSSHDialog) and app.screen.is_mounted
+                                and app.screen.focused is app.screen.query_one('#repository-add', Button))
+
+                    with context:
+                        button.press()
+                        waiting = asyncio.create_task(wait_for(pilot, focused))
+                        try:
+                            await asyncio.wait_for(reached.wait(), timeout=12)
+                            await asyncio.wait_for(polled.wait(), timeout=12)
+                            self.assertFalse(waiting.done())
+                        finally:
+                            release.set()
+                            for message in held:
+                                post(message)
+                            await waiting
+                    ssh = app.screen
+                    await settle_scroll(pilot, ssh, ssh.query_one(VerticalScroll))
+                    self.assertIsInstance(ssh, CreateSSHDialog)
+                    self.assertEqual(ssh.focused.id, 'repository-add')
+                    await pilot.press('escape')
+                    await wait_for(pilot, lambda: app.screen is review)
+
     async def test_ssh_destinations_and_import_are_collected_inside_creation(self):
         project = self.state / 'project'
         project.mkdir()
@@ -296,10 +361,14 @@ class PrimaryAgentsUI(unittest.TestCase):
                         self.assertEqual(str(launch.label), 'Open the browser editor when ready')
                     self.assertTrue(group.collapsed)
                     group.collapsed = False
+                    await settle_scroll(pilot, group, review.query_one('.form', VerticalScroll))
                     choose_ssh = group.query_one('#connector-ssh', Button)
                     choose_ssh.press()
-                    await pilot.pause()
+                    await wait_for(pilot, lambda: isinstance(app.screen, CreateSSHDialog)
+                                   and app.screen.is_mounted
+                                   and app.screen.focused is app.screen.query_one('#repository-add', Button))
                     ssh = app.screen
+                    await settle_scroll(pilot, ssh, ssh.query_one(VerticalScroll))
                     self.assertEqual(ssh.focused.id, 'repository-add')
                     self.assertIsNotNone(ssh.query_one('#git-author-name', Input))
                     ssh.query_one('#create-ssh-key', Select).value = 'import'

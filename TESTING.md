@@ -38,6 +38,59 @@ Before pushing a release candidate, run the complete suite locally with
 `tests/check_button_heights.py` on both versions, using `--shard` if needed.
 Focused checks do not replace this final local run.
 
+## Release gates
+
+Use this order to catch setup and input failures before long builds. Keep receipts
+and investigation logs outside the checkout. A failed or unfinished applicable
+check blocks the next publication step; only the owner can grant an exception.
+
+1. Read every failed leaf step from the previous candidate, including steps that
+   finish during cleanup. Record the failing entry point and actual contract.
+   Aggregate failures and repeated notifications are not additional root causes.
+   Review the actual producer and receiving code before starting the final long
+   suites. Each runner needs its own images, tools and artifacts; aggregate
+   coverage does not prove that the runner executing a check has its inputs.
+2. Install only `.[test]` in fresh environments for the minimum and latest
+   supported Python. Run `tests/check_button_heights.py --preflight` with each.
+   Confirm the checkout, interpreter and environment used by the full suite;
+   foreign-directory and shadow-package settings belong only to their dedicated
+   ownership tests. Do not carry their `PYTHONPATH` into general suites.
+   Check browser prerequisites in the actual browser-fixture interpreter too;
+   the unit-test extra does not include Playwright. Reuse prepared browser
+   environments instead of silently adding packages to the unit environment.
+3. Resolve dependency inputs before expensive verification with the existing
+   `scripts/update_image_dependencies.py --require-current --output PATH`.
+   Resolve every update or error. This working-tree check prepares inputs; it is
+   not an exact-commit release receipt. Ordinary dependency updates do not request
+   `--refresh-os`; weekly and security maintenance select that option explicitly.
+4. Exercise the basic browser and fresh-worker workflows required by `AGENTS.md`,
+   plus the affected real client and failure/retry paths. Run the complete local
+   Python suite through `tests/check_button_heights.py` on both runtimes before
+   committing or pushing the candidate. Retain completed results for the exact
+   source; builds, imports, selected tests and remote CI do not replace them.
+5. Review the complete public diff and build/install the package from the clean
+   commit. When image recipes changed, use the existing image-candidate workflow
+   and its complete emitted index. Reuse only verified unchanged recipes; do not
+   invalidate unrelated caches or assemble a partial index by hand.
+6. Commit the verified promotion pair using its actual producer and validation
+   contract, then complete the existing required checks on that exact head.
+   Require artifact, committed index and promotion evidence to agree. Preserve
+   original run/attempt provenance; a cache hit or launched job is not a pass.
+7. Immediately before merging, including after CI or a review pause, run
+   `python scripts/prepare_factory_release.py --check-only --freshness-report PATH`
+   locally on the committed candidate and promoted index. Require exit zero and
+   verify the receipt's source commit and index hash. Green PR checks do not run
+   the main-only stable dependency freshness check.
+8. Verify the main run, final publication check, actual stable tag, installed
+   package and retained image evidence. If publication partially succeeded,
+   recover that exact run and tag rather than minting a replacement release.
+
+Source changes invalidate their affected evidence. Retain unchanged valid proof
+and rerun the affected boundaries; never omit an unfinished check or weaken an
+assertion to advance. Current upstream versions can change during verification;
+keep the independent final freshness gate enabled. No additional CI jobs are
+needed for this sequence.
+
 These suites use fixtures without account credentials. For macOS, put fixtures
 under your home directory so Podman Machine can share them:
 

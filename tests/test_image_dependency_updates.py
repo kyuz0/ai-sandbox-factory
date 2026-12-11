@@ -55,6 +55,41 @@ class DependencyUpdates(unittest.TestCase):
                 self.assertEqual(result['ci-tools']['status'], 'failed')
                 self.assertEqual(workflow.read_text(), revised)
 
+    def test_ci_scanner_and_setup_updates_reject_older_vendor_versions_atomically(self):
+        workflow = self.root / '.github/workflows/checks.yml'
+        workflow.parent.mkdir(parents=True)
+        original = ('steps:\n  - uses: aquasecurity/setup-trivy@' + 'a' * 40 + ' # v0.3.1\n'
+                    '    with:\n      version: v0.77.0\n')
+        workflow.write_text(original)
+        for scanner, setup in [('v0.76.0', 'v0.3.1'), ('v0.77.0', 'v0.3.0')]:
+            replies = [{'tag_name': scanner}, {'tag_name': setup},
+                       {'object': {'type': 'commit', 'sha': 'b' * 40}}]
+            with self.subTest(scanner=scanner, setup=setup), patch.object(updates, 'request', side_effect=replies):
+                result = updates.update(self.root, apply=True, components=['ci-tools'])
+            self.assertEqual(result['ci-tools']['status'], 'failed')
+            self.assertIn('exceeds upstream stable', result['ci-tools']['error'])
+            self.assertEqual(workflow.read_text(), original)
+
+    def test_ci_setup_reader_accepts_its_bare_tag_output_and_verified_unchanged_commit(self):
+        workflow = self.root / '.github/workflows/checks.yml'
+        workflow.parent.mkdir(parents=True)
+        replies = [{'tag_name': 'v0.77.0'}, {'tag_name': '0.3.2'},
+                   {'object': {'type': 'commit', 'sha': 'b' * 40}}]
+        for annotation, commit, allowed in [('# v0.3.1', 'a', True), ('# 0.3.1', 'a', True),
+                                             ('', 'b', True), ('', 'a', False)]:
+            original = ('steps:\n  - uses: aquasecurity/setup-trivy@' + commit * 40 + ' ' + annotation + '\n'
+                        '    with:\n      version: v0.77.0\n')
+            workflow.write_text(original)
+            with self.subTest(annotation=annotation, commit=commit), patch.object(updates, 'request', side_effect=replies):
+                result = updates.update(self.root, apply=True, components=['ci-tools'])
+            self.assertEqual(result['ci-tools']['status'], 'updated' if allowed else 'failed')
+            if not allowed:
+                self.assertEqual(workflow.read_text(), original)
+                continue
+            self.assertIn('# 0.3.2', workflow.read_text())
+            with patch.object(updates, 'request', side_effect=replies):
+                self.assertEqual(updates.update(self.root, components=['ci-tools'])['ci-tools']['status'], 'current')
+
     def test_available_update_does_not_claim_to_have_applied_or_write_files(self):
         path = self.root / updates.AGENTS
         before = path.read_bytes()
@@ -271,6 +306,24 @@ class DependencyUpdates(unittest.TestCase):
         with patch.object(updates, 'request', return_value={'version': '12.2.3'}):
             self.assertEqual(updates.npm_version('npm'), '12.2.3')
 
+    def test_selected_base_update_preserves_os_cache_on_success_and_failure(self):
+        fixture = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        folder = fixture / 'ai_sandbox_factory'
+        folder.mkdir()
+        docker = folder / 'Dockerfile'
+        marker = 'ARG FACTORY_APT_REFRESH=fixture-marker\n'
+        docker.write_text('FROM debian:trixie@sha256:' + '0' * 64 + '\n' + marker)
+        raw = b'{"schemaVersion":2}'
+        expected = 'FROM debian:trixie@sha256:' + hashlib.sha256(raw).hexdigest() + '\n' + marker
+        with patch.object(updates.subprocess, 'check_output', return_value=raw):
+            result = updates.update(fixture, apply=True, components=['bases'])
+        self.assertEqual(result['bases']['status'], 'updated')
+        self.assertEqual(docker.read_text(), expected)
+        with patch.object(updates.subprocess, 'check_output', side_effect=OSError('offline')):
+            result = updates.update(fixture, apply=True, components=['bases'])
+        self.assertEqual(result['bases']['status'], 'failed')
+        self.assertEqual(docker.read_text(), expected)
+
     def test_apt_cache_refresh_alone_is_not_reported_as_a_software_update(self):
         fixture=Path(self.enterContext(tempfile.TemporaryDirectory()))
         (fixture/'ai_sandbox_factory').mkdir()
@@ -279,7 +332,7 @@ class DependencyUpdates(unittest.TestCase):
         docker=fixture/'ai_sandbox_factory/Dockerfile'
         docker.write_text(f'FROM debian:trixie@sha256:{digest}\nARG FACTORY_APT_REFRESH=2000-01-01\nRUN apt-get update && apt-get upgrade -y\n')
         with patch.object(updates.subprocess,'check_output',return_value=raw):
-            result=updates.update(fixture,apply=True,components=['bases'])
+            result=updates.update(fixture,apply=True,components=['bases'],refresh_os=True)
         self.assertFalse(result['bases']['changed'])
         self.assertNotIn('FACTORY_APT_REFRESH=2000-01-01',docker.read_text())
 
@@ -291,10 +344,10 @@ class DependencyUpdates(unittest.TestCase):
         docker=fixture/'ai_sandbox_factory/Dockerfile'
         docker.write_text(f'FROM debian:trixie@sha256:{digest}\nARG FACTORY_APT_REFRESH=old\n')
         with patch.dict(updates.os.environ,{'GITHUB_RUN_ID':'123','GITHUB_RUN_ATTEMPT':'1'}),patch.object(updates.subprocess,'check_output',return_value=raw):
-            updates.update(fixture,apply=True,components=['bases'])
+            updates.update(fixture,apply=True,components=['bases'],refresh_os=True)
         self.assertIn('FACTORY_APT_REFRESH=123-1',docker.read_text())
         with patch.dict(updates.os.environ,{'GITHUB_RUN_ID':'123','GITHUB_RUN_ATTEMPT':'2'}),patch.object(updates.subprocess,'check_output',side_effect=subprocess.CalledProcessError(1,['skopeo'],stderr=b'registry unavailable')):
-            result=updates.update(fixture,apply=True,components=['bases'])
+            result=updates.update(fixture,apply=True,components=['bases'],refresh_os=True)
         self.assertEqual(result['bases']['status'],'failed')
         self.assertIn('FACTORY_APT_REFRESH=123-2',docker.read_text())
         self.assertIn('FROM debian:trixie@sha256:'+digest,docker.read_text())

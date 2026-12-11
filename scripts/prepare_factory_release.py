@@ -12,14 +12,33 @@ CHECKED_SOURCE = (*PACKAGE, 'scripts/', 'tests/', '.github/actions/', '.github/w
                   '.github/image-security-exceptions.json', '.github/image-maintenance.json')
 
 
+def freshness_source(root):
+    dirty = subprocess.check_output(
+        ['git', 'status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none',
+         '--', *CHECKED_SOURCE], cwd=root, text=True)
+    if dirty:
+        raise ValueError('Release inputs have local changes. Run the freshness check on the committed candidate.\n' + dirty)
+    commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip()
+    index = Path(root) / 'ai_sandbox_factory/images.lock.json'
+    return commit, hashlib.sha256(index.read_bytes()).hexdigest()
+
+
 def check_freshness(root, report, *, preflight=False):
     from update_image_dependencies import update
     components = ('pi', 'codex', 'claude', 'agy', 'editor', 'tools', 'npm', 'python',
                   'bases', 'security', 'extensions', 'host', 'installers')
+    if Path(report).resolve().is_relative_to(Path(root).resolve()):
+        raise ValueError('Save the release freshness report outside the checkout.')
+    source = freshness_source(root)
+    if preflight:
+        from build_factory_images import validate_preflight_index
+        validate_preflight_index(Path(root) / 'ai_sandbox_factory/images.lock.json')
     result = update(root, components=components, check_lock=True)
+    if freshness_source(root) != source:
+        raise ValueError('The candidate changed during dependency resolution. Check the committed candidate again.')
     receipt = {'checked_at': datetime.now(timezone.utc).isoformat(),
-               'source_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip(),
-               'image_index_sha256': hashlib.sha256((Path(root) / 'ai_sandbox_factory/images.lock.json').read_bytes()).hexdigest(),
+               'source_commit': source[0],
+               'image_index_sha256': source[1],
                'components': result}
     Path(report).write_text(json.dumps(receipt, indent=2) + '\n')
     unresolved = [f'{name}: {row.get("error") or row.get("status", "unchecked")}'
