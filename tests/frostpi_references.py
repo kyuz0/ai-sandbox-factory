@@ -17,6 +17,7 @@ def check(page, frame, inside, output, cwd):
     inside('python3', '-c', 'from pathlib import Path; p=Path(' + repr(str(source))
            + '); p.parent.mkdir(parents=True,exist_ok=True); p.write_text(' + repr(content) + ')')
     composer = frame.get_by_label('Message Pi', exact=True)
+    redo = 'Meta+Shift+z' if 'Mac' in page.evaluate('navigator.platform') else 'Control+y'
     url = urlsplit(page.url)
     page.context.grant_permissions(['clipboard-read', 'clipboard-write'], origin=f'{url.scheme}://{url.netloc}')
 
@@ -160,7 +161,7 @@ def check(page, frame, inside, output, cwd):
         composer.press('ControlOrMeta+z')
         expect(frame.locator('.cm-file-reference')).to_have_count(2)
         copy_draft(keyboard_text)
-        composer.press('ControlOrMeta+Shift+z')
+        composer.press(redo)
         copy_draft(remaining)
         composer.press('ControlOrMeta+z')
         copy_draft(keyboard_text)
