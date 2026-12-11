@@ -24,6 +24,39 @@ spec.loader.exec_module(publisher)
 spec = importlib.util.spec_from_file_location('prebuilt_image_fixture', CHECKOUT / 'tests/prebuilt_images_integration.py')
 integration = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(integration)
+spec = importlib.util.spec_from_file_location('document_download_fixture', CHECKOUT / 'tests/document_tools_downloads.py')
+document_downloads = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(document_downloads)
+
+
+class DocumentDownloadHandoff(unittest.TestCase):
+    def test_driver_delivers_its_source_and_requires_completion(self):
+        receipt = json.dumps({'check': 'isolated build dependency download recovery', 'result': 'passed', 'requests': [{}, {}]}) + '\n'
+        result = subprocess.CompletedProcess([], 0, receipt)
+        with patch.object(document_downloads.subprocess, 'run', autospec=True, return_value=result) as run, \
+                redirect_stdout(io.StringIO()):
+            document_downloads.main(['--image', 'fixture-image'])
+        command = run.call_args.args[0]
+        self.assertIn('-i', command)
+        self.assertEqual(command[-3:], ['fixture-image', '-', '--inside-image'])
+        self.assertEqual(run.call_args.kwargs['input'], Path(document_downloads.__file__).read_text())
+
+    def test_empty_or_unfinished_success_is_not_a_pass(self):
+        for output in ('', '{}', '{"result":"running","requests":[{},{}]}', '{"check":"isolated build dependency download recovery","result":"passed","requests":"wrong type"}'):
+            with self.subTest(output=output), \
+                    patch.object(document_downloads.subprocess, 'run', autospec=True,
+                                 return_value=subprocess.CompletedProcess([], 0, output)), \
+                    self.assertRaisesRegex(ValueError, 'receipt|did not complete'):
+                document_downloads.main(['--image', 'fixture-image'])
+
+    def test_engine_failure_keeps_its_status_and_diagnostic(self):
+        result = subprocess.CompletedProcess(['podman'], 125, 'Image lookup failed\n')
+        with patch.object(document_downloads.subprocess, 'run', autospec=True, return_value=result), \
+                redirect_stdout(io.StringIO()) as output, \
+                self.assertRaises(subprocess.CalledProcessError) as raised:
+            document_downloads.main(['--image', 'fixture-image'])
+        self.assertEqual(raised.exception.returncode, 125)
+        self.assertIn('Image lookup failed', output.getvalue())
 
 
 class PublishedStockToolWiring(unittest.TestCase):
@@ -295,6 +328,7 @@ class FactoryImagePublication(unittest.TestCase):
         self.output = self.root / 'result.json'
         self.engine = FakeEngine()
         self.enterContext(patch.object(publisher.sandbox, 'run', self.engine.run))
+        self.downloads = self.enterContext(patch.object(publisher, 'check_document_downloads', autospec=True))
         self.enterContext(patch.dict(os.environ, XDG_CACHE_HOME=str(self.root / 'cache')))
         self.enterContext(redirect_stdout(io.StringIO()))
         publisher.image_sources._platform.cache_clear()
@@ -327,10 +361,19 @@ class FactoryImagePublication(unittest.TestCase):
             report = self.execute('--cache', self.root / 'cache')
         local = {row['role']: row for row in report['local_images']}
         self.assertEqual(set(local), set(publisher.SMOKE))
+        self.downloads.assert_called_once_with(local['pi-common']['image_id'])
         for role, row in local.items():
             with self.subTest(role=role):
                 commands = [args for args in self.engine.commands if args[1] == 'run' and row['image_id'] in args]
                 self.assertEqual(len(commands), len(publisher.SMOKE[role]))
+
+    def test_failed_build_dependency_download_stops_publication(self):
+        self.downloads.side_effect = subprocess.CalledProcessError(1, ['document-download-check'])
+        with patch.object(sandbox_extensions, 'build_contexts', return_value=nullcontext([])), \
+                self.assertRaises(subprocess.CalledProcessError):
+            self.execute('--roles', 'pi-common', '--publish')
+        self.assertFalse(any(command[1] == 'push' for command in self.engine.commands))
+        self.assertFalse(self.output.exists())
 
     def test_published_index_uses_registry_manifests_pulled_anonymously_and_smoked(self):
         auth = self.root / 'private-login.json'

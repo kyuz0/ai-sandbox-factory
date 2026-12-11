@@ -1,5 +1,8 @@
 #!/bin/sh
 set -eu
+# Build-isolation subprocesses must inherit the same bounded download policy.
+export PIP_DEFAULT_TIMEOUT="${PIP_DEFAULT_TIMEOUT:-${PIP_TIMEOUT:-120}}"
+export PIP_RESUME_RETRIES="${PIP_RESUME_RETRIES:-5}"
 # Optional pip arguments allow the same installation from an offline wheel bundle.
 python3 -m pip install --no-cache-dir --target=/opt/document-tools/lib \
     -r /opt/document-tools/requirements.txt "$@"

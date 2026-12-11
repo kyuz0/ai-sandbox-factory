@@ -124,6 +124,11 @@ def inspect_image(reference):
     return image_id, image.get('RepoDigests') or []
 
 
+def check_document_downloads(reference):
+    fixture = Path(__file__).resolve().parents[1] / 'tests/document_tools_downloads.py'
+    subprocess.run([sys.executable, str(fixture), '--image', reference], check=True)
+
+
 def smoke(role, reference):
     print(f'Testing {role} image {reference}…', flush=True)
     pins = json.loads((sandbox.ROOT / 'containers/primary/agent-versions.json').read_text())
@@ -152,6 +157,8 @@ def smoke(role, reference):
                 raise ValueError(f'{role}: {executable} reported {result.stdout.strip()!r}; expected {version}. '
                                  'Do not promote this image; check its build inputs.')
             versions[executable] = result.stdout.strip()
+    if role == 'pi-common':
+        check_document_downloads(reference)
     return versions
 
 

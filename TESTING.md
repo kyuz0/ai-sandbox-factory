@@ -72,6 +72,9 @@ check blocks the next publication step; only the owner can grant an exception.
    commit. When image recipes changed, use the existing image-candidate workflow
    and its complete emitted index. Reuse only verified unchanged recipes; do not
    invalidate unrelated caches or assemble a partial index by hand.
+   Pi common image smoke checks interrupt a synthetic Python build-dependency
+   download inside a network-disabled container. The shipped installer must
+   recover and produce the complete package before publication can proceed.
 6. Commit the verified promotion pair using its actual producer and validation
    contract, then complete the existing required checks on that exact head.
    Require artifact, committed index and promotion evidence to agree. Preserve
