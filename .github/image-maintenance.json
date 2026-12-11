@@ -1,7 +1,7 @@
 {
-  "checked_at": "2026-12-10T23:27:23.479629+00:00",
-  "source_commit": "495600007581aab85e682010844518eb749fe8cc",
-  "image_index_sha256": "8bf678caf099351fa7dceb1f14d2003aa9bdad29471f6406a1273754a0f65edb",
+  "checked_at": "2026-12-11T02:00:27.020911+00:00",
+  "source_commit": "47e1fe6de5c09c37c0efbbdf6f937602143ce0bc",
+  "image_index_sha256": "750a93f7345c386603674a7d61d666dad9bd2f383dbbd03be0f5d512a8fb0030",
   "components": {
     "pi": {
       "current": "1.9.1",
@@ -10,8 +10,8 @@
       "status": "current"
     },
     "codex": {
-      "current": "0.176.0",
-      "available": "0.176.0",
+      "current": "0.177.0",
+      "available": "0.177.0",
       "changed": false,
       "status": "current"
     },
@@ -129,5 +129,5 @@
       "status": "current"
     }
   },
-  "candidate_run": "48668846089"
+  "candidate_run": "48691509302"
 }
