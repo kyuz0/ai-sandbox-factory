@@ -59,8 +59,10 @@ review instead of automatically repeating the change.
 - **Allowed destinations:** adds exact DNS names and ports, preserving existing
   destinations and website categories. With Unrestricted networking selected,
   these destinations are already accessible and no rules change.
-- **Web Search:** uses the provider and search mode already configured for this
-  sandbox. If setup is missing, configure Web Search and review the request again.
+- **Web Search:** Pi uses the provider and search mode configured for this sandbox.
+  If setup is missing, configure Web Search and review the request again. After
+  the request to enable it is applied, start a new Pi or FrostPi chat to use the
+  new tools. Existing conversations keep their saved tools and remain available.
   For Codex, Claude Code and Antigravity, restart the selected agent to use the
   saved search setting.
 - **Install system packages:** installs the named Debian/APT packages and required

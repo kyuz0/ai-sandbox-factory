@@ -151,6 +151,7 @@ class HostRequests(unittest.TestCase):
             self.assertEqual([row['label'] for row in review['groups']],
                              ['Allowed destinations', 'Web Search', 'Install system packages'])
             self.assertEqual(review['groups'][2]['summary'], ['jq'])
+            self.assertIn('Start a new chat to use Web Search. Your saved chats are kept.', ' '.join(review['notes']))
             with patch.object(settings_jobs, 'start_job', autospec=True, return_value={'status': 'running'}) as launch:
                 result = self.requests.approve('example', review['review_id'])
         self.assertEqual(result['state'], 'applying')
@@ -559,6 +560,8 @@ class HostRequests(unittest.TestCase):
                 request_id = self.submit(request)
                 review = self.requests.review('example', request_id)
                 self.assertEqual(review['runtime_effect'], 'next-launch')
+                self.assertIn('restart the selected agent', ' '.join(review['notes']).lower())
+                self.assertNotIn('Start a new chat', ' '.join(review['notes']))
                 self.requests.reject('example', request_id)
         self.save_config(primary_agent='pi', options={'browser': False, 'web_access': {'enabled': False, 'providers': {}, 'mode': 'auto'}})
         with self.assertRaisesRegex(ValueError, 'no ready provider'):

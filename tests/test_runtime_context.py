@@ -106,6 +106,9 @@ class SandboxContextTests(unittest.TestCase):
                     self.assertNotIn('"action": "submit"', initial)
                     self.assertEqual('cannot supply credentials or configure a new provider' in reference,
                                      agent == 'pi' and contract.SEARCH in caps)
+                    self.assertEqual('start a new Pi chat' in initial, agent == 'pi')
+                    self.assertEqual('Existing chats keep their saved tool selection' in reference,
+                                     agent == 'pi' and contract.SEARCH in caps)
                     if agent == 'pi':
                         self.assertEqual('Use ask_user_question for a settings request' in initial, not caps)
                     self.assertEqual('ask the user to allow its hostname and port' in reference, contract.DESTINATIONS not in caps)
@@ -144,6 +147,15 @@ class SandboxContextTests(unittest.TestCase):
         self.assertNotIn(f'"type": "{contract.DESTINATIONS}"', reference)
         self.assertIn(f'"type": "{contract.SEARCH}"', reference)
         self.assertIn(f'"type": "{contract.PACKAGES}"', reference)
+
+    def test_enabled_pi_search_reference_explains_missing_tools_even_without_a_request_helper(self):
+        config = {**self.config, 'options': {'web_access': {'enabled': True}}}
+        write_json(self.state / 'config.json', config)
+        runtime_context.publish_saved(self.state)
+        reference = (self.state / 'runtime-config/sandbox-context.md').read_text()
+        for text in (self.read()['securityGuidance'], reference):
+            self.assertIn('If web_enable is available, call it', text)
+            self.assertIn('start a new Pi chat', text)
 
     def test_pi_enabled_search_keeps_provider_setup_and_network_requests_separate(self):
         selected = {'web_access': {'enabled': True, 'providers': {'brave': {}}}}

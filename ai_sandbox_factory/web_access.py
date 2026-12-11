@@ -17,6 +17,7 @@ SERVICES = {
     'tavily': ('Tavily', 'tavilyApiKey', 'api.tavily.com:443'),
     'searxng': ('SearXNG', '', ''),
 }
+NEW_CHAT = 'Start a new chat to use Web Search. Your saved chats are kept.'
 DEFAULTS = {'enabled': False, 'mode': 'auto', 'providers': {'exa': {}}}
 
 
@@ -149,7 +150,9 @@ def guidance(value, restricted=True, *, request_capabilities=()):
                'A search result does not grant network access to its website. '
                + blocked + 'do not bypass the policy through another proxy or hosted page reader. '
                if restricted else 'The container network is Unrestricted. Fetch pages using the configured tools without adding a Restricted gateway proxy. ')
-    search = ('Use web_search with includeContent=false and workflow=none for searches. '
+    search = ('If web_enable is available, call it to load the search tools. If both web_enable and web_search '
+              'are missing after Web Search was enabled, ask the user to start a new Pi chat. '
+              'Use web_search with includeContent=false and workflow=none for searches. '
               if active(value) else
               'Web Search has no ready provider. The user can configure one in Factory’s Web Search settings. ')
     return (search +

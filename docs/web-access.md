@@ -39,7 +39,9 @@ available under the current network rules.
 ## Web search
 
 Enable **Web Search** under **Network and Web Search** to add `web_search` and
-`fetch_content` in Pi and FrostPi. [Search extension](https://github.com/nicobailon/pi-web-access)
+`fetch_content` in Pi and FrostPi. After enabling Web Search for an existing sandbox,
+start a new Pi or FrostPi chat to use the new tools. Saved conversations keep their
+previous tools and remain available. [Search extension](https://github.com/nicobailon/pi-web-access)
 
 **Search mode** starts with **Automatic fallback** and keyless Exa. Add OpenAI,
 Brave, Tavily or a SearXNG server with **Add provider**. Exa accepts an optional

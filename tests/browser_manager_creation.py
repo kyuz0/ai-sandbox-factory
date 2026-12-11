@@ -1,10 +1,11 @@
 """Built web New/Copy through the real creation workers and container engine."""
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,8 +14,6 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from playwright.sync_api import expect, sync_playwright
-from manager_geometry import expand_creation_sections
 from ai_sandbox_factory import manager, manager_application, prompt_library, sandbox, editor_settings, operations
 from ai_sandbox_factory.sandbox_options import write_json
 
@@ -76,13 +75,32 @@ def check_prompt_request(config, expected, excluded, output):
     return len(requests)
 
 
+@contextmanager
+def fixture_directory(output, *, names):
+    """Retain interrupted creation workers and their exact native recovery state."""
+    root = Path(tempfile.mkdtemp(prefix='factory-browser-creation-'))
+    receipt = output / 'fixture-recovery.json'
+    record = {'root': str(root), 'status': 'active', 'names': names,
+              'state_root': str(root / 'state'), 'states': [str(root / 'state' / name) for name in names]}
+    write_json(receipt, record)
+    try:
+        yield root
+    except BaseException:
+        write_json(receipt, {**record, 'status': 'retained'})
+        raise
+    else:
+        shutil.rmtree(root)
+        write_json(receipt, {**record, 'status': 'removed'})
+
+
 def check(output):
     output.mkdir(parents=True, exist_ok=True)
     report = output / 'creation-result.json'
     report.unlink(missing_ok=True)
     errors = []
-    with tempfile.TemporaryDirectory(prefix='factory-browser-creation-') as temporary, ExitStack() as cleanup:
-        root = Path(temporary)
+    suffix = uuid.uuid4().hex[:8]
+    names = ['manager-create-' + suffix, 'manager-copy-' + suffix]
+    with fixture_directory(output, names=names) as root, ExitStack() as cleanup:
         cleanup.enter_context(patch.dict(os.environ, {'SANDBOX_REGISTRY_DIR': str(root / 'library')}))
         cleanup.enter_context(patch.dict(os.environ, {'XDG_CONFIG_HOME': str(root / 'host-config')}))
         defaults = operations.load_defaults()
@@ -108,8 +126,6 @@ def check(output):
         second.mkdir()
         (first / 'user.txt').write_text('Keep source project.')
         (second / 'user.txt').write_text('Keep copy project.')
-        suffix = uuid.uuid4().hex[:8]
-        names = ['manager-create-' + suffix, 'manager-copy-' + suffix]
         def milestone(label):
             with (output / 'progress.log').open('a') as log:
                 log.write(label + '\n')
@@ -121,7 +137,10 @@ def check(output):
                 raise AssertionError(f'Fixture command {args[0]} exited {result.returncode}: {result.stderr or result.stdout}')
             return result
         url = manager.start(state_root)
+        completed = False
         try:
+            from playwright.sync_api import expect, sync_playwright
+            from manager_geometry import expand_creation_sections
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch()
                 try:
@@ -138,7 +157,7 @@ def check(output):
                     page.get_by_label('Container engine', exact=True).select_option('podman')
                     page.get_by_label('Image setup', exact=True).select_option('prebuilt')
                     page.get_by_label('Network mode', exact=True).select_option('allowlist')
-                    page.get_by_label('Editor', exact=True).select_option('browser')
+                    page.get_by_role('combobox', name='Editor', exact=True).select_option('browser')
                     page.get_by_label('Allow file uploads', exact=True).check()
                     page.get_by_label('Environment file on this computer', exact=True).fill(str(env))
                     page.get_by_label('Pi settings folder on this computer', exact=True).fill(str(seed))
@@ -181,7 +200,7 @@ def check(output):
                         milestone('Accepted creation job for ' + job['name'])
                         # Builds/downloads can take minutes; keep the actual job and
                         # its diagnostics rather than turning an observation into a retry.
-                        expect(card.locator('.job-status')).to_have_attribute('data-status', re.compile('^(succeeded|failed|cancelled|uncertain)$'), timeout=600000)
+                        expect(card.locator('.job-status')).to_have_attribute('data-status', re.compile('^(succeeded|failed|cancelled|uncertain)$'), timeout=1200000)
                         receipt = manager_application.Application(state_root)
                         try:
                             result = receipt.job(job['id'])
@@ -264,7 +283,7 @@ def check(output):
                         assert response.value.status == 200, response.value.text()
                         job = response.value.json()
                         card = page.locator(f'[data-job-id="{job["id"]}"]')
-                        expect(card.locator('.job-status')).to_have_attribute('data-status', re.compile('^(succeeded|failed|uncertain)$'), timeout=60000)
+                        expect(card.locator('.job-status')).to_have_attribute('data-status', re.compile('^(succeeded|failed|uncertain)$'), timeout=1200000)
                         app = manager_application.Application(state_root)
                         try:
                             receipt = app.job(job['id'])
@@ -395,16 +414,18 @@ def check(output):
                     raise
                 finally:
                     browser.close()
+            completed = True
         finally:
             manager.stop(state_root)
-            for name in names:
-                if (state_root / name).is_dir():
-                    command('delete', name)
-            assert (first / 'user.txt').read_text() == 'Keep source project.'
-            assert (second / 'user.txt').read_text() == 'Keep copy project.'
-            for path in (state_root / '.manager').rglob('*'):
-                if path.is_file():
-                    assert b'synthetic-browser-search-credential' not in path.read_bytes(), 'A manager record exposed the private search key'
+            if completed:
+                for name in names:
+                    if (state_root / name).is_dir():
+                        command('delete', name)
+                assert (first / 'user.txt').read_text() == 'Keep source project.'
+                assert (second / 'user.txt').read_text() == 'Keep copy project.'
+                for path in (state_root / '.manager').rglob('*'):
+                    if path.is_file():
+                        assert b'synthetic-browser-search-credential' not in path.read_bytes(), 'A manager record exposed the private search key'
 
 
 if __name__ == '__main__':

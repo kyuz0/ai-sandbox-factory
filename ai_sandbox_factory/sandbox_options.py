@@ -344,5 +344,6 @@ def guidance(selected, subagents=False, *, network='allowlist', request_capabili
                                     'before the request can be applied.')
         else:
             search_guidance = f'Web Search is off. Ask the user to configure it under Settings → {search_settings} if a search is needed.'
+        search_guidance += ' After Web Search is enabled, ask the user to start a new Pi chat for the new tools. Existing chats stay saved.'
     lines.append(search_guidance)
     return '\n\n'.join(x for x in lines if x) + '\n'

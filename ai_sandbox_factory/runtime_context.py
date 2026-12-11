@@ -237,7 +237,7 @@ def reference_text(config, state, current):
     if pi and request_contract.SEARCH in examples_for:
         lines.append('Pi Web Search requests use the sandbox’s configured provider; they cannot supply credentials '
                      'or configure a new provider. If setup is missing, ask the user to configure Web Search in Factory, '
-                     'then review the request again.')
+                     'then review the request again. Existing chats keep their saved tool selection.')
     if selected['browser']:
         launch = shell if not (pi and selected['inner_sandbox'] and selected['approval'] == 'off') else 'the editor terminal'
         lines.extend(['', f'To preview a web page, start a server through {launch}, then open '
