@@ -1,8 +1,8 @@
 {
-  "checked_at": "2026-12-11T16:56:40.016757+00:00",
-  "source_commit": "655294345a2791f52ea90e21bd026365b99bfbce",
-  "image_index_sha256": "450e02a2cc8d346e1eec52da6b6e108b5b8bb02d6bb19975554f5be65c1a65ed",
-  "candidate_run": "48827683224",
+  "checked_at": "2026-12-11T18:21:39.522915+00:00",
+  "source_commit": "813989a94703ffa411faded782213bef7e3f8385",
+  "image_index_sha256": "5f321c1587ac051d944bdde177b761e5e019a00358a8c7e61c67030f1826dbd1",
+  "candidate_run": "48844273459",
   "components": {
     "pi": {
       "current": "1.9.1",
@@ -59,8 +59,8 @@
       "status": "current"
     },
     "security": {
-      "current": "5c4570be07a45798954ca5c6ee83a90708b5e409",
-      "available": "5c4570be07a45798954ca5c6ee83a90708b5e409",
+      "current": "91a28f8b613c3ff0516b4968eafd3df19e8a3a51",
+      "available": "91a28f8b613c3ff0516b4968eafd3df19e8a3a51",
       "changed": false,
       "checked_dependencies": {
         "@anthropic-ai/sandbox-runtime": "0.0.83",
@@ -94,7 +94,7 @@
       "changed": false,
       "checked_paths": {
         "pi-session-naming": {
-          "main": "560c12e72122fff4bd6b3b7f20e0285f6cd40ad8",
+          "main": "350c2ebe33c8cf0d244921a33d914251a71153ca",
           "paths": [
             "LICENSE",
             "pi-packages/session-naming/config.ts",
