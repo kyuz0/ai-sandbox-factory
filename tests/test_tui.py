@@ -1432,6 +1432,8 @@ class TUITests(unittest.TestCase):
             self.assertEqual(service.calls[0][0:2],['update','beta'])
             self.assertEqual(service.calls[0][2]['local_model_ports'],'8080')
             self.assertEqual(app.screen.job.title, 'Update settings · beta')
+            self.assertIn('Resume your saved conversation', app.screen.job.notice)
+            self.assertNotIn('Start a new chat', app.screen.job.notice)
             self.assertEqual(str(app.screen.query_one('#job-hide', Button).label), 'Back')
             await pilot.click('#job-hide');await self.ready(app,pilot)
             app.query_one(DataTable).move_cursor(row=1);await pilot.pause()
@@ -1495,16 +1497,26 @@ class TUITests(unittest.TestCase):
             self.assertTrue(updated['options']['web_access']['providers']['brave']['has_key'])
 
     async def test_search_changes_use_recreation_and_keep_network_edits(self):
-        from textual.widgets import Collapsible
+        from unittest.mock import create_autospec
+
+        handoff = 'Start a new chat to use Web Search. Your saved chats are kept.'
+        owner = Service(self.root)
         for edit_rules in (False, True):
             service = FakeService(self.records)
+            service.update = create_autospec(owner.update, side_effect=service.update)
+            service.run = create_autospec(owner.run, side_effect=service.run)
             app = Cockpit(self.root, service)
             async with app.run_test(size=(120, 40)) as pilot:
                 await self.ready(app, pilot)
                 await self.settings_page(app, pilot, action='network-settings')
                 form = app.screen
                 form.query_one('#web-section', Collapsible).collapsed = False
-                form.query_one('#web-enabled', Checkbox).value = True
+                search = form.query_one('#web-enabled', Checkbox)
+                self.assertFalse(search.value)
+                search.value = True
+                reopen = form.query_one('#open-editor', Checkbox)
+                self.assertFalse(reopen.value)
+                reopen.value = edit_rules
                 if edit_rules:
                     form.query_one('#allowlist', TextArea).load_text('example.test:443')
                 await pilot.pause()
@@ -1513,6 +1525,9 @@ class TUITests(unittest.TestCase):
                     await pilot.pause()
                 self.assertIsInstance(app.screen, Confirm)
                 self.assertIn('• Web Search', app.screen.message)
+                self.assertIn(handoff, app.screen.message)
+                service.update.assert_not_called()
+                service.run.assert_not_called()
                 self.assertEqual('• Network\n' in app.screen.message, edit_rules)
                 app.screen.query_one('#yes', Button).press()
                 await self.ready(app, pilot)
@@ -1520,6 +1535,28 @@ class TUITests(unittest.TestCase):
                 updated = service.calls[0][2]
                 self.assertTrue(updated['options']['web_access']['enabled'])
                 self.assertEqual('example.test:443' in updated['allowlist'], edit_rules)
+                service.update.assert_called_once()
+                change_job = app.jobs[0]
+                self.assertEqual(change_job.result, 'Complete')
+                if edit_rules:
+                    # The selected Open action is queued after the settings job completes.
+                    # Its separate completion callback updates the original job's notice.
+                    async with asyncio.timeout(30):
+                        while change_job.notice != '• ' + handoff:
+                            await pilot.pause()
+                    service.run.assert_called_once()
+                    self.assertEqual(service.run.call_args.args[0], ['open', 'alpha'])
+                    self.assertEqual([call[0] for call in service.calls], ['update', 'open'])
+                    app.show_job(change_job)
+                    await pilot.pause()
+                else:
+                    service.run.assert_not_called()
+                    self.assertEqual([call[0] for call in service.calls], ['update'])
+                    self.assertIn('Refresh your browser tab', change_job.notice)
+                self.assertIs(app.screen.job, change_job)
+                notice = str(app.screen.query_one('#operation-next', Static).render())
+                self.assertIn(handoff, notice)
+                self.assertNotIn('Resume your saved conversation', notice)
 
     async def test_open_with_pi_uses_terminal_and_returns_to_manager(self):
         from contextlib import nullcontext

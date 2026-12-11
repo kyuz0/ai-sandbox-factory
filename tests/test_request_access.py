@@ -3,6 +3,7 @@ from contextlib import redirect_stdout
 import io
 import json
 from pathlib import Path
+import re
 import secrets
 import subprocess
 import sys
@@ -116,13 +117,16 @@ class RequestAccess(unittest.TestCase):
 
     def test_existing_older_helper_keeps_its_capabilities_until_updated(self):
         older = [contract.DESTINATIONS, contract.SEARCH]
-        for capabilities in (older, list(contract.INTENTS)):
-            with self.subTest(capabilities=capabilities), \
-                    patch.object(sandbox, 'run', return_value=subprocess.CompletedProcess([],0,json.dumps(contract.tool_schema(capabilities)),'')) as run, \
+        for version, capabilities in ((contract.VERSION, older), (contract.REQUEST_VERSION, older),
+                                      (contract.REQUEST_VERSION, list(contract.INTENTS))):
+            schema = contract.tool_schema(capabilities, request_version=version)
+            with self.subTest(version=version, capabilities=capabilities), \
+                    patch.object(sandbox, 'run', return_value=subprocess.CompletedProcess([],0,json.dumps(schema),'')) as run, \
                     patch.object(request_access,'ensure'), patch.object(request_access,'control') as control:
                 request_access.prepare(self.config,self.state,self.mounted,None)
                 self.assertEqual(control.call_args.args[2]['capabilities'],capabilities)
                 self.assertEqual(request_access.enrollment(self.config,self.state)['capabilities'],capabilities)
+                self.assertEqual(request_access.capabilities(self.config, self.state), tuple(capabilities))
                 self.assertEqual(run.call_args.args[0][1], 'exec')
                 self.assertEqual('Debian packages' in '\n'.join(request_access.guidance(self.config,self.state)),
                                  contract.PACKAGES in capabilities)
@@ -163,6 +167,50 @@ class RequestAccess(unittest.TestCase):
                 self.assertEqual('Debian packages' in text,contract.PACKAGES in capabilities)
                 self.assertEqual('additional destination' in text,contract.DESTINATIONS in capabilities)
                 self.assertEqual('Web Search' in text,contract.SEARCH in capabilities)
+
+    def test_capability_projection_requires_manifest_and_preserves_older_enrollments(self):
+        value = self.enroll()
+        entry = request_access.directory(self.state) / 'enrollment.json'
+        manifest = request_access.runtime(self.state, self.config) / 'settings-request.json'
+        request_access._write(entry, {**value, 'capabilities': list(reversed(contract.INTENTS))})
+        self.assertEqual(request_access.capabilities(self.config, self.state), ())
+        request_access._write(manifest, {'version': contract.VERSION, 'token': value['token']})
+        self.assertEqual(request_access.capabilities(self.config, self.state), tuple(contract.INTENTS))
+        request_access._write(entry, {**value, 'capabilities': []})
+        self.assertEqual(request_access.capabilities(self.config, self.state), ())
+        legacy = (contract.DESTINATIONS, contract.SEARCH)
+        request_access._write(entry, value)
+        self.assertEqual(request_access.capabilities(self.config, self.state), legacy)
+        entry.write_text('{broken')
+        self.assertEqual(request_access.capabilities(self.config, self.state), legacy)
+        entry.unlink()
+        self.assertEqual(request_access.capabilities(self.config, self.state), legacy)
+
+    def test_reference_examples_match_the_advertised_schema_and_submit_receiver(self):
+        self.assertEqual(request_access.examples(()), [])
+        for capabilities in [tuple(contract.INTENTS), *((name,) for name in contract.INTENTS)]:
+            with self.subTest(capabilities=capabilities):
+                text = '\n'.join(request_access.examples(capabilities))
+                blocks = re.findall(r'```json\s+(.*?)\s*```', text, re.DOTALL)
+                self.assertTrue(blocks)
+                instructions = text.split('```', 1)[0]
+                self.assertIn('{"action":"schema"}', instructions)
+                self.assertIn('installed tool advertises request version 2 with a changes list', instructions)
+                self.assertIn('{"action":"status"}', text)
+                self.assertIn('applied', text)
+                schema = contract.tool_schema(capabilities)['properties']['request']
+                declared = schema['properties']['changes']['items']['oneOf']
+                offered = {row['properties']['type']['const'] for row in declared}
+                seen = []
+                for block in blocks:
+                    action, request = contract.tool_call(json.loads(block))
+                    self.assertEqual(action, 'submit')
+                    self.assertEqual(request['version'], schema['properties']['version']['const'])
+                    self.assertEqual(set(request), set(schema['required']))
+                    change, = contract.intents(request)
+                    self.assertIn(change['type'], offered)
+                    seen.append(change['type'])
+                self.assertCountEqual(seen, capabilities)
 
     def test_unsupported_image_does_not_enroll_or_mount_even_if_other_sandboxes_use_receiver(self):
         with patch.object(sandbox, 'run', return_value=subprocess.CompletedProcess([], 2, '', 'Missing helper')), \

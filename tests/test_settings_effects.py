@@ -60,6 +60,19 @@ class SettingsEffectsTests(unittest.TestCase):
         self.assertIn('Slack credentials',settings_effects.configuration_changes(before,after))
         self.assertNotIn('never-display-this',settings_effects.bullets(settings_effects.configuration_notes(before,after)))
 
+    def test_enabling_pi_search_reopens_the_client_and_keeps_saved_chats(self):
+        off = {'options': {'web_access': {'enabled': False}}}
+        on = {'options': {'web_access': {'enabled': True}}}
+        for mode in ('browser', 'pi'):
+            for before, after, enabled in ((off, on, True), (on, off, False), (on, on, False)):
+                with self.subTest(mode=mode, before=before, after=after):
+                    notes = settings_effects.configuration_notes(before, after, mode)
+                    self.assertTrue(any('saved chats are kept' in line for line in notes))
+                    self.assertEqual(any('Start a new chat to use Web Search. Your saved chats are kept.' in line for line in notes), enabled)
+                    self.assertEqual(any('Resume your saved conversation' in line for line in notes), not enabled)
+                    opened = settings_effects.reconnect(mode, opened=True, new_search_chat=enabled)
+                    self.assertEqual('Start a new chat to use Web Search. Your saved chats are kept.' in opened[0], enabled)
+
     def test_ui_review_and_completion_keep_actions_reachable(self):
         async def check():
             for size in ((80,24),(120,40),(220,50)):
@@ -68,18 +81,24 @@ class SettingsEffectsTests(unittest.TestCase):
                     async with app.run_test(size=size) as pilot:
                         await pilot.pause();await app.workers.wait_for_complete()
                         draft={'options':{'browser':True,'goals':False,'git_identity':{'name':'Example','email':'example@example.com'}},'library_skills':['id']}
+                        draft['options']['web_access'] = {'enabled': True}
                         review=ApplySettingsReview({},draft)
                         await app.push_screen(review);await pilot.pause()
                         self.assertEqual(str(review.query_one('Label.title', Label).render()), 'Review changes')
+                        review_text = str(review.query_one('#apply-review-fields Static').render())
+                        self.assertIn('Start a new chat to use Web Search.', review_text)
+                        self.assertIn('Your saved chats are kept.', review_text)
                         for key in ('#yes','#cancel'):
                             button=review.query_one(key,Button)
                             self.assertGreaterEqual(button.region.y,0)
                             self.assertLess(button.region.bottom,size[1])
                         await pilot.press('escape');await pilot.pause()
                         self.assertNotIsInstance(app.screen,ApplySettingsReview)
-                        app.start_settings_job('example', 'Updated example', lambda log, update: log('Applied.'), success_message=settings_effects.REOPEN)
+                        app.start_settings_job('example', 'Updated example', lambda log, update: log('Applied.'), success_message=settings_effects.bullets(settings_effects.reconnect(new_search_chat=True)))
                         await pilot.pause();await app.workers.wait_for_complete();await pilot.pause()
-                        self.assertTrue(app.screen.query_one('#operation-next').display)
+                        notice = app.screen.query_one('#operation-next')
+                        self.assertTrue(notice.display)
+                        self.assertIn('Start a new chat to use Web Search.', str(notice.render()))
                         self.assertLess(app.screen.query_one('#job-hide',Button).region.bottom,size[1])
                         self.assertLessEqual(app.screen.query_one('#operation-next').region.bottom,app.screen.query_one('#operation-log').region.y)
                         await app.pop_screen()

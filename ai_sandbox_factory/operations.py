@@ -397,7 +397,7 @@ class Service:
             return result
 
     def _preview_settings(self, name, changes):
-        from . import aws_access, connector_settings, folders, sandbox_advisors, sandbox_ssh, settings_plan
+        from . import aws_access, connector_settings, folders, sandbox_advisors, sandbox_ssh, settings_effects, settings_plan
         config = self.config(name)
         native = coding_agent(config) != 'pi'
         special = {'approval_model', 'native_approval', 'codex_web_search', 'claude_web_search', 'agy_web_search',
@@ -560,6 +560,8 @@ class Service:
                             else 'Starting directory saved for the next client or terminal launch.'),
             'next-turn': 'Approval model saved for the next agent turn.',
         }.get(effect)
+        if 'options' in changes and settings_effects.enables_pi_search(config, candidate):
+            notes.append(web_access.NEW_CHAT)
         if 'expected_aws_installation' in changes:
             completion = ('AWS access saved for the next start.' if effect in ('replace', 'prepare')
                           else 'AWS access saved.')

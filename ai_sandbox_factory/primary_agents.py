@@ -121,9 +121,12 @@ def check_ownership(config):
 def guidance(config, state):
     from . import request_access, sandbox as core
     from .connectors import context
+    from .containers.dev.shared import request_contract
     current = agent(config)
     selected = options(config.get('options'))
-    lines = access_guidance(core.network_mode(config)) + request_access.guidance(config, state) + [
+    available_requests = request_access.capabilities(config, state)
+    lines = access_guidance(core.network_mode(config), request_capabilities=available_requests) + request_access.guidance(
+        config, state, request_capabilities=available_requests) + [
         f'The starting directory in the workspace is {json.dumps(folders.container_cwd(config))}.',
         'Read relevant project instructions in the workspace before editing.',
         'Run shell commands and access files through the native tools, which run inside this main agent sandbox.',
@@ -145,8 +148,11 @@ def guidance(config, state):
             lines.append('Factory has enabled built-in Web Search. Use it when available in the current client. '
                          'Opening a result in the workspace follows the workspace network policy.')
         else:
-            lines.append('Factory has turned off built-in Web Search. If a search is needed, ask the user to enable it '
-                         f'under Settings → {CATEGORIES["network-settings"].label}.')
+            lines.append('Factory has turned off built-in Web Search. '
+                         + ('If a search is needed for the task, request Web Search with sandbox_request.'
+                            if request_contract.SEARCH in available_requests else
+                            'If a search is needed, ask the user to enable it '
+                            f'under Settings → {CATEGORIES["network-settings"].label}.'))
     connector_prompt, _ = context.render(config, state)
     if connector_prompt:
         lines.extend(['', connector_prompt.rstrip()])

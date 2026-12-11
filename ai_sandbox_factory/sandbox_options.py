@@ -5,6 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from . import web_access, network_groups, communications, git_settings, voice_input
 from .settings_catalog import CATEGORIES, INSTALL_SYSTEM_PACKAGES, NETWORK_PATH
+from .containers.dev.shared import request_contract
 
 SKILLS = {}
 PROFILE_SKILLS = {'base': []}
@@ -205,22 +206,29 @@ def write_json(path, value):
     temporary.replace(path)
 
 
-def access_guidance(network):
+def access_guidance(network, *, request_capabilities=()):
+    packages = ('If a Debian package is missing for the task, request its installation with sandbox_request.'
+                if request_contract.PACKAGES in request_capabilities else
+                f'If a system package is missing, tell the user which Debian package the task needs and why. Ask them to use '
+                f'Actions → {INSTALL_SYSTEM_PACKAGES} on this sandbox in Factory.')
     lines = [
         'You are working in an AI Sandbox Factory workspace. Your shell commands and development tools '
         f'run in the {MAIN_AGENT_SANDBOX}, with access to your project files. '
-        'The agent and workspace terminal run without sudo. '
-        f'If a system package is missing, tell the user which Debian package the task needs and why. Ask them to use '
-        f'Actions → {INSTALL_SYSTEM_PACKAGES} on this sandbox in Factory.',
+        'The agent and workspace terminal run without sudo. ' + packages,
     ]
     if network == 'allowlist':
         lines.append('Network is Restricted. Workspace requests use the inherited proxy and configured allowlist. '
-                     f'If access is denied, ask the user to allow the specific hostname and port under {NETWORK_PATH}.')
+                     + ('If a destination needed for the task is blocked, request its exact hostname and port with sandbox_request.'
+                        if request_contract.DESTINATIONS in request_capabilities else
+                        f'If access is denied, ask the user to allow the specific hostname and port under {NETWORK_PATH}.'))
     else:
         lines.append('Network is Unrestricted at the container boundary. Use ordinary network connections; '
                      'do not configure the Restricted gateway. Keep the native client’s managed sign-in transport unchanged.')
     lines.append('The user can change this sandbox’s settings in Factory. '
-                 'If the task needs a capability that is off or unavailable, explain why, ask the user for the smallest '
+                 + ('Use sandbox_request for changes supported by its advertised schema. For other settings, '
+                    if request_capabilities else '')
+                 + ('if' if request_capabilities else 'If')
+                 + ' the task needs a capability that is off or unavailable, explain why, ask the user for the smallest '
                  'change that would unblock the task, and wait for confirmation before using it. '
                  'Check the tools available in the current session after a change.')
     lines.append('After settings change, expect a Factory notice on a subsequent turn beginning '
@@ -231,14 +239,20 @@ def access_guidance(network):
     return lines
 
 
-def guidance(selected, subagents=False, *, network='allowlist'):
+def guidance(selected, subagents=False, *, network='allowlist', request_capabilities=()):
     selected = options(selected)
     mode, inner = selected['approval'], selected['inner_sandbox']
     features = CATEGORIES['agent-tools'].label
     search_settings = CATEGORIES['network-settings'].label
-    lines = access_guidance(network)
-    lines.append('Use ask_user_question for a settings request when a question form would help, or ask in chat.'
-                 if selected['question_forms'] else f'Question forms are off in Settings → {features}. Ask in chat.')
+    lines = access_guidance(network, request_capabilities=request_capabilities)
+    if request_capabilities:
+        lines.append('Use ask_user_question when clarification would help; submit supported settings changes with sandbox_request.'
+                     if selected['question_forms'] else
+                     f'Question forms are off in Settings → {features}. Ask clarifying questions in chat; '
+                     'submit supported settings changes with sandbox_request.')
+    else:
+        lines.append('Use ask_user_question for a settings request when a question form would help, or ask in chat.'
+                     if selected['question_forms'] else f'Question forms are off in Settings → {features}. Ask in chat.')
     if inner:
         lines.append('Ordinary bash runs inside the inner OS sandbox without command-level model review. '
                      'Workspace edits are allowed; private home and security configuration are protected.')
@@ -320,6 +334,16 @@ def guidance(selected, subagents=False, *, network='allowlist'):
     else:
         lines.append(f'Scheduled prompts are off in Settings → {features}.')
     lines.append(f'Conversation recall is set to {selected["compaction_recall"].capitalize()} under Settings → {features}.')
-    lines.append(web_access.guidance(selected['web_access'], network == 'allowlist') or
-                 f'Web Search is off. Ask the user to configure it under Settings → {search_settings} if a search is needed.')
+    search_guidance = web_access.guidance(selected['web_access'], network == 'allowlist',
+                                          request_capabilities=request_capabilities)
+    if not search_guidance:
+        if request_contract.SEARCH in request_capabilities:
+            search_guidance = 'Web Search is off. If a search is needed for the task, request Web Search with sandbox_request.'
+            if not web_access.active({**selected['web_access'], 'enabled': True}):
+                search_guidance += (' No search provider is ready. The user must configure Web Search in Factory '
+                                    'before the request can be applied.')
+        else:
+            search_guidance = f'Web Search is off. Ask the user to configure it under Settings → {search_settings} if a search is needed.'
+        search_guidance += ' After Web Search is enabled, ask the user to start a new Pi chat for the new tools. Existing chats stay saved.'
+    lines.append(search_guidance)
     return '\n\n'.join(x for x in lines if x) + '\n'

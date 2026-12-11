@@ -4365,7 +4365,8 @@ class SettingsForm(Screen):
             start(CreationRequest(draft, key, provider_label, bool(self.guide), imported))
             return
         self.dismiss()
-        app.update_configuration(draft, key, provider_label)
+        app.update_configuration(draft, key, provider_label,
+                                 new_search_chat=settings_effects.enables_pi_search(self.draft, draft))
 
     def check_action(self, action, parameters):
         if action == 'back':
@@ -5479,16 +5480,16 @@ class Cockpit(App):
 
         return self.start_job(job, create_sandbox, completed)
 
-    def update_configuration(self, draft, key, provider_label):
+    def update_configuration(self, draft, key, provider_label, *, new_search_chat):
         name = draft['name']
         job = RebuildJob(name, 'Update settings · ' + name)
         job.cli_recipe = cli_recipes.full_update(draft, key, self.state_root)
         return self.start_job(job,
                               lambda log, update: self.service.update(name, draft, key, log, update),
-                              lambda job: self.prepare_job_setup(job, draft, provider_label)
+                              lambda job: self.prepare_job_setup(job, draft, provider_label, new_search_chat=new_search_chat)
                               if job.result == 'Complete' else None)
 
-    def prepare_job_setup(self, job, draft, provider_label, *, creating=False, guide=False):
+    def prepare_job_setup(self, job, draft, provider_label, *, creating=False, guide=False, new_search_chat=False):
         name = job.name
         agent = coding_agent(draft)
         mode = (draft.get('editor', editor_settings.DEFAULTS) if creating else
@@ -5508,7 +5509,8 @@ class Cockpit(App):
                 client = 'Pi' if mode == 'pi' else 'FrostPi'
                 job.notice = '\n'.join(filter(None, (job.notice, f'Type /profile-guide in {client} for first steps.')))
         else:
-            job.notice = settings_effects.bullets(settings_effects.reconnect(mode if agent == 'pi' else None))
+            job.notice = settings_effects.bullets(settings_effects.reconnect(mode if agent == 'pi' else None,
+                                                                           new_search_chat=new_search_chat))
 
         def open_client():
             if login:
@@ -5518,7 +5520,8 @@ class Cockpit(App):
             elif agent == 'pi':
                 def opened(editor_job):
                     if editor_job.result == 'Complete' and not creating:
-                        job.notice = settings_effects.bullets(settings_effects.reconnect(mode, opened=True))
+                        job.notice = settings_effects.bullets(settings_effects.reconnect(mode, opened=True,
+                                                                                      new_search_chat=new_search_chat))
                 self.start_job(Job(name, 'Open editor · ' + name, 'Opening editor'),
                                lambda log: self.service.run(['open', name], log), opened)
             else:

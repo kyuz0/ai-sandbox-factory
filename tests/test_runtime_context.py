@@ -1,10 +1,13 @@
 import json
 from pathlib import Path
+import re
+import runpy
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from ai_sandbox_factory import prompt_library, runtime_context, sandbox
+from ai_sandbox_factory import primary_agents, prompt_library, request_access, runtime_context, sandbox
+from ai_sandbox_factory.containers.dev.shared import request_contract as contract
 from ai_sandbox_factory.sandbox_options import write_json
 
 
@@ -24,7 +27,6 @@ class SandboxContextTests(unittest.TestCase):
         return json.loads(self.path.read_text())
 
     def test_all_agents_expect_update_notices_and_can_request_settings_changes(self):
-        from ai_sandbox_factory import primary_agents
         header = 'Sandbox update: current Factory settings.'
         for agent in ('pi', 'codex', 'claude', 'agy'):
             for network in ('allowlist', 'unrestricted'):
@@ -69,6 +71,117 @@ class SandboxContextTests(unittest.TestCase):
         self.assertEqual(self.read()['network'], 'unrestricted')
         self.assertEqual(self.read()['values']['Network'], 'Unrestricted')
         self.assertNotIn('Additional allowed destinations', self.read()['values'])
+
+    def publish_enrolled(self, config, capabilities):
+        runtime = request_access.runtime(self.state, config)
+        self.request_token = 'synthetic-request-test'.ljust(43, 'x')
+        entry = {'version': contract.VERSION, 'instance': '1' * 32, 'name': config['name'],
+                 'root': request_access.identity(config, self.state.parent), 'committed': True,
+                 'token': self.request_token, 'capabilities': list(capabilities)}
+        request_access._write(runtime / 'settings-request.json', {'version': contract.VERSION, 'token': self.request_token})
+        request_access._write(self.state / 'settings-requests/enrollment.json', entry)
+        write_json(self.state / 'config.json', config)
+        runtime_context.publish_saved(self.state)
+        return runtime
+
+    def test_initial_guidance_and_reference_follow_enrollment_on_all_agents(self):
+        for agent in ('pi', 'codex', 'claude', 'agy'):
+            config = {**self.config, 'primary_agent': agent}
+            for caps in (tuple(contract.INTENTS), (contract.PACKAGES,), (contract.DESTINATIONS,), (contract.SEARCH,), ()):
+                with self.subTest(agent=agent, capabilities=caps):
+                    runtime = self.publish_enrolled(config, caps)
+                    current = json.loads((runtime / 'sandbox-state.json').read_text())
+                    reference = (runtime / 'sandbox-context.md').read_text()
+                    initial = current['securityGuidance'] if agent == 'pi' else primary_agents.guidance(config, self.state)
+                    self.assertIn(initial.strip(), reference)
+                    self.assertFalse(self.request_token in reference or self.request_token in json.dumps(current))
+                    for text in (initial, reference):
+                        self.assertEqual('exact hostname and port with sandbox_request' in text, contract.DESTINATIONS in caps)
+                        self.assertEqual('ask the user to allow the specific hostname' in text, contract.DESTINATIONS not in caps)
+                        self.assertEqual('request Web Search with sandbox_request' in text, contract.SEARCH in caps)
+                        manual_search = ('Web Search is off. Ask the user' if agent == 'pi' else
+                                         'If a search is needed, ask the user to enable it')
+                        self.assertEqual(manual_search in text, contract.SEARCH not in caps)
+                        self.assertEqual('Actions → Install system packages' in text, contract.PACKAGES not in caps)
+                    self.assertNotIn('"action": "submit"', initial)
+                    self.assertEqual('cannot supply credentials or configure a new provider' in reference,
+                                     agent == 'pi' and contract.SEARCH in caps)
+                    self.assertEqual('start a new Pi chat' in initial, agent == 'pi')
+                    self.assertEqual('Existing chats keep their saved tool selection' in reference,
+                                     agent == 'pi' and contract.SEARCH in caps)
+                    if agent == 'pi':
+                        self.assertEqual('Use ask_user_question for a settings request' in initial, not caps)
+                    self.assertEqual('ask the user to allow its hostname and port' in reference, contract.DESTINATIONS not in caps)
+                    for intent in contract.INTENTS:
+                        self.assertEqual(f'"type": "{intent}"' in reference, intent in caps)
+
+    def test_resumed_hook_does_not_repeat_request_examples_after_enrollment(self):
+        hook = runpy.run_path(str(sandbox.ROOT / 'containers/primary-worker/sandbox-update.py'))
+        config = {**self.config, 'primary_agent': 'claude'}
+        write_json(self.state / 'config.json', config)
+        runtime_context.publish_saved(self.state)
+        path = request_access.runtime(self.state, config) / 'sandbox-state.json'
+        kwargs = {'snapshot': path, 'receipts': self.state / 'hook-receipts', 'client': 'fixture-client'}
+        turn = {'session_id': 'fixture-session', 'prompt_id': 'one'}
+        first = hook['handle']('claude', 'before', turn, **kwargs)
+        self.assertIn('Network: Restricted', first['hookSpecificOutput']['additionalContext'])
+        hook['handle']('claude', 'after', turn, **kwargs)
+        runtime = self.publish_enrolled(config, contract.INTENTS)
+        resumed = hook['handle']('claude', 'before', {**turn, 'prompt_id': 'two'}, **kwargs)
+        notice = resumed['hookSpecificOutput']['additionalContext']
+        self.assertIn('Sandbox guidance: updated', notice)
+        self.assertIn(runtime_context.REFERENCE, notice)
+        self.assertLessEqual(len(notice.encode()), hook['MESSAGE_BYTES'])
+        self.assertNotIn('sandbox_request', notice)
+        self.assertNotIn('"reason"', notice)
+        self.assertNotIn('"action"', notice)
+        reasons = re.findall(r'"reason": "([^"]+)"', (runtime / 'sandbox-context.md').read_text())
+        self.assertTrue(reasons)
+        for reason in reasons:
+            self.assertNotIn(reason, notice)
+        self.assertFalse(self.request_token in notice)
+
+    def test_unrestricted_reference_skips_only_the_destination_example(self):
+        runtime = self.publish_enrolled({**self.config, 'network': 'unrestricted'}, contract.INTENTS)
+        reference = (runtime / 'sandbox-context.md').read_text()
+        self.assertNotIn(f'"type": "{contract.DESTINATIONS}"', reference)
+        self.assertIn(f'"type": "{contract.SEARCH}"', reference)
+        self.assertIn(f'"type": "{contract.PACKAGES}"', reference)
+
+    def test_enabled_pi_search_reference_explains_missing_tools_even_without_a_request_helper(self):
+        config = {**self.config, 'options': {'web_access': {'enabled': True}}}
+        write_json(self.state / 'config.json', config)
+        runtime_context.publish_saved(self.state)
+        reference = (self.state / 'runtime-config/sandbox-context.md').read_text()
+        for text in (self.read()['securityGuidance'], reference):
+            self.assertIn('If web_enable is available, call it', text)
+            self.assertIn('start a new Pi chat', text)
+
+    def test_pi_enabled_search_keeps_provider_setup_and_network_requests_separate(self):
+        selected = {'web_access': {'enabled': True, 'providers': {'brave': {}}}}
+        for caps in ((contract.SEARCH,), (contract.DESTINATIONS, contract.SEARCH)):
+            with (self.subTest(capabilities=caps),
+                  patch.object(request_access, 'capabilities', autospec=True, return_value=caps) as project):
+                text = runtime_context.pi_security(self.config, selected, 'allowlist', self.state)
+                project.assert_called_once_with(self.config, self.state)
+                self.assertIn('no ready provider', text)
+                self.assertIn('configure one in Factory', text)
+                self.assertEqual('If a page needed for the task is blocked, request its exact hostname' in text,
+                                 contract.DESTINATIONS in caps)
+                self.assertEqual('If a page is blocked, report the hostname and ask the user' in text,
+                                 contract.DESTINATIONS not in caps)
+                self.assertIn('do not bypass the policy', text)
+
+    def test_pi_disabled_search_names_missing_provider_setup_before_applying_request(self):
+        for provider, settings, ready in (('brave', {}, False), ('brave', {'has_key': True}, True),
+                                          ('exa', {}, True)):
+            with self.subTest(provider=provider, ready=ready):
+                search = {'enabled': False, 'mode': provider, 'providers': {provider: settings}}
+                config = {**self.config, 'options': {'web_access': search}}
+                runtime = self.publish_enrolled(config, (contract.SEARCH,))
+                text = json.loads((runtime / 'sandbox-state.json').read_text())['securityGuidance']
+                self.assertIn('request Web Search with sandbox_request', text)
+                self.assertEqual('before the request can be applied' in text, not ready)
 
     def test_gateway_rollback_keeps_previous_published_revision(self):
         runtime_context.publish_saved(self.state)

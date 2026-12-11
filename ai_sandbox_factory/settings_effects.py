@@ -1,5 +1,5 @@
 """User-facing effects of the settings update paths, without secret values."""
-from . import image_sources
+from . import image_sources, web_access
 from .sandbox_options import options
 from .settings_catalog import CATEGORIES, NETWORK_LABEL, OPEN_LABELS, PI_FEATURES_LABEL, WEB_SEARCH_LABEL
 
@@ -11,12 +11,22 @@ def open_client(mode):
     return f'Choose {OPEN_LABELS[mode]} in Factory.'
 
 
-def reconnect(mode='browser', *, opened=False):
+def enables_pi_search(original, draft):
+    if original.get('primary_agent', 'pi') != 'pi':
+        return False
+    before = options(original.get('options'))['web_access']
+    after = options(draft.get('options'))['web_access']
+    return not before['enabled'] and after['enabled']
+
+
+def reconnect(mode='browser', *, opened=False, new_search_chat=False):
     action = {
         'browser': f'Refresh your browser tab, or choose {OPEN_LABELS["browser"]} if it was closed.',
         'pi': 'Restart Pi CLI.',
         None: 'Choose Open to start the coding agent again.',
     }[mode]
+    if new_search_chat:
+        return [web_access.NEW_CHAT] if opened else [action, web_access.NEW_CHAT]
     return ['Resume your saved conversation in the reopened client.'] if opened else [action, 'Resume your saved conversation.']
 
 
@@ -93,7 +103,8 @@ def configuration_changes(original, draft):
 def configuration_notes(original, draft, mode='browser'):
     groups = set(configuration_changes(original, draft))
     migration = editor_migration(original) if mode is not None else []
-    notes = [RECREATE, *migration, 'Workspace files and saved chats are kept.', *reconnect(mode)]
+    notes = [RECREATE, *migration, 'Workspace files and saved chats are kept.',
+             *reconnect(mode, new_search_chat=enables_pi_search(original, draft))]
     if groups & {'Skills', PI_FEATURES_LABEL, APPROVALS_LABEL}:
         notes.append('Earlier chat messages stay unchanged; a new chat gives a clean context.')
     before, after = options(original.get('options')), options(draft.get('options'))
