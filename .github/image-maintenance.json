@@ -1,7 +1,6 @@
 {
-  "checked_at": "2026-12-11T08:48:32.969422+00:00",
-  "source_commit": "c1ca2e3b3c4ce9c7d581a5cfc800d614744e50bc",
-  "image_index_sha256": "4b72a6b43bd3cc6f9feafb8c4f01394758fbde6f9be6a5b583bb699704ebb3fa",
+  "checked_at": "2026-12-11T19:33:43.675401+00:00",
+  "candidate_run": "48858694032",
   "components": {
     "pi": {
       "current": "1.9.1",
@@ -41,9 +40,14 @@
     },
     "npm": {
       "current": "locked packages",
-      "available": "unchanged",
-      "changed": false,
-      "status": "current"
+      "available": [
+        "ai_sandbox_factory/containers/dev/browser/package.json: compatible dependency lock refreshed",
+        "ai_sandbox_factory/containers/dev/compaction-recall/package.json: compatible dependency lock refreshed",
+        "ai_sandbox_factory/containers/inference/package.json: compatible dependency lock refreshed",
+        "ai_sandbox_factory/web_ui/package.json: compatible dependency lock refreshed"
+      ],
+      "changed": true,
+      "status": "updated"
     },
     "python": {
       "current": "resolved document and AWS SDK packages",
@@ -59,8 +63,8 @@
     },
     "security": {
       "current": "5c4570be07a45798954ca5c6ee83a90708b5e409",
-      "available": "5c4570be07a45798954ca5c6ee83a90708b5e409",
-      "changed": false,
+      "available": "91a28f8b613c3ff0516b4968eafd3df19e8a3a51",
+      "changed": true,
       "checked_dependencies": {
         "@anthropic-ai/sandbox-runtime": "0.0.83",
         "@earendil-works/pi-ai": "1.9.1",
@@ -85,7 +89,7 @@
           "sha256": "b14d917140deeee7c0696feb49a93699f1a4c745125d28e9dc8d8775ac7a5a45"
         }
       },
-      "status": "current"
+      "status": "updated"
     },
     "extensions": {
       "current": "reviewed extension sources",
@@ -93,7 +97,7 @@
       "changed": false,
       "checked_paths": {
         "pi-session-naming": {
-          "main": "58c5c0dba65481a0a7cb8f3364baa483f30ba765",
+          "main": "350c2ebe33c8cf0d244921a33d914251a71153ca",
           "paths": [
             "LICENSE",
             "pi-packages/session-naming/config.ts",
@@ -122,6 +126,12 @@
       },
       "status": "current"
     },
+    "ci-tools": {
+      "current": "CI scanner, setup action and workflow linter",
+      "available": "Trivy 0.77.0, setup-trivy v0.3.1, actionlint 1.7.12",
+      "changed": false,
+      "status": "current"
+    },
     "installers": {
       "current": "recipe installer versions and verified npm archives",
       "available": "unchanged",
@@ -129,5 +139,6 @@
       "status": "current"
     }
   },
-  "candidate_run": "48744432866"
+  "base_commit": "713f80249df2f0d44d2ea7e8aebb7989e7b84a06",
+  "review_head": "e718e7255bd3d7dfdad17d9f53cf4791b8e36a78"
 }
