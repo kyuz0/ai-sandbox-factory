@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import uvicorn
 from playwright.sync_api import expect, sync_playwright
-from ai_sandbox_factory import manager_http, prompt_library, registry, sandbox, settings_catalog, settings_plan, web_access
+from ai_sandbox_factory import host_platform, manager_http, prompt_library, registry, sandbox, settings_catalog, settings_plan, web_access
 from ai_sandbox_factory.sandbox_options import write_json
 from manager_geometry import assert_action_groups, assert_action_error_revealed, assert_modal_actions, assert_page_width, settle_disclosures
 from test_manager import ManagerFixture
@@ -97,6 +97,63 @@ def check(output):
                         page.goto(http.pair())
                         expect(page).to_have_title('AI Sandbox Factory')
                         expect(page.get_by_role('heading', name='Sandboxes', exact=True)).to_be_visible()
+                        expect(page.get_by_role('row').filter(has_text='another-sandbox')).to_be_visible()
+                        guidance = ['Cannot connect to Podman Machine. Run: podman machine start.\n'
+                            + 'Synthetic engine diagnostic with a long path: /Users/example/Projects/' + 'nested-folder/' * 18,
+                            'Git was not found. Run: brew install git.']
+                        with patch.object(host_platform, 'is_mac', return_value=True), \
+                                patch.object(host_platform, 'setup_issues', return_value=guidance.copy()) as setup:
+                            for width, height in ((1440, 900), (834, 1112), (390, 844)):
+                                page.set_viewport_size({'width': width, 'height': height})
+                                page.reload()
+                                notice = page.get_by_role('region', name='Mac setup', exact=True)
+                                expect(notice).to_be_visible()
+                                expect(notice).to_contain_text('podman machine start')
+                                diagnostic = notice.locator('pre')
+                                expect(diagnostic).not_to_be_visible()
+                                notice.get_by_text('Technical details', exact=True).click()
+                                expect(diagnostic).to_be_visible()
+                                assert_action_groups(page)
+                                assert_page_width(page)
+                                page.screenshot(path=str(output / f'mac-setup-{width}.png'))
+                                close = notice.get_by_role('button', name='Dismiss Mac setup guidance', exact=True)
+                                close.focus()
+                                page.keyboard.press('Enter')
+                                expect(notice).not_to_be_visible()
+                                with page.expect_response(lambda response: response.url.endswith('/api/inventory')):
+                                    page.get_by_role('button', name='Refresh', exact=True).click()
+                                expect(notice).not_to_be_visible()
+                                page.screenshot(path=str(output / f'mac-setup-dismissed-{width}.png'))
+                            page.reload()
+                            notice = page.get_by_role('region', name='Mac setup', exact=True)
+                            expect(notice).to_be_visible()
+                            setup.return_value = []
+                            notice.get_by_role('button', name='Check again', exact=True).click()
+                            expect(notice).not_to_be_visible()
+                            setup.return_value = guidance.copy()
+                            with page.expect_response(lambda response: response.url.endswith('/api/inventory')):
+                                page.get_by_role('button', name='Refresh', exact=True).click()
+                            expect(notice).to_be_visible()
+                        with page.expect_response(lambda response: response.url.endswith('/api/inventory')):
+                            page.get_by_role('button', name='Refresh', exact=True).click()
+                        expect(page.get_by_role('region', name='Mac setup', exact=True)).not_to_be_visible()
+                        page.set_viewport_size({'width': 1536, 'height': 1024})
+                        for platform, label in [('linux', 'Linux'), ('windows', 'Windows')]:
+                            with patch.object(host_platform, 'setup_platform', return_value=platform), \
+                                    patch.object(host_platform, 'setup_issues', return_value=['Install rootless Podman — run sudo apt install podman uidmap passt']) as probe:
+                                page.reload()
+                                notice = page.get_by_role('region', name=label + ' setup', exact=True)
+                                expect(notice).to_contain_text('sudo apt install podman')
+                                expect(notice.get_by_role('link')).to_have_attribute('href', 'https://github.com/kyuz0/ai-sandbox-factory/blob/main/docs/platforms.md#' + platform)
+                                for width, height in ((1440, 900), (834, 1112), (390, 844)):
+                                    page.set_viewport_size({'width': width, 'height': height})
+                                    page.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))')
+                                    assert_action_groups(page)
+                                    assert_page_width(page)
+                                probe.return_value = []
+                                notice.get_by_role('button', name='Check again', exact=True).press('Enter')
+                                expect(notice).not_to_be_visible()
+                        page.set_viewport_size({'width': 1536, 'height': 1024})
                         update = page.get_by_role('status', name='Factory update', exact=True)
                         expect(update).to_contain_text('Factory 9.2.0 is available')
                         expect(update.locator('code')).to_have_text('pipx upgrade ai-sandbox-factory')

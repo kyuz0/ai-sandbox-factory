@@ -189,6 +189,7 @@ class FeedQuit(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.dict(os.environ, {'XDG_CONFIG_HOME': str(root / 'config'),
                                                   'SANDBOX_REGISTRY_DIR': str(root / 'packages')}))
         self.enterContext(patch('ai_sandbox_factory.updates.available_update', return_value=None))
+        self.enterContext(patch('ai_sandbox_factory.host_platform.setup_issues', autospec=True, return_value=[]))
         state = root / 'example'
         state.mkdir()
         config = {'name': 'example', 'engine': 'podman'}

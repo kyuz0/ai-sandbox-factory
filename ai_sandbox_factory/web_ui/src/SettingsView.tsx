@@ -11,7 +11,9 @@ import {
 	withSearchKeyForms,
 } from "./forms";
 import { KeepEditing, LeavePasswords } from "./LeavePasswords";
+import { TerminalDialog } from "./MaintenanceActions";
 import type { ServiceTab } from "./ServiceSetupView";
+import { type FindSkills, SettingsSkills } from "./SettingsSkills";
 import type {
 	Draft,
 	Job,
@@ -150,6 +152,9 @@ export function SettingsView({
 	guard,
 	onModels,
 	onConnections,
+	onCopySignIn,
+	jobs,
+	submitLibrary,
 	onServiceSetup,
 }: {
 	data: SettingsData;
@@ -158,8 +163,12 @@ export function SettingsView({
 	guard: RefObject<(() => Promise<void>) | null>;
 	onModels?: () => void;
 	onConnections?: () => void;
+	onCopySignIn: () => void;
+	jobs: Job[];
+	submitLibrary: FindSkills;
 	onServiceSetup?: (tab: ServiceTab) => void;
 }) {
+	const [signingIn, setSigningIn] = useState(false);
 	const [area, setArea] = useState("network-settings");
 	const [edits, setEdits] = useState<Record<string, Values>>({});
 	const editSnapshot = useRef<Record<string, Values>>({});
@@ -314,10 +323,10 @@ export function SettingsView({
 			editVersion.current += 1;
 			return;
 		}
-		const next = {
-			...editSnapshot.current,
-			[section]: { ...editSnapshot.current[section], [key]: value },
-		};
+		update(section, { ...editSnapshot.current[section], [key]: value });
+	}
+	function update(section: string, values: Values) {
+		const next = { ...editSnapshot.current, [section]: values };
 		editSnapshot.current = next;
 		editVersion.current += 1;
 		setEdits(next);
@@ -622,25 +631,57 @@ export function SettingsView({
 								))}
 							</details>
 						) : null}
-						{controls.length ? (
-							controls.map((control) => (
-								<ControlFields
-									sandbox={{ name: data.name, instance: data.instance }}
-									key={control.id}
-									control={control}
-									edits={displayEdits}
-									onChange={change}
-								/>
-							))
-						) : (
-							<div className="empty-section">
-								<h3>Available in the terminal manager</h3>
+						{area === "primary-sign-in" && data.sign_in ? (
+							<section className="settings-model-actions">
 								<p>
-									This area's dedicated setup is not included in the web
-									prototype yet. Your existing configuration is kept.
+									Connect {data.sign_in.label} to {data.name}. Sign-in details
+									stay outside the workspace.
 								</p>
-							</div>
-						)}
+								<div className="maintenance-buttons">
+									<button type="button" onClick={() => setSigningIn(true)}>
+										Sign in
+									</button>
+									{data.sign_in.can_copy ? (
+										<button type="button" onClick={onCopySignIn}>
+											Copy sign-in from this computer
+										</button>
+									) : null}
+								</div>
+								{signingIn ? (
+									<TerminalDialog
+										base={`/api/sandboxes/${encodeURIComponent(data.name)}`}
+										instance={data.instance}
+										action="primary-login"
+										onClose={() => setSigningIn(false)}
+									/>
+								) : null}
+							</section>
+						) : null}
+						{controls.map((control) => (
+							<ControlFields
+								sandbox={{ name: data.name, instance: data.instance }}
+								key={control.id}
+								control={control}
+								edits={displayEdits}
+								onChange={change}
+							/>
+						))}
+						{area === "skills" ? (
+							<SettingsSkills
+								key={draftInfo.id}
+								jobs={jobs}
+								submit={submitLibrary}
+								values={edits["skills-source"] ?? {}}
+								update={(values) => {
+									if (
+										mounted.current &&
+										editSnapshot.current["skills-source"] ===
+											edits["skills-source"]
+									)
+										update("skills-source", values);
+								}}
+							/>
+						) : null}
 						{onServiceSetup &&
 						(["communications", "connectors"].includes(area) ||
 							(area === "advisors" && hasSavedAdvisors)) ? (

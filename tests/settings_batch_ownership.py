@@ -26,7 +26,7 @@ def worker(root):
             # package download. The host controls the workload's completion.
             system_packages.INSTALL = ('set -eu; touch /fixture/entered; '
                 'while [ ! -e /fixture/release ]; do sleep 0.05; done')
-            system_packages.install(config, ['hello'], None, pass_fds=(*inherited, job.fileno()))
+            system_packages.install(config, ['hello'], None, state=root, pass_fds=(*inherited, job.fileno()))
 
 
 def check(image):

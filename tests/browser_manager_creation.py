@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from ai_sandbox_factory import manager, manager_application, prompt_library, sandbox, editor_settings, operations
+from ai_sandbox_factory import host_platform, manager, manager_application, prompt_library, sandbox, editor_settings, operations
 from ai_sandbox_factory.sandbox_options import write_json
 
 
@@ -93,6 +93,16 @@ def fixture_directory(output, *, names):
         write_json(receipt, {**record, 'status': 'removed'})
 
 
+def fixture_environment(root):
+    """Isolate Factory defaults without hiding the Mac's existing Podman VM."""
+    values = {'SANDBOX_REGISTRY_DIR': str(root / 'library'), 'XDG_CONFIG_HOME': str(root / 'host-config')}
+    if host_platform.is_mac():
+        config_home = Path(os.environ.get('XDG_CONFIG_HOME', str(Path.home() / '.config')))
+        values['PODMAN_CONNECTIONS_CONF'] = os.environ.get('PODMAN_CONNECTIONS_CONF') or str(
+            config_home / 'containers/podman-connections.json')
+    return values
+
+
 def check(output):
     output.mkdir(parents=True, exist_ok=True)
     report = output / 'creation-result.json'
@@ -101,8 +111,7 @@ def check(output):
     suffix = uuid.uuid4().hex[:8]
     names = ['manager-create-' + suffix, 'manager-copy-' + suffix]
     with fixture_directory(output, names=names) as root, ExitStack() as cleanup:
-        cleanup.enter_context(patch.dict(os.environ, {'SANDBOX_REGISTRY_DIR': str(root / 'library')}))
-        cleanup.enter_context(patch.dict(os.environ, {'XDG_CONFIG_HOME': str(root / 'host-config')}))
+        cleanup.enter_context(patch.dict(os.environ, fixture_environment(root)))
         defaults = operations.load_defaults()
         defaults['options']['scheduling'] = False
         search = {'enabled': False, 'mode': 'openai', 'providers': {

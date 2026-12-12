@@ -56,6 +56,29 @@ class SettingsTransferUI(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch('ai_sandbox_factory.updates.available_update', return_value=None))
         self.enterContext(patch.dict(os.environ, SANDBOX_REGISTRY_DIR=str(self.root / 'library')))
 
+    async def continue_to_review(self, app, page):
+        # Continue queues a screen replacement. Wait for that specific screen's
+        # real mount and first refresh, independently of the outgoing page.
+        pushed = asyncio.get_running_loop().create_future()
+        push = app.push_screen
+
+        def observe(screen, *args, **kwargs):
+            mounting = push(screen, *args, **kwargs)
+            if isinstance(screen, SettingsForm) and not pushed.done():
+                pushed.set_result((screen, mounting))
+            return mounting
+
+        with patch.object(app, 'push_screen', side_effect=observe):
+            page.query_one('#continue', Button).press()
+            review, mounting = await asyncio.wait_for(pushed, timeout=30)
+        await mounting
+        ready = asyncio.Event()
+        review.call_after_refresh(ready.set)
+        await asyncio.wait_for(ready.wait(), timeout=30)
+        self.assertIs(app.screen, review)
+        self.assertTrue(review.is_mounted)
+        return review
+
     async def test_dialog_error_help_and_focus_at_supported_sizes(self):
         for size in ((80, 24), (120, 40), (220, 50)):
             app = Cockpit(self.root / 'state', FakeService([]))
@@ -102,15 +125,9 @@ class SettingsTransferUI(unittest.IsolatedAsyncioTestCase):
                 await app.push_screen(page)
                 page.query_one('#workspace', Input).value = str(self.root)
                 page.query_one('#name', Input).value = 'isolated-search'
-                page.query_one('#continue', Button).press()
-                async with asyncio.timeout(10):
-                    while True:
-                        await pilot.pause()
-                        if isinstance(app.screen, SettingsForm):
-                            modes = list(app.screen.query('#web-mode'))
-                            if modes and modes[0].value == 'auto' and app.screen.query_one(WebAccessForm).is_mounted:
-                                break
-                review = app.screen
+                review = await self.continue_to_review(app, page)
+                self.assertTrue(review.query_one(WebAccessForm).is_mounted)
+                self.assertEqual(review.query_one('#web-mode', Select).value, 'auto')
                 web = review.query_one(WebAccessForm)
                 self.assertEqual(web.keys, {})
                 self.assertFalse(web.providers['brave']['has_key'])
@@ -150,11 +167,7 @@ class SettingsTransferUI(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
             page.query_one('#workspace', Input).value = str(self.root)
             page.query_one('#name', Input).value = 'native-import'
-            page.query_one('#continue', Button).press()
-            async with asyncio.timeout(10):
-                while not isinstance(app.screen, SettingsForm) or not app.screen.is_mounted:
-                    await pilot.pause()
-            review = app.screen
+            review = await self.continue_to_review(app, page)
             self.assertTrue(review.native)
             review.query_one('#open-editor', Checkbox).value = False
             value, keys = review.collect()
@@ -463,18 +476,10 @@ class SettingsTransferUI(unittest.IsolatedAsyncioTestCase):
             await app.push_screen(page)
             page.query_one('#workspace', Input).value = str(self.root)
             page.query_one('#name', Input).value = 'before-back'
-            page.query_one('#continue', Button).press()
-            # Continue queues a new screen. Waiting on the old screen does not
-            # guarantee its replacement's Select widgets have mounted yet.
             expected_search = draft['options']['web_access']
-            async with asyncio.timeout(10):
-                while True:
-                    await pilot.pause()
-                    if isinstance(app.screen, SettingsForm):
-                        modes = list(app.screen.query('#web-mode'))
-                        if modes and modes[0].value == expected_search['mode']:
-                            break
-            review = app.screen
+            review = await self.continue_to_review(app, page)
+            self.assertTrue(review.query_one(WebAccessForm).is_mounted)
+            self.assertEqual(review.query_one('#web-mode', Select).value, draft['options']['web_access']['mode'])
             value, keys = review.collect()
             self.assertEqual(value['options']['web_access'], expected_search)
             review.begin_creation_check(value, keys)

@@ -6,9 +6,11 @@ import unicodedata
 if __package__:
     from .network_rules import parse_rules
     from .debian_packages import PACKAGE_PATTERN, package_names
+    from .gpu_devices import GPU_ID_PATTERN, gpu_identifiers
 else:  # The same maintained files are installed beside the isolated client/broker.
     from network_rules import parse_rules
     from debian_packages import PACKAGE_PATTERN, package_names
+    from gpu_devices import GPU_ID_PATTERN, gpu_identifiers
 
 VERSION = 1
 REQUEST_VERSION = 2
@@ -18,6 +20,7 @@ FRAME_BYTES = 65536
 DESTINATIONS = 'add_destinations'
 SEARCH = 'set_web_search_enabled'
 PACKAGES = 'install_system_packages'
+GPU = 'add_gpu_access'
 INTENTS = {
     DESTINATIONS: {
         'title': 'Allowed destinations',
@@ -39,6 +42,13 @@ INTENTS = {
             'packages': {'type': 'array', 'minItems': 1,
                          'items': {'type': 'string', 'pattern': PACKAGE_PATTERN}}},
             'required': ['type', 'packages'], 'additionalProperties': False}},
+    GPU: {
+        'title': 'GPU access',
+        'schema': {'type': 'object', 'properties': {
+            'type': {'type': 'string', 'const': GPU},
+            'gpus': {'type': 'array', 'minItems': 1, 'uniqueItems': True,
+                     'items': {'type': 'string', 'pattern': GPU_ID_PATTERN}}},
+            'required': ['type', 'gpus'], 'additionalProperties': False}},
 }
 
 
@@ -104,6 +114,8 @@ def validate(value):
                 previous['destinations'] = [{'host': host, 'port': port} for host, port in sorted(entries)]
             elif kind == PACKAGES:
                 previous['packages'] = package_names([*previous['packages'], *item['packages']])
+            elif kind == GPU:
+                previous['gpus'] = sorted(set(previous['gpus']) | set(item['gpus']))
         result = {'version': REQUEST_VERSION, 'changes': [combined[kind] for kind in INTENTS if kind in combined], 'reason': reason}
         frame(result)
         return result
@@ -140,6 +152,12 @@ def validate(value):
                 raise ValueError('Destination must contain exactly one DNS name and port.')
             normalized.add(rule)
         intent = {'type': DESTINATIONS, 'destinations': [{'host': host, 'port': port} for host, port in sorted(normalized)]}
+    elif intent['type'] == GPU:
+        exact(intent, ('type', 'gpus'), label='GPU access')
+        identifiers = gpu_identifiers(intent['gpus'])
+        if not identifiers:
+            raise ValueError('Request at least one detected GPU. Use Factory Resources to remove access.')
+        intent = {'type': GPU, 'gpus': identifiers}
     elif intent['type'] == PACKAGES:
         exact(intent, ('type', 'packages'), label='Install system packages')
         intent = {'type': PACKAGES, 'packages': package_names(intent['packages'])}

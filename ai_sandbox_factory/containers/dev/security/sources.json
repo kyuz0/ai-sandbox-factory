@@ -1,7 +1,7 @@
 {
   "pi-packages": {
-    "commit": "5c4570be07a45798954ca5c6ee83a90708b5e409",
-    "url": "https://codeload.github.com/kyuz0/pi-packages/tar.gz/5c4570be07a45798954ca5c6ee83a90708b5e409",
-    "sha256": "933d91c89cb2c0662a1bc2e18dd3c49fc85eae09aa32721e755205e5c5f0516a"
+    "commit": "1b268a99d364a937160ae73b7112a3c7d84f2e74",
+    "url": "https://codeload.github.com/kyuz0/pi-packages/tar.gz/1b268a99d364a937160ae73b7112a3c7d84f2e74",
+    "sha256": "b3fa59ed984788a6ced9bd333740d1bafeded8ec1f96ad09be49a24a55a57cb6"
   }
 }

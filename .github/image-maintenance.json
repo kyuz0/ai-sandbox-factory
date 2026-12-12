@@ -1,29 +1,30 @@
 {
-  "checked_at": "2026-12-11T08:48:32.969422+00:00",
-  "source_commit": "c1ca2e3b3c4ce9c7d581a5cfc800d614744e50bc",
-  "image_index_sha256": "4b72a6b43bd3cc6f9feafb8c4f01394758fbde6f9be6a5b583bb699704ebb3fa",
+  "checked_at": "2026-12-12T10:52:50.751130+00:00",
+  "source_commit": "8d605b01c2a952f44961f74986131cbdda5097a4",
+  "image_index_sha256": "5acf32897b3fa569f084c100b0066df39f5f04d42f867df5968e57d23549fbbb",
+  "candidate_run": "48967841062",
   "components": {
     "pi": {
-      "current": "1.9.1",
-      "available": "1.9.1",
+      "current": "1.10.0",
+      "available": "1.10.0",
       "changed": false,
       "status": "current"
     },
     "codex": {
-      "current": "0.177.1",
-      "available": "0.177.1",
+      "current": "0.177.3",
+      "available": "0.177.3",
       "changed": false,
       "status": "current"
     },
     "claude": {
-      "current": "2.1.345",
-      "available": "2.1.345",
+      "current": "2.1.346",
+      "available": "2.1.346",
       "changed": false,
       "status": "current"
     },
     "agy": {
-      "current": "1.5.29",
-      "available": "1.5.29",
+      "current": "1.5.30",
+      "available": "1.5.30",
       "changed": false,
       "status": "current"
     },
@@ -58,15 +59,15 @@
       "status": "current"
     },
     "security": {
-      "current": "5c4570be07a45798954ca5c6ee83a90708b5e409",
-      "available": "5c4570be07a45798954ca5c6ee83a90708b5e409",
+      "current": "1b268a99d364a937160ae73b7112a3c7d84f2e74",
+      "available": "1b268a99d364a937160ae73b7112a3c7d84f2e74",
       "changed": false,
       "checked_dependencies": {
         "@anthropic-ai/sandbox-runtime": "0.0.83",
-        "@earendil-works/pi-ai": "1.9.1",
-        "@earendil-works/pi-coding-agent": "1.9.1",
+        "@earendil-works/pi-ai": "1.10.0",
+        "@earendil-works/pi-coding-agent": "1.10.0",
         "@gotgenes/pi-permission-system": "51.0.0",
-        "@earendil-works/pi-tui": "1.9.1",
+        "@earendil-works/pi-tui": "1.10.0",
         "jiti": "2.7.0",
         "pi-goal": "0.1.7",
         "pi-schedule-prompt": "0.5.1",
@@ -93,7 +94,7 @@
       "changed": false,
       "checked_paths": {
         "pi-session-naming": {
-          "main": "58c5c0dba65481a0a7cb8f3364baa483f30ba765",
+          "main": "8302c84449e5a8a8b70b671aa733d1fdb65b2a8c",
           "paths": [
             "LICENSE",
             "pi-packages/session-naming/config.ts",
@@ -122,12 +123,17 @@
       },
       "status": "current"
     },
+    "ci-tools": {
+      "current": "CI scanner, setup action and workflow linter",
+      "available": "Trivy 0.77.0, setup-trivy v0.3.1, actionlint 1.7.12",
+      "changed": false,
+      "status": "current"
+    },
     "installers": {
       "current": "recipe installer versions and verified npm archives",
       "available": "unchanged",
       "changed": false,
       "status": "current"
     }
-  },
-  "candidate_run": "48744432866"
+  }
 }

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from ai_sandbox_factory import sandbox
+from ai_sandbox_factory import creation, sandbox
 from ai_sandbox_factory.sandbox_options import options
 
 
@@ -41,6 +41,8 @@ class BrowserDefaultsTests(unittest.TestCase):
                             patch.object(sandbox.operation_locks, 'private_runtime_dir', return_value=root), \
                             patch.object(sandbox, 'choose_engine', return_value='docker'), \
                             patch.object(sandbox.host_platform, 'check_engine', return_value=None), \
+                            patch.object(creation, 'resource_conflicts', autospec=True,
+                                return_value=creation.ResourceConflicts('docker', None, (), ())), \
                             patch.object(sandbox.os, 'getuid', return_value=1000), \
                             patch.object(sandbox.os, 'getgid', return_value=1000), \
                             patch.object(sandbox, 'snapshot_profile', return_value=profile), \

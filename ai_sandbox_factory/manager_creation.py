@@ -428,8 +428,11 @@ def review_groups(draft, profile):
     add(settings_catalog.CATEGORIES['folders'].label, [('Workspace', draft['workspace']),
         ('Starting folder', draft.get('working_directory', '.')),
         ('Additional folders', '\n'.join(f'{row["name"]}: {row["source"]} ({"read-only" if row.get("read_only", True) else "read and write"})' for row in draft.get('extra_folders', [])) or 'None')])
+    from . import gpu_access
     add(settings_catalog.CATEGORIES['resources'].label, [('Container profile', profile['name']), ('Profile revision', profile['digest']),
         ('Profile services', ', '.join(profile.get('services', {})) or 'None'), ('Memory limit', draft.get('memory') or 'No explicit limit'),
+        ('GPU access', ', '.join(draft.get('gpus', [])) or 'Off'),
+        *([('GPU sharing', ' '.join(gpu_access.review_notes(draft.get('gpus'))))] if draft.get('gpus') else []),
         ('Container engine', draft['engine']), ('Image setup', draft['image_source']), ('Environment file', draft.get('env_file') or 'None'),
         *([('Pi settings folder used to seed the private home',draft['pi_config'])] if draft.get('pi_config') else [])])
     from . import network_groups, web_access

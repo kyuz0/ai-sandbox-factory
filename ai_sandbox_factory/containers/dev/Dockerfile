@@ -23,7 +23,7 @@ RUN set -eu; \
     && /bin/sh -c 'set -- artifacts/FrostPi-*.vsix; test "$#" = 1 && cp "$1" /frostpi.vsix'
 
 FROM cli-tools
-ARG PI_VERSION=1.9.1
+ARG PI_VERSION=1.10.0
 ARG USER_UID=1000
 ARG USER_GID=1000
 RUN if [ "$USER_GID" != 1000 ]; then groupmod -g "$USER_GID" node; fi \

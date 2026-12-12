@@ -237,19 +237,23 @@ export function App() {
 		}
 	}
 
-	const refresh = useCallback(async (manual = false) => {
+	const refresh = useCallback(async (manual = false, polling = false) => {
 		if (manual)
 			setDismissedNotices((current) => ({ ...current, inventory: "" }));
 		const identity = ++request.current;
 		setLoading(true);
 		try {
-			const value = await api<Inventory>("/api/inventory");
+			const value = await api<Inventory>(
+				polling ? "/api/inventory?poll=1" : "/api/inventory",
+			);
 			if (identity === request.current) {
 				setInventory(value);
 				setError("");
-				setDismissedNotices((current) =>
-					current.inventory ? { ...current, inventory: "" } : current,
-				);
+				setDismissedNotices((current) => ({
+					...current,
+					inventory: "",
+					setup: value.setup_issues?.length ? current.setup : "",
+				}));
 				try {
 					setCreationSubmission(readCreationSubmission());
 					setCreationRecoveryError("");
@@ -295,10 +299,10 @@ export function App() {
 
 	const connected = inventory !== null;
 	useEffect(() => {
-		if (!connected) return;
-		const timer = setInterval(() => void refresh(), 5000);
+		if (!connected || loading) return;
+		const timer = setInterval(() => void refresh(false, true), 5000);
 		return () => clearInterval(timer);
-	}, [connected, refresh]);
+	}, [connected, loading, refresh]);
 
 	async function transition(next: View | (() => Promise<View>)) {
 		const owner = ++selectionRequest.current;
@@ -398,6 +402,10 @@ export function App() {
 
 	const requests =
 		inventory?.sandboxes.filter((row) => row.request.attention) || [];
+	const setupPlatform = inventory?.setup_platform ?? "linux";
+	const setupName = { macos: "Mac", windows: "Windows", linux: "Linux" }[
+		setupPlatform
+	];
 	const rows = (inventory?.sandboxes || []).filter(
 		(row) =>
 			`${row.name} ${row.workspace} ${row.profile}`
@@ -463,9 +471,7 @@ export function App() {
 				<div className="connection">
 					<Monitor size={22} />
 					<span className="connection-dot" />
-					<span>
-						Local computer<small>Prototype</small>
-					</span>
+					<span>Local computer</span>
 				</div>
 			</aside>
 			<main className="main-content">
@@ -494,6 +500,46 @@ export function App() {
 					) : null}
 				</div>
 				<ApplicationUpdate connected={connected} />
+				{inventory?.setup_issues?.length &&
+				dismissedNotices.setup !== JSON.stringify(inventory.setup_issues) ? (
+					<section
+						className="opening-status host-setup-notice"
+						aria-label={`${setupName} setup`}
+					>
+						{noticeClose(
+							"setup",
+							JSON.stringify(inventory.setup_issues),
+							`Dismiss ${setupName} setup guidance`,
+						)}
+						<strong>Finish {setupName} setup</strong>
+						{inventory.setup_issues.map((issue) => {
+							const [message, ...diagnostic] = issue.split("\n");
+							return (
+								<div className="setup-issue" key={issue}>
+									<p>{message}</p>
+									{diagnostic.length ? (
+										<details>
+											<summary>Technical details</summary>
+											<pre>{diagnostic.join("\n")}</pre>
+										</details>
+									) : null}
+								</div>
+							);
+						})}
+						<div className="buttons">
+							<a
+								href={`https://github.com/kyuz0/ai-sandbox-factory/blob/main/docs/platforms.md#${setupPlatform}`}
+								target="_blank"
+								rel="noreferrer"
+							>
+								{setupName} setup guide
+							</a>
+							<button type="button" onClick={() => void refresh(true)}>
+								Check again
+							</button>
+						</div>
+					</section>
+				) : null}
 				{inventory ? (
 					<CleanupRecovery root={inventory.root} onOpen={setCleanupTarget} />
 				) : null}
@@ -822,11 +868,20 @@ export function App() {
 					/>
 				) : selected ? (
 					<SettingsView
+						jobs={inventory?.jobs ?? []}
+						submitLibrary={submitLibrary}
 						onJob={showJob}
 						key={`${selected.name}-${selected.instance}`}
 						data={selected}
 						onModels={() => void openModels(selected.name)}
 						onConnections={() => void openConnections(selected.name)}
+						onCopySignIn={() =>
+							void openLifecycle({
+								name: selected.name,
+								instance: selected.instance,
+								action: "primary-import",
+							})
+						}
 						onServiceSetup={(tab) =>
 							void transition({ kind: "service-setup", data: selected, tab })
 						}
@@ -1214,17 +1269,6 @@ export function App() {
 						) : null}
 					</>
 				)}
-				{view.kind === "page" &&
-				view.page === "sandboxes" &&
-				inventory?.preview ? (
-					<div className="prototype-note">
-						<Info size={18} />
-						<span>
-							Development preview · Some management workflows are still being
-							added.
-						</span>
-					</div>
-				) : null}
 			</main>
 			{sandboxOpen.handoff ? (
 				<TerminalDialog

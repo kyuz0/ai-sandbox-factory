@@ -35,8 +35,8 @@ from .sandbox_options import (MAIN_AGENT_SANDBOX, RESOURCE_PREFIX, SANDBOX_NAME,
 
 ROOT = Path(__file__).resolve().parent
 LABEL = 'io.pi-sandbox-factory.name'
-EDITABLE_SETTINGS = frozenset({'image_source', 'repositories', 'aws_access', 'working_directory', 'extra_folders', 'ssh', 'advisors', 'network', 'allowlist', 'memory', 'subagents', 'env_file', 'options', 'skill_source', 'skill_path', 'remove_skills', 'library_skills', 'local_model_ports', 'model_providers', 'curlie_list'})
-PI_VERSION = '1.9.1'
+EDITABLE_SETTINGS = frozenset({'gpus', 'image_source', 'repositories', 'aws_access', 'working_directory', 'extra_folders', 'ssh', 'advisors', 'network', 'allowlist', 'memory', 'subagents', 'env_file', 'options', 'skill_source', 'skill_path', 'remove_skills', 'library_skills', 'local_model_ports', 'model_providers', 'curlie_list'})
+PI_VERSION = '1.10.0'
 LIFECYCLE_COMMANDS = ('update-containers', 'service-data-export', 'service-data-restore', 'profile-fork', 'profile-review', 'profile-apply', 'create', 'build', 'up', 'down',
                       'delete', 'update', 'recreate', 'network', 'policy', 'install-system-packages',
                       'configure', 'primary-login', 'primary-import', 'repository-login', 'repository-tokens')
@@ -895,6 +895,7 @@ def _up(config, state, *, prepare_sign_in=True, workspace_only=False):
     from . import primary_agents, request_access
 
     folders.validate_config(config, state.parent, saved=True)
+    from . import gpu_access
     if config.get(profile_edit.EDIT):
         profile_edit._folder(config[profile_edit.EDIT]['path'], config, state)
     engine = config['engine']
@@ -911,6 +912,9 @@ def _up(config, state, *, prepare_sign_in=True, workspace_only=False):
         repository_access.check_ownership(config)
     # Verify both ownership labels before starting or recovering either one.
     current = {name: inspect(config, name) for name in (proxy, dev)}
+    gpu_args, gpu_binding = ([], None) if current[dev] and current[dev]['State']['Running'] else gpu_access.launch_plan(config)
+    if current[dev]:
+        gpu_access.check_existing(current[dev], gpu_binding)
     profile_runtime.select(config, state, current[dev])
     if restricted:
         host_platform.check_model_gateway(config)
@@ -983,6 +987,9 @@ def _up(config, state, *, prepare_sign_in=True, workspace_only=False):
                     '--user', f'{config["uid"]}:{config["gid"]}',
                     '-v', f'{config["workspace"]}:/workspace:rw',
                     '-v', f'{home_volume}:/home/node']
+            args += gpu_args
+            if gpu_binding:
+                args += ['--label', gpu_access.BINDING_LABEL + '=' + gpu_binding]
             args += folders.mounts(config)
             args += request_mounts
             args += profile_runtime.mounts(state)
@@ -1369,10 +1376,8 @@ def _create(args, state):
     engine = choose_engine(args.engine)
     connection = host_platform.check_engine(engine)
     uid, gid = (1000, 1000) if engine == 'podman' else (os.getuid(), os.getgid())
-    if engine == 'podman':
-        result = run([engine, 'info', '--format', '{{.Host.Security.Rootless}}'], capture=True)
-        if result.stdout.strip() != 'true':
-            raise ValueError('Podman mode requires rootless Podman')
+    if engine == 'podman' and not host_platform.is_mac():
+        host_platform.check_local_engine(engine)
     if uid == 0:
         raise ValueError('Run the launcher as your normal user, not sudo/root')
     subagents = getattr(args, 'subagents', None)
@@ -1381,6 +1386,9 @@ def _create(args, state):
                   network=mode, subagents=preset.get('subagents', False) if subagents is None else subagents,
                   primary_agent=selected, primary_auth=auth_method)
     config['image_source'] = image_sources.choice(getattr(args, 'image_source', None) or image_sources.DEFAULT)
+    from . import gpu_access
+    config['gpus'] = gpu_access.selection(getattr(args, 'gpu', None))
+    gpu_access.validate(config)
     config['image_refs'] = {}
     if connection:
         config['podman_connection'] = connection
@@ -1613,6 +1621,7 @@ def prepare_options(config, state):
     guide = target / 'security.md'
     guide.write_text(runtime_context.pi_security(config, selected, network_mode(config)))
     guide.chmod(0o600)
+    host_platform.wait_for_runtime_config(config, state)
 
 
 def aws_installation(config, state, access):
@@ -1978,6 +1987,8 @@ def prepare_settings(config, state, changes):
             config.get('website_groups'), curlie_revision=changes.get('curlie_list'))
             if network_mode(updated) == 'allowlist' else {})
     updated['memory'] = memory_limit(updated.get('memory'))
+    from . import gpu_access
+    updated['gpus'] = gpu_access.selection(updated.get('gpus'))
     if type(updated.get('subagents', False)) is not bool:
         raise ValueError('subagents must be a boolean')
     validate_env(updated.get('env_file'), state_root=Path(state).parent)
@@ -2012,6 +2023,8 @@ def prepare_settings(config, state, changes):
 
 def _apply_replacement_settings(config, state, changes, apply_gate):
     updated, text = prepare_settings(config, state, changes)
+    from . import gpu_access
+    gpu_access.validate(updated)  # Validate bindings before building or stopping anything.
     build(updated, state)  # Leave the old running container intact if the build fails.
     if not updating.begin_apply(apply_gate):
         return
@@ -2019,7 +2032,14 @@ def _apply_replacement_settings(config, state, changes, apply_gate):
     if updated.get('aws_access') and not config.get('aws_access'):
         aws_access.up(updated, state)
     from . import profile_replacement
-    profile_replacement.apply(config, updated, state, text=text)
+    gpu_only = (gpu_access.selection(config.get('gpus')) != updated['gpus']
+                and text == (state / 'allowlist.txt').read_text()
+                and {key: value for key, value in config.items() if key != 'gpus'}
+                == {key: value for key, value in updated.items() if key != 'gpus'})
+    if set(changes) == {'gpus'} or gpu_only:
+        profile_replacement.apply(config, updated, state, text=text, workspace_only=True)
+    else:
+        profile_replacement.apply(config, updated, state, text=text)
 
 
 @runtime_context.publish_after
@@ -2166,6 +2186,7 @@ def main(*, startup_notice=''):
     parser.add_argument('--web-ui', action='store_true', help='Open the browser manager')
     sub = parser.add_subparsers(dest='command')
     sub.add_parser('tui', help='Open the terminal manager')
+    sub.add_parser('doctor', help='Check required host tools and show setup commands')
     web = sub.add_parser('web', help='Open the local web manager prototype')
     web.add_argument('web_action', choices=('open', 'status', 'stop'), nargs='?', default='open')
     web.add_argument('--port', type=int, default=0, help='Loopback port; automatic when omitted')
@@ -2243,6 +2264,7 @@ def main(*, startup_notice=''):
     new.add_argument('--engine', choices=['auto', 'podman', 'docker'], default='auto')
     new.add_argument('--image-source', choices=['prebuilt', 'local'], help='Use tested prebuilt Factory images or build locally with the normal cache')
     new.add_argument('--memory', default=None, help='Optional memory limit, e.g. 8g; default: no explicit limit')
+    new.add_argument('--gpu', action='append', default=None, help='Grant one GPU identifier from gpu list; repeat for several. Default: off')
     new.add_argument('--skill', action='append', default=[], help='Skill library identifier; repeat to select several')
     new.add_argument('--skill-source', help='Additional skill Git repository URL')
     new.add_argument('--skill-path', default='.', help='Skill folder in the additional repository')
@@ -2390,6 +2412,14 @@ def main(*, startup_notice=''):
 
     if startup_notice and args.command != 'tui':
         print(startup_notice, file=sys.stderr)
+    if args.command == 'doctor':
+        issues = host_platform.setup_issues()
+        if not issues:
+            print('Factory setup is ready.')
+            return
+        print(issues[0])
+        print('https://github.com/kyuz0/ai-sandbox-factory/blob/main/docs/platforms.md#' + host_platform.setup_platform())
+        raise SystemExit(1)
     if hasattr(args, 'cli_handler'):
         return args.cli_handler(args)
     if args.command == 'web':
@@ -2658,7 +2688,7 @@ def sandbox_command(args, state, parser):
         try:
             from . import settings_plan
             settings_plan.check(state, args.revision)
-            system_packages.install(config, args.packages, args.apply_gate)
+            system_packages.install(config, args.packages, args.apply_gate, state=state)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             raise SystemExit(f'Error: {error}') from None
     elif args.command == 'recreate':

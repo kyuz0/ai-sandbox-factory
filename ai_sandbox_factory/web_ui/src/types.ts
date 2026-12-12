@@ -147,10 +147,11 @@ export interface Job {
 	steps?: { id: string; label: string; status: string; error?: string }[];
 }
 export interface Inventory {
+	setup_issues?: string[];
+	setup_platform?: "macos" | "windows" | "linux";
 	sandboxes: Sandbox[];
 	jobs: Job[];
 	root: string;
-	preview: string;
 	capabilities: Record<string, boolean>;
 }
 export interface Draft {
@@ -162,6 +163,7 @@ export interface Draft {
 	updated: number;
 }
 export interface SettingsData {
+	sign_in?: { label: string; can_copy: boolean };
 	name: string;
 	instance: string;
 	revision: string;

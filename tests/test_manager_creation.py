@@ -1090,9 +1090,11 @@ class Creation(unittest.TestCase):
                 self.assertEqual(self.app.creation_apply(body, 'new session')['id'], job['id'])
         finally:
             for process in processes:
-                if process.poll() is None:
-                    os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
+                try:
+                    process.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    self.assertTrue(host_platform.stop_process_group(process), 'Owned fixture process group did not stop')
+                    process.wait(timeout=20)
             if not released and mode != 'cancel' and (self.root / 'leaf-pid').exists():
                 try:
                     os.kill(int((self.root / 'leaf-pid').read_text()), signal.SIGKILL)

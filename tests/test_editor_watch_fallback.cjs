@@ -32,3 +32,16 @@ test('fallback is restricted to resource errors and nonrecursive watches', t => 
  assert.throws(()=>fs.watch(dir),{code:'EACCES'});
  for(code of ['EMFILE','ENFILE','ENOSPC']) {const w=fs.watch(dir);w.close();assert.throws(()=>fs.watch(dir,{recursive:true}),{code});}
 });
+test('selected shared roots poll atomic replacements while other and recursive watches stay native', async t => {
+ const base=fs.mkdtempSync(path.join(os.tmpdir(),'factory-shared-watch-'));
+ t.after(()=>{install();fs.rmSync(base,{recursive:true,force:true});});
+ const root=path.join(base,'shared'),sibling=path.join(base,'shared-sibling');fs.mkdirSync(root);fs.mkdirSync(sibling);
+ const file=path.join(root,'file');fs.writeFileSync(file,'before');
+ const calls=[];install((...args)=>{calls.push(args);return {close(){}};},{pollRoots:[root],interval:20});
+ const events=[],watcher=fs.watch(new URL('file://'+file),{},(kind,name)=>events.push([kind,name]));t.after(()=>watcher.close());
+ assert.equal(calls.length,0);
+ fs.writeFileSync(file+'.new','after atomic replacement');fs.renameSync(file+'.new',file);
+ await until(()=>events.some(([kind,name])=>kind==='change'&&name==='file'));
+ fs.watch(sibling).close();fs.watch(root,{recursive:true}).close();
+ assert.deepEqual(calls.map(args=>args[0]),[sibling,root]);
+});

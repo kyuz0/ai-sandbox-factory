@@ -10,14 +10,18 @@ import hashlib
 import json
 from pathlib import Path
 import secrets
+import sys
 import tempfile
 import time
 from unittest.mock import patch
 from threading import Event
 from urllib.parse import urlsplit
 
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
 from playwright.async_api import async_playwright, expect
-from ai_sandbox_factory import browser_shell, operations, request_access, settings_controls, settings_jobs, settings_requests
+from ai_sandbox_factory import browser_shell, operations, request_access, settings_controls, settings_jobs, settings_requests, system_packages
 from ai_sandbox_factory.connectors.companion.request_broker import Receiver
 from ai_sandbox_factory.connectors.companion.request_store import Store
 from browser_geometry import optional_boxes, visible_box_async
@@ -89,6 +93,8 @@ async def check(output):
                          'reason':'Read the Python API documentation needed for this task. <img src=x onerror=alert(1)>'}
             with patch.object(request_access, 'control', side_effect=lambda config,root,value,**kw:receiver.control(value)), \
                  patch.object(settings_jobs, 'start_job', side_effect=start), \
+                 patch.object(system_packages, 'repository_destinations', autospec=True,
+                              return_value=[{'host':'existing.example','port':443}]), \
                  patch.object(operations.operation_locks, 'private_runtime_dir', return_value=locks):
                 async with async_playwright() as p:
                     browser = await p.chromium.launch()

@@ -42,6 +42,7 @@ from .settings_catalog import (
     NO_SYSTEM_PROMPT_ADD_ON, PROVIDER_PLUGINS_LABEL, SYSTEM_PROMPT_LABEL, SYSTEM_PROMPT_LIBRARY_LABEL, WEB_SEARCH_LABEL,
 )
 from .folders_ui import FolderFields
+from .gpu_ui import GPUChoices
 from .file_browser import FolderPicker, PathField
 from .communications_ui import CommunicationsForm, communications_summary
 from .connector_dialogs import ConnectorSettings, ExternalConnectorDialog
@@ -3548,6 +3549,8 @@ class SettingsForm(Screen):
                 with Vertical(classes='setting'):
                     yield Label('Seed Pi agent directory · optional, fresh configuration by default')
                     yield PathField('pi-config', value.get('pi_config') or '', title='Choose Pi agent folder', disabled=self.editing)
+            if not self.defaults_mode:
+                yield GPUChoices(value, inventory_result=self.app.service.gpus())
 
     def compose_system_prompt(self, category, value, selected):
         if not self.editing and not self.defaults_mode:
@@ -3711,9 +3714,12 @@ class SettingsForm(Screen):
     def resource_replacement_needed(self):
         memory = self.query_one('#memory', Input).value.strip()
         env_file = self.query_one('#env-file', Input).value.strip()
-        return ((None if memory == 'none' else memory or None) != (self.draft.get('memory') or None)
+        gpu = next(iter(self.query(GPUChoices)), None)
+        return ((gpu.selected() if gpu else []) != sorted(self.draft.get('gpus', []))
+                or (None if memory == 'none' else memory or None) != (self.draft.get('memory') or None)
                 or (env_file or None) != (self.draft.get('env_file') or None))
 
+    @on(GPUChoices.Changed)
     @on(Input.Changed, '#memory')
     @on(Input.Changed, '#env-file')
     def resource_fields_changed(self):
@@ -3869,6 +3875,8 @@ class SettingsForm(Screen):
             draft['_curlie_list'] = websites.curlie_revision()
         if self.setting in (None, 'resources'):
             draft['memory'] = memory_limit(self.query_one('#memory', Input).value.strip())
+            if self.query(GPUChoices):
+                draft['gpus'] = self.query_one(GPUChoices).selected()
             draft['engine'] = self.query_one('#engine', Select).value
             draft['image_source'] = self.query_one('#image-source', Select).value
             draft['env_file'] = self.query_one('#env-file', Input).value.strip() or None
@@ -3979,6 +3987,8 @@ class SettingsForm(Screen):
                      env_file=inp('env-file') or None, pi_config=inp('pi-config') or None,
                      open_editor=check('open-editor'),
                      skill_repo='', skill_path='')
+        if self.query(GPUChoices):
+            draft['gpus'] = self.query_one(GPUChoices).selected()
         draft.update(self.query_one(SkillSelection).collect())
         if not self.editing and not self.defaults_mode:
             from . import sandbox_advisors
@@ -4013,7 +4023,7 @@ class SettingsForm(Screen):
         original = self.draft
         if draft.get('_curlie_list') or image_sources.mode(draft) != image_sources.mode(original):
             return False
-        for field in ('network', 'memory', 'subagents', 'local_model_ports', 'env_file'):
+        for field in ('network', 'memory', 'gpus', 'subagents', 'local_model_ports', 'env_file'):
             if (draft.get(field) or None) != (original.get(field) or None):
                 return False
         if options(draft.get('options')) != options(original.get('options')):
@@ -4985,7 +4995,8 @@ class Cockpit(App):
 
     def on_resize(self):
         if self.dashboard_live() and self.is_mounted:
-            self.resize_banner()
+            # Textual applies the new App size after this message handler.
+            self.call_after_refresh(self.resize_banner)
 
     def dashboard_live(self):
         return bool(self.screen_stack) and live_ui_owner(self.screen_stack[0])
@@ -5082,15 +5093,24 @@ class Cockpit(App):
         self.refresh_inventory()
 
     def check_dependencies(self):
-        missing = []
-        try:
-            host_platform.find_engine(self.defaults['engine'])
-        except ValueError as error:
-            missing.append(str(error))
-        if not shutil.which('git'):
-            missing.append('Git was not found. Install Git to use Git repositories.')
+        self.check_host_dependencies(self.defaults['engine'])
+
+    @work(thread=True, exclusive=True, group='host-setup', exit_on_error=False)
+    def check_host_dependencies(self, engine):
+        worker = get_current_worker()
+        issues = host_platform.setup_issues(engine)
+        self.call_from_thread(self.finish_host_dependencies, worker, issues)
+
+    def finish_host_dependencies(self, worker, issues):
+        if not worker.is_cancelled and self.dashboard_live():
+            self.show_dependencies(issues)
+
+    def show_dependencies(self, missing):
+        messages = [message.split('\n', 1)[0] for message in missing]
+        if any('\n' in message for message in missing):
+            messages.append('Run ai-sandbox-factory doctor for details.')
         self.screen_stack[0].query_one('#startup-dependencies', Feedback).update(
-            '\n'.join('• ' + message for message in missing))
+            '\n'.join('• ' + message for message in messages))
         self.set_class(bool(missing), 'missing-dependencies')
 
     def receive_inventory(self, records, only_if_changed=False):

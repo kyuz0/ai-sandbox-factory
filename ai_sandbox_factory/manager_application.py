@@ -9,11 +9,10 @@ from . import manager_jobs, operation_locks, operations, primary_workspace, sett
 from .manager_store import Store, identifier, sandbox_instance
 from .sandbox_options import SANDBOX_NAME
 
-# Section ownership follows the existing terminal categories. Unsupported forms
-# stay visible as terminal workflows; they are not silently dropped or flattened.
+# Section ownership follows the shared settings catalog for the selected agent.
 SECTION_CATEGORY = {
     'network': 'network-settings', 'destinations': 'network-settings', 'web-search': 'network-settings',
-    'approvals': 'approval-settings', 'features': 'agent-tools', 'browser': 'agent-tools',
+    'approvals': 'approval-settings', 'features': 'agent-tools', 'browser': 'primary-browser',
     'models': 'models', 'provider-plugins': 'models', 'resources': 'resources', 'directory': 'folders', 'skills': 'skills',
     'packages': 'resources', 'profile': 'resources', 'connectors': 'connectors',
     'prompt': 'system-prompt', 'editor':'editor-settings', 'environment':'resources', 'advisors':'advisors',
@@ -28,6 +27,7 @@ class Application:
     def __init__(self, root, *, service=None):
         self.store = Store(root)
         self.service = service or operations.Service(self.store.root)
+        self._setup = None
         # Never persisted or inherited by workers. An unadmitted credential
         # review must be repeated after this controller is restarted.
         self._credential_review_key = secrets.token_bytes(32)
@@ -130,7 +130,7 @@ class Application:
                 raise ValueError(f'Sandbox {name!r} was recreated. Your previous draft is kept; open its current settings before making changes.')
             yield state, generation, config
 
-    def inventory(self):
+    def inventory(self, *, polling=False):
         from . import editor_settings
         result = []
         for row in self.service.inventory(recover_requests=False):
@@ -170,20 +170,33 @@ class Application:
                            'error': row.get('error') or row.get('inspection_error'),
                            'request': {key: request[key] for key in
                                        ('id', 'state', 'attention', 'label', 'summary', 'status_label') if key in request}})
-        return {'sandboxes': result, 'root': self.store.identity, 'jobs': self.jobs(),
-                'capabilities': {'settings': True, 'apply': True, 'lifecycle': True, 'creation': True},
-                'preview': 'Local development build: settings, New, Copy, Start, Stop, browser Open and Delete run as reviewed durable jobs. Dedicated setup forms and application updates are still being implemented.'}
+        from . import host_platform
+        # An automatic inventory refresh must not start an engine process every five seconds.
+        if self._setup is None or not polling:
+            self._setup = {'setup_issues': host_platform.setup_issues(),
+                           'setup_platform': host_platform.setup_platform()}
+        return {'sandboxes': result, 'root': self.store.identity, 'jobs': self.jobs(), **self._setup,
+                'capabilities': {'settings': True, 'apply': True, 'lifecycle': True, 'creation': True}}
 
     def settings(self, name):
         with self.sandbox(name) as (state, generation, config):
             controls = settings_controls.describe_host(config, state)
+            agent = primary_workspace.agent(config)
+            categories = settings_catalog.categories(agent)
+            sections = SECTION_CATEGORY
+            sign_in = {}
+            if agent != 'pi':
+                sections = {**sections, 'approvals': 'primary-approvals'}
+                sign_in = {'sign_in': {'label': primary_workspace.AGENTS[agent],
+                                       'can_copy': primary_workspace.can_copy_sign_in(agent)}}
             def annotate(rows, inherited=None):
                 for row in rows:
-                    row['category'] = inherited or SECTION_CATEGORY.get(row['id'], 'connectors' if row['id'].startswith('connector:') else 'network-settings')
+                    row['category'] = inherited or sections.get(row['id'], 'connectors' if row['id'].startswith('connector:') else 'network-settings')
                     annotate(row.get('children', []), row['category'])
             annotate(controls)
             return {'name': name, 'instance': generation, 'revision': settings_plan.revision(state),
-                    'categories': [{'id': key, 'label': value.label} for key, value in settings_catalog.CATEGORIES.items()],
+                    'categories': [{'id': key, 'label': value.label} for key, value in categories.items()],
+                    **sign_in,
                     'controls': controls,
                     'drafts': [{key: row[key] for key in ('id', 'revision', 'updated', 'instance')}
                                for row in self.store.list('drafts') if row['name'] == name]}
@@ -204,6 +217,15 @@ class Application:
             if not isinstance(key, str) or key not in described or key in seen or not isinstance(values, dict):
                 raise ValueError('Each draft section must be an available form, listed once.')
             seen.add(key)
+            if key == 'skills-source':
+                from . import manager_skills
+                if values.keys() - {'source', 'ref', 'discovery', 'selected'}:
+                    raise ValueError('Only a skill source, revision and discovered selection can be saved.')
+                checked = manager_skills.safe_values(values)
+                if not any(checked[field] for field in ('source', 'ref', 'discovery', 'selected')):
+                    continue
+                result.append({'section': key, 'values': dict(values)})
+                continue
             if key == 'profile':
                 action = described[key]['action']
                 required = {'operation', 'destination'} if action == 'profile-fork' else {'operation'}
@@ -282,14 +304,26 @@ class Application:
             sections = self.safe_sections(config, state, body['sections'])
             if not sections:
                 raise ValueError('Change at least one setting before reviewing it.')
+            discovery = {}
             for section in sections:
+                if section['section'] == 'skills-source':
+                    from . import manager_skills
+                    values = manager_skills.safe_values(section['values'])
+                    if not values['discovery'] or not values['selected']:
+                        raise ValueError('Find skills and select at least one, or clear the skill source before reviewing.')
+                    found = self.skill_discovery(values['discovery'])
+                    if (found['source'], found['ref']) != (values['source'].strip(), values['ref'].strip()):
+                        raise ValueError('The skill source changed. Find skills again before reviewing.')
+                    section['section'] = 'skills-candidates:' + found['id']
+                    section['values'] = {'selected': values['selected']}
+                    discovery = {'discovery': {**found, 'descriptor': {'id': section['section']}}}
                 if section['section'] == 'profile':
                     if (state / 'profile-preparation').exists():
                         raise ValueError('Finish the interrupted profile replacement before reviewing this profile. Your draft is kept.')
                     # The advertised action binds the draft to fork or apply.
                     # The native compiler accepts only the fields of that action.
                     section['values'].pop('operation')
-            plan = settings_batch.prepare_forms(self.service, name, sections, **({'editor_private':private} if private else {}),
+            plan = settings_batch.prepare_forms(self.service, name, sections, **discovery, **({'editor_private':private} if private else {}),
                                                 **({'search_private':entered} if entered else {}))
             prepared_private = plan.pop('editor_private', {})
             if profile := plan.get('profile'):

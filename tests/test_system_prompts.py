@@ -129,6 +129,7 @@ class SystemPromptTests(unittest.TestCase):
             self.assertFalse(app.service.calls)
 
     def test_cli_creation_persists_prompt_and_prepare_options_keeps_it(self):
+        from ai_sandbox_factory import creation
         workspace = self.root / 'workspace'
         workspace.mkdir()
         source = self.root / 'prompt.json'
@@ -143,6 +144,8 @@ class SystemPromptTests(unittest.TestCase):
             patch.object(sandbox, 'choose_engine', return_value='docker'),
             patch.object(sandbox.operation_locks, 'private_runtime_dir', return_value=self.root),
             patch.object(sandbox.host_platform, 'check_engine', return_value=None),
+            patch.object(creation, 'resource_conflicts', autospec=True,
+                         return_value=creation.ResourceConflicts('docker', None, (), ())),
         ):
             sandbox.main()
         state = state_root / 'sandbox'

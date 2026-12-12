@@ -1,5 +1,138 @@
 # Host platforms
 
+[Windows](#windows) · [macOS](#macos) · [Linux](#linux) · [Local models](#linux-local-models)
+
+Run `ai-sandbox-factory doctor` to check the tools Factory needs. Follow the
+step shown, then choose **Check again** in the browser or **Refresh** in the
+terminal manager. If you installed a new command, reopen the terminal first.
+
+## Windows
+
+Use Windows 11 with virtualization enabled and **Ubuntu 26.04 on WSL2**.
+For the browser editor, allow at least 30 GB free on the drive holding Ubuntu.
+We recommend 24 GB of system RAM.
+
+1. In **PowerShell as Administrator**, install Ubuntu. Skip installation if you already have Ubuntu 26.04 on WSL2.
+
+   ```powershell
+   wsl --install -d Ubuntu-26.04
+   wsl --update
+   ```
+
+2. Restart Windows if prompted. Open **Ubuntu** and create a regular Linux user.
+   Run the following commands in Ubuntu as that user.
+
+   ```sh
+   sudo apt update
+   sudo apt install podman passt uidmap git pipx
+   pipx ensurepath
+   pipx install git+https://github.com/kyuz0/ai-sandbox-factory.git
+   mkdir -p ~/Projects
+   ```
+
+3. Reopen Ubuntu. Run `ai-sandbox-factory doctor`, then `ai-sandbox-factory --web-ui`.
+   Choose **New sandbox** and a folder under `~/Projects`. The browser editor opens in Windows.
+
+Use `ai-sandbox-factory` in Ubuntu for the terminal manager. Podman runs inside Ubuntu.
+You can also select a Windows project under `/mnt/c/…` or paste a `C:\…` path.
+If a build tool misses changes made in Windows, enable polling in that tool.
+
+<details>
+<summary>Keep sandboxes running after closing Ubuntu or allocate more memory</summary>
+
+In PowerShell, open `notepad "$env:USERPROFILE\.wslconfig"`. Merge these entries
+with your existing settings. The memory limit below assumes 24 GB of system RAM.
+
+```ini
+[general]
+instanceIdleTimeout=-1
+
+[wsl2]
+memory=12GB
+```
+
+Save work in all WSL distributions first. Run `wsl --shutdown` in PowerShell,
+then reopen Ubuntu. [WSL settings](https://learn.microsoft.com/en-us/windows/wsl/wsl-config)
+
+</details>
+
+<details>
+<summary>Connect to a model running on Windows or another computer</summary>
+
+**Connect to models on this computer** refers to Ubuntu. Run your model or
+SSH tunnel there, for example `ssh -N -L 8000:localhost:8000 MODEL_HOST`.
+For a model running directly on Windows 11, add `networkingMode=mirrored` under
+`[wsl2]` in `%UserProfile%\.wslconfig`. Save work in all WSL distributions,
+run `wsl --shutdown` in PowerShell and reopen Ubuntu.
+
+[WSL networking](https://learn.microsoft.com/en-us/windows/wsl/networking) · [Ubuntu installation](https://ubuntu.com/wsl/docs/latest/howto/install-ubuntu-wsl2/)
+
+</details>
+
+## macOS
+
+Use an **Apple Silicon Mac with macOS 15 or later**, Podman Machine 5.6+, administrator access and
+hardware virtualization. We recommend 16 GB RAM. Factory and Safari run on
+your Mac. Podman Machine runs the Linux containers in a virtual machine.
+
+1. Install [Homebrew](https://brew.sh/) if needed. Follow its Terminal instructions
+   to put `brew` on your path.
+
+2. In **Terminal**, install the tools and start Podman. If you have a Podman
+   machine already, skip `machine init`. Start it only if it is stopped.
+
+   ```sh
+   brew install podman pipx git
+   podman machine init --cpus 4 --memory 8192 --disk-size 60
+   podman machine start
+   pipx ensurepath
+   mkdir -p ~/Projects
+   ```
+
+3. Open a new Terminal window and run
+
+   ```sh
+   pipx install git+https://github.com/kyuz0/ai-sandbox-factory.git
+   ai-sandbox-factory doctor
+   ai-sandbox-factory --web-ui
+   ```
+
+Choose **New sandbox** and a project under `~/Projects`. Keep additional folders
+and sandbox state under your home directory so Podman can share them.
+Run `ai-sandbox-factory` for the terminal manager.
+
+<details>
+<summary>Podman setup, disk space and file changes</summary>
+
+After restarting your Mac, run `podman machine start`. Keep the connection rootless.
+
+The example allocates four CPU cores, 8 GB RAM and a 60 GiB virtual disk.
+Multiple image builds can fill that disk even when the Mac has space.
+Use `podman machine list` to find its name, then run
+`podman machine ssh NAME df -h /` with that name to check free space.
+For a rented Mac, confirm the host supports running local Linux VMs.
+
+The browser editor checks shared folders for edits every two seconds. Other
+build tools may need polling too. **Connect to models on this computer** reaches
+servers on the Mac.
+
+[Podman installation](https://podman.io/docs/installation) · [Machine settings](https://docs.podman.io/en/stable/markdown/podman-machine-init.1.html) · [File watching](https://nodejs.org/api/fs.html#availability)
+
+</details>
+
+## Linux
+
+Use rootless Podman 4.3 or later, Python 3.11 or later, Git and pipx.
+On Ubuntu, run `sudo apt update && sudo apt install podman uidmap passt git pipx`.
+On Fedora, run `sudo dnf install podman passt git pipx`.
+Run Factory as your regular user.
+[Install Factory](../README.md#install).
+
+## Windows and macOS
+
+Update Factory with `pipx upgrade ai-sandbox-factory` in Ubuntu or Mac Terminal.
+See [hosted models](providers.md#hosted-services) for provider setup.
+
 ## Linux local models
 
 Connecting to a model on the Linux host (including WSL) requires passt/pasta
@@ -14,110 +147,6 @@ still supplies an older version, disable **Connect to models on this computer** 
 hosted-provider use, or install a supported passt package for local models.
 
 [Upstream release](https://passt.top/passt/tag/?h=2024_08_21.1d6142f).
-
-## Windows and macOS
-
-The manager runs in WSL2 on Windows and natively on macOS with Podman Machine.
-Both run the same Linux containers as the Linux installation.
-
-## Windows
-
-Use Windows 11 with virtualization enabled. For browser-enabled sandboxes, the
-recommended setup is 24 GB RAM and at least 30 GB free on the drive holding Ubuntu.
-
-In **PowerShell as Administrator**:
-
-```powershell
-wsl --install Ubuntu-26.04
-wsl --update
-```
-
-Restart Windows if prompted. Open Ubuntu and create your Linux username and password.
-
-In PowerShell, open `notepad "$env:USERPROFILE\.wslconfig"` and add:
-
-```ini
-[general]
-instanceIdleTimeout=-1
-
-[wsl2]
-memory=12GB
-```
-
-This keeps background containers running after you close the terminal and gives
-WSL 12 GB RAM. Merge these entries if the file already exists. Run `wsl --shutdown`
-from PowerShell, then reopen Ubuntu. See [WSL settings](https://learn.microsoft.com/en-us/windows/wsl/wsl-config).
-
-Inside **Ubuntu**:
-
-```sh
-sudo apt update
-sudo apt install podman passt uidmap git pipx
-pipx ensurepath
-pipx install git+https://github.com/kyuz0/ai-sandbox-factory.git
-mkdir -p ~/Projects
-```
-
-Reopen Ubuntu, then run `ai-sandbox-factory`. Choose **New sandbox**, a folder
-under `~/Projects`, then **Create and start sandbox**. The editor opens in your Windows
-browser. Pi CLI runs in the Ubuntu terminal. Update with
-`pipx upgrade ai-sandbox-factory`.
-
-Use Linux Podman inside Ubuntu; Docker Desktop and Windows Podman Machine are
-not required. Projects under `~/Projects` have normal Linux permissions and file
-watching. You can also select a Windows project through `/mnt/c/...` or paste a
-`C:\...` path; use polling if a build tool needs to detect edits by Windows apps.
-
-For OpenRouter, Azure, Bedrock or Together, use **Settings → Model Providers**; see
-[model setup](providers.md#hosted-services).
-
-**Connect to models on this computer** refers to WSL. Run the model there, or create
-its SSH tunnel there, for example `ssh -N -L 8000:localhost:8000 MODEL_HOST`.
-For a model running directly on Windows, Windows 11 mirrored networking lets WSL
-reach Windows through localhost. Add `networkingMode=mirrored` to the existing
-`[wsl2]` section in `%UserProfile%\.wslconfig`, then run `wsl --shutdown` from
-PowerShell and reopen Ubuntu.
-
-This restarts all WSL distributions. See [Microsoft’s WSL networking guide](https://learn.microsoft.com/en-us/windows/wsl/networking)
-and [Ubuntu’s installation guide](https://ubuntu.com/wsl/docs/latest/howto/install-ubuntu-wsl2/).
-
-## macOS
-
-You need an Apple Silicon Mac with macOS 15 or newer, [Homebrew](https://docs.brew.sh/Installation),
-Podman 5.6 or newer, Git and pipx. Homebrew installs Python with pipx. Safari works
-with the browser editor.
-
-The commands below allocate four CPU cores and 8 GB RAM to Podman Machine.
-Allow additional memory for models running on the Mac.
-
-```sh
-brew install podman pipx git
-podman machine init --cpus 4 --memory 8192 --disk-size 60
-podman machine start
-pipx ensurepath
-pipx install git+https://github.com/kyuz0/ai-sandbox-factory.git
-mkdir -p ~/Projects
-```
-
-Open a new Terminal window and run `ai-sandbox-factory`. Choose **New sandbox**,
-a project folder under `~/Projects`, then **Create and start sandbox**. The browser editor
-opens automatically.
-
-If a Podman Machine already exists, skip `machine init`. Use its rootless
-connection. Keep workspaces, additional folders and sandbox state under your Mac
-home directory, which the default machine shares. See [Podman installation](https://podman.io/docs/installation)
-and [machine settings](https://docs.podman.io/en/stable/markdown/podman-machine-init.1.html).
-
-If a build tool watches files edited by Mac applications, enable its polling
-option. Changes are visible inside the container, but native file-watch events
-may not cross the VM share. See [Node's file-watching caveats](https://nodejs.org/api/fs.html#availability).
-
-After restarting your Mac, run `podman machine start` before opening the manager.
-To update Factory, run `pipx upgrade ai-sandbox-factory`.
-
-**Connect to models on this computer** reaches model servers on the Mac. For
-OpenRouter or a custom endpoint, follow [model setup](providers.md#hosted-services).
-Apple Silicon runs native ARM64 containers, including the editor and Chromium.
 
 ## Browser access and advisors
 
