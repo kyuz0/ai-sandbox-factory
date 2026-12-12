@@ -1,8 +1,8 @@
 {
-  "checked_at": "2026-12-12T10:52:50.751130+00:00",
-  "source_commit": "8d605b01c2a952f44961f74986131cbdda5097a4",
-  "image_index_sha256": "5acf32897b3fa569f084c100b0066df39f5f04d42f867df5968e57d23549fbbb",
-  "candidate_run": "48967841062",
+  "checked_at": "2026-12-12T17:02:06.677965+00:00",
+  "source_commit": "5fbff41cea26fdb163713c039d8fbcb323e0d801",
+  "image_index_sha256": "146554ea1f7e45c3e90303da66816ff2b42669ae54bbba10e0f6516403f4bf7b",
+  "candidate_run": "49005695269",
   "components": {
     "pi": {
       "current": "1.10.0",
@@ -94,7 +94,7 @@
       "changed": false,
       "checked_paths": {
         "pi-session-naming": {
-          "main": "8302c84449e5a8a8b70b671aa733d1fdb65b2a8c",
+          "main": "02d04e187763a35dea3fd489f8503c49f274d375",
           "paths": [
             "LICENSE",
             "pi-packages/session-naming/config.ts",
