@@ -818,7 +818,7 @@ export function ServiceSetupView({
 						<div className="service-fields">
 							{selected.tab !== "ssh" && (
 								<label>
-									{targetLabel}
+									<span>{targetLabel}</span>
 									<select
 										aria-label={targetLabel}
 										value={selected.target}
@@ -856,7 +856,7 @@ export function ServiceSetupView({
 							)}
 							{actions[selected.tab].length > 1 && (
 								<label>
-									Action
+									<span>Action</span>
 									<select
 										disabled={!!receipt || busy === "apply"}
 										aria-label="Action"
@@ -880,7 +880,7 @@ export function ServiceSetupView({
 								selected.target &&
 								targets?.[selected.target] && (
 									<label>
-										New token
+										<span>New token</span>
 										<input
 											key={`${writer.identity.id}:${selected.action}:${selected.target}`}
 											type="password"
@@ -916,7 +916,7 @@ export function ServiceSetupView({
 						{status && <p role="status">{summarize(status, selected)}</p>}
 						{status?.service === "ssh" && status.public_key && (
 							<label>
-								Public key
+								<span>Public key</span>
 								<textarea readOnly value={status.public_key} />
 							</label>
 						)}

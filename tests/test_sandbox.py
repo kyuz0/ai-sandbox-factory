@@ -388,10 +388,15 @@ class LocalModelSetupTests(unittest.TestCase):
         sandbox.configure_local_gateway(c,None,[])
         self.assertFalse(c['local_model_gateway'])
 
-    def test_gateway_rejects_unimplemented_engine_or_network(self):
-        for engine,network in [('docker','allowlist'),('podman','unrestricted')]:
-            with self.assertRaises(ValueError):
-                sandbox.configure_local_gateway({'engine':engine,'network':network},'8000',[('local-model.internal',8000)])
+    def test_local_gateway_requires_podman_in_both_modes(self):
+        for mode in ('allowlist', 'unrestricted'):
+            rules = [('local-model.internal', 8000)] if mode == 'allowlist' else []
+            with self.assertRaisesRegex(ValueError, 'require rootless Podman'):
+                sandbox.configure_local_gateway({'engine': 'docker', 'network': mode}, '8000', rules)
+            config = {'engine': 'podman', 'network': mode}
+            sandbox.configure_local_gateway(config, '8000', rules)
+            self.assertTrue(sandbox.needs_gateway(config))
+            self.assertEqual(sandbox.local_gateway_rules(config), [('local-model.internal', 8000)])
 
     def test_configure_invokes_local_discovery(self):
         c={'engine':'podman','name':'example','local_model_ports':'8000'}

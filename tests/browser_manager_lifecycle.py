@@ -14,6 +14,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
+from manager_geometry import assert_confirmation_spacing
 from ai_sandbox_factory import editor_settings, manager, manager_store, sandbox
 from ai_sandbox_factory.sandbox_options import write_json
 
@@ -121,7 +122,11 @@ def check(image, output, open_editor=False):
                         page.wait_for_function('''() => { const view = document.querySelector('.lifecycle-detail'); const footer = view.querySelector('footer'); return parseFloat(getComputedStyle(view).paddingBottom) >= footer.getBoundingClientRect().height + 24; }''')
                         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'Deletion review overflows the narrow viewport'
                         page.screenshot(path=str(output / 'delete-review-narrow.png'))
-                        page.get_by_label(f'Type {name} to confirm', exact=True).fill(name)
+                        confirmation = page.get_by_label(f'Type {name} to confirm', exact=True)
+                        confirmation.fill('wrong-name')
+                        expect(button).to_be_disabled()
+                        assert_confirmation_spacing(page, confirmation, output)
+                        confirmation.fill(name)
                     with page.expect_response(lambda response: response.url.endswith('/lifecycle-apply')) as admitted:
                         button.click()
                     assert admitted.value.status == 200, admitted.value.text()

@@ -87,7 +87,7 @@ def runtime_roles(config):
     from .connectors.runtime import worker_name
     roles = {'workspace': {sandbox.names(config)[0]}}
     gateways = set()
-    if sandbox.network_mode(config) == 'allowlist':
+    if sandbox.needs_gateway(config):
         gateways.add(sandbox.names(config)[1])
     if sandbox_advisors.enabled(config):
         worker, gateway, *_ = sandbox_advisors.names(config)

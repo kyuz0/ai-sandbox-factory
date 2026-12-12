@@ -133,11 +133,6 @@ export function CreationView({
 	const [sourceIssue, setSourceIssue] = useState("");
 	const admissionPending = useRef(false);
 	const [discard, setDiscard] = useState(false);
-	const networkConflict =
-		values.primary_agent === "pi" &&
-		!!values.local_model_ports &&
-		values.network === "unrestricted";
-	const conflict = useRef<HTMLDivElement>(null);
 	const [configuring, setConfiguring] = useState(false);
 	const title = useRef<HTMLHeadingElement>(null);
 	function changeStep(configure: boolean) {
@@ -694,14 +689,6 @@ export function CreationView({
 		}
 	}
 	async function preview() {
-		if (networkConflict) {
-			setExpanded((current) => ({ ...current, models: true }));
-			requestAnimationFrame(() => {
-				conflict.current?.focus();
-				conflict.current?.scrollIntoView({ block: "center" });
-			});
-			return;
-		}
 		setBusy(true);
 		setError("");
 		try {
@@ -1567,26 +1554,6 @@ export function CreationView({
 														change(key, value)
 													}
 												/>
-												{networkConflict && (
-													<div
-														className="notice network-conflict"
-														tabIndex={-1}
-														ref={conflict}
-														role="alert"
-													>
-														<span>
-															Local models need Restricted networking. Switch
-															modes or clear the ports.
-														</span>
-														<button
-															type="button"
-															onClick={() => change("network", "allowlist")}
-														>
-															Use Restricted networking
-														</button>
-													</div>
-												)}
-
 												{updatingKeys && loadingChoices ? (
 													<span role="status">Loading API key choices…</span>
 												) : updatingKeys && choiceIssue ? (

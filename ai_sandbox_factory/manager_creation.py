@@ -189,6 +189,11 @@ def _draft_sections(application, values, sections, draft_id):
     known = {r['section']:r['values'] for r in old['sections'][1:]} if old and old['name'] == NAMESPACE else {}
     changed = [r for r in extra if r['values'] != known.get(r['section'])]
     if changed:
+        # Port text can be incomplete while the user edits another setting.
+        # Only key changes need a port recipient here. Review validates the
+        # original text, which save_draft retains even when it is incomplete.
+        if not any(row['section'].startswith('local-key:') for row in changed):
+            values = {**values, 'local_model_ports': ''}
         form_values = setup.routing_values(extra)
         if values.get('import_id'):
             controls = archive_import.describe(application, values, form_values=form_values)['controls']
@@ -338,11 +343,6 @@ def compile_draft(application, values, sections=(), entered=None, *, for_cleanup
             and provider in original_providers and final[provider]['endpoint'] == original_providers[provider]['endpoint']}
     keys.update(entered)
     if draft['network'] == 'unrestricted':
-        from . import voice_input
-        if primary_workspace.agent(draft) == 'pi' and draft.get('local_model_ports'):
-            raise ValueError('Local models need Restricted networking. Choose Restricted under Network and Web Search or clear Local model ports.')
-        if voice_input.port(draft):
-            raise ValueError('Local voice input needs Restricted networking. Choose Restricted under Network and Web Search or change the speech service.')
         draft['allowlist'] = ''
     else:
         from . import curlie_catalog, network_groups

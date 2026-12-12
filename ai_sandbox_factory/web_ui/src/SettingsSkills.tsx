@@ -135,8 +135,8 @@ export function SettingsSkills({
 		>
 			<summary>Add skills from source</summary>
 			<fieldset disabled={busy}>
-				<label>
-					Git repository URL or folder on this computer
+				<label className="field">
+					<span>Git repository URL or folder on this computer</span>
 					<input
 						type="text"
 						value={source}
@@ -144,8 +144,8 @@ export function SettingsSkills({
 						onChange={(e) => changeSource(e.target.value, ref)}
 					/>
 				</label>
-				<label>
-					Branch, tag or commit (optional)
+				<label className="field">
+					<span>Branch, tag or commit (optional)</span>
 					<input
 						type="text"
 						value={ref}

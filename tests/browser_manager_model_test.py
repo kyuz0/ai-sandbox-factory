@@ -14,6 +14,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import uvicorn
+from manager_geometry import assert_action_error_revealed, assert_action_groups, assert_page_width, settle_disclosures
 from ai_sandbox_factory import manager_application, manager_http, manager_lifecycle, manager_models, operations, sandbox, voice_input
 from ai_sandbox_factory.sandbox_options import write_json
 
@@ -184,9 +185,32 @@ def check(output):
                     page.get_by_role('switch', name='Enable voice input in FrostPi', exact=True).check()
                     page.get_by_label('Speech-to-text model ID', exact=True).fill('retained-manual-model')
                     port = page.get_by_label('Speech-to-text server port', exact=True)
+                    def check_speech_layout(state):
+                        for width in (1440, 820, 390):
+                            page.set_viewport_size({'width': width, 'height': 960})
+                            settle_disclosures(page)
+                            if state == 'selected':
+                                radio = page.get_by_role('radio', name='new-speech-model', exact=True)
+                                radio.evaluate("el => el.scrollIntoView({block:'center'})")
+                                expect(radio).to_be_checked()
+                                assert radio.evaluate("""el => {
+                                    const box = el.getBoundingClientRect();
+                                    const text = el.nextElementSibling.getBoundingClientRect();
+                                    return box.width === 20 && box.height === 20 && text.width > 0
+                                        && text.left - box.right === 10;
+                                }""")
+                            else:
+                                page.get_by_role('button', name='Find speech models', exact=True).press('Enter')
+                                assert_action_error_revealed(page, page.get_by_role('alert'))
+                            assert_page_width(page)
+                            assert_action_groups(page)
+                            page.screenshot(path=str(output / f'speech-{state}-{width}.png'))
+                        page.set_viewport_size({'width': 1536, 'height': 1024})
+
                     port.fill('1111')
                     page.get_by_role('button', name='Find speech models', exact=True).click()
                     assert speech_entered.wait(5), 'First discovery did not enter its owned gate'
+                    expect(page.get_by_role('button', name='Finding speech models…')).to_be_disabled()
                     port.fill('2222')
                     page.get_by_role('button', name='Find speech models', exact=True).click()
                     expect(page.get_by_role('radio', name='new-speech-model', exact=True)).to_be_visible()
@@ -199,10 +223,13 @@ def check(output):
                         page.get_by_role('radio', name='new-speech-model', exact=True).check()
                     assert saved.value.status == 200, saved.value.text()
                     expect(page.get_by_label('Speech-to-text model ID', exact=True)).to_have_value('new-speech-model')
+                    check_speech_layout('selected')
                     port.fill('3333')
                     page.get_by_role('button', name='Find speech models', exact=True).click()
                     expect(page.get_by_role('alert')).to_contain_text('HTTP503 fixture-speech-503')
                     expect(page.get_by_label('Speech-to-text model ID', exact=True)).to_have_value('new-speech-model')
+                    assert_action_error_revealed(page, page.get_by_role('alert'))
+                    check_speech_layout('failed')
                     port.fill('4444')
                     page.get_by_role('button', name='Find speech models', exact=True).click()
                     assert speech_removed.wait(5), 'Discovery did not enter its unmount gate'
@@ -215,7 +242,7 @@ def check(output):
                     page.get_by_role('switch', name='Enable voice input in FrostPi', exact=True).check()
                     expect(page.get_by_label('Speech-to-text model ID', exact=True)).to_have_value('new-speech-model')
                     expect(page.get_by_role('radio', name='removed-speech-model', exact=True)).to_have_count(0)
-                    assert speech_owner.call_count == 4
+                    assert speech_owner.call_count == 7
                     assert not errors, errors
                     report.write_text(json.dumps({'status': 'passed', 'synthetic_tests': owner.call_count,
                         'external_inference_calls': 0, 'flows': ['hosted-only test control', 'explicit cost and limits review',

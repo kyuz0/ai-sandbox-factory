@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { Values } from "./types";
+import { useActionError } from "./useActionError";
 
 export function SpeechModels({
+	children,
 	values,
 	onSelect,
 }: {
+	children: ReactNode;
 	values: Values;
 	onSelect: (id: string) => void;
 }) {
@@ -13,13 +16,13 @@ export function SpeechModels({
 	const port = source === "local" ? String(values.voice_input_port || "") : "";
 	const url = source === "custom" ? String(values.voice_input_url || "") : "";
 	const key = JSON.stringify([source, port, url]);
+	const [error, setError, errorRef] = useActionError<HTMLParagraphElement>();
 	const request = useRef(0);
 	const scope = useRef(key);
 	const [state, setState] = useState<{
 		key: string;
 		busy: boolean;
 		models: string[];
-		error: string;
 		loaded: boolean;
 	} | null>(null);
 	useEffect(() => {
@@ -29,12 +32,14 @@ export function SpeechModels({
 	}, []);
 	useEffect(() => {
 		scope.current = key;
+		setError("");
 		request.current += 1;
-	}, [key]);
+	}, [key, setError]);
 	const current = state?.key === key ? state : null;
 	async function find() {
 		const id = ++request.current;
-		setState({ key, busy: true, models: [], error: "", loaded: false });
+		setError("");
+		setState({ key, busy: true, models: [], loaded: false });
 		try {
 			const result = await api<{ models: string[] }>("/api/voice/catalogue", {
 				source,
@@ -46,40 +51,43 @@ export function SpeechModels({
 					key,
 					busy: false,
 					models: result.models,
-					error: "",
+
 					loaded: true,
 				});
-		} catch (error) {
-			if (request.current === id && scope.current === key)
-				setState({
-					key,
-					busy: false,
-					models: [],
-					error: String(error),
-					loaded: false,
-				});
+		} catch (reason) {
+			if (request.current === id && scope.current === key) {
+				setState(null);
+				setError(reason instanceof Error ? reason.message : String(reason));
+			}
 		}
 	}
 	return (
-		<div className="speech-discovery">
-			<button
-				type="button"
-				disabled={
-					current?.busy ||
-					(source === "local" && !port) ||
-					(source === "custom" && !url)
-				}
-				onClick={() => void find()}
-			>
-				{current?.busy ? "Finding speech models…" : "Find speech models"}
-			</button>
+		<div className="speech-model">
+			<div className="speech-model-entry">
+				{children}
+				<button
+					type="button"
+					disabled={
+						current?.busy ||
+						(source === "local" && !port) ||
+						(source === "custom" && !url)
+					}
+					onClick={() => void find()}
+				>
+					{current?.busy ? "Finding speech models…" : "Find speech models"}
+				</button>
+			</div>
 			<p className="field-help">
-				Reads public model metadata from the selected service. No audio or
-				credentials are sent. You can also enter a model ID directly.
+				{source === "local" && !port
+					? "Enter a port to find models, or type a model ID."
+					: source === "custom" && !url
+						? "Enter a server URL to find models, or type a model ID."
+						: "Type a model ID or choose one from the server."}{" "}
+				Discovery sends no audio or credentials.
 			</p>
-			{current?.error ? (
-				<p role="alert" className="error">
-					{current.error} Your entered model ID is kept.
+			{error ? (
+				<p role="alert" className="error" ref={errorRef} tabIndex={-1}>
+					{error} Your model ID is unchanged.
 				</p>
 			) : null}
 			{current?.loaded && !current.models.length ? (

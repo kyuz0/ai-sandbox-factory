@@ -52,7 +52,47 @@ def assert_action_groups(page):
             assert primary and primary['width'] > 0 and surface['x'] + surface['width'] - primary['x'] - primary['width'] <= 24, f'Primary footer action is stranded away from the right edge: surface={surface}, primary={primary}'
 
 
+def assert_field_spacing(page):
+    """Measure visible captions and controls together, without reading input values."""
+    fields = page.locator('input:not([type=checkbox],[type=radio],[type=hidden]), select, textarea')
+    rows = fields.evaluate_all("""fields => fields.flatMap(field => {
+        const label = field.labels?.[0];
+        if (!label || !field.getClientRects().length || !label.innerText.trim()) return [];
+        const caption = label.contains(field) ? label.querySelector(':scope > span') : label;
+        if (!caption) throw Error('Missing separate caption for ' + field.id);
+        const a = caption.getBoundingClientRect(), b = field.getBoundingClientRect();
+        const css = getComputedStyle(field);
+        return [{id: field.id || caption.innerText.slice(0, 50), gap: b.top - a.bottom,
+            offset: b.left - a.left, size: Math.min(a.height, a.width, b.height, b.width),
+            padding: css.padding}];
+    })""")
+    for row in rows:
+        assert row['size'] > 0 and abs(row['offset']) <= 1, row
+        assert abs(row['gap'] - 8) < 0.5, row
+        assert row['padding'] == '7px 12px', row
+    return rows
+
+
+def assert_confirmation_spacing(page, field, output=None):
+    previous = page.viewport_size
+    try:
+        for width in (1440, 820, 390):
+            page.set_viewport_size({'width': width, 'height': 900})
+            field.focus()
+            field.evaluate("el => el.scrollIntoView({block:'center'})")
+            rect = field.bounding_box()
+            assert rect and rect['width'] > 0 and rect['height'] > 0
+            assert field.evaluate("el => el === document.activeElement")
+            identity = field.get_attribute('id')
+            assert identity and any(row['id'] == identity for row in assert_field_spacing(page))
+            if output:
+                page.screenshot(path=str(output / f'confirmation-{width}.png'))
+    finally:
+        page.set_viewport_size(previous)
+
+
 def assert_page_width(page):
+    assert_field_spacing(page)
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), 'The page spills horizontally; intentional table scrolling must stay inside its wrapper'
 
 

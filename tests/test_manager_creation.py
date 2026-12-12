@@ -248,17 +248,12 @@ class Creation(unittest.TestCase):
         defaults['options'].update(voice_input=True,voice_input_source='local',voice_input_port='8021',voice_input_model='fixture')
         write_json(operations.defaults_path(),defaults)
         self.refresh_baseline()
-        with self.assertRaisesRegex(ValueError, 'Local voice input needs Restricted networking'):
-            self.reviewed({**self.values, 'network': 'unrestricted'})
         for mode, text, expected in (('allowlist','docs.fixture.test:443',{('docs.fixture.test',443),('local-model.internal',8021)}),
                                      ('unrestricted','incomplete host:',set())):
-            # Local speech requires restricted networking in the native receiver.
-            defaults['options']['voice_input'] = mode == 'allowlist'
-            write_json(operations.defaults_path(),defaults)
-            self.refresh_baseline()
             root = {**self.values,'network':mode}
             saved = self.choice_draft(root,{'destinations':{'allowlist':text}})
             compiled, _, _ = manager_creation.compile_draft(self.app,root,saved['sections'][1:])
+            self.assertTrue(compiled['options']['voice_input'])
             self.assertEqual(set(sandbox.parse_rules(compiled['allowlist'])), expected)
 
     def test_copy_uses_the_native_portable_profile_context_including_archive_only_members(self):
@@ -673,14 +668,27 @@ class Creation(unittest.TestCase):
         self.assertEqual(draft['allowlist'], '')
         self.assertNotIn('unfinished:', str(review))
 
-    def test_unrestricted_network_explains_the_local_port_conflict(self):
-        values = {**self.values, 'network': 'unrestricted'}
-        with self.assertRaisesRegex(ValueError, 'Local models need Restricted networking'):
-            self.reviewed({**values, 'local_model_ports': '18080'})
+    def test_incomplete_port_does_not_prevent_saving_voice_edits(self):
+        values = {**self.values, 'local_model_ports': '8000,'}
+        voice = {'section': 'voice-input', 'values': {'voice_input_language': 'it'}}
+        body = {'id': secrets.token_hex(16), 'revision': 0, 'values': values, 'sections': [voice]}
+        saved = self.app.creation_draft(body)
+        self.assertEqual(saved['sections'][0]['values']['local_model_ports'], '8000,')
+        self.assertEqual(saved['sections'][1], voice)
+        with self.assertRaisesRegex(ValueError, 'port range'):
+            manager_creation.compile_draft(self.app, values, [voice])
+        key = {'section': 'local-key:8000', 'values': {'credential': 'enter'}}
+        with self.assertRaisesRegex(ValueError, 'port range'):
+            self.app.creation_draft({**body, 'revision': saved['revision'], 'sections': [voice, key]})
+
+    def test_unrestricted_network_keeps_local_models_without_active_destinations(self):
+        values = {**self.values, 'network': 'unrestricted', 'local_model_ports': '18080'}
         _, review, _ = self.reviewed(values)
         draft = self.app.store.get('reviews', review['id'])['plan']['draft']
         self.assertEqual(draft['network'], 'unrestricted')
         self.assertFalse(draft['allowlist'])
+        self.assertEqual(draft['local_model_ports'], '18080')
+        self.assertIn('local', draft['model_providers'])
 
     def test_local_model_ports_compile_the_required_provider_and_reviewed_destinations(self):
         saved, review, body = self.reviewed({**self.values, 'local_model_ports': '18080,18081'})

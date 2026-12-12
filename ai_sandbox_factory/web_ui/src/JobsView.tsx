@@ -464,7 +464,7 @@ export function JobsView({
 		<section className="jobs-list" aria-label="Saved jobs">
 			<div className="collection-tools job-tools">
 				<label>
-					Search jobs
+					<span>Search jobs</span>
 					<input
 						ref={search}
 						type="search"

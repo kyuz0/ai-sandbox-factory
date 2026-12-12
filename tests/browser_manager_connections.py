@@ -14,7 +14,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from manager_geometry import assert_action_error_revealed, assert_action_groups, assert_page_width, expand_creation_sections, stub_application_update
+from manager_geometry import assert_confirmation_spacing, assert_action_error_revealed, assert_action_groups, assert_page_width, expand_creation_sections, stub_application_update
 from ai_sandbox_factory import manager, manager_application, model_providers, operations, sandbox
 from ai_sandbox_factory.sandbox_options import write_json
 
@@ -163,6 +163,7 @@ def check(output, key):
                     open_connections()
                     page.get_by_role('button', name='Edit Hugging Face', exact=True).click()
                     page.get_by_role('button', name='Review removal', exact=True).click()
+                    assert_confirmation_spacing(page, page.get_by_label('Type huggingface to remove its connection and current credential', exact=True))
                     page.get_by_label('Type huggingface to remove its connection and current credential', exact=True).fill('huggingface')
                     removed = submit('Remove connection', '/connections/apply')
                     service = operations.Service(state_root)

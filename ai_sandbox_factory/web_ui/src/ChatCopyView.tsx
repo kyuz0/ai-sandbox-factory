@@ -490,7 +490,7 @@ export function ChatCopyView({
 					)}
 					{values && (
 						<label className="transfer-field">
-							Destination sandbox
+							<span>Destination sandbox</span>
 							<select
 								disabled={disabled}
 								value={values.target}

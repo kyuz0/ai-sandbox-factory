@@ -54,6 +54,59 @@ def check_advisor_groups(page, panel, output):
     summary.press('Enter')
 
 
+def check_voice_setup(page, panel, output):
+    switch = panel.get_by_role('switch', name='Enable voice input in FrostPi')
+    service = panel.get_by_label('Speech service', exact=True)
+    port = panel.get_by_label('Speech-to-text server port', exact=True)
+    model = panel.get_by_label('Speech-to-text model ID', exact=True)
+    find = panel.get_by_role('button', name='Find speech models', exact=True)
+    language = panel.get_by_label('Language (optional)', exact=True)
+    switch.press('Space')
+    expect(find).to_be_disabled()
+    port.fill('8081')
+    model.fill('fixture-transcription-model')
+    language.fill('it')
+    model.press('Tab')
+    expect(find).to_be_focused()
+    find.press('Tab')
+    expect(language).to_be_focused()
+    for source in ('custom', 'openrouter', 'local'):
+        service.select_option(source)
+        if source == 'custom':
+            expect(find).to_be_disabled()
+            panel.get_by_label('Transcription API base URL').fill('https://speech.example.test/v1')
+        expect(find).to_be_enabled()
+        expect(port).to_have_count(int(source == 'local'))
+        for width in (390, 820, 1440):
+            page.set_viewport_size({'width': width, 'height': 920})
+            settle_disclosures(page)
+            switch.evaluate("el => el.scrollIntoView({block:'start'})")
+            assert_page_width(page)
+            assert_action_groups(page)
+            boxes = [node.bounding_box() for node in (switch, service, model, find, language)]
+            assert all(box and min(box['width'], box['height']) > 0 for box in boxes)
+            toggle, server, entry, button, last = boxes
+            assert toggle['y'] + toggle['height'] < server['y'] < entry['y']
+            assert server['x'] == entry['x'] == last['x'] and last['y'] > button['y'] + button['height']
+            if width == 390:
+                assert button['y'] >= entry['y'] + entry['height'] + 8
+            else:
+                assert button['x'] >= entry['x'] + entry['width'] + 8
+                assert abs(button['y'] + button['height'] - entry['y'] - entry['height']) <= 1
+                if source == 'local':
+                    address = port.bounding_box()
+                    assert address and address['width'] > 0 and address['height'] > 0
+                    assert abs(address['x'] - button['x']) <= 1
+            page.screenshot(path=str(output / f'voice-{source}-{width}.png'))
+    switch.press('Space')
+    expect(service).to_have_count(0)
+    switch.press('Space')
+    expect(port).to_have_value('8081')
+    expect(model).to_have_value('fixture-transcription-model')
+    expect(language).to_have_value('it')
+    switch.press('Space')
+
+
 def check_port_edits(page, models, ports, editor):
     toggle = models.locator(':scope > summary')
     ports.fill('70000')
@@ -345,6 +398,7 @@ def check(output, *, followups_only=False):
                 ports = models.get_by_label('Local model ports', exact=True)
                 expect(ports).to_be_visible()
                 expect(models.locator('details').filter(has=ports)).to_have_count(0)
+                check_voice_setup(page, models, output)
                 check_port_edits(page, models, ports, panel('editor-settings'))
                 toggle = models.locator(':scope > summary')
                 toggle.press('Enter')

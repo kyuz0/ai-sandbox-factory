@@ -85,7 +85,7 @@
 	outline: 3px solid var(--brand-gold);
 	outline-offset: 4px;
 }
-:where(input:not([type="checkbox"])),
+:where(input:not([type="checkbox"], [type="radio"])),
 :where(select),
 :where(textarea) {
 	width: 100%;
@@ -103,7 +103,7 @@
 :where(input)::placeholder {
 	color: #c4c8cd;
 }
-:where(input[type="checkbox"]) {
+:where(input[type="checkbox"], input[type="radio"]) {
 	width: 20px;
 	height: 20px;
 	accent-color: var(--brand-gold);
@@ -746,6 +746,52 @@
 :where(.field) {
 	margin: var(--space-group) 0;
 }
+.voice-settings {
+	container-type: inline-size;
+	display: grid;
+	gap: var(--space-group);
+	grid-template-columns: minmax(0, 1fr);
+	border-inline-start: 3px solid var(--brand-panel-quiet);
+	padding-inline-start: var(--panel-padding);
+	max-width: 42rem;
+	min-width: 0;
+}
+.voice-settings .field {
+	margin: 0;
+	min-width: 0;
+}
+.speech-endpoint,
+.speech-model-entry {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	align-items: end;
+	gap: var(--space-control) var(--space-group);
+}
+@container (min-width: 29rem) {
+	.speech-endpoint,
+	.speech-model-entry {
+		grid-template-columns: minmax(0, 1fr) 12rem;
+	}
+	.speech-endpoint > [data-field="voice_input_url"] {
+		grid-column: 1 / -1;
+	}
+}
+.voice-settings [data-field="voice_input_language"] > input {
+	max-width: 18ch;
+}
+.speech-model-entry > button {
+	justify-self: start;
+	max-width: 100%;
+	white-space: normal;
+}
+.speech-model .field-help {
+	margin: var(--space-control) 0 0;
+}
+.speech-model .model-choices {
+	margin-top: var(--space-group);
+	gap: 0;
+	overflow-wrap: anywhere;
+}
 :where(.speech-discovery) {
 	margin: 0 0 28px;
 	padding: 0 0 20px;
@@ -767,7 +813,29 @@
 :where(.field > label) {
 	display: block;
 	font-weight: 600;
-	margin-bottom: 6px;
+	overflow-wrap: anywhere;
+}
+:where(.field > label:not(.toggle-label), .directory-path label) {
+	margin-bottom: var(--space-control);
+}
+:where(
+	.field > input:not([type="checkbox"], [type="radio"]),
+	.field > select,
+	.field > textarea
+) {
+	display: block;
+}
+:where(
+	.collection-tools > label,
+	.service-setup label,
+	.transfer-field,
+	label.field
+) {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-control);
+	min-width: 0;
+	align-content: start;
 }
 :where(.field .toggle-label) {
 	display: flex;
@@ -892,7 +960,7 @@
 	line-height: 1.5;
 }
 :where(.check-choice input) {
-	margin-top: 2px;
+	margin: 2px 0 0;
 }
 :where(.explanation),
 :where(.expand-group) {
@@ -1119,7 +1187,6 @@
 }
 :where(.directory-path label) {
 	display: block;
-	margin-bottom: 8px;
 }
 :where(.directory-path-actions, .directory-toolbar) {
 	display: flex;
@@ -1467,7 +1534,6 @@
 	overflow-wrap: anywhere;
 }
 :where(.lifecycle-detail input) {
-	margin-top: 12px;
 	width: min(100%, 36rem);
 }
 :where(.lifecycle-actions > span) {
@@ -1676,7 +1742,7 @@
 }
 
 /* Field width communicates the amount and kind of information expected. */
-:where(.field > input:not([type="checkbox"]), .field > select) {
+:where(.field > input:not([type="checkbox"], [type="radio"]), .field > select) {
 	max-width: 40rem;
 }
 :where(.field > select) {
@@ -1743,7 +1809,7 @@
 	border-radius: 6px;
 }
 :where(
-	.workspace-step .field > input:not([type="checkbox"]),
+	.workspace-step .field > input:not([type="checkbox"], [type="radio"]),
 	.workspace-step .field > select
 ) {
 	max-width: 100%;
@@ -1804,9 +1870,6 @@
 :where(.creation-group .group-actions) {
 	padding-top: 8px;
 }
-:where(.network-conflict:focus) {
-	outline: 2px solid var(--brand-gold);
-}
 :where(.creation-detail .control-fields) {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1835,7 +1898,7 @@
 	}
 }
 @media (max-width: 780px) {
-	:where(input:not([type="checkbox"]), select, textarea) {
+	:where(input:not([type="checkbox"], [type="radio"]), select, textarea) {
 		min-height: 44px;
 	}
 }
@@ -2103,9 +2166,6 @@
 :where(.collection-tools label) {
 	width: min(100%, 28rem);
 }
-:where(.collection-tools input) {
-	margin-top: 6px;
-}
 :where(.collection-table table) {
 	border-collapse: collapse;
 	text-align: left;
@@ -2274,9 +2334,6 @@
 	color: var(--brand-text-soft);
 	max-width: 72ch;
 	line-height: 1.5;
-}
-.local-server-setup .field-help {
-	margin-top: 6px;
 }
 .local-server-setup .control-fields[data-control^="local-key:"],
 .creation-provider-list > .control-fields {

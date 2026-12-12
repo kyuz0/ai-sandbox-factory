@@ -324,7 +324,23 @@ def squid_config(rules, groups=None):
     return '\n'.join(lines + category_access + ['http_access deny all', ''])
 
 
+def needs_gateway(config):
+    return network_mode(config) == 'allowlist' or bool(config.get('local_model_gateway'))
+
+
+def local_gateway_rules(config):
+    from . import voice_input
+    ports = set(local_model_ports(config['local_model_ports'])) if config.get('local_model_ports') else set()
+    if speech := voice_input.port(config):
+        ports.add(speech)
+    return [('local-model.internal', port) for port in sorted(ports)]
+
+
 def network_policy(config, rules):
+    # On a bridge only the inference companion uses this socket. The workspace
+    # keeps its own networking and no unrestricted destinations are proxied.
+    if network_mode(config) == 'unrestricted':
+        return squid_config(local_gateway_rules(config))
     from . import hosted_models
     selected = options(config.get('options'))
     destinations = [('aws-access.internal', 19432)] if config.get('aws_access') else []
@@ -740,7 +756,7 @@ def list_sandboxes(state_root, structured=False, updates=False):
                 if owner != config['name']:
                     status = 'unrelated'
             states.append(status)
-        if config.get('network') == 'unrestricted' and states[1] == 'missing':
+        if not needs_gateway(config) and states[1] == 'missing':
             states[1] = 'not used'
         sandbox_name = config['name']
         reservation = reservations.get(sandbox_name)
@@ -885,7 +901,7 @@ def create_gateway(config, state, rules):
         args += host_platform.model_gateway_args()
     if any(host == 'host.docker.internal' for host, _ in rules):
         args += ['--add-host=host.docker.internal:host-gateway']
-    if config.get('aws_access'):
+    if network_mode(config) == 'allowlist' and config.get('aws_access'):
         args += aws_access.client_mount(state)
     run(base + image_sources.container_labels(config, 'gateway') + args + [image_names(config)[1]])
     ensure_gateway(config)
@@ -916,15 +932,16 @@ def _up(config, state, *, prepare_sign_in=True, workspace_only=False):
     if current[dev]:
         gpu_access.check_existing(current[dev], gpu_binding)
     profile_runtime.select(config, state, current[dev])
-    if restricted:
+    if needs_gateway(config):
         host_platform.check_model_gateway(config)
         upgrade_gateway_config(state)
+    if restricted:
         groups = (config['website_groups'] if config.get('imported_website_groups_pending') else
                   network_groups.snapshots(options(config.get('options'))['website_groups'],
                                            config.get('website_groups'), download_curlie=False))
         if groups != config.get('website_groups', {}):
             config.update(update_network(config, state, (state / 'allowlist.txt').read_text(), download_curlie=False))
-    active = (proxy, dev) if restricted else (dev,)
+    active = (proxy, dev) if needs_gateway(config) else (dev,)
     if any(current[name] is None for name in active):
         dev_image, proxy_image = image_names(config)
         for name, tag in ((proxy, proxy_image), (dev, dev_image)):
@@ -1243,17 +1260,17 @@ def destination_text(mode, filename, domains=()):
 
 def configure_local_gateway(config, value, rules):
     config['local_model_ports'] = value or None
-    from . import voice_input
-    voice_port = voice_input.port(config)
-    config['local_model_gateway'] = bool(value or voice_port)
-    if not config['local_model_gateway']:
+    required = local_gateway_rules(config)
+    config['local_model_gateway'] = bool(required)
+    if not required:
         return
-    if config['engine'] != 'podman' or network_mode(config) != 'allowlist':
-        raise ValueError('Host-local models require rootless Podman with restricted networking')
-    allowed = set(rules)
-    for port in sorted(set(local_model_ports(value) if value else []) | ({voice_port} if voice_port else set())):
-        if ('local-model.internal', port) not in allowed:
-            raise ValueError(f'Add local-model.internal:{port} to the allowlist')
+    if config['engine'] != 'podman':
+        raise ValueError('Host-local models require rootless Podman')
+    if network_mode(config) == 'allowlist':
+        allowed = set(rules)
+        for host, port in required:
+            if (host, port) not in allowed:
+                raise ValueError(f'Add {host}:{port} to the allowlist')
 
 
 def config_revision(config):

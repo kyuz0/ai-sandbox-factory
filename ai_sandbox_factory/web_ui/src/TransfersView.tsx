@@ -465,7 +465,7 @@ export function TransfersView({
 				<>
 					<fieldset className="transfer-panel" disabled={disabled}>
 						<label className="transfer-field">
-							Action
+							<span>Action</span>
 							<select
 								value={values.action}
 								onChange={(e) =>
@@ -507,7 +507,7 @@ export function TransfersView({
 							</div>
 							{values.action !== "import-chats" && (
 								<label className="transfer-field">
-									Backup filename
+									<span>Backup filename</span>
 									<input
 										value={values.filename}
 										onChange={(e) =>

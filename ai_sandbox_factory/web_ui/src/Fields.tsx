@@ -458,7 +458,7 @@ export function ControlFields({
 			}
 			return true;
 		});
-	const fields = (items: Field[]) =>
+	const renderFields = (items: Field[]) =>
 		visibleFields(items).map((field) => (
 			<Fragment key={field.key}>
 				<FieldInput
@@ -471,12 +471,6 @@ export function ControlFields({
 					values={values}
 					onChange={(value) => onChange(control.id, field.key, value)}
 				/>
-				{field.key === "voice_input_model" && values.voice_input ? (
-					<SpeechModels
-						values={values}
-						onSelect={(id) => onChange(control.id, field.key, id)}
-					/>
-				) : null}
 				{field.key === "knowledge_embedding_model" &&
 				values.knowledge_embedding === "endpoint" &&
 				control.embedding_providers?.includes(
@@ -527,6 +521,40 @@ export function ControlFields({
 				) : null}
 			</Fragment>
 		));
+	const fields = (items: Field[]) => {
+		if (!items.some((field) => field.key === "voice_input"))
+			return renderFields(items);
+		const speech = items.filter((field) => field.depends === "voice_input");
+		return (
+			<>
+				{renderFields(items.filter((field) => field.depends !== "voice_input"))}
+				{values.voice_input ? (
+					<div className="voice-settings">
+						<div className="speech-endpoint">
+							{renderFields(
+								speech.filter(
+									(field) =>
+										field.key !== "voice_input_model" &&
+										field.key !== "voice_input_language",
+								),
+							)}
+						</div>
+						<SpeechModels
+							values={values}
+							onSelect={(id) => onChange(control.id, "voice_input_model", id)}
+						>
+							{renderFields(
+								speech.filter((field) => field.key === "voice_input_model"),
+							)}
+						</SpeechModels>
+						{renderFields(
+							speech.filter((field) => field.key === "voice_input_language"),
+						)}
+					</div>
+				) : null}
+			</>
+		);
+	};
 	if (
 		control.id === "advisors" &&
 		!sandbox &&

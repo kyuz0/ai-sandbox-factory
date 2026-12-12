@@ -113,7 +113,7 @@ provider or both.
 
 - **Local server** — Start your server and enter its port in **Local model ports**.
   Separate multiple ports with commas, for example `8000,8081`. Leave **No API key**
-  selected unless the server requires one. Use **Restricted** networking.
+  selected unless the server requires one. Both network modes support local servers.
   Factory looks for models when it creates the sandbox.
 - **Hosted provider** — Choose **Add hosted provider…**, find your provider and
   add it. Enter its connection details in the form that opens.
@@ -464,7 +464,7 @@ ports or ranges. The change joins edits from other settings areas in one review
 and Apply. Factory includes the local provider and required gateway destinations
 while keeping other network rules. Leave the ports empty to turn off local chat
 discovery. Voice input has its own service setting. Host-local connections require
-rootless Podman with Restricted networking.
+rootless Podman and work in both network modes.
 
 **Provider plugins** lists installed packages and the versions already applied to
 this sandbox. Enable or disable a plugin and edit its public settings alongside

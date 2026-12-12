@@ -20,7 +20,7 @@ from manager_geometry import expand_creation_sections
 from ai_sandbox_factory import manager, manager_application, operations, sandbox
 
 
-def check(output):
+def check(output, unrestricted=False):
     if PRIVATE:
         runner = ROOT / 'ai_sandbox_factory/providers/provider-runner.mjs'
         assert Path(sandbox.__file__).resolve().parent == runner.parent.parent
@@ -55,6 +55,14 @@ def check(output):
             ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         root = Path(temporary)
         state_root, workspace = root / 'state', root / 'project'
+        def check_network(config):
+            assert config['network'] == ('unrestricted' if unrestricted else 'allowlist')
+            if unrestricted:
+                assert not (state_root / name / 'allowlist.txt').read_text().strip()
+                workspace_info = sandbox.inspect(config, sandbox.names(config)[0])
+                assert workspace_info['HostConfig']['NetworkMode'] == 'bridge'
+                assert all(m['Destination'] != '/run/egress' for m in workspace_info['Mounts'])
+
         workspace.mkdir()
         sentinel = workspace / 'user.txt'
         sentinel.write_text('Keep this project.')
@@ -97,15 +105,15 @@ def check(output):
                     page.get_by_label('Browser tools', exact=True).uncheck()
                     network = page.get_by_label('Network mode', exact=True)
                     network.select_option('unrestricted')
-                    fix = page.get_by_role('button', name='Use Restricted networking', exact=True)
-                    expect(fix).to_be_visible()
-                    expect(network).to_have_value('unrestricted')
-                    fix.click()
-                    expect(network).to_have_value('allowlist')
+                    expect(page.get_by_role('button', name='Use Restricted networking')).to_have_count(0)
+                    if not unrestricted:
+                        network.select_option('allowlist')
+                    expect(network).to_have_value('unrestricted' if unrestricted else 'allowlist')
                     expect(page.get_by_label('Local model ports', exact=True)).to_have_value(str(server.server_port))
                     page.get_by_role('button', name='Review sandbox', exact=True).click()
                     expect(page.get_by_role('heading', name='Review new sandbox', exact=True)).to_be_visible()
-                    expect(page.get_by_text(f'local-model.internal:{server.server_port}', exact=False)).to_be_visible()
+                    if not unrestricted:
+                        expect(page.get_by_text(f'local-model.internal:{server.server_port}', exact=False)).to_be_visible()
                     with page.expect_response(lambda response: response.url.endswith('/api/creation/apply')) as creation_reply:
                         page.get_by_role('button', name='Create and start sandbox', exact=True).click()
                     assert creation_reply.value.status == 200, creation_reply.value.text()
@@ -119,6 +127,7 @@ def check(output):
                     finally:
                         app.close()
                     config = json.loads((state_root / name / 'config.json').read_text())
+                    check_network(config)
                     service = operations.Service(state_root)
                     try:
                         catalogue = service.local_models(name)
@@ -195,6 +204,7 @@ def check(output):
                             app.close()
                         return job
                     jobs = [complete()]
+                    check_network(config)
                     service = operations.Service(state_root)
                     try:
                         assert service.current_model(name)['model'] == 'factory-fixture-one'
@@ -204,6 +214,7 @@ def check(output):
                     open_models()
                     page.get_by_role('radio', name=re.compile('factory-fixture-two')).check()
                     jobs.append(complete())
+                    check_network(config)
                     service = operations.Service(state_root)
                     try:
                         assert service.current_model(name)['model'] == 'factory-fixture-two'
@@ -245,7 +256,8 @@ def check(output):
                     assert stopped and not stopped['State']['Running'], 'Model catalogue silently started the stopped sandbox'
                     assert not errors, errors
                     assert not any(method == 'POST' for method, _ in requests), requests
-                    report.write_text(json.dumps({'status': 'passed', 'flows': ['New with reviewed host-local ports and required gateway destination',
+                    report.write_text(json.dumps({'status': 'passed', 'network': config['network'],
+                        'flows': ['New with reviewed host-local ports and selected network mode',
                         'real local metadata discovery', 'Open loads the editor workbench', 'forced old/new catalogue consumers', 'saved model draft across navigation',
                         'two default-model selections through actual Pi', 'explicit catalogue refresh', 'reviewer uses current chat model',
                         'narrow models layout', 'offline diagnostic preserves stopped container'],
@@ -269,4 +281,6 @@ def check(output):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', required=True, type=Path)
-    check(parser.parse_args().output.resolve())
+    parser.add_argument('--unrestricted', action='store_true')
+    args = parser.parse_args()
+    check(args.output.resolve(), args.unrestricted)

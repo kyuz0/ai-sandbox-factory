@@ -134,7 +134,7 @@ def preset(profile, defaults, profile_defaults=None):
     if 'subagents' in profile_defaults:
         value['subagents'] = profile_defaults['subagents']
     rules = [f'local-model.internal:{p}' for p in sandbox.local_model_ports(value['local_model_ports'])] if value.get('local_model_ports') else []
-    value['allowlist'] = '\n'.join(rules)
+    value['allowlist'] = '\n'.join(rules) if value['network'] == 'allowlist' else ''
     return value
 
 
@@ -342,14 +342,14 @@ class Service:
         with operation_locks.sandbox(name, 'start'):
             config = self.config(name)
             dev, proxy = sandbox.names(config)[:2]
-            restricted = sandbox.network_mode(config) == 'allowlist'
-            required = [dev, proxy] if restricted else [dev]
+            gateway = sandbox.needs_gateway(config)
+            required = [dev, proxy] if gateway else [dev]
             # Existing containers can resume even after their original image tags are removed.
             if any(sandbox.inspect(config, container) is None for container in required):
                 needs_build = 'image_refs' in config and 'workspace' not in config['image_refs']
                 if not needs_build:
                     images = sandbox.image_names(config)
-                    needed = images if restricted else images[:1]
+                    needed = images if gateway else images[:1]
                     needs_build = any(subprocess.run([config['engine'], 'image', 'inspect', image],
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode for image in needed)
                 if needs_build:

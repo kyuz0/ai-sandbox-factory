@@ -13,6 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import uvicorn
+from manager_geometry import assert_confirmation_spacing
 from ai_sandbox_factory import manager_connections, manager_http, manager_lifecycle, provider_credentials
 from test_manager_provider_keys import ProviderKeys
 
@@ -84,6 +85,7 @@ def check(output):
                         before = app.draft(draft_id)
                         page.get_by_role('button', name='Forget Existing key…', exact=True).click()
                         expect(page.get_by_text('Only the saved workstation key is removed.', exact=False)).to_be_visible()
+                        assert_confirmation_spacing(page, page.get_by_label('Type Existing key to forget this saved workstation key', exact=True))
                         page.get_by_label('Type Existing key to forget this saved workstation key', exact=True).fill('Existing key')
                         page.set_viewport_size({'width': 390, 'height': 844})
                         assert page.evaluate('() => document.documentElement.scrollWidth <= innerWidth')
@@ -138,6 +140,7 @@ def check(output):
                         open_keys()
                         page.get_by_label('Model provider', exact=True).select_option('fixture-plugin')
                         page.get_by_role('button', name='Review disconnection', exact=True).click()
+                        assert_confirmation_spacing(page, page.get_by_label('Type fixture-plugin to disconnect this sandbox’s assigned key', exact=True))
                         page.get_by_label('Type fixture-plugin to disconnect this sandbox’s assigned key', exact=True).fill('fixture-plugin')
                         submit('Disconnect key')
                         assert 'fixture-plugin' not in fixture.runtime

@@ -79,9 +79,18 @@ class VoiceInput(unittest.TestCase):
                 options({'voice_input': True, 'voice_input_port': value, 'voice_input_model': 'model'})
         with self.assertRaisesRegex(ValueError, 'speech-to-text model ID'):
             options({'voice_input': True, 'voice_input_port': '8081'})
+
+    def test_unrestricted_gateway_only_proxies_the_selected_local_services(self):
         config = self.config(network='unrestricted')
-        with self.assertRaisesRegex(ValueError, 'restricted networking'):
-            sandbox.configure_local_gateway(config, None, [('local-model.internal', 8081)])
+        sandbox.configure_local_gateway(config, None, [])
+        self.assertTrue(sandbox.needs_gateway(config))
+        self.assertEqual(sandbox.local_gateway_rules(config), [('local-model.internal', 8081)])
+        sandbox.configure_local_gateway(config, '8081,8000', [])
+        self.assertEqual(sandbox.network_policy(config, [('ignored.example', 443)]),
+                         sandbox.squid_config([('local-model.internal', 8000), ('local-model.internal', 8081)]))
+        config['options']['voice_input'] = False
+        sandbox.configure_local_gateway(config, None, [])
+        self.assertFalse(sandbox.needs_gateway(config))
 
     def test_both_user_interfaces_expose_the_same_voice_choices(self):
         fields = settings_controls.groups(self.config())['models'][1]

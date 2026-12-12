@@ -4,9 +4,6 @@
 .job-tools label:has(select) {
 	width: min(100%, 12rem);
 }
-.job-tools select {
-	margin-top: 6px;
-}
 .job-count {
 	font-size: 14px;
 	color: var(--brand-text-soft);
