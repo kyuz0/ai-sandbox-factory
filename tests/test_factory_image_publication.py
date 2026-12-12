@@ -236,12 +236,13 @@ class PrebuiltFixtureIdentity(unittest.TestCase):
                     patch.object(sandbox, 'choose_engine', return_value='podman'), \
                     patch.object(sandbox.host_platform, 'check_engine', return_value=None), \
                     patch.object(creation, 'resource_conflicts'), \
-                    patch.object(sandbox, 'run', return_value=subprocess.CompletedProcess([], 0, 'true\n')) as engine, \
+                    patch.object(sandbox.host_platform, 'is_mac', return_value=False), \
+                    patch.object(sandbox.host_platform, 'check_local_engine', autospec=True) as engine, \
                     redirect_stdout(io.StringIO()):
                 config = integration.build_configuration(root)
             self.assertEqual((config['uid'], config['gid']), (1000, 1000))
             self.assertEqual(config['image_refs'], {})
-            engine.assert_called_once_with(['podman', 'info', '--format', '{{.Host.Security.Rootless}}'], capture=True)
+            engine.assert_called_once_with('podman')
             published = publisher.public_config()
             for role in ('pi-common', 'pi-stock', 'ssh', 'native-common'):
                 with self.subTest(role=role):

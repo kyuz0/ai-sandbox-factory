@@ -28,9 +28,44 @@ PLATFORM = 'linux/amd64'
 REPOSITORY = 'docker.io/kyuz0/ai-sandbox-factory-'
 DIGEST = r'sha256:[0-9a-f]{64}'
 NATIVE_VERSION = ('/usr/local/bin/factory-agent', '--version')
+
+# Run the shipped gateway with a deny-all policy. A version check alone cannot
+# detect failures opening logs or binding the client socket after dropping uid.
+GATEWAY_CHECK = r"""
+from pathlib import Path
+import socket, subprocess, sys, time
+
+Path('/run/egress').mkdir(exist_ok=True)
+Path('/etc/squid/sandbox.conf').write_text(sys.argv[1])
+process = subprocess.Popen(['/usr/bin/tini', '-s', '--', '/usr/local/bin/proxy-entrypoint'])
+try:
+    deadline = time.monotonic() + 30
+    while True:
+        if process.poll() is not None:
+            sys.exit(f'Gateway exited during startup with status {process.returncode}')
+        try:
+            with socket.socket(socket.AF_UNIX) as client:
+                client.settimeout(3)
+                client.connect('/run/egress/proxy.sock')
+                client.sendall(b'GET http://example.invalid/ HTTP/1.0\r\nHost: example.invalid\r\n\r\n')
+                status = client.makefile('rb').readline(256)
+                if status:
+                    if status.split()[1:2] != [b'403']:
+                        sys.exit(f'Expected denied gateway request, got {status!r}')
+                    break
+        except OSError:
+            pass  # The socket may exist before Squid has begun accepting requests.
+        if time.monotonic() >= deadline:
+            sys.exit('Gateway did not answer on its Unix socket')
+        time.sleep(0.25)
+finally:
+    process.terminate()
+    process.wait(timeout=10)
+"""
 # Each command runs in its own disposable container, with networking disabled.
 SMOKE = {
-    'gateway': [('squid', '-v'), ('bash', '-n', '/usr/local/bin/proxy-entrypoint')],
+    'gateway': [('squid', '-v'), ('bash', '-n', '/usr/local/bin/proxy-entrypoint'),
+                ('python3', '-c', GATEWAY_CHECK, sandbox.squid_config([]))],
     'pi-common': [('pi', '--version'), ('python3', '/opt/cli-tools/check.py'),
                   ('python3', '/opt/document-tools/check.py')],
     'pi-stock': [

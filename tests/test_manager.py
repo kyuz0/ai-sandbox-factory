@@ -186,6 +186,19 @@ class ManagerTests(ManagerFixture, unittest.TestCase):
         self.assertEqual(result['setup_issues'], ['Run: podman machine start.'])
         check.assert_called_once_with()
 
+    def test_polling_reuses_setup_check_until_explicit_refresh(self):
+        from ai_sandbox_factory import host_platform
+        with patch.object(self.app.service, 'inventory', return_value=[]), \
+                patch.object(host_platform, 'setup_platform', return_value='windows'), \
+                patch.object(host_platform, 'setup_issues', side_effect=[['Install Podman'], []]) as probe:
+            initial = self.app.inventory()
+            self.assertEqual(initial['setup_platform'], 'windows')
+            self.assertEqual(initial['setup_issues'], ['Install Podman'])
+            self.assertEqual(self.app.inventory(polling=True)['setup_issues'], initial['setup_issues'])
+            self.assertEqual(self.app.inventory()['setup_issues'], [])
+            self.assertEqual(self.app.inventory(polling=True)['setup_issues'], [])
+            self.assertEqual(probe.call_count, 2)
+
     def test_inventory_marks_owned_client_lookup_busy_without_reading_unowned_settings(self):
         from ai_sandbox_factory import editor_settings, manager_creation_cleanup
         entered, release = threading.Event(), threading.Event()
@@ -739,6 +752,24 @@ class ManagerHTTP(ManagerFixture, unittest.IsolatedAsyncioTestCase):
         response = await self.client.post('/api/drafts/' + body['id'] + '/discard', json={'revision': 1}, headers=headers)
         self.assertEqual(response.status_code, 200)
         self.assertEqual((await self.client.get('/api/drafts/' + body['id'], headers=headers)).status_code, 409)
+
+    async def test_manual_check_behind_poll_refreshes_setup(self):
+        started, release = threading.Event(), threading.Event()
+        def produce(*, polling=False):
+            if polling:
+                started.set()
+                release.wait()
+            return {'setup_issues': ['old'] if polling else []}
+        with patch.object(self.app, 'inventory', side_effect=produce):
+            poll = asyncio.create_task(self.http.inventory(polling=True))
+            try:
+                self.assertTrue(await asyncio.to_thread(started.wait, 5))
+                check = asyncio.create_task(self.http.inventory())
+                await asyncio.sleep(0)
+            finally:
+                release.set()
+                await poll
+            self.assertEqual((await check)['setup_issues'], [])
 
     async def test_concurrent_inventory_reads_share_owned_producer(self):
         started, release = threading.Event(), threading.Event()

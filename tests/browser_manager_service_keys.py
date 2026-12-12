@@ -143,7 +143,9 @@ def check(output, *, review_layout=False):
                 def refresh_status(text):
                     expect(page.get_by_role('tabpanel').get_by_role('status')).to_contain_text(text,timeout=30000)
                 if review_layout:
-                    expect(page.locator('.prototype-note')).to_be_visible()
+                    expect(page.get_by_text('Local computer', exact=True)).to_be_visible()
+                    expect(page.get_by_text('Prototype', exact=True)).to_have_count(0)
+                    expect(page.get_by_text('Development preview', exact=False)).to_have_count(0)
                 settings()
                 if review_layout:
                     expect(page.locator('.prototype-note')).to_have_count(0)

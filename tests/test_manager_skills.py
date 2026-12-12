@@ -63,6 +63,42 @@ class Skills(unittest.TestCase):
         return self.values(action='install', source=discovery['source'], ref=discovery['ref'],
             discovery=discovery['id'], selected=selected or [row['id'] for row in discovery['rows'] if not row.get('error')])
 
+    def test_settings_source_uses_the_confirmed_discovery_with_other_settings(self):
+        from test_manager import ManagerTests, write_json
+        fixture = ManagerTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        state = self.root / 'state/example'
+        state.mkdir()
+        write_json(state / 'config.json', fixture.config)
+        (state / 'allowlist.txt').write_text('example.test:443\n')
+        result, job = self.discover()
+        candidate = next(row for row in result['rows'] if row['name'] == 'first')
+        values = dict(source=str(self.source), discovery=job['id'], selected=[candidate['id']])
+        sections = [{'section': 'skills-source', 'values': values},
+                    {'section': 'resources', 'values': {'memory': '6g'}}]
+        body = {'instance': self.app.instance(state), 'sections': sections}
+        draft = self.app.save_draft('example', dict(body, id=secrets.token_hex(16), revision=0))
+        self.assertEqual(self.app.draft(draft['id'])['sections'], sections)
+        review = self.app.preview('example', body, self.session)
+        plan = self.app.store.get('reviews', review['id'])['plan']
+        self.assertEqual(plan['changes']['memory'], '6g')
+        self.assertEqual(plan['skill_import']['rows'], [candidate])
+        cleared = self.app.preview('example', {**body, 'sections': [
+            {'section': 'skills-source', 'values': {'source': '', 'ref': ''}}, sections[1]]}, self.session)
+        cleared_plan = self.app.store.get('reviews', cleared['id'])['plan']
+        self.assertEqual(cleared_plan['changes']['memory'], '6g')
+        self.assertFalse(cleared_plan.get('skill_import'))
+        self.assertFalse(skill_library.entries())
+        for invalid in (dict(source='different'), dict(selected=['a' * 24]),
+                        dict(selected=[]), dict(discovery=secrets.token_hex(16))):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.app.preview('example', {**body, 'sections': [
+                    {'section': 'skills-source', 'values': {**values, **invalid}}]}, self.session)
+        with self.assertRaises(ValueError):
+            self.app.save_draft('example', dict(body, id=secrets.token_hex(16), revision=0,
+                sections=[{'section': 'skills-source', 'values': {'source': 'https://name:secret@example.org/repo'}}]))
+
     def test_discover_select_install_update_remove_keep_exact_sources_snapshots_and_drafts(self):
         discovery, found = self.discover()
         self.assertEqual(len(discovery['rows']), 3)

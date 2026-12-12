@@ -23,7 +23,7 @@ interface Maintenance extends Runtime {
 		effects?: string[];
 	};
 }
-type TerminalAction = "open-cli" | "saved-cli" | "shell";
+type TerminalAction = "open-cli" | "saved-cli" | "shell" | "primary-login";
 interface Handoff {
 	title: string;
 	explanation: string;

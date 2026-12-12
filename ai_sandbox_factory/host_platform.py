@@ -278,28 +278,70 @@ def control_path(state):
     return root / (name + '.sock')
 
 
+def setup_platform():
+    return 'macos' if is_mac() else 'windows' if is_wsl() else 'linux'
+
+
+def _install(package):
+    if is_mac():
+        prefix = 'Run ' if shutil.which('brew') else 'Install Homebrew from https://brew.sh, then run '
+        return prefix + 'brew install ' + package
+    try:
+        release = platform.freedesktop_os_release()
+    except OSError:
+        release = {}
+    family = {release.get('ID'), *release.get('ID_LIKE', '').split()}
+    if family & {'ubuntu', 'debian'}:
+        if package == 'podman':
+            if release.get('ID') == 'ubuntu' and release.get('VERSION_ID') in ('20.04', '22.04'):
+                if is_wsl():
+                    return 'use Ubuntu 26.04 on WSL2. In PowerShell, run wsl --install -d Ubuntu-26.04'
+                return 'use Ubuntu 24.04 or later for Podman 4.3+'
+            package = 'podman uidmap passt'
+        return 'run sudo apt update && sudo apt install ' + package
+    if family & {'fedora', 'rhel', 'centos'}:
+        return 'run sudo dnf install ' + ('shadow-utils' if package == 'uidmap' else package)
+    if 'arch' in family:
+        return 'run sudo pacman -S ' + ('shadow' if package == 'uidmap' else package)
+    if family & {'suse', 'opensuse'}:
+        return 'run sudo zypper install ' + ('shadow' if package == 'uidmap' else package)
+    return 'install ' + package + ' with your package manager'
+
+
+def _check_platform():
+    if is_mac():
+        release, _, architecture = platform.mac_ver()
+        if architecture == 'x86_64':
+            # An Intel Python under Rosetta can still run on Apple Silicon.
+            try:
+                arm = subprocess.run(['/usr/sbin/sysctl', '-n', 'hw.optional.arm64'],
+                                     stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+            except (OSError, subprocess.SubprocessError):
+                arm = None
+            if arm is not None and arm.returncode == 0 and arm.stdout.strip() == '0':
+                raise ValueError('This Mac has an Intel processor. Use an Apple Silicon Mac with macOS 15 or later.')
+        if release and release.split('.')[0].isdigit() and int(release.split('.')[0]) < 15:
+            raise ValueError(f'You have macOS {release}. Update to macOS 15 or later on Apple Silicon.')
+    elif is_wsl() and platform.release().lower().endswith('-microsoft'):
+        raise ValueError('Factory needs WSL2. In PowerShell, run wsl -l -v, then wsl --set-version NAME 2 '
+                         'using your Ubuntu distribution name.')
+
+
 def find_engine(requested):
     if requested not in ('auto', 'podman', 'docker'):
         raise ValueError('Choose Automatic, Podman, or Docker as the container engine.')
+    _check_platform()
+    if is_mac() and requested == 'docker':
+        raise ValueError('On macOS, select Podman in Defaults.')
+    if requested != 'docker' and shutil.which('podman'):
+        return 'podman'
+    if not is_mac() and requested != 'podman' and shutil.which('docker'):
+        return 'docker'
+    if requested == 'docker':
+        raise ValueError('Docker was not found. Start Docker or select Podman in Defaults.')
     if is_mac():
-        if requested == 'docker':
-            raise ValueError('On macOS, use rootless Podman Machine.')
-        if shutil.which('podman'):
-            return 'podman'
-        homebrew = '' if shutil.which('brew') else 'Install Homebrew from https://brew.sh, then '
-        raise ValueError('Podman was not found. ' + homebrew + 'run: brew install podman.')
-    if requested == 'auto':
-        for engine in ('podman', 'docker'):
-            if shutil.which(engine):
-                return engine
-        raise ValueError('No container engine was found. Install rootless Podman, or install Docker for Pi CLI.')
-    if shutil.which(requested):
-        return requested
-    if requested == 'podman':
-        if shutil.which('docker'):
-            raise ValueError('Podman was not found. Install rootless Podman, or select Docker for Pi CLI.')
-        raise ValueError('Podman was not found. Install rootless Podman.')
-    raise ValueError('Docker was not found. Install Docker or select Podman as the container engine.')
+        raise ValueError('Podman was not found. ' + _install('podman'))
+    raise ValueError('Podman was not found. Install rootless Podman — ' + _install('podman'))
 
 
 def _mac_podman_json(arguments, advice):
@@ -318,23 +360,79 @@ def _mac_podman_json(arguments, advice):
         raise ValueError('Podman returned an unreadable reply. ' + advice) from error
 
 
-def setup_issues(requested='auto'):
-    """Read-only setup guidance shared by the launchers and their setup check."""
-    issues = []
+def _validate_podman(info, *, machine):
+    from packaging.version import InvalidVersion, Version
     try:
-        engine = find_engine(requested)
+        rootless = info['host']['security']['rootless']
+        version = Version(info['version']['Version'])
+        if not isinstance(rootless, bool):
+            raise TypeError
+    except (KeyError, TypeError, InvalidVersion) as error:
+        raise ValueError('Cannot read the Podman version or rootless status. Check podman info.') from error
+    if not rootless:
+        if machine:
+            raise ValueError('Use rootless Podman Machine. Run podman machine set --rootful=false')
+        raise ValueError('Factory needs rootless Podman. Run Factory as your regular user without sudo.')
+    # Remote build contexts on Mac and --userns=keep-id:uid=...,gid=... on Linux.
+    minimum = '5.6' if machine else '4.3'
+    if version < Version(minimum):
+        if machine:
+            raise ValueError(f'Podman Machine {version} is too old. Update Podman and its machine to {minimum} or newer.')
+        raise ValueError(f'Podman {version} is too old. For {minimum} or newer, ' + _install('podman'))
+    if machine:
+        return
+    mappings = info['host'].get('idMappings') or {}
+    if not isinstance(mappings, dict):
+        raise ValueError('Cannot read Podman user mappings. Check podman info.')
+    for key in ('uidmap', 'gidmap'):
+        rows = mappings.get(key)
+        if isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict) and rows[0].get('size') == 1:
+            raise ValueError('Podman has no subordinate user or group IDs. Ask your administrator to assign '
+                             'ranges in /etc/subuid and /etc/subgid before starting a sandbox.')
+
+
+def check_local_engine(engine):
+    """Check the selected engine without creating a container or consuming command input."""
+    try:
+        result = subprocess.run([engine, 'info', '--format', 'json' if engine == 'podman' else '{{json .ServerVersion}}'],
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError(f'Cannot reach {engine.title()}. Check it with {engine} info.') from error
+    if engine == 'docker':
+        if result.returncode or not result.stdout.strip():
+            raise ValueError('Cannot connect to Docker. Start Docker, then run docker info.')
+        return
+    if result.returncode:
+        diagnostic = result.stderr.lower()
+        if ('newuidmap' in diagnostic or 'newgidmap' in diagnostic) and any(
+                phrase in diagnostic for phrase in ('not found', 'no such file', 'cannot find')):
+            raise ValueError('Podman needs user mapping tools. To install them, ' + _install('uidmap'))
+        if 'no space left on device' in diagnostic:
+            raise ValueError('Podman is out of disk space. Free space on the drive holding your containers.')
+        raise ValueError('Podman could not start. Run podman info as your regular user to see why.')
+    try:
+        info = json.loads(result.stdout)
     except ValueError as error:
-        issues.append(str(error))
-    else:
+        raise ValueError('Cannot read the Podman version or rootless status. Check podman info.') from error
+    _validate_podman(info, machine=False)
+
+
+def setup_issues(requested=None):
+    """Show the next actionable setup step, leaving feature checks to their owners."""
+    try:
+        if requested is None:
+            from .operations import load_defaults
+            requested = load_defaults()['engine']
+        engine = find_engine(requested)
         if is_mac():
-            try:
-                check_engine(engine)
-            except (OSError, ValueError, subprocess.SubprocessError) as error:
-                issues.append(str(error))
-    if not shutil.which('git'):
-        issues.append('Git was not found. Run: brew install git.' if is_mac()
-                      else 'Git was not found. Install Git to use Git repositories.')
-    return issues
+            check_engine(engine)
+        else:
+            check_local_engine(engine)
+        if not shutil.which('git'):
+            return [('Git was not found. ' if is_mac() else 'Install Git — ') + _install('git')]
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        return [str(error)]
+    return []
 
 
 def check_engine(engine, expected=None, *, full=True):
@@ -347,6 +445,9 @@ def check_engine(engine, expected=None, *, full=True):
         raise ValueError('Use a local Podman Machine connection, without CONTAINER_HOST.')
     connections = _mac_podman_json(['system', 'connection', 'list', '--format', 'json'],
         'Cannot read Podman connections. Check them with: podman system connection list.')
+    if not isinstance(connections, list) or any(not isinstance(row, dict) or not isinstance(row.get('Name'), str)
+                                                or not isinstance(row.get('URI'), str) for row in connections):
+        raise ValueError('Cannot read Podman connections. Check podman system connection list.')
     selected = os.environ.get('CONTAINER_CONNECTION')
     connection = next((c for c in connections if c['Name'] == selected), None) if selected else next((c for c in connections if c.get('Default')), None)
     uri = connection.get('URI', '') if connection else ''
@@ -364,12 +465,7 @@ def check_engine(engine, expected=None, *, full=True):
         return uri
     info = _mac_podman_json(['info', '--format', 'json'],
         'Cannot connect to Podman Machine. Run: podman machine start.')
-    if not info['host']['security']['rootless']:
-        raise ValueError('Use rootless Podman Machine: podman machine set --rootful=false')
-    from packaging.version import Version
-    version = Version(info['version']['Version'])
-    if version < Version('5.6'):
-        raise ValueError('Podman Machine 5.6 or newer is required for additional build contexts. Update Podman and its machine.')
+    _validate_podman(info, machine=True)
     return uri
 
 
@@ -387,15 +483,13 @@ def check_model_gateway(config):
     if (is_mac() or config.get('engine') != 'podman'
             or not config.get('local_model_gateway')):
         return
-    advice = ('Local models on Linux require pasta --map-host-loopback support '
-              '(passt 2024_08_21.1d6142f or newer, or a distro backport). '
-              'Upgrade the passt package, or disable "Connect to models on this host" '
-              'when using OpenRouter or another hosted provider.')
+    advice = ('Upgrade the passt package (2024_08_21.1d6142f or newer, or a backport) '
+              'or disable "Connect to models on this computer" for hosted models.')
     # Prefer Podman's selected helper, which may differ from PATH.
     executable = None
     try:
         result = subprocess.run(['podman', 'info', '--format', '{{json .Host.Pasta}}'],
-                                capture_output=True, text=True, timeout=15)
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
         if result.returncode == 0:
             info = json.loads(result.stdout)
             if isinstance(info, dict):
@@ -404,9 +498,9 @@ def check_model_gateway(config):
         pass
     executable = executable or shutil.which('pasta')
     if not executable:
-        raise ValueError('pasta was not found. ' + advice)
+        raise ValueError('pasta was not found. For local models, ' + _install('passt'))
     try:
-        result = subprocess.run([executable, '--help'], capture_output=True,
+        result = subprocess.run([executable, '--help'], stdin=subprocess.DEVNULL, capture_output=True,
                                 text=True, timeout=5)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise ValueError('Could not check pasta at ' + executable + '. ' + advice) from error

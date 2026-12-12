@@ -12,6 +12,7 @@ export type LifecycleAction =
 	| "open-browser"
 	| "rebuild"
 	| "container-updates"
+	| "primary-import"
 	| "stop-editor";
 interface Review {
 	id: string;

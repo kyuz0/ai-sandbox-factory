@@ -187,11 +187,6 @@
 	border-top: 1px solid #34383d;
 	font-size: 14px;
 }
-:where(.connection small) {
-	display: block;
-	color: #a7adb4;
-	font-size: 12px;
-}
 :where(.connection-dot) {
 	background: #6ac575;
 	width: 7px;
@@ -360,18 +355,6 @@
 	border: 0;
 	color: #f7cd7d;
 	min-height: 38px;
-}
-:where(.prototype-note) {
-	margin-top: 48px;
-	color: #a7adb4;
-	font-size: 14px;
-	display: flex;
-	gap: 10px;
-	align-items: start;
-}
-:where(.prototype-note svg) {
-	flex: 0 0 auto;
-	margin-top: 2px;
 }
 :where(.empty-section) {
 	margin-top: 30px;
@@ -1856,22 +1839,22 @@
 	border: 0;
 	background: transparent;
 }
-:where(.mac-setup-notice > strong, .mac-setup-notice .setup-issue) {
+:where(.host-setup-notice > strong, .host-setup-notice .setup-issue) {
 	flex-basis: 100%;
 	min-width: 0;
 	margin: 0;
 	overflow-wrap: anywhere;
 }
-:where(.mac-setup-notice p) {
+:where(.host-setup-notice p) {
 	margin: 0;
 }
-:where(.mac-setup-notice pre) {
+:where(.host-setup-notice pre) {
 	max-height: 160px;
 	overflow: auto;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
-:where(.mac-setup-notice .buttons) {
+:where(.host-setup-notice .buttons) {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;

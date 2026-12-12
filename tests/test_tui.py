@@ -385,7 +385,7 @@ class TUITests(unittest.TestCase):
                     warning = app.query_one('#startup-dependencies')
                     self.assertTrue(warning.display)
                     self.assertIn('Install rootless Podman', str(warning.render()))
-                    self.assertIn('Install Git', str(warning.render()))
+                    self.assertNotIn('Install Git', str(warning.render()))
                     self.assertLessEqual(app.query_one('#more').region.bottom, size[1] - 1)
                     self.assertTrue(await pilot.click('#settings'))
                     await pilot.press('escape')
@@ -405,11 +405,16 @@ class TUITests(unittest.TestCase):
                     from ai_sandbox_factory.settings_transfer_ui import SettingsTransfer
                     self.assertIsInstance(app.screen, SettingsTransfer)
                     await pilot.press('escape')
-                    which.side_effect = None
-                    which.return_value = '/usr/bin/dependency'
-                    app.action_refresh_inventory()
-                    await self.ready(app, pilot)
-                    self.assertFalse(warning.display)
+                    with patch.object(host_platform, 'check_local_engine', autospec=True):
+                        which.side_effect = lambda name: None if name == 'git' else '/usr/bin/dependency'
+                        app.action_refresh_inventory()
+                        await app.workers.wait_for_complete()
+                        self.assertIn('Install Git', str(warning.render()))
+                        which.side_effect = None
+                        which.return_value = '/usr/bin/dependency'
+                        app.action_refresh_inventory()
+                        await app.workers.wait_for_complete()
+                        self.assertFalse(warning.display)
 
     async def test_mac_startup_shows_setup_commands_and_refresh_checks_again(self):
         from ai_sandbox_factory import host_platform

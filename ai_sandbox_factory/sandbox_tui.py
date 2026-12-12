@@ -5093,18 +5093,15 @@ class Cockpit(App):
         self.refresh_inventory()
 
     def check_dependencies(self):
-        if host_platform.is_mac():
-            self.check_mac_dependencies(self.defaults['engine'])
-        else:
-            self.show_dependencies(host_platform.setup_issues(self.defaults['engine']))
+        self.check_host_dependencies(self.defaults['engine'])
 
     @work(thread=True, exclusive=True, group='host-setup', exit_on_error=False)
-    def check_mac_dependencies(self, engine):
+    def check_host_dependencies(self, engine):
         worker = get_current_worker()
         issues = host_platform.setup_issues(engine)
-        self.call_from_thread(self.finish_mac_dependencies, worker, issues)
+        self.call_from_thread(self.finish_host_dependencies, worker, issues)
 
-    def finish_mac_dependencies(self, worker, issues):
+    def finish_host_dependencies(self, worker, issues):
         if not worker.is_cancelled and self.dashboard_live():
             self.show_dependencies(issues)
 

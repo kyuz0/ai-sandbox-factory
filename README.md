@@ -8,35 +8,31 @@ You can also use the selected agent’s CLI. FrostPi and Pi CLI use the same Pi 
 
 ![AI Sandbox Factory dashboard](docs/sandboxes.png)
 
-Your agent’s tools and project files are in the **Main agent sandbox**.
-Profiles can also add profile services, each in its own container.
-**Developer + PostgreSQL** adds a private database that the coding agent can
-administer over SSH. Its data is kept until you delete the sandbox. The agent
-can read its applied profile recipes separately from project files. See
-[profiles](docs/profiles.md#application-containers).
-
 ## Install
 
-Requires **rootless Podman**, **Python 3.11+**, **Git**, and **pipx**. Use WSL2
-on Windows or a rootless Podman Machine on macOS. Linux also supports Docker for
-Pi CLI. [Platform setup](docs/platforms.md)
+Choose your platform. Factory uses **Python 3.11+**, Git, pipx and rootless Podman.
 
-**On a Mac:** follow the [macOS setup guide](docs/platforms.md#macos) to install
-Homebrew, Podman and Factory. Run `ai-sandbox-factory doctor` to check your setup
-and see commands for anything missing. The managers also show Mac setup problems
-when you open them.
+- **[Mac setup](docs/platforms.md#macos)** — Apple Silicon, macOS 15 or later. Install Homebrew and start Podman Machine in Terminal.
+- **[Windows setup](docs/platforms.md#windows)** — Windows 11 with WSL2. Install and run Factory inside Ubuntu 26.04.
+- **[Linux setup](docs/platforms.md#linux)** — Install the tools with your package manager. Pi CLI also supports Docker on Linux.
+
+With the tools installed, run these commands in your terminal (Ubuntu on Windows).
 
 ```sh
 pipx ensurepath
 pipx install git+https://github.com/kyuz0/ai-sandbox-factory.git
-ai-sandbox-factory
 ```
+
+Open a new terminal and run `ai-sandbox-factory`. If a required tool is missing
+or incompatible, follow the setup message and choose **Refresh**. For a check
+without opening the manager, run `ai-sandbox-factory doctor`.
+
+<details>
+<summary>Upgrading from Pi Sandbox Factory or Python 3.10?</summary>
 
 If your current Factory installation uses Python 3.10, install Python 3.11 or newer
 and use its executable to reinstall Factory, for example
 `pipx reinstall --python python3.11 ai-sandbox-factory`.
-
-Open a new terminal if `ai-sandbox-factory` is not found.
 
 Previously installed Pi Sandbox Factory? Use **Upgrade now** or
 `pipx upgrade pi-sandbox-factory`, then run `pi-sandbox-factory`. Its migration
@@ -44,13 +40,22 @@ launcher asks before installing AI Sandbox Factory and moving your saved setup
 to the new folders. Project files and saved chats are kept. The old command
 continues to forward to the new application. [Migration details](docs/usage.md#upgrade-from-pi-sandbox-factory)
 
-A local native browser manager is also available as an [experimental prototype](docs/web-manager.md).
-It supports inventory, recoverable settings drafts, combined review and background
-settings Apply, model-request decisions, New and Copy, and reviewed Start, Stop,
-Open and Delete. It also configures hosted Pi model connections, reads model
-catalogues, reviews default chat and approval-model choices, and manages profile
-and provider packages in Library. Use the terminal
-manager for terminal clients and specialized setup.
+</details>
+
+## Web manager
+
+```sh
+ai-sandbox-factory --web-ui
+```
+
+Choose **New sandbox** to set up a project or **Open** to launch its saved client.
+Use **Settings** to change access, **Requests** to review what an agent needs
+and **Jobs** to check progress. The web and terminal managers share your sandboxes.
+
+![Web manager with running and stopped sandboxes and their Open, Start, Stop and Settings controls](docs/web-manager.png)
+
+Choose **Browser editor** as your client
+to edit files, chat and use the terminal in VS Code. [Web manager guide](docs/web-manager.md)
 
 ## Create a sandbox
 
@@ -60,6 +65,13 @@ manager for terminal clients and specialized setup.
    - **Codex, Claude Code or Antigravity** — **Copy sign-in from this computer** is selected by default where supported. Choose **Sign in inside the sandbox** if you want a fresh login. [Agent sign-in](docs/usage.md#choose-a-coding-agent)
 3. Open **Connectors** if your agent needs SSH, Git, AWS or an installed HTTPS service. Choose what this sandbox may use. You can make this choice later in **Settings → Connectors**. [Connector setup](docs/connectors.md)
 4. Choose **Create and start sandbox**. If you skipped model setup for Pi, choose **Open Model Providers** to configure it, or **Create without a model** to set it up later. Leave the option to open your agent checked if you want to begin working as soon as the sandbox is ready. If Pi asks you to choose a hosted model, select the model, choose **Use as default**, then **Continue**.
+
+Your agent’s tools and project files are in the **Main agent sandbox**.
+Profiles can also add profile services, each in its own container.
+**Developer + PostgreSQL** adds a private database that the coding agent can
+administer over SSH. Its data is kept until you delete the sandbox. The agent
+can read its applied profile recipes separately from project files. See
+[profiles](docs/profiles.md#application-containers).
 
 **Resources & environment → Image setup** chooses between tested prebuilt
 Factory images and local builds. Custom profile additions are built locally.

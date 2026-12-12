@@ -36,7 +36,7 @@ class PastaCompatibilityTests(unittest.TestCase):
                     subprocess.CompletedProcess([], 0, '--no-map-gw', '')]):
             with self.assertRaisesRegex(ValueError, '2024_08_21.1d6142f') as error:
                 host.check_model_gateway(self.config)
-            self.assertIn('disable "Connect to models on this host"', str(error.exception))
+            self.assertIn('disable "Connect to models on this computer"', str(error.exception))
             self.assertIn('Upgrade the passt package', str(error.exception))
 
     def test_missing_and_unreadable_helpers(self):

@@ -155,7 +155,16 @@ function scriptForParent(role) {
   }
 }
 
-export function subagentReply({ messages, tools, choice }) {
+// Each disposable server runs one case at a time. Keep the first model
+// request open until its sibling actually starts, regardless of launch order.
+const pairs = new Map([
+  ['BACKGROUND', ['ALPHA', 'BETA']],
+  ['PARALLEL', ['READ_ALPHA', 'READ_BETA']],
+]);
+let siblings;
+let waiting;
+
+export async function subagentReply({ messages, tools, choice }) {
   if (!tools.length) return reviewReply(messages);
   let role, child, start;
   for (let index = messages.length - 1; index >= 0; index--) {
@@ -220,6 +229,24 @@ export function subagentReply({ messages, tools, choice }) {
     const visible = ['read', 'write', 'edit', 'bash', 'bash_escalate', 'subagent', 'ask_user_question', 'schedule_prompt', 'fixture_echo', 'web_search', 'browser']
       .filter(name => tools.includes(name));
     console.log('SUBAGENT', actor, role, 'START', visible.join(','));
+    if (!child) {
+      siblings = pairs.get(role);
+    } else if (siblings?.includes(role)) {
+      if (waiting) {
+        if (waiting.role === role) return failure('duplicate worker start');
+        waiting.release(true);
+        waiting = siblings = undefined;
+      } else {
+        const started = await new Promise(resolve => {
+          const timer = setTimeout(() => resolve(false), 30_000);
+          waiting = { role, release(ok) { clearTimeout(timer); resolve(ok); } };
+        });
+        if (!started) {
+          waiting = siblings = undefined;
+          return failure('sibling did not start while this worker was active');
+        }
+      }
+    }
   }
   for (const [index, reply] of replies.entries()) {
     const step = steps[index];

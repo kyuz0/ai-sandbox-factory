@@ -1,22 +1,26 @@
-# Local web manager prototype
+# Local web manager
 
-The native browser manager uses Factory’s saved sandboxes and shared settings
-forms. It runs on an automatically selected IPv4 loopback port. This prototype
-supports inventory, filtering, settings drafts, combined review and background
-settings Apply with saved job results, model-request review and decisions,
-New and Copy, model catalogue and selection controls, reviewed Start, Stop and
-Delete actions, and one-click Open.
-Troubleshooting shows container roles and status, recent logs, profile details
-and guides, and current alerts.
-Starting the web manager does not start
-or stop any sandbox.
+Run `ai-sandbox-factory --web-ui` in Terminal on macOS, Ubuntu on Windows, or
+your Linux shell. It opens the same sandboxes you see in the terminal manager.
+Opening the manager leaves running and stopped sandboxes as they are.
 
-Choose **Open** beside a sandbox to use its saved client. A browser editor starts
-if needed and opens in a new tab; a terminal client shows the exact command to
-run. Allow popups for Factory. Progress appears on the button;
-errors offer a retry and a link to Jobs. A retry recovers the same accepted job.
-After a confirmed terminal result, **New Open attempt** explicitly prepares the
-editor again. Closing or navigating the manager keeps accepted jobs in Jobs.
+![Sandbox list with the New sandbox button and per-project actions](web-manager.png)
+
+- **New sandbox** creates a workspace. Choose **Browser editor** to work in VS Code.
+- **Open** launches the saved client. Allow popups for browser editors. For a terminal client, use the command shown.
+- **Settings** saves drafts while you edit. Review the changes before applying them.
+- **Requests** lets you review access an agent has requested. **Jobs** shows progress, results and failures, even after you close the tab.
+
+The web manager listens only on your computer. [Pairing and shutdown](#open-and-stop)
+
+For an existing Codex, Claude Code or Antigravity sandbox, choose
+**Settings → Sign-in**. **Sign in** gives you a command to run in your terminal.
+Where available, **Copy sign-in from this computer** lets you review and replace
+the sandbox account without entering credentials in the browser.
+
+To add skills to Pi, open **Settings → Skills → Add skills from source**.
+Enter a repository URL or local folder, choose **Find skills**, then select the
+skills and choose **Review all changes**.
 
 ## Troubleshooting
 

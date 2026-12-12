@@ -796,8 +796,7 @@ export function ControlFields({
 				</>
 			) : control.action ? (
 				<p className="notice">
-					Setup for {control.label} is available in the terminal manager in this
-					prototype.
+					Could not load {control.label}. Reload Settings to try again.
 				</p>
 			) : (
 				<>
@@ -835,14 +834,16 @@ export function ControlFields({
 				</>
 			)}
 			{(control.id !== "web-search" || values.enabled) &&
-				(control.children || []).map((child) => (
-					<ControlFields
-						key={child.id}
-						control={child}
-						edits={edits}
-						onChange={onChange}
-					/>
-				))}
+				(control.children || [])
+					.filter((child) => child.action !== "discover-skills")
+					.map((child) => (
+						<ControlFields
+							key={child.id}
+							control={child}
+							edits={edits}
+							onChange={onChange}
+						/>
+					))}
 			{control.help ? (
 				<details className="explanation">
 					<summary>About {control.label}</summary>

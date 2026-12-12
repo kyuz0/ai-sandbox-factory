@@ -131,7 +131,7 @@ with patch.object(host_platform, 'is_mac', return_value=True):
             issues = host.setup_issues()
         self.assertIn('Install Homebrew from https://brew.sh', issues[0])
         self.assertIn('brew install podman', issues[0])
-        self.assertIn('brew install git', issues[1])
+        self.assertEqual(len(issues), 1)
         with patch('platform.system', return_value='Darwin'), patch.dict(os.environ, {}, clear=True), \
                 patch.object(host.shutil, 'which', return_value='/fixture/bin/tool'), \
                 patch.object(host.subprocess, 'check_output', return_value='[]'):

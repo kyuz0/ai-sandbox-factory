@@ -46,7 +46,20 @@ fi
 # Only this container can change the socket directory. Clients mount it read-only.
 chmod 755 /run/egress
 rm -f /run/egress/proxy.sock
-squid -N -f /etc/squid/sandbox.conf &
+# Squid reopens stdout and stderr after dropping privileges. Some rootless
+# container log descriptors permit inherited writes but reject reopening.
+# Give Squid its own pipes and forward both streams to the original descriptors.
+for stream in stdout stderr; do
+    pipe=/run/squid-$stream
+    rm -f "$pipe"
+    mkfifo -m 600 "$pipe"
+    chown proxy:proxy "$pipe"
+done
+cat < /run/squid-stdout &
+pids+=("$!")
+cat < /run/squid-stderr >&2 &
+pids+=("$!")
+squid -N -f /etc/squid/sandbox.conf > /run/squid-stdout 2> /run/squid-stderr &
 squid_pid=$!
 relay UNIX-LISTEN:/run/egress/proxy.sock,fork,unlink-early,mode=0666 TCP:127.0.0.1:3128 &
 relay_pid=$!

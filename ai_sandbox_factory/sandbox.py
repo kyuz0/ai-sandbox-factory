@@ -36,7 +36,7 @@ from .sandbox_options import (MAIN_AGENT_SANDBOX, RESOURCE_PREFIX, SANDBOX_NAME,
 ROOT = Path(__file__).resolve().parent
 LABEL = 'io.pi-sandbox-factory.name'
 EDITABLE_SETTINGS = frozenset({'gpus', 'image_source', 'repositories', 'aws_access', 'working_directory', 'extra_folders', 'ssh', 'advisors', 'network', 'allowlist', 'memory', 'subagents', 'env_file', 'options', 'skill_source', 'skill_path', 'remove_skills', 'library_skills', 'local_model_ports', 'model_providers', 'curlie_list'})
-PI_VERSION = '1.9.1'
+PI_VERSION = '1.10.0'
 LIFECYCLE_COMMANDS = ('update-containers', 'service-data-export', 'service-data-restore', 'profile-fork', 'profile-review', 'profile-apply', 'create', 'build', 'up', 'down',
                       'delete', 'update', 'recreate', 'network', 'policy', 'install-system-packages',
                       'configure', 'primary-login', 'primary-import', 'repository-login', 'repository-tokens')
@@ -1376,10 +1376,8 @@ def _create(args, state):
     engine = choose_engine(args.engine)
     connection = host_platform.check_engine(engine)
     uid, gid = (1000, 1000) if engine == 'podman' else (os.getuid(), os.getgid())
-    if engine == 'podman':
-        result = run([engine, 'info', '--format', '{{.Host.Security.Rootless}}'], capture=True)
-        if result.stdout.strip() != 'true':
-            raise ValueError('Podman mode requires rootless Podman')
+    if engine == 'podman' and not host_platform.is_mac():
+        host_platform.check_local_engine(engine)
     if uid == 0:
         raise ValueError('Run the launcher as your normal user, not sudo/root')
     subagents = getattr(args, 'subagents', None)
@@ -2419,9 +2417,8 @@ def main(*, startup_notice=''):
         if not issues:
             print('Factory setup is ready.')
             return
-        print('Factory setup needs attention:\n\n' + '\n\n'.join(issues))
-        if host_platform.is_mac():
-            print('\nMac setup guide: https://github.com/kyuz0/ai-sandbox-factory/blob/main/docs/platforms.md#macos')
+        print(issues[0])
+        print('https://github.com/kyuz0/ai-sandbox-factory/blob/main/docs/platforms.md#' + host_platform.setup_platform())
         raise SystemExit(1)
     if hasattr(args, 'cli_handler'):
         return args.cli_handler(args)

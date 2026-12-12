@@ -97,6 +97,7 @@ def check(output):
                         page.goto(http.pair())
                         expect(page).to_have_title('AI Sandbox Factory')
                         expect(page.get_by_role('heading', name='Sandboxes', exact=True)).to_be_visible()
+                        expect(page.get_by_role('row').filter(has_text='another-sandbox')).to_be_visible()
                         guidance = ['Cannot connect to Podman Machine. Run: podman machine start.\n'
                             + 'Synthetic engine diagnostic with a long path: /Users/example/Projects/' + 'nested-folder/' * 18,
                             'Git was not found. Run: brew install git.']
@@ -136,6 +137,22 @@ def check(output):
                         with page.expect_response(lambda response: response.url.endswith('/api/inventory')):
                             page.get_by_role('button', name='Refresh', exact=True).click()
                         expect(page.get_by_role('region', name='Mac setup', exact=True)).not_to_be_visible()
+                        page.set_viewport_size({'width': 1536, 'height': 1024})
+                        for platform, label in [('linux', 'Linux'), ('windows', 'Windows')]:
+                            with patch.object(host_platform, 'setup_platform', return_value=platform), \
+                                    patch.object(host_platform, 'setup_issues', return_value=['Install rootless Podman — run sudo apt install podman uidmap passt']) as probe:
+                                page.reload()
+                                notice = page.get_by_role('region', name=label + ' setup', exact=True)
+                                expect(notice).to_contain_text('sudo apt install podman')
+                                expect(notice.get_by_role('link')).to_have_attribute('href', 'https://github.com/kyuz0/ai-sandbox-factory/blob/main/docs/platforms.md#' + platform)
+                                for width, height in ((1440, 900), (834, 1112), (390, 844)):
+                                    page.set_viewport_size({'width': width, 'height': height})
+                                    page.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))')
+                                    assert_action_groups(page)
+                                    assert_page_width(page)
+                                probe.return_value = []
+                                notice.get_by_role('button', name='Check again', exact=True).press('Enter')
+                                expect(notice).not_to_be_visible()
                         page.set_viewport_size({'width': 1536, 'height': 1024})
                         update = page.get_by_role('status', name='Factory update', exact=True)
                         expect(update).to_contain_text('Factory 9.2.0 is available')
