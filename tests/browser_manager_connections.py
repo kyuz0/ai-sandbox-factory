@@ -63,7 +63,7 @@ def check(output, key):
                     page.get_by_label('Coding agent', exact=True).select_option('pi')
                     page.get_by_label('Workspace folder', exact=True).fill(str(workspace))
                     expand_creation_sections(page)
-                    for label, value in (('Memory limit', '4g'), ('Host-local model ports', '')):
+                    for label, value in (('Memory limit', '4g'), ('Local model ports', '')):
                         page.get_by_label(label, exact=True).fill(value)
                     for label, value in (('Container profile', 'base'), ('Container engine', 'podman'),
                                          ('Image setup', 'prebuilt'), ('Network mode', 'allowlist'), ('Editor', 'browser')):

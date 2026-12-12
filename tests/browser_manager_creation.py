@@ -176,7 +176,7 @@ def check(output):
                     page.get_by_label('Environment file on this computer', exact=True).fill(str(env))
                     page.get_by_label('Pi settings folder on this computer', exact=True).fill(str(seed))
                     page.get_by_label('Browser tools', exact=True).uncheck()
-                    page.get_by_label('Host-local model ports', exact=True).fill('')
+                    page.get_by_label('Local model ports', exact=True).fill('')
                     page.get_by_label('Prompt add-on', exact=True).select_option('custom')
                     page.get_by_label('Custom add-on name', exact=True).fill(custom_prompt['name'])
                     page.get_by_label('Custom instructions', exact=True).fill(custom_prompt['text'])

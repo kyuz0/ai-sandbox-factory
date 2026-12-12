@@ -300,7 +300,7 @@ def check(output):
                             assert current_ids == [key for key in expected_categories if key in current_ids], f'{selected_agent} creation sections differ from the terminal order: {current_ids}; expected {list(expected_categories)}'
                             assert sections.locator(':scope > summary h2').all_text_contents() == [expected_categories[key].label for key in current_ids]
                             expect(name).to_have_value('retained-agent-order-draft')
-                        expect(page.get_by_label('Host-local model ports', exact=True)).to_have_value('18080')
+                        expect(page.get_by_label('Local model ports', exact=True)).to_have_value('18080')
                         panel = page.locator('details.creation-group[data-category-id=models]')
                         header = panel.locator(':scope > summary')
                         colors = panel.evaluate('element => ({panel:getComputedStyle(element).backgroundColor, header:getComputedStyle(element.querySelector(":scope > summary")).backgroundColor, page:getComputedStyle(document.body).backgroundColor})')

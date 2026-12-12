@@ -108,11 +108,20 @@ manager does not create example sandboxes or seed fictitious running containers.
 Allowed destinations apply only to **Restricted** networking. **Unrestricted**
 ignores them. Switch back to **Restricted** while editing to see your entries.
 
-For a local Pi model, enter the server port under **Model Providers → Host-local
-model ports** in step 2. Separate multiple ports with commas, for example
-`8000,8081`. Choose **Restricted** networking. **Update key options** refreshes
-saved key choices for those ports. Once the sandbox is ready, open **More
-actions → Models** to choose your default model.
+In step 2, open **Model Providers** to connect Pi to a local server, a hosted
+provider or both.
+
+- **Local server** — Start your server and enter its port in **Local model ports**.
+  Separate multiple ports with commas, for example `8000,8081`. Leave **No API key**
+  selected unless the server requires one. Use **Restricted** networking.
+  Factory looks for models when it creates the sandbox.
+- **Hosted provider** — Choose **Add hosted provider…**, find your provider and
+  add it. Enter its connection details in the form that opens.
+
+Once the sandbox is ready, choose **More actions → Models** to set your default
+model. To let Pi consult another agent, turn it on under **Advisors**.
+You can copy its sign-in from this computer using the switch beneath that
+advisor, or sign in after setup.
 
 In a filtered group, **Select shown** and **Clear shown** affect only visible
 matches. Clear the search to select or clear the whole group.
@@ -578,8 +587,9 @@ diagnostic and uncertain outcome; setup is never repeated automatically.
 **Review model choice** shows the current and proposed choice before **Apply model
 operation** starts a saved background job. The chat default applies to new
 conversations; existing chats and project model overrides keep their choices.
-**Review catalogue refresh** explicitly fetches updated metadata without making
-an inference request. Reading a catalogue never starts a stopped sandbox.
+**Reload saved list** reads the models Factory already knows about.
+**Refresh from server…** lets you review and fetch the latest list without
+sending a prompt. Reading a catalogue never starts a stopped sandbox.
 
 Model choices save as private drafts, separately from settings edits. **Saved
 model drafts** can resume a choice; after sandbox recreation, **Recover as new

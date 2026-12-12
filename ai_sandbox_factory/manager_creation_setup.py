@@ -48,10 +48,10 @@ def _choice_fields(binding, *, required=False, iam=False):
                                    ('session_token', 'Session token (optional)'))]
     choices = [('Enter an API key', 'enter')]
     if not required:
-        choices.insert(0, ('Configure later', 'later'))
+        choices.insert(0, ('No API key', 'later'))
     records = provider_credentials.entries(binding) if binding else {}
     choices.extend((row['label'], ref) for ref, row in records.items())
-    fields = [field('credential', 'Credential', 'select', choices[0][1], choices=choices),
+    fields = [field('credential', 'API key source', 'select', choices[0][1], choices=choices),
               field('key', 'API key', 'password', '', secret=True, visible_when={'credential': 'enter'})]
     if binding:
         fields.extend([field('label', 'Save key on this computer as (optional)', visible_when={'credential': 'enter'}),
@@ -136,7 +136,9 @@ def controls(draft, provider_records, *, form_values=None):
     if ports := draft.get('local_model_ports'):
         for port in sandbox.local_model_ports(ports):
             binding = provider_credentials.scope('local', inference.local_route(port))
-            controls.append(_section('local-key:' + str(port), 'Local server · port ' + str(port), _choice_fields(binding)))
+            fields = _choice_fields(binding)
+            fields[0]['label'] = f'API key for port {port}'
+            controls.append(_section('local-key:' + str(port), 'Local server · port ' + str(port), fields))
     hosted = draft.get('_hosted_changes', draft.get('hosted_connections', {}))
     controls.append({**_section('hosted-providers', settings_catalog.HOSTED_PROVIDERS_LABEL, []), 'action': 'choose-creation-provider',
                      'children': [_hosted_form(name, hosted.get(name), form_values.get('hosted:' + name, {})) for name in hosted_models.PROVIDERS]})

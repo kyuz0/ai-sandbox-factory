@@ -430,6 +430,15 @@ export function ControlFields({
 	}, [providerFocus]);
 	const visibleFields = (items: Field[]) =>
 		items.filter((field) => {
+			if (
+				(control.id.startsWith("hosted:") ||
+					control.id.startsWith("local-key:") ||
+					control.id.startsWith("model-provider:")) &&
+				(field.key === "credential" || field.key === "replace") &&
+				field.choices?.length === 1 &&
+				values[field.key] === field.value
+			)
+				return false;
 			if (field.key === "website_groups" && values.network === "unrestricted")
 				return false;
 			if (
@@ -519,6 +528,39 @@ export function ControlFields({
 			</Fragment>
 		));
 	if (
+		control.id === "advisors" &&
+		!sandbox &&
+		control.fields.some((f) => f.key.startsWith("copy_"))
+	) {
+		return (
+			<div className="advisor-choices" data-control={control.id}>
+				<p>
+					Choose who Pi can consult. You can sign in after setup or copy a
+					sign-in now.
+				</p>
+				{control.fields
+					.filter((f) => !f.depends)
+					.map((advisor) => (
+						<fieldset
+							className="advisor-choice"
+							key={advisor.key}
+							aria-label={advisor.label}
+						>
+							{fields([advisor])}
+							{values[advisor.key] &&
+							control.fields.some((f) => f.depends === advisor.key) ? (
+								<div className="advisor-signin">
+									{fields(
+										control.fields.filter((f) => f.depends === advisor.key),
+									)}
+								</div>
+							) : null}
+						</fieldset>
+					))}
+			</div>
+		);
+	}
+	if (
 		control.action === "choose-creation-provider" ||
 		control.id === "provider-plugins"
 	) {
@@ -574,7 +616,7 @@ export function ControlFields({
 				className="form-section creation-provider-list"
 				ref={providerPicker}
 			>
-				{showHeading && <h3>{control.label}</h3>}
+				{showHeading && <h3>{hosted ? "Hosted providers" : control.label}</h3>}
 				{configured.length ? (
 					<CollectionTable
 						label={control.label}
@@ -584,8 +626,13 @@ export function ControlFields({
 					/>
 				) : (
 					<p className="quiet">
-						No {hosted ? "hosted provider" : "provider plugin"} selected.
+						{hosted
+							? "Connect an account such as OpenAI, Anthropic or OpenRouter."
+							: "Use a provider plugin installed from the Library."}
 					</p>
+				)}
+				{selected && enabled(selected) && (
+					<ControlFields control={selected} edits={edits} onChange={onChange} />
 				)}
 				<button
 					ref={providerAdd}
@@ -613,9 +660,6 @@ export function ControlFields({
 							rows={rows(available)}
 						/>
 					</section>
-				)}
-				{selected && enabled(selected) && (
-					<ControlFields control={selected} edits={edits} onChange={onChange} />
 				)}
 			</section>
 		);
@@ -745,7 +789,12 @@ export function ControlFields({
 			aria-label={control.label}
 		>
 			{showHeading && control.id !== "gpu-access" ? (
-				<h3>{control.label}</h3>
+				control.id.startsWith("hosted:") ||
+				control.id.startsWith("model-provider:") ? (
+					<h4>{control.label}</h4>
+				) : (
+					<h3>{control.label}</h3>
+				)
 			) : null}
 			{control.description ? (
 				<p className="field-help">{control.description}</p>

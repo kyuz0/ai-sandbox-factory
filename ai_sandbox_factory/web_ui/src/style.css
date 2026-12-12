@@ -1793,15 +1793,6 @@
 :where(.creation-options:empty) {
 	display: none;
 }
-:where(.local-model-actions) {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: 12px;
-}
-:where(.local-model-actions .creation-refresh) {
-	max-width: 100%;
-}
 :where(.creation-options > .form-section) {
 	margin: 0;
 	padding: 0;
@@ -1895,7 +1886,7 @@
 	background: transparent;
 }
 :where(.creation-group > summary h2) {
-	font-size: 17px;
+	font-size: 18px;
 	margin: 0;
 	color: inherit;
 }
@@ -2233,4 +2224,114 @@
 	position: relative;
 	padding-right: 56px;
 	min-height: 52px;
+}
+
+/* One level per decision. The accordion owns its title and each related
+   set of controls stays together, even when it changes height. */
+.creation-group h3 {
+	font-size: 16px;
+	line-height: 1.4;
+	margin: 0;
+}
+.creation-group h4 {
+	font-size: 15px;
+	line-height: 1.4;
+	margin: 0;
+}
+.creation-group .model-guide {
+	color: var(--brand-text-soft);
+	line-height: 1.55;
+}
+.creation-group .model-guide strong {
+	color: var(--brand-text);
+}
+.local-server-setup,
+.advisor-choices,
+.advisor-choice {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 12px;
+}
+.creation-group .local-server-setup,
+.creation-group[data-category-id="models"] .creation-options > .form-section {
+	padding: 16px;
+	border: var(--brand-border);
+	background: #23272b;
+	border-radius: 6px;
+	gap: 12px;
+	min-width: 0;
+}
+.creation-group[data-category-id="models"]
+	.creation-options
+	> .form-section
+	+ .form-section {
+	margin-top: 16px;
+}
+.local-server-setup p,
+.creation-provider-list p.quiet,
+.advisor-choices p {
+	margin: 0;
+	color: var(--brand-text-soft);
+	max-width: 72ch;
+	line-height: 1.5;
+}
+.local-server-setup .field-help {
+	margin-top: 6px;
+}
+.local-server-setup .control-fields[data-control^="local-key:"],
+.creation-provider-list > .control-fields {
+	padding: 12px 16px;
+	border-left: 3px solid #66717a;
+	background: #2b3035;
+	gap: 12px 20px;
+	margin: 0;
+	min-width: 0;
+}
+.creation-provider-list > .control-fields > [data-field="enabled"],
+.creation-provider-list > .control-fields > [data-field="credential"],
+.local-server-setup .control-fields > [data-field="credential"] {
+	grid-column: 1 / -1;
+}
+.creation-provider-list > .control-fields h4 {
+	font-size: 15px;
+}
+.port-issue {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+	color: #ffb4a9;
+}
+.creation-group .advisor-choice {
+	margin: 0;
+	gap: 8px;
+	padding: 14px 16px;
+	border: var(--brand-border);
+	border-radius: 6px;
+	background: #23272b;
+}
+.advisor-choice .field,
+.advisor-choice label.toggle-label {
+	margin: 0;
+}
+.advisor-signin {
+	margin-left: 18px;
+	padding: 4px 0 4px 16px;
+	border-left: 2px solid #66717a;
+}
+.advisor-signin label.toggle-label {
+	font-size: 14px;
+	font-weight: 400;
+}
+@media (max-width: 600px) {
+	.creation-group .local-server-setup,
+	.creation-group[data-category-id="models"] .creation-options > .form-section,
+	.creation-group .advisor-choice {
+		margin: 0;
+		padding: 12px;
+	}
+	.local-server-setup .control-fields[data-control^="local-key:"],
+	.creation-provider-list > .control-fields {
+		padding: 12px;
+	}
 }

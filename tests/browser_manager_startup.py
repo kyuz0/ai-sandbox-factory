@@ -18,7 +18,7 @@ def creation_steps(page):
 
     workspace = page.locator('[data-field="workspace"]')
     mkdir = page.locator('[data-field="mkdir"]')
-    ports = page.get_by_label('Host-local model ports', exact=True)
+    ports = page.get_by_label('Local model ports', exact=True)
     page.get_by_label('Sandbox name', exact=True).fill('first-project')
     workspace.locator('input').fill('~/projects/first-project')
     mkdir.get_by_role('switch').check()
@@ -36,9 +36,19 @@ def creation_steps(page):
         expect(workspace).not_to_be_visible()
         assert ports.evaluate("e => !e.closest('details').parentElement.closest('details')")
         field = page.locator('[data-field="local_model_ports"]').bounding_box()
-        action = button('Update key options').bounding_box()
-        assert field and action and min(field['width'], action['width'], field['height'], action['height']) > 0
-        assert abs(action['x'] - field['x']) <= 1 and action['y'] - field['y'] - field['height'] >= 8
+        assert field and min(field['width'], field['height']) > 0
+        expect(button('Update key options')).to_have_count(0)
+        expect(page.get_by_text('More actions → Models',exact=True)).to_be_visible()
+        ports.fill('8000')
+        auth = page.get_by_label('API key for port 8000', exact=True)
+        expect(auth).to_have_value('later')
+        assert auth.evaluate('''node => {
+            const a = document.querySelector('[data-field="local_model_ports"]').getBoundingClientRect();
+            const b = node.closest('[data-control]').getBoundingClientRect();
+            return b.width > 0 && b.height > 0 && Math.abs(a.left - b.left) <= 1 && b.top - a.bottom >= 8;
+        }''')
+        ports.fill('')
+        expect(auth).to_have_count(0)
         assert_action_groups(page)
         assert_page_width(page)
         button('Back').press('Enter')

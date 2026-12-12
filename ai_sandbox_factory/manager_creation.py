@@ -340,7 +340,7 @@ def compile_draft(application, values, sections=(), entered=None, *, for_cleanup
     if draft['network'] == 'unrestricted':
         from . import voice_input
         if primary_workspace.agent(draft) == 'pi' and draft.get('local_model_ports'):
-            raise ValueError('Local models need Restricted networking. Choose Restricted under Network and Web Search or clear Host-local model ports.')
+            raise ValueError('Local models need Restricted networking. Choose Restricted under Network and Web Search or clear Local model ports.')
         if voice_input.port(draft):
             raise ValueError('Local voice input needs Restricted networking. Choose Restricted under Network and Web Search or change the speech service.')
         draft['allowlist'] = ''
@@ -454,7 +454,7 @@ def review_groups(draft, profile):
         for key in ('browser', 'goals', 'scheduling', 'question_forms')] + [('Subagents', 'On' if draft.get('subagents') else 'Off'),
         ('Conversation recall', selected['compaction_recall'])])
     providers = draft.get('model_providers') or {}
-    add(settings_catalog.CATEGORIES['models'].label, [('Host-local model ports', draft.get('local_model_ports') or 'None'),
+    add(settings_catalog.CATEGORIES['models'].label, [('Local model ports', draft.get('local_model_ports') or 'None'),
         ('Provider plugins', ', '.join(providers if isinstance(providers, dict) else (row['name'] for row in providers)) or 'None'),
         ('Voice input', 'On' if selected['voice_input'] else 'Off'), ('Speech model', selected['voice_input_model'] or 'Not selected')])
     add(settings_catalog.CATEGORIES['skills'].label, [('Additional skills', ', '.join(draft.get('library_skills', []) + [row['name'] for row in draft.get('extra_skills', []) if row['name'] not in draft.get('remove_skills', [])]) or 'None'),

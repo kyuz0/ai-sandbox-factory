@@ -103,6 +103,9 @@ cannot authorize a bypass. Fix a failed gate; do not weaken its assertion.
   order. Use attached tabs for peer views, verb-led buttons for actions and
   disclosures for optional content. Keep labels, controls, status and help
   together. Separators must not divide related content. Render titles once.
+  Keep subgroup headings smaller than their parent. Place dependent options
+  directly beneath the choice that reveals them, visibly indented. Check that
+  switching the parent off excludes those options from review and execution.
 - [ ] **Bound controls and align actions.** Field width reflects expected content.
   Use responsive related columns and stack them on narrow screens. Keep actions
   together, secondary actions left and the primary action right in footers.

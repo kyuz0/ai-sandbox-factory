@@ -1,10 +1,4 @@
-import {
-	ArrowLeft,
-	ArrowRight,
-	ChevronDown,
-	KeyRound,
-	LoaderCircle,
-} from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, LoaderCircle } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import {
 	APIError,
@@ -109,7 +103,15 @@ export function CreationView({
 	const epoch = useRef(0);
 	const [loadingChoices, setLoadingChoices] = useState(false);
 	const [updatingKeys, setUpdatingKeys] = useState(false);
+	const portTimer = useRef<number | undefined>(undefined);
 	const [choiceIssue, setChoiceIssue] = useState("");
+	const invalidPorts =
+		updatingKeys &&
+		[
+			"Invalid local model port range",
+			"Enter ports from 1 to 65535.",
+			"Enter the lower port first in each range.",
+		].includes(choiceIssue);
 	const pendingSelection = useRef<Promise<void> | null>(null);
 	const [selecting, setSelecting] = useState(false);
 	const [leaving, setLeaving] = useState(false);
@@ -305,6 +307,7 @@ export function CreationView({
 		draftID: string,
 		keysOnly = false,
 	) {
+		window.clearTimeout(portTimer.current);
 		setUpdatingKeys(keysOnly);
 		const token = ++epoch.current;
 		setLoadingChoices(true);
@@ -314,7 +317,9 @@ export function CreationView({
 				"/api/creation/choices",
 				{
 					values: next,
-					...(forms().length > 1 ? { sections: forms().slice(1) } : {}),
+					...(!keysOnly && forms().length > 1
+						? { sections: forms().slice(1) }
+						: {}),
 				},
 			);
 			if (
@@ -322,14 +327,30 @@ export function CreationView({
 				epoch.current === token &&
 				writer.identity.id === draftID
 			)
-				setMetadata((data) => data && { ...data, controls: response.controls });
+				setMetadata((data) => {
+					if (!data) return data;
+					// A port edit must not reset other provider forms or connector recipients.
+					const controls = keysOnly
+						? [
+								...response.controls.filter((c) =>
+									c.id.startsWith("local-key:"),
+								),
+								...(data.controls || []).filter(
+									(c) => !c.id.startsWith("local-key:"),
+								),
+							]
+						: response.controls;
+					return { ...data, controls };
+				});
 		} catch (reason) {
 			if (
 				live.current &&
 				epoch.current === token &&
 				writer.identity.id === draftID
 			)
-				setChoiceIssue(String(reason));
+				setChoiceIssue(
+					reason instanceof Error ? reason.message : String(reason),
+				);
 		} finally {
 			if (
 				live.current &&
@@ -390,14 +411,33 @@ export function CreationView({
 		window.addEventListener("beforeunload", protect);
 		return () => {
 			active = false;
+			window.clearTimeout(portTimer.current);
 			++epoch.current;
 			live.current = false;
 			window.removeEventListener("beforeunload", protect);
 		};
 	}, [source, writer, setError]);
 	function change(key: string, value: Values[string]) {
-		if (key === "local_model_ports" && !loadingChoices && !choiceIssue)
-			setUpdatingKeys(false);
+		if (key === "local_model_ports") {
+			saveChoice(key, value);
+			// Invalidate the previous request immediately, even during the debounce.
+			window.clearTimeout(portTimer.current);
+			const owner = ++epoch.current;
+			// If an agent, profile or editor change still needs its controls,
+			// the replacement request must finish that work too.
+			const keysOnly = updatingKeys || !(loadingChoices || choiceIssue);
+			setUpdatingKeys(keysOnly);
+			setLoadingChoices(true);
+			setChoiceIssue("");
+			portTimer.current = window.setTimeout(
+				() => {
+					if (live.current && owner === epoch.current)
+						void reloadControls(snapshot.current, writer.identity.id, keysOnly);
+				},
+				value ? 450 : 0,
+			);
+			return;
+		}
 		if (key !== "profile" && key !== "primary_agent" && key !== "editor") {
 			saveChoice(key, value);
 			return;
@@ -478,6 +518,7 @@ export function CreationView({
 			restore(result.draft.sections.slice(1));
 			clearKeys();
 			setValues(next);
+			setUpdatingKeys(false);
 			setLoadingChoices(false);
 			setChoiceIssue("");
 			setSourceIssue("");
@@ -495,8 +536,6 @@ export function CreationView({
 		}
 	}
 	async function recover(id: string) {
-		++epoch.current;
-		setLoadingChoices(false);
 		setBusy(true);
 		setError("");
 		try {
@@ -544,6 +583,10 @@ export function CreationView({
 					: `Could not verify the saved Copy source ${savedSource}. ${reason} Your public edits are kept. Restore the original source to review this copy.`;
 			}
 			if (!live.current) return;
+			++epoch.current;
+			window.clearTimeout(portTimer.current);
+			setUpdatingKeys(false);
+			setLoadingChoices(false);
 			setMetadata(fresh);
 			setChoiceIssue("");
 			setSourceIssue(issue);
@@ -652,8 +695,11 @@ export function CreationView({
 	}
 	async function preview() {
 		if (networkConflict) {
-			conflict.current?.focus();
-			conflict.current?.scrollIntoView({ block: "center" });
+			setExpanded((current) => ({ ...current, models: true }));
+			requestAnimationFrame(() => {
+				conflict.current?.focus();
+				conflict.current?.scrollIntoView({ block: "center" });
+			});
 			return;
 		}
 		setBusy(true);
@@ -716,6 +762,8 @@ export function CreationView({
 				return;
 			}
 			++epoch.current;
+			window.clearTimeout(portTimer.current);
+			setUpdatingKeys(false);
 			setLoadingChoices(false);
 			clearKeys();
 			restore([]);
@@ -1025,8 +1073,8 @@ export function CreationView({
 								fields: [
 									text(
 										"local_model_ports",
-										"Host-local model ports",
-										"Enter one or more ports, e.g. 8000 or 8081,13305. After setup, choose a model from the sandbox’s … → Models menu.",
+										"Local model ports",
+										"Enter the ports your server uses, for example 8000 or 8000,8081. Leave blank to skip local models.",
 									),
 								],
 							},
@@ -1095,6 +1143,21 @@ export function CreationView({
 			]
 				.filter(Boolean)
 				.join(" · ");
+		}
+		if (group.id === "models" && updatingKeys && choiceIssue)
+			return invalidPorts
+				? "Check local model ports"
+				: "Could not load API keys";
+		if (group.id === "advisors") {
+			const advisors = visibleSubcontrols.find((c) => c.id === "advisors");
+			return (
+				advisors?.fields
+					.filter(
+						(f) => !f.depends && (displayedEdits.advisors?.[f.key] ?? f.value),
+					)
+					.map((f) => f.label.split(" (")[0])
+					.join(", ") || "None selected"
+			);
 		}
 		const parts =
 			group.id === "models"
@@ -1225,7 +1288,7 @@ export function CreationView({
 					</button>
 				</div>
 			) : null}
-			{choiceIssue && (!updatingKeys || !configuring) ? (
+			{choiceIssue && !updatingKeys ? (
 				<div role="alert" className="error">
 					{choiceIssue}{" "}
 					<button
@@ -1359,7 +1422,7 @@ export function CreationView({
 									<div className="group-actions">
 										<button
 											type="button"
-											disabled={busy || !values.archive_path}
+											disabled={busy || loadingChoices || !values.archive_path}
 											onClick={() => void inspectArchive()}
 										>
 											Inspect settings ZIP
@@ -1368,7 +1431,7 @@ export function CreationView({
 											<button
 												type="button"
 												className="creation-source-action"
-												disabled={busy}
+												disabled={busy || loadingChoices}
 												onClick={() => void inspectArchive(true)}
 											>
 												Inspect source in a new draft
@@ -1455,25 +1518,6 @@ export function CreationView({
 					</div>
 					<div hidden={!configuring} className="configuration-step">
 						<fieldset disabled={busy || !metadata}>
-							{networkConflict && (
-								<div
-									className="notice network-conflict"
-									tabIndex={-1}
-									ref={conflict}
-									role="alert"
-								>
-									<span>
-										Local models need Restricted networking. Switch modes or
-										clear Host-local model ports.
-									</span>
-									<button
-										type="button"
-										onClick={() => change("network", "allowlist")}
-									>
-										Use Restricted networking
-									</button>
-								</div>
-							)}
 							{groups
 								.filter((group) => group.id !== "identity")
 								.map((group) => (
@@ -1496,47 +1540,105 @@ export function CreationView({
 											<h2>{group.label}</h2>
 											<span>{categorySummary(group)}</span>
 										</summary>
-										<ControlFields
-											showHeading={false}
-											control={{
-												id: group.label,
-												category: "creation",
-												label: group.label,
-												description: group.description,
-												fields: group.fields,
-												prompt_previews: group.prompt_previews,
-											}}
-											edits={{ [group.label]: values }}
-											onChange={(_section, key, value) => change(key, value)}
-										/>
+										{group.id === "models" && (
+											<p className="model-guide">
+												Use a local server, a hosted provider or both. After
+												setup, choose a model in{" "}
+												<strong>More actions → Models</strong>.
+											</p>
+										)}
 										{group.id === "models" ? (
-											<div className="local-model-actions">
-												<button
-													type="button"
-													className="creation-refresh"
-													aria-disabled={loadingChoices}
-													onClick={() => {
-														if (!loadingChoices)
-															void reloadControls(
-																snapshot.current,
-																writer.identity.id,
-																true,
-															);
+											<section className="local-server-setup">
+												<h3>Local model server</h3>
+												<p>
+													Start your model server on this computer. Factory
+													looks for models when you create the sandbox.
+												</p>
+												<ControlFields
+													showHeading={false}
+													control={{
+														id: group.label,
+														category: "creation",
+														label: group.label,
+														fields: group.fields,
 													}}
-												>
-													<KeyRound size={16} />
-													Update key options
-												</button>
-												{updatingKeys &&
-													(loadingChoices ? (
-														<span role="status">Updating key options…</span>
-													) : choiceIssue ? (
-														<span role="alert">{choiceIssue}</span>
-													) : (
-														<span role="status">Key options updated.</span>
-													))}
-											</div>
-										) : group.id === "connectors" ? (
+													edits={{ [group.label]: values }}
+													onChange={(_section, key, value) =>
+														change(key, value)
+													}
+												/>
+												{networkConflict && (
+													<div
+														className="notice network-conflict"
+														tabIndex={-1}
+														ref={conflict}
+														role="alert"
+													>
+														<span>
+															Local models need Restricted networking. Switch
+															modes or clear the ports.
+														</span>
+														<button
+															type="button"
+															onClick={() => change("network", "allowlist")}
+														>
+															Use Restricted networking
+														</button>
+													</div>
+												)}
+
+												{updatingKeys && loadingChoices ? (
+													<span role="status">Loading API key choices…</span>
+												) : updatingKeys && choiceIssue ? (
+													<div className="port-issue" role="alert">
+														{invalidPorts
+															? "Use ports from 1 to 65535, separated by commas. For a range, enter the lower port first."
+															: choiceIssue}
+														{!invalidPorts && (
+															<button
+																type="button"
+																onClick={() =>
+																	void reloadControls(
+																		snapshot.current,
+																		writer.identity.id,
+																		true,
+																	)
+																}
+															>
+																Try again
+															</button>
+														)}
+													</div>
+												) : (
+													visibleSubcontrols
+														.filter((c) => c.id.startsWith("local-key:"))
+														.map((c) => (
+															<ControlFields
+																key={c.id}
+																control={c}
+																showHeading={false}
+																edits={displayedEdits}
+																onChange={changeChoice}
+															/>
+														))
+												)}
+											</section>
+										) : (
+											<ControlFields
+												showHeading={false}
+												control={{
+													id: group.label,
+													category: "creation",
+													label: group.label,
+													description: group.description,
+													fields: group.fields,
+													prompt_previews: group.prompt_previews,
+												}}
+												edits={{ [group.label]: values }}
+												onChange={(_section, key, value) => change(key, value)}
+											/>
+										)}
+										{group.id === "connectors" ? (
 											<button
 												type="button"
 												className="creation-refresh"
@@ -1553,15 +1655,21 @@ export function CreationView({
 										) : null}
 										<div
 											className="creation-options"
-											inert={loadingChoices || !!choiceIssue}
-											aria-busy={loadingChoices}
+											inert={!updatingKeys && (loadingChoices || !!choiceIssue)}
+											aria-busy={!updatingKeys && loadingChoices}
 										>
 											{visibleSubcontrols
-												.filter((c) => c.category === group.id)
+												.filter(
+													(c) =>
+														c.category === group.id &&
+														!c.id.startsWith("local-key:"),
+												)
 												.map((c) => (
 													<ControlFields
 														key={c.id}
-														showHeading={c.label !== group.label}
+														showHeading={
+															c.label !== group.label && c.id !== "advisors"
+														}
 														control={c}
 														edits={displayedEdits}
 														onChange={changeChoice}

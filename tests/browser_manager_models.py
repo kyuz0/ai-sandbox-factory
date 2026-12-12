@@ -89,7 +89,7 @@ def check(output):
                     page.get_by_label('Coding agent', exact=True).select_option('pi')
                     page.get_by_label('Workspace folder', exact=True).fill(str(workspace))
                     expand_creation_sections(page)
-                    for label, value in (('Memory limit', '4g'), ('Host-local model ports', str(server.server_port))):
+                    for label, value in (('Memory limit', '4g'), ('Local model ports', str(server.server_port))):
                         page.get_by_label(label, exact=True).fill(value)
                     for label, value in (('Container profile', 'base'), ('Container engine', 'podman'),
                                          ('Image setup', 'prebuilt'), ('Network mode', 'allowlist'), ('Editor', 'browser')):
@@ -102,7 +102,7 @@ def check(output):
                     expect(network).to_have_value('unrestricted')
                     fix.click()
                     expect(network).to_have_value('allowlist')
-                    expect(page.get_by_label('Host-local model ports', exact=True)).to_have_value(str(server.server_port))
+                    expect(page.get_by_label('Local model ports', exact=True)).to_have_value(str(server.server_port))
                     page.get_by_role('button', name='Review sandbox', exact=True).click()
                     expect(page.get_by_role('heading', name='Review new sandbox', exact=True)).to_be_visible()
                     expect(page.get_by_text(f'local-model.internal:{server.server_port}', exact=False)).to_be_visible()
@@ -161,10 +161,10 @@ def check(output):
                         # so fresh data cannot hide a stale-render bug.
                         page.wait_for_function('() => window.fixtureHeldCatalogues?.approval === true')
                         expect(page.get_by_text('Delayed local result must not appear', exact=True)).to_have_count(0)
-                        expect(page.get_by_role('button', name='Read saved catalogue again', exact=True)).to_be_disabled()
+                        expect(page.get_by_role('button', name='Reload saved list', exact=True)).to_be_disabled()
                         with page.expect_response(lambda response: response.url.endswith('/models/catalogue') and response.request.post_data_json['source'] == 'approval'):
                             pending.pop('approval').continue_()
-                        expect(page.get_by_role('button', name='Read saved catalogue again', exact=True)).to_be_enabled()
+                        expect(page.get_by_role('button', name='Reload saved list', exact=True)).to_be_enabled()
                     finally:
                         for route in pending.values():
                             route.continue_()
@@ -211,7 +211,7 @@ def check(output):
                         service.close()
                     open_models()
                     previous_fetches = requests.count(('GET', '/v1/models'))
-                    jobs.append(complete('Review catalogue refresh'))
+                    jobs.append(complete('Refresh from server…'))
                     assert requests.count(('GET', '/v1/models')) > previous_fetches, 'Catalogue refresh did not fetch current model metadata'
                     open_models()
                     page.get_by_label('Model source', exact=True).select_option('approval')

@@ -16,6 +16,7 @@ interface Model {
 	contextWindow?: number;
 }
 interface Source {
+	ports?: string;
 	id: string;
 	kind: string;
 	provider: string;
@@ -490,7 +491,11 @@ export function ModelsView({
 							>
 								{data?.sources.map((item) => (
 									<option value={item.id} key={item.id}>
-										{item.label}
+										{item.kind === "local"
+											? item.ports
+												? `Local servers · ${item.ports}`
+												: "Local servers"
+											: item.label}
 									</option>
 								))}
 								<option value="approval">Approval reviewer</option>
@@ -528,7 +533,7 @@ export function ModelsView({
 									disabled={busy || loading || !data}
 									onClick={() => setReadRevision((value) => value + 1)}
 								>
-									Read saved catalogue again
+									Reload saved list
 								</button>
 								{!approval ? (
 									<button
@@ -536,7 +541,7 @@ export function ModelsView({
 										disabled={busy || !source || !!saveError}
 										onClick={() => void preview("refresh")}
 									>
-										Review catalogue refresh
+										Refresh from server…
 									</button>
 								) : null}
 								{source?.kind === "hosted" ? (
@@ -628,7 +633,9 @@ export function ModelsView({
 								<p className="quiet">
 									{query
 										? "No models match this search."
-										: "No saved models are available from this source. Check its configuration or refresh the catalogue."}
+										: approval || !source
+											? "No saved models."
+											: "No saved models. Choose Refresh from server to look for models."}
 								</p>
 							) : null}
 						</section>

@@ -102,7 +102,7 @@ def groups(config):
     if selected == 'pi':
         result['features'] = (settings_catalog.PI_FEATURES_LABEL, FEATURES)
         result['models'] = (settings_catalog.CATEGORIES['models'].label, (
-            Field('local_model_ports', 'Host-local model ports', 'text',
+            Field('local_model_ports', 'Local model ports', 'text',
                   help='Enter ports or ranges, for example 8000,8081 or 8000-8003. Leave empty to turn off local chat-model discovery. Factory adds the required model-gateway destinations; other network rules are kept.'),
             Field('voice_input', 'Enable voice input in FrostPi', option=True),
             Field('voice_input_source', 'Speech service', 'select', True, voice_input.SOURCES, depends='voice_input'),
