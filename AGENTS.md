@@ -1011,24 +1011,23 @@ upstream versions before the first stable publication. An existing tag retry
 must finish that tag's retained evidence instead of minting a new release.
 Compare a path-scoped Git dependency using the builder’s archived and unpacked files, including executable modes and Git export attributes. Preserve its tested provenance pin when those files are identical; an unrelated repository commit is not a package update. Pair unchanged-source coverage with real content, mode, export-attribute and archive-failure regressions.
 
-HARD GATE — before merging a release-intended PR, run
-`python scripts/prepare_factory_release.py --check-only --freshness-report PATH`
-locally against its exact head and promoted image index. Keep the receipt outside
-the checkout and resolve every reported update or discovery failure before merging.
-Repeat this check immediately before merge after CI or an owner-requested pause;
-successful PR tests do not establish current release dependency inputs. Preserve
-the independent main preflight and final publication check; add no CI jobs.
-Follow the [release gates](TESTING.md#release-gates) in order. Retain the actual
-command, interpreter, checkout, source/index identity and completed result for
-each applicable gate. A previous failure or unfinished check stays blocking;
-agent judgment cannot replace its evidence or waive it.
+HARD GATE — merge only with the required tests and exact promotion evidence
+for that PR head. Follow the [release gates](TESTING.md#release-gates) in order.
+Keep the actual command, interpreter, checkout, source/index identity and
+completed result for each applicable gate. Failed or unfinished checks still
+block; agent judgment cannot substitute for evidence. Stable publication has
+its own preflight and final checks. Routine upstream version drift is not a
+reason to hold a green, tested PR or switch its dependency pins.
 
 For a main push that would cut a stable release, check the candidate's dependency
 freshness and record its exact source and image index before running the long
 tests. Resolve freshness again just before the first stable tag; a preflight
 receipt is not permission to publish, and an existing-tag retry must only
 resume the checked release. PR and candidate workflows still run their tests
-without the stable release gate.
+without the stable release gate. The receipt distinguishes advisory version
+drift from required checks. Resolve maintenance advisories in their own
+tested updates. A security finding, source or image mismatch, missing
+evidence, or uncertain resolver result is not routine version drift.
 
 Keep the release guard, candidate-promotion guard and main-push triggers aligned for all source, test, action, policy and evidence inputs. A superseded run must have a replacement run. Resume only matching checked inputs; reconcile a lost publication reply against the exact remote commit and tag before retrying. Classify a remote object as absent only from an explicit not-found response, never a transport or permission error.
 
