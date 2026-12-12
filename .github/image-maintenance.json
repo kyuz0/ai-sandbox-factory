@@ -1,8 +1,8 @@
 {
-  "checked_at": "2026-12-12T18:19:47.457592+00:00",
-  "source_commit": "7f3b487c3302cde15bd94a6e37a16be363144904",
-  "image_index_sha256": "c3ed01fd307d829dea707ca4e83dce28a562e7ff389fb7418ad18f303380d853",
-  "candidate_run": "49011481677",
+  "checked_at": "2026-12-12T19:23:00.444616+00:00",
+  "source_commit": "260116c678fcc89bbb4f0a52330ca499e7c5acb3",
+  "image_index_sha256": "24272d1e12af458c16ec457b89475957f1965dec0fbab473de2a51468c1df2f5",
+  "candidate_run": "49017627398",
   "components": {
     "pi": {
       "current": "1.10.0",
@@ -59,8 +59,8 @@
       "status": "current"
     },
     "security": {
-      "current": "8de18a27435cec40ba0f943257d646da6f36bc0a",
-      "available": "8de18a27435cec40ba0f943257d646da6f36bc0a",
+      "current": "17e8291c41b16c678644c8470cd29ff97a42be2d",
+      "available": "17e8291c41b16c678644c8470cd29ff97a42be2d",
       "changed": false,
       "checked_dependencies": {
         "@anthropic-ai/sandbox-runtime": "0.0.83",
