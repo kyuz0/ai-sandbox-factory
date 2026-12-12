@@ -44,8 +44,9 @@ function MultiField({
 					values: choices.map(([, key]) => key),
 				},
 			];
+	const query = filter.trim().toLocaleLowerCase();
 	const visible = choices.filter(([label]) =>
-		label.toLocaleLowerCase().includes(filter.toLocaleLowerCase()),
+		label.toLocaleLowerCase().includes(query),
 	);
 	return (
 		<fieldset className="multi-field">
@@ -58,10 +59,14 @@ function MultiField({
 					onChange={(event) => setFilter(event.target.value)}
 				/>
 			) : null}
-			<p className="field-help">{value.length} selected</p>
+			<p className="field-help" role="status">
+				{value.length} selected{query && ` · ${visible.length} shown`}
+			</p>
 			{groups.map((group) => {
 				const members = visible.filter(([, key]) => group.values.includes(key));
 				if (!members.length) return null;
+				const shown = members.map(([, key]) => key);
+				const checked = shown.filter((key) => value.includes(key)).length;
 				const selected = group.values.filter((key) =>
 					value.includes(key),
 				).length;
@@ -77,6 +82,24 @@ function MultiField({
 									</small>
 								</span>
 							</summary>
+							<fieldset className="group-actions" aria-label={group.label}>
+								<button
+									type="button"
+									className="text-button"
+									disabled={checked === shown.length}
+									onClick={() => onChange(selectedMembers(value, shown, true))}
+								>
+									{query ? "Select shown" : "Select all"}
+								</button>
+								<button
+									type="button"
+									className="text-button"
+									disabled={!checked}
+									onClick={() => onChange(selectedMembers(value, shown, false))}
+								>
+									{query ? "Clear shown" : "Clear all"}
+								</button>
+							</fieldset>
 							<div className="group-options">
 								{members.map(([label, key]) => (
 									<label className="check-choice" key={key}>
@@ -94,26 +117,6 @@ function MultiField({
 								))}
 							</div>
 						</details>
-						<div className="group-actions">
-							<button
-								type="button"
-								className="text-button"
-								onClick={() =>
-									onChange(selectedMembers(value, group.values, true))
-								}
-							>
-								Select all
-							</button>
-							<button
-								type="button"
-								className="text-button"
-								onClick={() =>
-									onChange(selectedMembers(value, group.values, false))
-								}
-							>
-								Clear
-							</button>
-						</div>
 					</div>
 				);
 			})}
@@ -427,6 +430,8 @@ export function ControlFields({
 	}, [providerFocus]);
 	const visibleFields = (items: Field[]) =>
 		items.filter((field) => {
+			if (field.key === "website_groups" && values.network === "unrestricted")
+				return false;
 			if (
 				control.id.startsWith("search-provider:") &&
 				values.included === false &&
@@ -569,7 +574,7 @@ export function ControlFields({
 				className="form-section creation-provider-list"
 				ref={providerPicker}
 			>
-				<h3>{control.label}</h3>
+				{showHeading && <h3>{control.label}</h3>}
 				{configured.length ? (
 					<CollectionTable
 						label={control.label}

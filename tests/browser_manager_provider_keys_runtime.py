@@ -29,8 +29,10 @@ def check_editor_selection_before_review(page, name):
     held_save, held_choices = [], []
     page.route('**/api/creation/draft', lambda route: held_save.append(route), times=1)
     page.route('**/api/creation/choices', lambda route: held_choices.append(route), times=1)
+    page.get_by_role('button', name='Back', exact=True).click()
     with page.expect_request(lambda r: r.url.endswith('/api/creation/draft') and r.post_data_json['values']['name'] == name):
         page.get_by_role('textbox', name='Sandbox name', exact=True).fill(name)
+    page.get_by_role('button', name='Continue to settings', exact=True).click()
     editor.select_option('pi')
     expect(review).to_be_disabled()
     assert len(held_save) == 1
@@ -115,10 +117,8 @@ def check(output):
                 stub_application_update(page)
                 page.goto(url)
                 page.get_by_role('button', name='New sandbox', exact=True).click()
-                expand_creation_sections(page)
-                for label, value in (('Sandbox name', name + '-draft'),
-                                     ('Memory limit', '4g'), ('Host-local model ports', '')):
-                    page.get_by_label(label, exact=True).fill(value)
+                page.get_by_label('Sandbox name', exact=True).fill(name + '-draft')
+                page.get_by_role('combobox', name='Coding agent', exact=True).select_option('pi')
                 page.get_by_role('button', name='Browse for Workspace folder', exact=True).click()
                 page.get_by_label('Folder path', exact=True).fill(str(workspace))
                 with page.expect_response(lambda response: response.url.endswith('/api/folders/list') and response.request.post_data_json.get('path') == str(workspace)) as listed:
@@ -127,12 +127,15 @@ def check(output):
                 expect(page.get_by_role('button', name='demo-start', exact=True)).to_be_visible()
                 page.get_by_role('button', name='Use this folder', exact=True).click()
                 expect(page.get_by_label('Workspace folder', exact=True)).to_have_value(str(workspace))
+                expand_creation_sections(page)
+                page.get_by_label('Memory limit', exact=True).fill('4g')
+                page.get_by_label('Host-local model ports', exact=True).fill('')
                 page.get_by_role('button', name='Add host folder', exact=True).click()
                 grant = page.locator('.folder-grant').first
                 grant.get_by_label('Folder on your computer', exact=True).fill(str(reference))
                 grant.get_by_label('Name under /mnt', exact=True).fill('reference')
                 expect(grant.get_by_role('switch', name='Read-only', exact=True)).to_be_checked()
-                for label, value in (('Coding agent', 'pi'), ('Container profile', 'base'), ('Container engine', 'podman'),
+                for label, value in (('Container profile', 'base'), ('Container engine', 'podman'),
                                      ('Image setup', 'prebuilt'), ('Network mode', 'allowlist'), ('Editor', 'browser')):
                     control = page.get_by_role('combobox', name=label, exact=True)
                     if control.input_value() != value:

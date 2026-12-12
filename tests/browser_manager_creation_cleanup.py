@@ -65,16 +65,14 @@ def check(output, image):
             button=lambda label: page.get_by_role('button',name=label,exact=True)
             button('New sandbox').click()
             page.get_by_label('Sandbox name',exact=True).fill(name)
-            folders=page.locator('details.creation-group[data-category-id="folders"]')
-            # The shared category owns the actual controls; do not guess its order.
-            if not folders.count(): folders=page.locator('details.creation-group').filter(has=page.get_by_label('Workspace folder',exact=True))
-            if folders.get_attribute('open') is None: folders.locator(':scope > summary').click()
             page.get_by_label('Workspace folder',exact=True).fill(str(workspace))
+            page.get_by_role('button', name='Continue to settings', exact=True).click()
             editor=page.locator('details[data-category-id="editor-settings"]')
             if editor.get_attribute('open') is None: editor.locator(':scope > summary').click()
             editor.get_by_label('Require a password',exact=True).check()
             password=editor.get_by_label('New editor password',exact=True)
             password.fill(secret)
+            page.get_by_role('button', name='Back', exact=True).click()
             with page.expect_response(lambda r:r.url.endswith('/api/creation/cleanup-review')) as reviewed:
                 button('Review name conflicts…').click()
             assert reviewed.value.ok,reviewed.value.text()

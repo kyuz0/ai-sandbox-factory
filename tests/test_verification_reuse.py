@@ -664,6 +664,10 @@ raise SystemExit(reuse.main(['--job','fresh-sandbox','--receipt',str(reuse.ROOT/
             self.assertIn(f'needs.{key}.result', jobs['test']['steps'][0]['run'])
             self.assertNotIn('skipped', jobs['test']['steps'][0]['run'])
         fresh = jobs['fresh-sandbox']['steps']
+        launch, = [s for s in fresh if 'tests/browser_manager_startup.py' in s.get('run', '')]
+        self.assertNotIn('if', launch)
+        self.assertIn('factory-installed', launch['run'])
+        self.assertLess(fresh.index(launch), next(i for i, step in enumerate(fresh) if step.get('id') == 'verification'))
         controlled = [step for step in fresh if step.get('name') == 'Check toolbar editor navigation in Chromium and Firefox' or step.get('id') == 'fresh']
         self.assertEqual(len(controlled), 2)
         for step in controlled:

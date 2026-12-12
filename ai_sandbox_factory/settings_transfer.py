@@ -112,7 +112,7 @@ def creation_settings(opened, overrides):
     value = settings_projection.merge_import(baseline, overrides)
     if 'local_model_ports' in overrides and 'model_providers' not in overrides:
         value['model_providers'] = providers_for_local_ports(value.get('model_providers', {}), value['local_model_ports'])
-    if overrides.get('network') == 'unrestricted' and 'allowlist' not in overrides:
+    if value.get('network') == 'unrestricted':
         value['allowlist'] = ''
     if 'aws_access' in overrides and set(overrides['aws_access']) == {'profile'}:
         value['aws_access'] = {**opened.settings.get('aws_access', {}), **overrides['aws_access']}

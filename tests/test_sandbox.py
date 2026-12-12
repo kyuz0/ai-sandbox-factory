@@ -117,11 +117,13 @@ class PolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sandbox.network_mode({'network': 'host'})
 
-    def test_unrestricted_creation_rejects_misleading_allowlist(self):
-        args = sandbox.argparse.Namespace(profile='base', network='unrestricted',
-                                          allowlist=None, allow_domain=['example.com:443'])
-        with self.assertRaisesRegex(ValueError, 'cannot be combined'):
-            sandbox.create(args, Path('/unused'))
+    def test_only_restricted_mode_reads_destination_inputs(self):
+        with patch.object(sandbox.host_platform, 'local_path', side_effect=FileNotFoundError):
+            self.assertEqual(sandbox.destination_text('unrestricted', 'missing'), '')
+            with self.assertRaises(FileNotFoundError):
+                sandbox.destination_text('allowlist', 'missing')
+        self.assertEqual(sandbox.destination_text('unrestricted', None, ['unfinished:']), '')
+        self.assertEqual(sandbox.destination_text('allowlist', None, ['example.com:443']), 'example.com:443\n')
 
     def test_exact_hosts_work_without_address_class_exceptions(self):
         rules = sandbox.parse_rules('API.Example.com:443 # inference\nllm.lan:8000\n')

@@ -20,6 +20,7 @@ import { ControlFields } from "./Fields";
 import { changedForms, flatten, withSearchKeyForms } from "./forms";
 import { KeepEditing, LeavePasswords } from "./LeavePasswords";
 import { DiscardDialog, ReviewRows } from "./SettingsView";
+import { keepAreaVisible } from "./settingsCategories";
 import type { Control, Draft, Form, Job, Review, Value, Values } from "./types";
 import { useActionError } from "./useActionError";
 import { useFooterSpace } from "./useFooterSpace";
@@ -463,6 +464,9 @@ export function DefaultsView({
 			...edits[`search-provider:${provider}`],
 			api_key: key,
 		};
+	const areaLabel = data?.categories.find(
+		(category) => category.id === area,
+	)?.label;
 	const forms = data
 		? withSearchKeyForms(
 				data.controls,
@@ -596,6 +600,7 @@ export function DefaultsView({
 							<button
 								type="button"
 								key={category.id}
+								ref={area === category.id ? keepAreaVisible : undefined}
 								aria-current={area === category.id ? "page" : undefined}
 								className={area === category.id ? "selected" : ""}
 								onClick={() => setArea(category.id)}
@@ -608,9 +613,7 @@ export function DefaultsView({
 						className="settings-form"
 						disabled={busy || Boolean(pending) || Boolean(recoveryError)}
 					>
-						<h2>
-							{data.categories.find((category) => category.id === area)?.label}
-						</h2>
+						<h2>{areaLabel}</h2>
 						<div className="settings-model-actions">
 							<button
 								type="button"
@@ -646,6 +649,7 @@ export function DefaultsView({
 							.filter((control) => control.category === area)
 							.map((control) => (
 								<ControlFields
+									showHeading={control.label !== areaLabel}
 									key={control.id}
 									control={control}
 									edits={display}

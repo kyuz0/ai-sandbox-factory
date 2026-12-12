@@ -12,6 +12,15 @@ from test_tui import FakeService
 
 
 class SettingsEffectsTests(unittest.TestCase):
+    def test_review_only_compares_active_destinations(self):
+        unrestricted = {'network': 'unrestricted', 'allowlist': 'unfinished:'}
+        restricted = {'network': 'allowlist', 'allowlist': 'example.org:443'}
+        changes = settings_effects.configuration_changes
+        self.assertEqual(changes(unrestricted, {**unrestricted, 'allowlist': ''}), [])
+        self.assertEqual(changes(restricted, unrestricted), [settings_effects.NETWORK_LABEL])
+        self.assertEqual(changes(unrestricted, restricted), [settings_effects.NETWORK_LABEL])
+        self.assertEqual(changes(restricted, {**restricted, 'allowlist': ''}), [settings_effects.NETWORK_LABEL])
+
     def test_every_managed_option_has_an_effect_assessment(self):
         self.assertEqual(set(settings_effects.OPTION_GROUPS),set(DEFAULTS))
 

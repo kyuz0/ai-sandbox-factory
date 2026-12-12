@@ -87,7 +87,12 @@ check blocks the next publication step; only the owner can grant an exception.
    Python suite through `tests/check_button_heights.py` on both runtimes before
    committing or pushing the candidate. Retain completed results for the exact
    source; builds, imports, selected tests and remote CI do not replace them.
-5. Review the complete public diff and build/install the package from the clean
+5. Run `python tests/browser_manager_startup.py /path/to/installed/ai-sandbox-factory`
+   with Playwright Chromium and Firefox. Use the installed wheel outside the checkout.
+   Both the desktop and terminal links must pair in fresh browser contexts,
+   survive reload and open New sandbox. A replay must fail and a fresh manual
+   link must work. This is required even when longer sandbox checks are reused.
+   Review the complete public diff and build/install the package from the clean
    commit. When image recipes changed, use the existing image-candidate workflow
    and its complete emitted index. Reuse only verified unchanged recipes; do not
    invalidate unrelated caches or assemble a partial index by hand.
@@ -381,8 +386,18 @@ requests or account credentials:
 .venv/bin/python tests/model_selection_runtime.py --image PREPARED_PI_IMAGE
 ```
 
+For the installed-package check, use the release wheel and an empty target.
+Keep the browser test dependencies in the test environment.
+
+```sh
+target=$(mktemp -d)
+(umask 077 && .venv/bin/python -m pip install --no-deps --target "$target" "$wheel")
+FACTORY_TEST_PRIVATE_INSTALL="$target" .venv/bin/python tests/browser_manager_models.py --output "$target/results"
+```
+
 The browser check creates a uniquely named sandbox through New, discovers its
-local HTTP fixture, resumes a saved model draft, applies two defaults, refreshes
+local HTTP fixture before Open, loads the editor workbench, resumes a saved
+model draft, applies two defaults, refreshes
 the catalogue and selects the current chat model for approvals. It forces old
 and new catalogue responses independently, checks the narrow layout and stopped
 sandbox diagnostic, and removes its containers and private data. The runtime

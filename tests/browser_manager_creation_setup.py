@@ -57,11 +57,15 @@ def check(output, *, followups_only=False):
         def button(name, owner=page):
             return owner.get_by_role('button', name=name, exact=True)
         def panel(identifier):
+            if button('Continue to settings').is_visible():
+                button('Continue to settings').click()
             node = page.locator(f'details[data-category-id="{identifier}"]')
             if node.get_attribute('open') is None:
                 node.locator(':scope > summary').click()
             return node
         def edit(identity, project):
+            if button('Review sandbox').is_visible():
+                button('Back').click()
             page.get_by_label('Sandbox name',exact=True).fill(identity)
             page.get_by_label('Workspace folder',exact=True).fill(str(project))
         def choose_hosted(models):
@@ -82,7 +86,7 @@ def check(output, *, followups_only=False):
             expect(table.get_by_role('row')).to_have_count(2)
             expect(models.locator(':scope > summary')).to_contain_text('OpenRouter')
             expect(models.locator(':scope > summary')).not_to_contain_text('Local speech server')
-            expect(models.get_by_label('Host-local model ports', exact=True)).not_to_be_visible()
+            expect(models.get_by_label('Host-local model ports', exact=True)).to_be_visible()
             hosted = models.locator('[data-control="hosted:openrouter"]')
             expect(hosted.get_by_label('Enable OpenRouter', exact=True)).to_be_focused()
             label = hosted.get_by_label('Save key on this computer as (optional)', exact=True)
@@ -254,16 +258,16 @@ def check(output, *, followups_only=False):
                 edit(names[0], first)
                 page.get_by_label('Create the workspace folder if it does not exist',exact=True).check()
                 models = panel('models')
-                local_server = models.locator('details[data-local-model-server]')
                 ports = models.get_by_label('Host-local model ports', exact=True)
-                expect(ports).not_to_be_visible()
-                local_server.locator(':scope > summary').click()
+                expect(ports).to_be_visible()
+                expect(models.locator('details').filter(has=ports)).to_have_count(0)
                 ports.fill('8341')
-                local_server.locator(':scope > summary').click()
+                toggle = models.locator(':scope > summary')
+                toggle.press('Enter')
                 expect(ports).not_to_be_visible()
-                local_server.locator(':scope > summary').click()
+                toggle.press('Enter')
                 expect(ports).to_have_value('8341')
-                button('Refresh model choices', models).click()
+                button('Update key options', models).click()
                 local = models.locator('[data-control="local-key:8341"]')
                 local.get_by_label('Credential', exact=True).select_option('enter')
                 save()
@@ -279,11 +283,9 @@ def check(output, *, followups_only=False):
                 local.get_by_label('Credential', exact=True).select_option('later')
                 save()
                 ports.fill('')
-                button('Refresh model choices', models).click()
+                button('Update key options', models).click()
                 expect(local).to_have_count(0)
                 results.append('Resumed local model recipient matches the edited port and requires key reentry')
-                if local_server.get_attribute('open') is not None:
-                    local_server.locator(':scope > summary').click()
                 hosted = choose_hosted(models)
                 hosted.get_by_label('API key',exact=True).fill(key)
                 editor = panel('editor-settings')

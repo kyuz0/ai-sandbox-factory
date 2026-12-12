@@ -1231,6 +1231,16 @@ def local_model_ports(value):
     return sorted(ports)
 
 
+def destination_text(mode, filename, domains=()):
+    # A saved Restricted draft may still have a file or unfinished rules.
+    # Never read, validate or activate them when Unrestricted is selected.
+    if mode == 'unrestricted':
+        return ''
+    if filename:
+        return host_platform.local_path(filename).read_text()
+    return ''.join(f'{domain}\n' for domain in domains)
+
+
 def configure_local_gateway(config, value, rules):
     config['local_model_ports'] = value or None
     from . import voice_input
@@ -1335,8 +1345,6 @@ def _create(args, state):
     if not profile_spec.compatible(profile, selected):
         raise ValueError(f'Profile {profile["name"]!r} does not declare support for {primary_workspace.AGENTS[selected]}. Choose a compatible profile.')
     mode = getattr(args, 'network', 'allowlist')
-    if mode == 'unrestricted' and (args.allowlist or args.allow_domain):
-        raise ValueError('--network unrestricted cannot be combined with an allowlist')
     preset = profile.get('defaults', {})
     selected_options = (json.loads(Path(args.options_file).read_text()) if getattr(args, 'options_file', None)
                         else {'web_access': {'enabled': preset.get('web_search', False)}})
@@ -1361,8 +1369,7 @@ def _create(args, state):
     for first, second in pairs:
         if folders.overlaps(first, second):
             raise ValueError('Workspace, shared Pi config, and the entire Factory state root must be separate, non-nested directories. Choose a project folder outside Factory’s private state.')
-    policy_text = (host_platform.local_path(args.allowlist).read_text() if args.allowlist
-                   else '\n'.join(args.allow_domain) + '\n')
+    policy_text = destination_text(mode, args.allowlist, args.allow_domain)
     rules = parse_rules(policy_text)
     if shared and mode == 'allowlist':
         validate_models(shared, rules, strict=False)
@@ -1405,8 +1412,9 @@ def _create(args, state):
     model_ports = getattr(args, 'local_model_ports', None)
     config['options'] = selected_options
     from . import voice_input
-    policy_text = voice_input.allowlist(config, policy_text)
-    rules = parse_rules(policy_text)
+    if mode == 'allowlist':
+        policy_text = voice_input.allowlist(config, policy_text)
+        rules = parse_rules(policy_text)
     configure_local_gateway(config, model_ports, rules)
     if getattr(args, 'browser', None) is not None:
         config['options'] = options({**config.get('options', {}), 'browser': args.browser})
@@ -1993,13 +2001,12 @@ def prepare_settings(config, state, changes):
         raise ValueError('subagents must be a boolean')
     validate_env(updated.get('env_file'), state_root=Path(state).parent)
     old_text = (state / 'allowlist.txt').read_text()
-    text = changes.get('allowlist', old_text)
-    from . import voice_input
-    text = voice_input.allowlist(updated, text, config)
+    text = ''
+    if network_mode(updated) == 'allowlist':
+        from . import voice_input
+        text = voice_input.allowlist(updated, changes.get('allowlist', old_text), config)
     rules = parse_rules(text)
     configure_local_gateway(updated, updated.get('local_model_ports'), rules)
-    if network_mode(updated) == 'unrestricted' and rules:
-        raise ValueError('Unrestricted networking cannot include an active allowlist')
     from . import skill_library
     reviewed_skills = {'expected':changes['expected_library_skills']} if 'expected_library_skills' in changes else {}
     updated['extra_skills'] = skill_library.snapshot(changes.get('library_skills', []), state, updated['extra_skills'], **reviewed_skills)
@@ -2431,7 +2438,8 @@ def main(*, startup_notice=''):
             url = manager.start(root, args.port)
             print(url, flush=True)
             if not args.no_browser:
-                host_platform.open_url(url)
+                # The desktop opener must never consume the terminal's one-use link.
+                host_platform.open_url(manager.control(root, 'pair')['url'])
         else:
             print(json.dumps(manager.stop(root) if args.web_action == 'stop' else manager.control(root, args.web_action)))
         return
@@ -2897,11 +2905,9 @@ def sandbox_command(args, state, parser):
         update_network(config, state, text, args.website_groups,
                        curlie_revision=args.curlie_list)
     elif args.command == 'policy':
-        if args.network == 'unrestricted' and args.allowlist:
-            parser.error('--network unrestricted cannot be combined with --allowlist')
         if args.network == 'allowlist' and not args.allowlist:
             parser.error('--allowlist is required for allowlist networking')
-        text = host_platform.local_path(args.allowlist).read_text() if args.allowlist else ''
+        text = destination_text(args.network, args.allowlist)
         rules = parse_rules(text)
         if args.network == 'allowlist' and config.get('pi_config'):
             validate_models(Path(config['pi_config']), rules, strict=False)

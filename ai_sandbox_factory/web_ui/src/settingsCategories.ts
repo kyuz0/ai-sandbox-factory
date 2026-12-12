@@ -31,3 +31,21 @@ export function orderCreationGroups<T extends { id: string; label: string }>(
 		.map((group) => ({ ...group, label: labels.get(group.id) || group.label }))
 		.sort((left, right) => position(left.id) - position(right.id));
 }
+
+/** Keep the selected area visible when a side rail becomes a scrollable row. */
+export function keepAreaVisible(button: HTMLButtonElement | null) {
+	const rail = button?.parentElement;
+	if (!rail || !button) return;
+	function align(parent: HTMLElement, selected: HTMLElement) {
+		if (parent.scrollWidth <= parent.clientWidth) return;
+		const bounds = parent.getBoundingClientRect();
+		const item = selected.getBoundingClientRect();
+		if (item.left < bounds.left || item.right > bounds.right)
+			parent.scrollLeft +=
+				item.left - bounds.left - (bounds.width - item.width) / 2;
+	}
+	const observer = new ResizeObserver(() => align(rail, button));
+	observer.observe(rail);
+	align(rail, button);
+	return () => observer.disconnect();
+}

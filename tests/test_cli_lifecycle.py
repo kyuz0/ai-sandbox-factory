@@ -471,9 +471,13 @@ class PortableSettingsCLI(CliCase):
                     self.assertEqual(drafts[-1]['options']['web_access'], reviewed['options']['web_access'])
                     self.assertEqual(drafts[-1]['allowlist'], '')
                     self.assertEqual(drafts[-1]['network'], 'unrestricted')
-            code, _, error = self.cli(*args, '--allow-domain', 'contradiction.test:443')
-            self.assertNotEqual(code, 0)
-            self.assertIn('Unrestricted networking cannot include an allowlist', error)
+            for override in (['--allow-domain', 'unfinished:'], ['--allowlist', str(self.root / 'missing')],
+                             ['--config', self.file('inactive.json', {'allowlist': 'unfinished:'})]):
+                with self.subTest(override=override):
+                    code, _, error = self.cli(*args, *override)
+                    self.assertEqual(code, 0, error)
+                    self.assertEqual(drafts[-1]['network'], 'unrestricted')
+                    self.assertEqual(drafts[-1]['allowlist'], '')
 
     def test_local_model_port_overrides_and_explicit_providers_replay(self):
         from ai_sandbox_factory import cli_recipes, model_providers

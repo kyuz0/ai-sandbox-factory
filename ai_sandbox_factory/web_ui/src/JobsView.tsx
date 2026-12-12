@@ -186,6 +186,15 @@ function JobDetails({
 	cancel: () => void;
 }) {
 	const dialog = useRef<HTMLDialogElement>(null);
+	const failedStep = job.steps?.find((step) => step.status === "failed");
+	const trace =
+		job.status === "failed" &&
+		job.error &&
+		/\n\s*(at |File "|Traceback )/.test(job.error);
+	const unreadableProvider =
+		trace &&
+		job.error?.includes("EACCES") &&
+		job.error.includes("/opt/sandbox/provider-runner.mjs");
 	useEffect(() => {
 		const current = dialog.current;
 		if (current && !current.open) current.showModal();
@@ -301,7 +310,20 @@ function JobDetails({
 							View request
 						</button>
 					) : null}
-					{job.error ? (
+					{trace ? (
+						<>
+							<p className="error">
+								<Info size={20} />
+								{unreadableProvider
+									? "The editor can’t read the sandbox’s model provider files. Check for a sandbox update before trying again."
+									: `“${failedStep?.label || job.title}” failed. Check the error details before trying again.`}
+							</p>
+							<details className="explanation">
+								<summary>Error details</summary>
+								<pre className="worker-diagnostic">{job.error}</pre>
+							</details>
+						</>
+					) : job.error ? (
 						<p className="error">
 							<Info size={20} />
 							{job.error}

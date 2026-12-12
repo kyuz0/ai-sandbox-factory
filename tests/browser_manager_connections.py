@@ -59,13 +59,15 @@ def check(output, key):
                     page.goto(url)
                     expect(page).to_have_title('AI Sandbox Factory')
                     page.get_by_role('button', name='New sandbox', exact=True).click()
+                    page.get_by_label('Sandbox name', exact=True).fill(name)
+                    page.get_by_label('Coding agent', exact=True).select_option('pi')
+                    page.get_by_label('Workspace folder', exact=True).fill(str(workspace))
                     expand_creation_sections(page)
-                    for label, value in (('Sandbox name', name), ('Workspace folder', str(workspace)),
-                                         ('Memory limit', '4g'), ('Host-local model ports', '')):
+                    for label, value in (('Memory limit', '4g'), ('Host-local model ports', '')):
                         page.get_by_label(label, exact=True).fill(value)
-                    for label, value in (('Coding agent', 'pi'), ('Container profile', 'base'), ('Container engine', 'podman'),
+                    for label, value in (('Container profile', 'base'), ('Container engine', 'podman'),
                                          ('Image setup', 'prebuilt'), ('Network mode', 'allowlist'), ('Editor', 'browser')):
-                        page.get_by_label(label, exact=True).select_option(value)
+                        page.get_by_role('combobox', name=label, exact=True).select_option(value)
                     page.get_by_label('Browser tools', exact=True).uncheck()
                     page.get_by_role('button', name='Review sandbox', exact=True).click()
                     def submit(button, suffix):

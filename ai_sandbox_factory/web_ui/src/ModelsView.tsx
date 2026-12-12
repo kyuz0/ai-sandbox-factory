@@ -522,13 +522,33 @@ export function ModelsView({
 					) : (
 						<section className="form-section">
 							<h2>{approval ? "Approval models" : "Chat models"}</h2>
-							<button
-								type="button"
-								disabled={busy || loading || !data}
-								onClick={() => setReadRevision((value) => value + 1)}
-							>
-								Read saved catalogue again
-							</button>
+							<div className="model-catalogue-actions">
+								<button
+									type="button"
+									disabled={busy || loading || !data}
+									onClick={() => setReadRevision((value) => value + 1)}
+								>
+									Read saved catalogue again
+								</button>
+								{!approval ? (
+									<button
+										type="button"
+										disabled={busy || !source || !!saveError}
+										onClick={() => void preview("refresh")}
+									>
+										Review catalogue refresh
+									</button>
+								) : null}
+								{source?.kind === "hosted" ? (
+									<button
+										type="button"
+										disabled={busy || !!saveError || !choice}
+										onClick={() => void preview("test")}
+									>
+										Review model test
+									</button>
+								) : null}
+							</div>
 							<label className="search-box">
 								<Search size={20} />
 								<input
@@ -698,24 +718,6 @@ export function ModelsView({
 				>
 					{review && !submitted ? "Back to models" : "Back"}
 				</button>
-				{!review && !approval && !adapter ? (
-					<button
-						type="button"
-						disabled={busy || !source || !!saveError}
-						onClick={() => void preview("refresh")}
-					>
-						Review catalogue refresh
-					</button>
-				) : null}
-				{!review && source?.kind === "hosted" ? (
-					<button
-						type="button"
-						disabled={busy || !!saveError || !choice}
-						onClick={() => void preview("test")}
-					>
-						Review model test
-					</button>
-				) : null}
 				<button
 					type="button"
 					className="primary"

@@ -133,6 +133,11 @@ def build(config, base, target):
         (path / "Dockerfile").write_text(
             "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nUSER root\nCOPY providers/ /opt/sandbox/providers/\nCOPY providers.json provider-resources.json provider-runner.mjs provider-lock.mjs /opt/sandbox/\nUSER node\n"
         )
+        # A private pip installation can leave even the bundled scripts at 0600.
+        # COPY makes them root-owned. Normalize only the disposable build inputs.
+        for item in path.rglob("*"):
+            executable = item.is_dir() or item.stat().st_mode & 0o111
+            item.chmod(0o755 if executable else 0o644)
         sandbox.run(
             [config["engine"], "build", "-t", target, "--build-arg", f"BASE_IMAGE={base}", path]
         )

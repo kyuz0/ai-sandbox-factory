@@ -98,6 +98,7 @@ def check(output):
                 with response('/api/creation/draft'):
                     page.get_by_label('Workspace folder', exact=True).fill(str(project))
                 original_row = store.get('drafts', original)
+                page.get_by_role('button', name='Continue to settings', exact=True).click()
                 with response('/api/creation/review') as rejected:
                     button('Review sandbox').click()
                 assert rejected.value.status == 409

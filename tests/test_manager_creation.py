@@ -247,6 +247,9 @@ class Creation(unittest.TestCase):
         defaults = operations.load_defaults()
         defaults['options'].update(voice_input=True,voice_input_source='local',voice_input_port='8021',voice_input_model='fixture')
         write_json(operations.defaults_path(),defaults)
+        self.refresh_baseline()
+        with self.assertRaisesRegex(ValueError, 'Local voice input needs Restricted networking'):
+            self.reviewed({**self.values, 'network': 'unrestricted'})
         for mode, text, expected in (('allowlist','docs.fixture.test:443',{('docs.fixture.test',443),('local-model.internal',8021)}),
                                      ('unrestricted','incomplete host:',set())):
             # Local speech requires restricted networking in the native receiver.
@@ -648,6 +651,36 @@ class Creation(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn(b'trusted startup object', result.stderr)
             self.assertFalse(state.exists())
+
+    def test_offering_open_does_not_defer_model_discovery(self):
+        _, _, body = self.reviewed({**self.values, 'open_editor': True, 'local_model_ports': '18080'})
+
+        def leaf(service, draft, keys, token, log):
+            self.assertFalse(draft['open_editor'])
+            self.assertEqual(draft['local_model_ports'], '18080')
+            self.leaf(service, draft, keys, token, log)
+
+        job = self.run_worker(body, leaf)
+        self.assertEqual(job['status'], 'succeeded', job.get('error'))
+        self.assertIn('open', job['creation_followups'])
+
+    def test_unrestricted_review_ignores_an_unfinished_restricted_draft(self):
+        saved = self.choice_draft({**self.values, 'network': 'unrestricted'},
+                                  {'destinations': {'allowlist': 'unfinished:'}})
+        review = self.app.creation_review({'draft': saved['id'], 'revision': saved['revision']}, 'session')
+        draft = self.app.store.get('reviews', review['id'])['plan']['draft']
+        self.assertEqual(draft['network'], 'unrestricted')
+        self.assertEqual(draft['allowlist'], '')
+        self.assertNotIn('unfinished:', str(review))
+
+    def test_unrestricted_network_explains_the_local_port_conflict(self):
+        values = {**self.values, 'network': 'unrestricted'}
+        with self.assertRaisesRegex(ValueError, 'Local models need Restricted networking'):
+            self.reviewed({**values, 'local_model_ports': '18080'})
+        _, review, _ = self.reviewed(values)
+        draft = self.app.store.get('reviews', review['id'])['plan']['draft']
+        self.assertEqual(draft['network'], 'unrestricted')
+        self.assertFalse(draft['allowlist'])
 
     def test_local_model_ports_compile_the_required_provider_and_reviewed_destinations(self):
         saved, review, body = self.reviewed({**self.values, 'local_model_ports': '18080,18081'})

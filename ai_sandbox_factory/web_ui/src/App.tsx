@@ -124,6 +124,7 @@ export function App() {
 	const lifecycle = view.kind === "lifecycle" ? view : null;
 	const [query, setQuery] = useState("");
 	const [filter, setFilter] = useState("all");
+	const [sandboxPage, setSandboxPage] = useState(0);
 	const [error, setError] = useState("");
 	const [dismissedNotices, setDismissedNotices] = useState<
 		Record<string, string>
@@ -154,6 +155,7 @@ export function App() {
 		);
 	}
 	const [loading, setLoading] = useState(true);
+	const [pairingError, setPairingError] = useState("");
 	const [note, setNote] = useState("");
 	const guard = useRef<(() => Promise<void>) | null>(null);
 	const request = useRef(0);
@@ -286,7 +288,9 @@ export function App() {
 			})
 			.catch((reason) => {
 				if (active) {
-					setError(String(reason));
+					setPairingError(
+						reason instanceof Error ? reason.message : String(reason),
+					);
 					setLoading(false);
 				}
 			});
@@ -414,7 +418,23 @@ export function App() {
 			(filter === "all" ||
 				(filter === "running" ? running(row) : !running(row))),
 	);
-	const requestList = (
+	const perPage = 25;
+	const pages = Math.max(1, Math.ceil(rows.length / perPage));
+	const currentPage = Math.min(sandboxPage, pages - 1);
+	const start = currentPage * perPage;
+	useEffect(() => {
+		setSandboxPage((previous) => Math.min(previous, pages - 1));
+	}, [pages]);
+	if (pairingError)
+		return (
+			<main className="pairing-error">
+				<h1>Connect to AI Sandbox Factory</h1>
+				<p role="alert">{pairingError}</p>
+				<p>Run this in your terminal and open the new link once.</p>
+				<code>ai-sandbox-factory web --no-browser</code>
+			</main>
+		);
+	const requestList = inventory && (
 		<section className="requests-list">
 			<h2>Needs your review</h2>
 			{requests.length ? (
@@ -923,13 +943,19 @@ export function App() {
 											aria-label="Find a sandbox"
 											placeholder="Find a sandbox…"
 											value={query}
-											onChange={(event) => setQuery(event.target.value)}
+											onChange={(event) => {
+												setQuery(event.target.value);
+												setSandboxPage(0);
+											}}
 										/>
 									</label>
 									<select
 										aria-label="Sandbox state"
 										value={filter}
-										onChange={(event) => setFilter(event.target.value)}
+										onChange={(event) => {
+											setFilter(event.target.value);
+											setSandboxPage(0);
+										}}
 									>
 										<option value="all">All states</option>
 										<option value="running">Running</option>
@@ -944,6 +970,12 @@ export function App() {
 										Refresh
 									</button>
 								</div>
+								{rows.length > 0 && (
+									<p role="status" className="quiet">
+										{start + 1}–{Math.min(start + perPage, rows.length)} of{" "}
+										{rows.length} {rows.length === 1 ? "sandbox" : "sandboxes"}
+									</p>
+								)}
 								<div className="sandbox-table-wrap">
 									<table className="sandbox-table">
 										<thead>
@@ -955,7 +987,7 @@ export function App() {
 											</tr>
 										</thead>
 										<tbody>
-											{rows.map((row) => (
+											{rows.slice(start, start + perPage).map((row) => (
 												<tr key={row.name}>
 													<td>
 														<strong>{row.name}</strong>
@@ -1202,6 +1234,27 @@ export function App() {
 										</tbody>
 									</table>
 								</div>
+								{pages > 1 && (
+									<nav className="collection-pages" aria-label="Sandbox pages">
+										<button
+											type="button"
+											disabled={currentPage === 0}
+											onClick={() => setSandboxPage(currentPage - 1)}
+										>
+											Previous page
+										</button>
+										<span>
+											Page {currentPage + 1} of {pages}
+										</span>
+										<button
+											type="button"
+											disabled={currentPage === pages - 1}
+											onClick={() => setSandboxPage(currentPage + 1)}
+										>
+											Next page
+										</button>
+									</nav>
+								)}
 								{!rows.length ? (
 									<div className="empty-section">
 										{loading ? (
@@ -1209,10 +1262,14 @@ export function App() {
 												<LoaderCircle className="spin" size={22} /> Reading
 												saved sandboxes…
 											</>
+										) : !inventory ? (
+											"Couldn’t load sandboxes. Choose Refresh to try again."
+										) : filter !== "all" ? (
+											"No sandboxes match these filters."
 										) : query ? (
 											"No sandboxes match your search."
 										) : (
-											"No saved sandboxes in this Factory state root. Choose New sandbox to create one."
+											"No saved sandboxes yet. Choose New sandbox to get started."
 										)}
 									</div>
 								) : null}

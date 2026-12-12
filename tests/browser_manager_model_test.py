@@ -211,7 +211,10 @@ def check(output):
                         speech_removed_release.set()
                     assert removed.value.status == 200, removed.value.text()
                     expect(page.get_by_role('radio', name='removed-speech-model', exact=True)).to_have_count(0)
+                    expect(page.get_by_label('Speech-to-text model ID', exact=True)).to_have_count(0)
+                    page.get_by_role('switch', name='Enable voice input in FrostPi', exact=True).check()
                     expect(page.get_by_label('Speech-to-text model ID', exact=True)).to_have_value('new-speech-model')
+                    expect(page.get_by_role('radio', name='removed-speech-model', exact=True)).to_have_count(0)
                     assert speech_owner.call_count == 4
                     assert not errors, errors
                     report.write_text(json.dumps({'status': 'passed', 'synthetic_tests': owner.call_count,

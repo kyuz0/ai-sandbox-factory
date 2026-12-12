@@ -35,7 +35,11 @@ def native_preferences(config, changes):
 
 def normalize_mode(config, state, changes):
     """A mode edit keeps its destination semantics when combined with other edits."""
-    if not isinstance(changes, dict) or 'network' not in changes:
+    if not isinstance(changes, dict):
+        return changes
+    if changes.get('network', config.get('network')) == 'unrestricted':
+        changes = {k: v for k, v in changes.items() if k != 'allowlist'}
+    if 'network' not in changes:
         return changes
     mode = changes['network']
     if not isinstance(mode, str) or mode not in dict((value, label) for label, value in settings_catalog.NETWORK_MODES):
@@ -88,7 +92,7 @@ def normalize(config, state, changes):
     if isinstance(result, dict) and result:
         from . import voice_input
         candidate = {**config, **result}
-        if voice_input.selected(candidate) or voice_input.selected(config):
+        if candidate.get('network', 'allowlist') == 'allowlist' and (voice_input.selected(candidate) or voice_input.selected(config)):
             original = result.get('allowlist', (Path(state) / 'allowlist.txt').read_text())
             selected = voice_input.allowlist(candidate, original, config)
             if selected != original:
@@ -123,6 +127,8 @@ def local_port_changes(config, state, changes):
         result['model_providers'] = updated
     else:
         result.pop('model_providers', None)
+    if changes.get('network', config.get('network')) == 'unrestricted':
+        return result
     # Use the draft's final destinations, not a baseline snapshot from one form.
     text = result['allowlist'] if 'allowlist' in result else (Path(state) / 'allowlist.txt').read_text()
     rules = sandbox.parse_rules(text)

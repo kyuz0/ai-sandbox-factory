@@ -98,6 +98,32 @@ def check(output):
                         expect(page).to_have_title('AI Sandbox Factory')
                         expect(page.get_by_role('heading', name='Sandboxes', exact=True)).to_be_visible()
                         expect(page.get_by_role('row').filter(has_text='another-sandbox')).to_be_visible()
+                        inventory = fixture.app.service.inventory.return_value
+                        records = [{**inventory[0], 'name': f'project-{i:02d}'} for i in range(28)]
+                        inventory.extend(records)
+                        page.reload()
+                        search_box = page.get_by_role('textbox', name='Find a sandbox')
+                        pager = page.get_by_role('navigation', name='Sandbox pages')
+                        for width in (1440, 834, 390):
+                            page.set_viewport_size({'width': width, 'height': 900})
+                            expect(page.get_by_text('1–25 of 30 sandboxes')).to_be_visible()
+                            pager.get_by_role('button', name='Next page').press('Enter')
+                            expect(page.get_by_text('26–30 of 30 sandboxes')).to_be_visible()
+                            assert_page_width(page)
+                            pager.get_by_role('button', name='Previous page').click()
+                            expect(page.get_by_text('1–25 of 30 sandboxes')).to_be_visible()
+                            pager.get_by_role('button', name='Next page').click()
+                            search_box.fill('project-00')
+                            expect(page.get_by_role('row').filter(has_text='project-00')).to_be_visible()
+                            expect(pager).to_have_count(0)
+                            search_box.fill('')
+                            state = page.get_by_label('Sandbox state', exact=True)
+                            state.select_option('stopped')
+                            expect(page.get_by_text('No sandboxes match these filters.')).to_be_visible()
+                            state.select_option('all')
+                        del inventory[-len(records):]
+                        page.reload()
+                        expect(page.get_by_role('row').filter(has_text='another-sandbox')).to_be_visible()
                         guidance = ['Cannot connect to Podman Machine. Run: podman machine start.\n'
                             + 'Synthetic engine diagnostic with a long path: /Users/example/Projects/' + 'nested-folder/' * 18,
                             'Git was not found. Run: brew install git.']
@@ -107,6 +133,7 @@ def check(output):
                                 page.set_viewport_size({'width': width, 'height': height})
                                 page.reload()
                                 notice = page.get_by_role('region', name='Mac setup', exact=True)
+                                expect(page.get_by_role('status', name='Factory update', exact=True)).to_be_visible()
                                 expect(notice).to_be_visible()
                                 expect(notice).to_contain_text('podman machine start')
                                 diagnostic = notice.locator('pre')
@@ -126,6 +153,7 @@ def check(output):
                                 page.screenshot(path=str(output / f'mac-setup-dismissed-{width}.png'))
                             page.reload()
                             notice = page.get_by_role('region', name='Mac setup', exact=True)
+                            expect(page.get_by_role('status', name='Factory update', exact=True)).to_be_visible()
                             expect(notice).to_be_visible()
                             setup.return_value = []
                             notice.get_by_role('button', name='Check again', exact=True).click()
@@ -143,6 +171,7 @@ def check(output):
                                     patch.object(host_platform, 'setup_issues', return_value=['Install rootless Podman — run sudo apt install podman uidmap passt']) as probe:
                                 page.reload()
                                 notice = page.get_by_role('region', name=label + ' setup', exact=True)
+                                expect(page.get_by_role('status', name='Factory update', exact=True)).to_be_visible()
                                 expect(notice).to_contain_text('sudo apt install podman')
                                 expect(notice.get_by_role('link')).to_have_attribute('href', 'https://github.com/kyuz0/ai-sandbox-factory/blob/main/docs/platforms.md#' + platform)
                                 for width, height in ((1440, 900), (834, 1112), (390, 844)):
@@ -208,7 +237,6 @@ def check(output):
                         menu.get_by_role('menuitem', name='Copy settings', exact=True).click()
                         expect(page.get_by_role('heading', name='Copy sandbox settings', exact=True)).to_be_visible()
                         expect(page.get_by_role('menu')).to_have_count(0)
-                        expect(page.get_by_role('heading', name='Sandbox', exact=True)).to_have_count(1)
                         name = page.get_by_label('Sandbox name', exact=True)
                         agent = page.get_by_label('Coding agent', exact=True)
                         expect(name).to_be_visible()
@@ -216,12 +244,13 @@ def check(output):
                         sections = page.locator('details.creation-group')
                         ids = sections.evaluate_all('elements => elements.map(element => element.dataset.categoryId)')
                         self_order = list(settings_catalog.categories('pi'))
-                        assert ids == ['identity', *[key for key in self_order if key in ids]], 'Creation sections differ from the terminal category order'
+                        assert ids == [key for key in self_order if key in ids], 'Creation sections differ from the terminal category order'
                         labels = sections.locator(':scope > summary h2').all_text_contents()
-                        assert labels == ['Sandbox', *[settings_catalog.CATEGORIES[key].label for key in ids[1:]]], 'Creation labels differ from the terminal categories'
+                        assert labels == [settings_catalog.CATEGORIES[key].label for key in ids], 'Creation labels differ from the terminal categories'
                         name.fill('retained-agent-order-draft')
                         workspace = page.get_by_label('Workspace folder', exact=True)
                         expect(workspace).to_have_value('')
+                        page.get_by_role('button', name='Continue to settings', exact=True).click()
                         review_creation = page.get_by_role('button', name='Review sandbox', exact=True)
                         for width in (1440, 820, 390):
                             page.set_viewport_size({'width': width, 'height': 850})
@@ -242,6 +271,7 @@ def check(output):
                             held_choices = []
                             if selected_agent == 'pi':
                                 page.route('**/api/creation/choices', lambda route: held_choices.append(route))
+                            page.get_by_role('button', name='Back', exact=True).click()
                             with page.expect_response(lambda response: response.url.endswith('/api/creation/choices')
                                     and response.request.post_data_json['values']['primary_agent'] == selected_agent) as choices:
                                 agent.select_option(selected_agent)
@@ -259,6 +289,7 @@ def check(output):
                             if selected_agent == 'pi':
                                 page.unroute('**/api/creation/choices')
                             expect(page.get_by_text('Loading choices for this coding agent and profile…', exact=True)).to_have_count(0)
+                            page.get_by_role('button', name='Continue to settings', exact=True).click()
                             expected_categories = settings_catalog.categories(selected_agent)
                             if selected_agent != 'pi':
                                 expect(sections.filter(has=page.get_by_role('heading', name='Sign-in', exact=True))).to_be_visible()
@@ -266,14 +297,15 @@ def check(output):
                             else:
                                 expect(sections.filter(has=page.get_by_role('heading', name='Model Providers', exact=True))).to_be_visible()
                             current_ids = sections.evaluate_all('elements => elements.map(element => element.dataset.categoryId)')
-                            assert current_ids == ['identity', *[key for key in expected_categories if key in current_ids]], f'{selected_agent} creation sections differ from the terminal order: {current_ids}; expected {list(expected_categories)}'
-                            assert sections.locator(':scope > summary h2').all_text_contents() == ['Sandbox', *[expected_categories[key].label for key in current_ids[1:]]]
+                            assert current_ids == [key for key in expected_categories if key in current_ids], f'{selected_agent} creation sections differ from the terminal order: {current_ids}; expected {list(expected_categories)}'
+                            assert sections.locator(':scope > summary h2').all_text_contents() == [expected_categories[key].label for key in current_ids]
                             expect(name).to_have_value('retained-agent-order-draft')
                         expect(page.get_by_label('Host-local model ports', exact=True)).to_have_value('18080')
-                        panel = page.locator('details.creation-group').filter(has=name)
+                        panel = page.locator('details.creation-group[data-category-id=models]')
                         header = panel.locator(':scope > summary')
                         colors = panel.evaluate('element => ({panel:getComputedStyle(element).backgroundColor, header:getComputedStyle(element.querySelector(":scope > summary")).backgroundColor, page:getComputedStyle(document.body).backgroundColor})')
                         assert colors['panel'] != colors['page'] and colors['header'] != colors['panel'] and colors['header'] != 'rgba(0, 0, 0, 0)', 'Accordion header and body do not establish separate colored surfaces'
+                        page.get_by_role('button', name='Back', exact=True).click()
                         page.set_viewport_size({'width': 1920, 'height': 1080})
                         name_box, agent_box = name.bounding_box(), agent.bounding_box()
                         assert name_box and agent_box and name_box['width'] > 0 and agent_box['width'] > 0
@@ -288,13 +320,11 @@ def check(output):
                         name_box, agent_box = name.bounding_box(), agent.bounding_box()
                         assert name_box and agent_box and agent_box['y'] > name_box['y'], 'Narrow fields did not stack'
                         name.fill('retained-layout-draft')
-                        group = page.locator('details.creation-group').filter(has=name)
-                        group.locator(':scope > summary').click()
+                        page.get_by_role('button', name='Continue to settings', exact=True).click()
                         expect(name).not_to_be_visible()
-                        expect(group.locator(':scope > summary')).to_contain_text('retained-layout-draft')
-                        group.locator(':scope > summary').focus()
-                        group.locator(':scope > summary').press('Enter')
+                        page.get_by_role('button', name='Back', exact=True).click()
                         expect(name).to_have_value('retained-layout-draft')
+                        group = page.locator('.workspace-step')
                         page.get_by_role('heading', name='Copy sandbox settings', exact=True).click()
                         for width in (1536, 1024, 390):
                             page.set_viewport_size({'width': width, 'height': 1024 if width > 390 else 844})
@@ -305,7 +335,7 @@ def check(output):
                             assert_page_width(page)
                             page.screenshot(path=str(output / f'accordion-panels-{width}.png'))
                         page.set_viewport_size({'width': 1536, 'height': 1024})
-                        folders = page.locator('details.creation-group').filter(has=page.get_by_role('heading', name='Folders', exact=True))
+                        folders = page.locator('.workspace-step')
                         browse = folders.get_by_role('button', name='Browse for Workspace folder', exact=True)
                         directory = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix='factory-layout-projects-')))
                         for number in range(50):
@@ -319,8 +349,7 @@ def check(output):
                                              scroll=chooser.locator('.directory-list'), output=output / 'folder-picker', require_scroll=True)
                         page.keyboard.press('Escape')
                         expect(browse).to_be_focused()
-                        folders.locator(':scope > summary').click()
-                        expect(folders).not_to_have_attribute('open', '')
+                        page.get_by_role('button', name='Continue to settings', exact=True).click()
                         settle_disclosures(page)
                         page.get_by_role('heading', name='Copy sandbox settings', exact=True).scroll_into_view_if_needed()
                         page.screenshot(path=str(output / 'accordion-grouping-desktop.png'))
@@ -468,6 +497,18 @@ def check(output):
                         setup_areas.get_by_role('button', name='Advisors', exact=False).click()
                         expect(page.get_by_role('button', name='Manage advisor sign-ins', exact=True)).to_have_count(0)
                         setup_areas.get_by_role('button', name='Network and Web Search', exact=False).click()
+                        mode = page.get_by_role('combobox', name='Network mode', exact=True)
+                        destinations = page.get_by_label('Additional allowed destinations', exact=True)
+                        page.set_viewport_size({'width': 390, 'height': 850})
+                        expect(setup_areas.locator('[aria-current="page"]')).to_be_in_viewport(ratio=0.99)
+                        page.set_viewport_size({'width': 1440, 'height': 900})
+                        original_text = destinations.input_value()
+                        destinations.fill('unfinished:')
+                        mode.select_option('unrestricted')
+                        expect(destinations).not_to_be_visible()
+                        mode.select_option('allowlist')
+                        expect(destinations).to_have_value('unfinished:')
+                        destinations.fill(original_text)
                         exa = page.locator('[data-control="search-provider:exa"]')
                         expect(exa.get_by_role('switch', name='Include this provider', exact=True)).to_be_checked()
                         help = exa.locator(':scope > details.explanation')
@@ -593,6 +634,13 @@ def check(output):
                             choose_source('local')
                             expect(page.get_by_label('Deployment name', exact=True)).to_have_count(0)
                             expect(page.get_by_label('Profile ID or ARN · optional', exact=True)).to_have_count(0)
+                            expect(page.get_by_role('radio', name=re.compile('Fixture local model'))).to_be_visible()
+                            assert_page_width(page)
+                            assert_action_groups(page)
+                            commands = page.locator('.model-catalogue-actions').bounding_box()
+                            search_model = page.locator('.models-detail .search-box').bounding_box()
+                            assert commands and search_model and min(commands['height'], commands['width'], search_model['width'], search_model['height']) > 0
+                            assert search_model['y'] - commands['y'] - commands['height'] >= 10
                             page.screenshot(path=str(output / f'model-source-relevance-{width}.png'))
                         page.get_by_role('radio', name=re.compile('Fixture local model')).check()
                         with page.expect_response(lambda r: r.url.endswith('/models/review')) as reviewed_model:

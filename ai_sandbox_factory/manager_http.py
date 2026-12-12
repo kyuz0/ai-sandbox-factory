@@ -208,7 +208,7 @@ class HTTP:
                 if path == '/api/pair' and request.method == 'POST':
                     code = body.get('code')
                     if set(body) != {'code'} or not isinstance(code, str) or self.pairs.pop(code, 0) <= time.monotonic():
-                        raise PermissionError('This pairing link expired or was already used. Run Factory web again for a fresh link.')
+                        raise PermissionError('This pairing link expired or was already used.')
                     session = secrets.token_urlsafe(32)
                     self.sessions.add(session)
                     value = {'token': session, 'root': self.application.store.identity, 'build': self.build}

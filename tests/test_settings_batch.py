@@ -335,6 +335,21 @@ class CombinedSettings(unittest.TestCase):
             self.prepare('resources', {'memory': '16g'})])
         self.assertEqual(plan['changes'], {'network': 'unrestricted', 'allowlist': '', 'memory': '16g'})
 
+    def test_unrestricted_ignores_unfinished_rules_in_either_form_order(self):
+        sections = [self.prepare('destinations', {'allowlist': 'unfinished:'}),
+                    self.prepare('network', {'network': 'unrestricted'})]
+        for forms in (sections, reversed(sections)):
+            plan = settings_batch.compose(self.config, self.state, forms)
+            self.assertEqual(plan['changes'], {'network': 'unrestricted', 'allowlist': ''})
+            self.assertNotIn('destinations', plan['sections'])
+        unrestricted = {**self.config, 'network': 'unrestricted'}
+        for changes in ({}, {'network': 'unrestricted'}):
+            result = settings_plan.normalize(unrestricted, self.state,
+                {**changes, 'allowlist': 'unfinished:', 'memory': '4g'})
+            self.assertEqual(result, {'memory': '4g'})
+        with self.assertRaises(ValueError):
+            settings_plan.normalize(unrestricted, self.state, {'network': 'allowlist', 'allowlist': 'unfinished:'})
+
     def test_stale_search_form_is_checked_against_the_saved_config(self):
         revision = browser_features.web_search(self.config)['settings_revision']
         self.prepare('web-search', {'enabled': False, 'settings_revision': revision})

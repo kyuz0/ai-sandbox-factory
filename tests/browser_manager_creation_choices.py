@@ -64,14 +64,19 @@ def check(output):
                 def button(name):
                     return page.get_by_role('button',name=name,exact=True)
                 def category(key):
+                    if button('Continue to settings').is_visible():
+                        button('Continue to settings').click()
                     target = page.locator(f'details[data-category-id="{key}"]')
                     expect(target).to_be_visible()
                     if target.get_attribute('open') is None:
                         target.locator(':scope > summary').click()
                     return target
                 def form(name, project):
+                    if button('Review sandbox').is_visible():
+                        button('Back').click()
                     page.get_by_label('Sandbox name',exact=True).fill(name)
                     page.get_by_label('Workspace folder',exact=True).fill(str(project))
+                    page.get_by_role('button', name='Continue to settings', exact=True).click()
                 def submit(name):
                     with page.expect_response(lambda r:r.url.endswith('/api/creation/review')) as reviewed:
                         button('Review sandbox').click()
@@ -119,9 +124,11 @@ def check(output):
                 assert saved_key.value.ok, saved_key.value.text()
                 expect(page.get_by_text('Draft saved on this computer',exact=True)).to_be_visible()
                 original = store.get('drafts', saved_key.value.json()['id'])
+                page.get_by_role('button', name='Back', exact=True).click()
                 agent.select_option('codex')
                 page.get_by_role('dialog').get_by_role('button',name='Keep editing',exact=True).click()
                 expect(agent).to_have_value('pi')
+                page.get_by_role('button', name='Continue to settings', exact=True).click()
                 expect(key_field).to_have_value(secret)
                 editor = category('editor-settings').get_by_role('combobox',name='Editor',exact=True)
                 original_editor = editor.input_value()
@@ -154,9 +161,12 @@ def check(output):
                 with page.expect_response(lambda r: r.url.endswith('/api/creation/choices') and
                         r.request.post_data_json['values']['editor'] == original_editor and r.ok):
                     editor.select_option(original_editor)
+                page.get_by_role('button', name='Back', exact=True).click()
                 agent.select_option('codex')
                 expect(category('primary-approvals').get_by_label(settings_catalog.CONTROL_LABELS['native_approval'],exact=True)).to_be_enabled()
+                page.get_by_role('button', name='Back', exact=True).click()
                 agent.select_option('pi')
+                page.get_by_role('button', name='Continue to settings', exact=True).click()
                 expect(key_field).to_have_value('')
                 expect(button('Review sandbox')).to_be_enabled()
                 assert store.get('drafts',original['id']) == original
@@ -169,6 +179,7 @@ def check(output):
                     else:
                         route.continue_()
                 page.route('**/api/creation/choices',hold)
+                page.get_by_role('button', name='Back', exact=True).click()
                 agent.select_option('codex')
                 expect(page.get_by_text('Loading choices for this coding agent and profile…')).to_be_visible()
                 with page.expect_response(lambda r:r.url.endswith('/api/creation/choices')) as response:

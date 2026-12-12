@@ -2,6 +2,7 @@
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -10,7 +11,9 @@ import tempfile
 import threading
 import uuid
 
-ROOT = Path(__file__).resolve().parents[1]
+# A wheel installed into a private target must own both imports and CLI children.
+PRIVATE = os.environ.get('FACTORY_TEST_PRIVATE_INSTALL')
+ROOT = Path(PRIVATE).resolve(strict=True) if PRIVATE else Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from playwright.sync_api import expect, sync_playwright
 from manager_geometry import expand_creation_sections
@@ -18,6 +21,10 @@ from ai_sandbox_factory import manager, manager_application, operations, sandbox
 
 
 def check(output):
+    if PRIVATE:
+        runner = ROOT / 'ai_sandbox_factory/providers/provider-runner.mjs'
+        assert Path(sandbox.__file__).resolve().parent == runner.parent.parent
+        assert runner.stat().st_mode & 0o777 == 0o600, 'Install the test wheel with umask 077'
     output.mkdir(parents=True, exist_ok=True)
     report = output / 'models-result.json'
     report.unlink(missing_ok=True)
@@ -78,14 +85,24 @@ def check(output):
                     expect(page).to_have_title('AI Sandbox Factory')
                     milestone('Creating a disposable local-model sandbox through the browser')
                     page.get_by_role('button', name='New sandbox', exact=True).click()
+                    page.get_by_label('Sandbox name', exact=True).fill(name)
+                    page.get_by_label('Coding agent', exact=True).select_option('pi')
+                    page.get_by_label('Workspace folder', exact=True).fill(str(workspace))
                     expand_creation_sections(page)
-                    for label, value in (('Sandbox name', name), ('Workspace folder', str(workspace)),
-                                         ('Memory limit', '4g'), ('Host-local model ports', str(server.server_port))):
+                    for label, value in (('Memory limit', '4g'), ('Host-local model ports', str(server.server_port))):
                         page.get_by_label(label, exact=True).fill(value)
-                    for label, value in (('Coding agent', 'pi'), ('Container profile', 'base'), ('Container engine', 'podman'),
+                    for label, value in (('Container profile', 'base'), ('Container engine', 'podman'),
                                          ('Image setup', 'prebuilt'), ('Network mode', 'allowlist'), ('Editor', 'browser')):
-                        page.get_by_label(label, exact=True).select_option(value)
+                        page.get_by_role('combobox', name=label, exact=True).select_option(value)
                     page.get_by_label('Browser tools', exact=True).uncheck()
+                    network = page.get_by_label('Network mode', exact=True)
+                    network.select_option('unrestricted')
+                    fix = page.get_by_role('button', name='Use Restricted networking', exact=True)
+                    expect(fix).to_be_visible()
+                    expect(network).to_have_value('unrestricted')
+                    fix.click()
+                    expect(network).to_have_value('allowlist')
+                    expect(page.get_by_label('Host-local model ports', exact=True)).to_have_value(str(server.server_port))
                     page.get_by_role('button', name='Review sandbox', exact=True).click()
                     expect(page.get_by_role('heading', name='Review new sandbox', exact=True)).to_be_visible()
                     expect(page.get_by_text(f'local-model.internal:{server.server_port}', exact=False)).to_be_visible()
@@ -109,6 +126,14 @@ def check(output):
                     finally:
                         service.close()
                     milestone('Browser-created local-model sandbox is ready')
+                    page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Sandboxes', exact=True).click()
+                    created = page.get_by_role('row').filter(has=page.get_by_text(name, exact=True))
+                    with page.expect_popup() as popup:
+                        created.get_by_role('button', name='Open', exact=True).click()
+                    editor = popup.value
+                    expect(editor.frame_locator('#editor').locator('.monaco-workbench')).to_be_visible(timeout=120000)
+                    editor.close()
+                    milestone('Opened the browser editor with the local provider enabled')
                     def open_models():
                         page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Sandboxes', exact=True).click()
                         row = page.get_by_role('row').filter(has=page.get_by_text(name, exact=True))
@@ -221,7 +246,7 @@ def check(output):
                     assert not errors, errors
                     assert not any(method == 'POST' for method, _ in requests), requests
                     report.write_text(json.dumps({'status': 'passed', 'flows': ['New with reviewed host-local ports and required gateway destination',
-                        'real local metadata discovery', 'forced old/new catalogue consumers', 'saved model draft across navigation',
+                        'real local metadata discovery', 'Open loads the editor workbench', 'forced old/new catalogue consumers', 'saved model draft across navigation',
                         'two default-model selections through actual Pi', 'explicit catalogue refresh', 'reviewer uses current chat model',
                         'narrow models layout', 'offline diagnostic preserves stopped container'],
                         'jobs': [job['id'] for job in jobs], 'inference_calls': 0, 'console_errors': errors}, indent=2) + '\n')

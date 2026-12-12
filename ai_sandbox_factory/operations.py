@@ -473,13 +473,13 @@ class Service:
         if 'advisors' in changes:
             sandbox_advisors.validate(changes['advisors'])
         if {'network', 'allowlist', 'local_model_ports'} & changes.keys():
-            text = changes['allowlist'] if 'allowlist' in changes else (self.state / name / 'allowlist.txt').read_text()
-            if not isinstance(text, str):
-                raise ValueError('allowlist must contain one hostname:port rule per line as a string.')
-            rules = sandbox.parse_rules(text)
+            rules = []
+            if sandbox.network_mode(candidate) == 'allowlist':
+                text = changes['allowlist'] if 'allowlist' in changes else (self.state / name / 'allowlist.txt').read_text()
+                if not isinstance(text, str):
+                    raise ValueError('allowlist must contain one hostname:port rule per line as a string.')
+                rules = sandbox.parse_rules(text)
             sandbox.configure_local_gateway(candidate, candidate.get('local_model_ports'), rules)
-            if sandbox.network_mode(candidate) == 'unrestricted' and rules:
-                raise ValueError('Unrestricted networking cannot include an active allowlist')
             if 'model_providers' not in changes:
                 model_providers.validate_network(candidate, rules)
         if 'env_file' in changes:

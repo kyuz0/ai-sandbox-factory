@@ -14,6 +14,7 @@ import { KeepEditing, LeavePasswords } from "./LeavePasswords";
 import { TerminalDialog } from "./MaintenanceActions";
 import type { ServiceTab } from "./ServiceSetupView";
 import { type FindSkills, SettingsSkills } from "./SettingsSkills";
+import { keepAreaVisible } from "./settingsCategories";
 import type {
 	Draft,
 	Job,
@@ -260,7 +261,12 @@ export function SettingsView({
 		0,
 	);
 	const active = data.categories.find((category) => category.id === area);
-	const controls = data.controls.filter((control) => control.category === area);
+	const controls = data.controls.filter(
+		(control) =>
+			control.category === area &&
+			(control.id !== "destinations" ||
+				edits.network?.network !== "unrestricted"),
+	);
 	function confirmCredentials(scope: "all" | "editor") {
 		if (!leave.current) {
 			let resolve!: () => void, reject!: () => void;
@@ -583,6 +589,7 @@ export function SettingsView({
 							<button
 								type="button"
 								className={area === category.id ? "selected" : ""}
+								ref={area === category.id ? keepAreaVisible : undefined}
 								aria-current={area === category.id ? "page" : undefined}
 								onClick={() => setArea(category.id)}
 								key={category.id}
@@ -659,6 +666,7 @@ export function SettingsView({
 						) : null}
 						{controls.map((control) => (
 							<ControlFields
+								showHeading={control.label !== active?.label}
 								sandbox={{ name: data.name, instance: data.instance }}
 								key={control.id}
 								control={control}

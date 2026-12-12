@@ -112,10 +112,9 @@ def check(output):
                 try:
                     page.goto(http.pair())
                     page.get_by_role('button', name='New sandbox', exact=True).click()
-                    expand_creation_sections(page)
                     field = page.get_by_label('Workspace folder', exact=True)
                     expect(field).to_have_value('')
-                    browse = page.get_by_role('button', name='Browse workspace folder…', exact=True)
+                    browse = page.get_by_role('button', name='Browse for Workspace folder', exact=True)
                     def go(path):
                         page.get_by_label('Folder path', exact=True).fill(path)
                         expect(page.get_by_role('button', name='Use this folder', exact=True)).to_be_disabled()
@@ -162,6 +161,7 @@ def check(output):
                     assert saved.value.status == 200, saved.value.text()
                     expect(field).to_have_value(str(workspace))
                     expect(page.get_by_role('dialog')).to_have_count(0)
+                    expand_creation_sections(page)
                     with page.expect_response(lambda response: response.url.endswith('/api/creation/draft')) as empty_saved:
                         page.get_by_role('button', name='Add host folder', exact=True).click()
                     assert empty_saved.value.status == 200, empty_saved.value.text()
@@ -198,8 +198,8 @@ def check(output):
                     expect(legacy.get_by_role('switch', name='Read-only', exact=True)).to_be_checked()
                     page.get_by_role('button', name='Remove /mnt/legacy, folder 1', exact=True).click()
                     expect(page.locator('.folder-grant')).to_have_count(0)
-                    start = page.get_by_label('Starting directory', exact=True)
-                    page.get_by_role('button', name='Browse starting directory…', exact=True).click()
+                    start = page.get_by_role('textbox', name='Starting directory', exact=True)
+                    page.get_by_role('button', name='Browse for Starting directory', exact=True).click()
                     expect(page.get_by_role('button', name='escape · Outside workspace', exact=True)).to_be_disabled()
                     expect(page.get_by_role('button', name='Up', exact=True)).to_be_disabled()
                     page.get_by_role('button', name='chosen', exact=True).click()
@@ -230,7 +230,7 @@ def check(output):
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                     page.screenshot(path=str(output / 'folder-grant-narrow.png'), full_page=True)
                     page.set_viewport_size({'width':1536, 'height':1024})
-                    page.get_by_role('button', name='Browse starting directory…', exact=True).click()
+                    page.get_by_role('button', name='Browse for Starting directory', exact=True).click()
                     assert go('missing-typed-folder').status == 409
                     expect(page.get_by_role('dialog').get_by_role('alert')).to_contain_text('No such file')
                     expect(page.get_by_label('Folder path', exact=True)).to_have_value('missing-typed-folder')
@@ -281,7 +281,7 @@ def check(output):
                     assert failed_entered.wait(10), 'The delayed directory failure never entered its gate'
                     page.get_by_role('button', name='Cancel', exact=True).click()
                     expect(start).to_have_value('chosen')
-                    page.get_by_role('button', name='Browse starting directory…', exact=True).click()
+                    page.get_by_role('button', name='Browse for Starting directory', exact=True).click()
                     expect(page.get_by_role('button', name='Use this folder', exact=True)).to_be_enabled()
                     with page.expect_response(lambda response: response.url.endswith('/api/folders/list') and response.status == 409):
                         failed_release.set()

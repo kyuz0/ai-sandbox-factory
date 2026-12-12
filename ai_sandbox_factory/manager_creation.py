@@ -338,6 +338,11 @@ def compile_draft(application, values, sections=(), entered=None, *, for_cleanup
             and provider in original_providers and final[provider]['endpoint'] == original_providers[provider]['endpoint']}
     keys.update(entered)
     if draft['network'] == 'unrestricted':
+        from . import voice_input
+        if primary_workspace.agent(draft) == 'pi' and draft.get('local_model_ports'):
+            raise ValueError('Local models need Restricted networking. Choose Restricted under Network and Web Search or clear Host-local model ports.')
+        if voice_input.port(draft):
+            raise ValueError('Local voice input needs Restricted networking. Choose Restricted under Network and Web Search or change the speech service.')
         draft['allowlist'] = ''
     else:
         from . import curlie_catalog, network_groups
@@ -363,14 +368,13 @@ def compile_draft(application, values, sections=(), entered=None, *, for_cleanup
     draft['model_providers'] = providers
     if draft.get('local_model_ports') and primary_workspace.agent(draft) == 'pi':
         draft['model_providers'] = {**providers, 'local': {}}
-        rules = sandbox.parse_rules(draft.get('allowlist', ''))
-        for port in sandbox.local_model_ports(draft['local_model_ports']):
-            if ('local-model.internal', port) not in rules:
-                rules.append(('local-model.internal', port))
-        draft['allowlist'] = '\n'.join(f'{host}:{port}' for host, port in rules)
     if draft['network'] == 'allowlist':
         from . import voice_input
         rules = sandbox.parse_rules(voice_input.allowlist(draft, draft.get('allowlist', '')))
+        ports = draft.get('local_model_ports')
+        for port in (sandbox.local_model_ports(ports) if ports else ()):
+            if ('local-model.internal', port) not in rules:
+                rules.append(('local-model.internal', port))
         for rule in sandbox.parse_rules('\n'.join(model_providers.required_rules(provider_rows))):
             if rule not in rules:
                 rules.append(rule)
@@ -438,8 +442,9 @@ def review_groups(draft, profile):
     from . import network_groups, web_access
     search = selected['web_access']
     add(settings_catalog.CATEGORIES['network-settings'].label, [('Network', settings_catalog.network_mode_label(draft['network'])),
-        ('Additional destinations', draft.get('allowlist', '') or 'None'),
-        ('Website categories', ', '.join(network_groups.catalog()[key]['title'] for key in selected['website_groups']) or 'None'),
+        *([('Additional destinations', draft.get('allowlist', '') or 'None'),
+           ('Website categories', ', '.join(network_groups.catalog()[key]['title'] for key in selected['website_groups']) or 'None')]
+          if draft['network'] == 'allowlist' else []),
         ('Web Search', 'On' if search['enabled'] else 'Off'), ('Search mode', search['mode']),
         ('Search providers', ', '.join(web_access.SERVICES[key][0] for key in web_access.active(search)) or 'None')])
     add(settings_catalog.categories(agent)['approval-settings' if agent == 'pi' else 'primary-approvals'].label, [(settings_catalog.CONTROL_LABELS[key],
@@ -556,9 +561,9 @@ def _record_review(application, row, session, draft, profile, keys, inputs, supp
         groups[0]['rows'].extend([{'label': 'Settings ZIP', 'value': archive['label']},
                                   {'label': 'Verified SHA-256', 'value': archive['sha256']}])
     return {'id': key, 'name': draft['name'], 'groups': groups,
-        'notes': ['The selected workspace is kept. This sandbox gets its own private home and saved conversations.',
-                  'Images and profile software may be downloaded or built. Closing the browser does not cancel an accepted job.',
-                  'Existing resources with this name block creation; this action never deletes conflicting data.']}
+        'notes': ['Your files stay in the workspace folder. The sandbox stores its settings and conversations separately.',
+                  'Setup may download or build software. You can close this tab and check progress in Jobs.',
+                  'If the name is already in use, setup stops without overwriting anything.']}
 
 
 def check_inputs(application, saved):
@@ -782,7 +787,10 @@ def _execute(root, key, fd, envelope):
                     creation_workspace.create(draft['workspace'], receipt)
                     cli_lifecycle.validate_draft(draft, store.root)
                 archive_import.save_connector_tokens(store, key, draft, bound.connector_tokens, steps, controller)
-            application.service.create(draft, keys or None, lambda line: print(manager_lifecycle.diagnostic(line), flush=True), cancellation=controller)
+            # Web creation only offers Open as a follow-up. No client runs here
+            # to discover providers, so finish discovery before reporting success.
+            application.service.create({**draft, 'open_editor': False}, keys or None,
+                lambda line: print(manager_lifecycle.diagnostic(line), flush=True), cancellation=controller)
             confirmed = True
             done.set()
             if watcher:

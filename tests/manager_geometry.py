@@ -11,22 +11,32 @@ def settle_disclosures(page):
 
 def assert_action_groups(page):
     """Actions must fit their semantic surface and remain separate hit targets."""
-    groups = page.locator('.library-package .group-actions, .creation-detail .group-actions, .collection-row-actions, .draft-footer, .cleanup-actions, .action-menu, .opening-status')
-    for group in groups.all():
-        if not group.is_visible():
-            continue
-        surface = group.bounding_box()
-        assert surface and surface['width'] > 0 and surface['height'] > 0, 'Visible action surface has no geometry'
-        card = group.locator('xpath=ancestor::*[contains(concat(" ",normalize-space(@class)," ")," library-package ")][1]')
-        boundary = card.bounding_box() if card.count() else surface
-        assert boundary and boundary['width'] > 0 and boundary['height'] > 0
+    groups = page.locator('.library-package .group-actions, .creation-detail .group-actions, .model-catalogue-actions, .collection-row-actions, .draft-footer, .cleanup-actions, .action-menu, .opening-status')
+    # A notice arriving between separate locator calls can move the whole page.
+    # Measure each boundary and its targets in the same browser layout frame.
+    snapshots = groups.evaluate_all("""groups => {
+        const visible = node => node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden';
+        const box = node => node.getBoundingClientRect().toJSON();
+        return groups.filter(group => visible(group) && !group.matches(".collection-row-actions:empty")).map(group => ({
+            classes: Array.from(group.classList),
+            surface: box(group),
+            boundary: box(group.closest('.library-package') || group),
+            actions: Array.from(group.querySelectorAll(
+                'button, input[type="button"], input[type="submit"], [role="button"], [role="menuitem"]'
+            )).filter(visible).map(button => ({
+                label: button.innerText || button.getAttribute('aria-label'),
+                rect: box(button),
+            })),
+        }));
+    }""")
+    for group in snapshots:
+        surface, boundary = group['surface'], group['boundary']
+        assert surface['width'] > 0 and surface['height'] > 0, 'Visible action surface has no geometry'
+        assert boundary['width'] > 0 and boundary['height'] > 0
         rectangles = []
-        for button in group.get_by_role('button').all() + group.get_by_role('menuitem').all():
-            if not button.is_visible():
-                continue
-            rect = button.bounding_box()
-            assert rect and rect['width'] > 0 and rect['height'] > 0, 'Visible action has no current geometry'
-            label = button.inner_text() or button.get_attribute('aria-label')
+        for action in group['actions']:
+            label, rect = action['label'], action['rect']
+            assert rect['width'] > 0 and rect['height'] > 0, 'Visible action has no current geometry'
             assert rect['x'] >= boundary['x'] - 1 and rect['x'] + rect['width'] <= boundary['x'] + boundary['width'] + 1, f'Action escapes its group: {label}'
             assert rect['y'] >= boundary['y'] - 1 and rect['y'] + rect['height'] <= boundary['y'] + boundary['height'] + 1, f'Action escapes its group vertically: {label}'
             for other in rectangles:
@@ -34,11 +44,11 @@ def assert_action_groups(page):
                 overlap_y = min(rect['y'] + rect['height'], other['y'] + other['height']) - max(rect['y'], other['y'])
                 assert overlap_x <= 1 or overlap_y <= 1, f'Action hit targets overlap: {label}'
             rectangles.append(rect)
-        classes = (group.get_attribute('class') or '').split()
+        classes = group['classes']
         if any(name in classes for name in ('draft-footer', 'cleanup-actions')) and len(rectangles) > 1:
-            secondary = group.get_by_role('button').first.bounding_box()
+            secondary = rectangles[0]
             assert secondary and secondary['width'] > 0 and secondary['x'] - surface['x'] <= 24, 'Secondary footer action is stranded away from the left edge'
-            primary = group.get_by_role('button').last.bounding_box()
+            primary = rectangles[-1]
             assert primary and primary['width'] > 0 and surface['x'] + surface['width'] - primary['x'] - primary['width'] <= 24, f'Primary footer action is stranded away from the right edge: surface={surface}, primary={primary}'
 
 
@@ -62,14 +72,14 @@ def assert_action_error_revealed(page, error):
 def expand_creation_sections(page):
     """Use the real disclosure controls before exercising optional creation fields."""
     from playwright.sync_api import expect
+    next_step = page.get_by_role('button', name='Continue to settings', exact=True)
+    if next_step.is_visible():
+        next_step.click()
     groups = page.locator('details.creation-group')
     expect(groups.first).to_be_visible()
     for group in groups.all():
         if group.get_attribute('open') is None:
             group.locator(':scope > summary').click()
-    for local in page.locator('details[data-local-model-server]').all():
-        if local.get_attribute('open') is None:
-            local.locator(':scope > summary').click()
 
 
 def stub_application_update(page):

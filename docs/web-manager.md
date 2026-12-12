@@ -58,8 +58,10 @@ From an installed checkout or package:
 ai-sandbox-factory --web-ui
 ```
 
-Use `ai-sandbox-factory web --no-browser` to print a pairing link without opening
-it, or `ai-sandbox-factory web --port 8765` to choose a port. The one-use pairing link expires after two minutes. Running
+Factory opens your browser and prints a separate backup link in the terminal.
+Each link works once and expires after two minutes. If you need a fresh link
+without opening another tab, run `ai-sandbox-factory web --no-browser`.
+Use `ai-sandbox-factory web --port 8765` to choose a port. Running
 `web` again creates a fresh link for the same controller. Keep pairing links
 private. The browser removes the code from its address after pairing.
 
@@ -94,12 +96,29 @@ manager does not create example sandboxes or seed fictitious running containers.
 
 ## Create and copy
 
-Choose **New sandbox**, enter the workspace folder, and choose the coding
-agent, profile, resources, networking and editor. Resources also accepts an optional
-environment file and, for Pi, a settings folder used to seed its private home.
-Select **Create the workspace folder if it does not exist** to create the reviewed
-folder when the job starts. New starts from your saved workstation defaults. The review includes retained
-choices, including independent local speech settings and skill sources.
+1. Choose **New sandbox**. Give it a name, pick a coding agent and enter or
+   browse for your workspace folder. If the folder is new, turn on **Create the
+   workspace folder if it does not exist** below the path.
+2. Choose **Continue to settings**. Keep your defaults or change the editor,
+   folders, network and resources. **Back** keeps your edits.
+3. Choose **Review sandbox**. Use **Edit** to change a section. When ready,
+   choose **Create and start sandbox**. Follow progress in **Jobs** and choose
+   **Open** when the sandbox is ready.
+
+Allowed destinations apply only to **Restricted** networking. **Unrestricted**
+ignores them. Switch back to **Restricted** while editing to see your entries.
+
+For a local Pi model, enter the server port under **Model Providers → Host-local
+model ports** in step 2. Separate multiple ports with commas, for example
+`8000,8081`. Choose **Restricted** networking. **Update key options** refreshes
+saved key choices for those ports. Once the sandbox is ready, open **More
+actions → Models** to choose your default model.
+
+In a filtered group, **Select shown** and **Clear shown** affect only visible
+matches. Clear the search to select or clear the whole group.
+
+Resources also accepts an optional environment file and, for Pi, a settings
+folder used to seed its private home.
 If defaults change while the form is open, **Copy edits into current defaults**
 creates a separate draft for a fresh review and keeps the original. Older New
 drafts without a recorded baseline use the same explicit step.
@@ -109,8 +128,8 @@ The Pi folder needs a valid `models.json` for restricted networking. These host 
 are left empty when copying a sandbox; file-upload permission is retained.
 Choose a Library prompt add-on,
 write custom instructions, or keep the agent’s usual prompt. Under **Model Providers**,
-expand **Local model server** to enter ports, or choose **Add hosted provider…**
-or **Add provider plugin…**. Selected providers stay in the list; choose **Edit**
+choose **Add hosted provider…** or **Add provider plugin…**.
+Selected providers stay in the list. Choose **Edit**
 to change their settings. Enter credentials or choose a saved key for the endpoint.
 Under **Connectors**, choose **Configure** for the service you want to use,
 then select its permitted operations. **Configure SSH & Git** also contains SSH
@@ -119,10 +138,8 @@ service token on this computer is a separate choice shown in the review.
 Private fields such as provider keys and the browser editor password stay in the
 current form. When you resume a draft, reenter the credentials its selections need.
 
-**Review sandbox** shows the configuration under its settings categories before
-**Create and start sandbox** starts a background job. Edits save as you type;
-**Saved creation drafts** resumes an acknowledged draft. **Back to editing**
-keeps it. **Discard draft…** asks before removing that exact draft. Creation
+Edits save as you type. Use **Saved creation drafts** to resume a draft
+or **Back to editing** to return from review. **Discard draft…** asks before removing that exact draft. Creation
 and settings drafts remain separate.
 
 Before Apply, the browser saves the exact submission receipt. After a lost reply
