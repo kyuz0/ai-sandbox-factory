@@ -188,6 +188,39 @@ class PolicyTests(unittest.TestCase):
 
 
 class ProfileTests(unittest.TestCase):
+    def test_private_layer_files_are_staged_only_for_factory_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'layer'
+            tools = source / 'tools'
+            tools.mkdir(parents=True)
+            tools.chmod(0o700)
+            script = tools / 'check.py'
+            script.write_text('print(1)')
+            script.chmod(0o600)
+            executable = tools / 'run'
+            executable.write_text('#!/bin/sh')
+            executable.chmod(0o700)
+            (source / 'Dockerfile.endpoint').write_text('FROM scratch')
+            def inspect_context(command):
+                staged = command[-1]
+                self.assertNotEqual(staged, source)
+                self.assertEqual(command[-2], staged / 'Dockerfile.endpoint')
+                self.assertEqual(sandbox.tree_digest(source), sandbox.tree_digest(staged))
+                for item, mode in [('tools', 0o755), ('tools/check.py', 0o644), ('tools/run', 0o755)]:
+                    self.assertEqual((staged / item).stat().st_mode & 0o777, mode)
+            with patch.object(sandbox.sandbox_extensions, 'cache_root', return_value=root), \
+                    patch.object(sandbox, 'run', side_effect=inspect_context) as build:
+                sandbox._build_workspace_layer('podman', 'target', 'base', source, factory_owned=True,
+                                               dockerfile='Dockerfile.endpoint')
+                self.assertFalse(build.call_args.args[0][-1].exists())
+            with patch.object(sandbox, 'run') as build:
+                sandbox._build_workspace_layer('podman', 'target', 'base', source, factory_owned=False)
+                self.assertEqual(build.call_args.args[0][-1], source)
+            self.assertEqual(script.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(executable.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(tools.stat().st_mode & 0o777, 0o700)
+
     def test_git_sources_snapshot_recorded_submodules_without_git_metadata(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'GIT_ALLOW_PROTOCOL': 'file'}):
             root = Path(tmp)

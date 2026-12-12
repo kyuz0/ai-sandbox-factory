@@ -458,72 +458,128 @@ export function ControlFields({
 			}
 			return true;
 		});
+	const renderInput = (field: Field) => (
+		<FieldInput
+			field={
+				field.key === "search_mode" && searchModes
+					? { ...field, choices: searchModes }
+					: field
+			}
+			value={values[field.key]}
+			values={values}
+			onChange={(value) => onChange(control.id, field.key, value)}
+		/>
+	);
+	const renderField = (field: Field) => (
+		<Fragment key={field.key}>
+			{renderInput(field)}
+			{field.key === "prompt_choice" &&
+			control.prompt_previews &&
+			(values.prompt_choice ?? field.value) !== "custom" ? (
+				control.prompt_previews[String(values.prompt_choice ?? field.value)] ? (
+					<div className="prompt-preview">
+						<h4>
+							Selected instructions ·{" "}
+							{
+								control.prompt_previews[
+									String(values.prompt_choice ?? field.value)
+								].name
+							}
+						</h4>
+						<pre className="worker-diagnostic">
+							{
+								control.prompt_previews[
+									String(values.prompt_choice ?? field.value)
+								].text
+							}
+						</pre>
+					</div>
+				) : (values.prompt_choice ?? field.value) === "none" ? (
+					<p className="field-help">
+						The agent keeps its usual instructions. Your custom draft is
+						retained for later.
+					</p>
+				) : (
+					<p className="notice">
+						This saved add-on choice changed or was removed. Choose its current
+						entry or use Custom instructions; your draft is kept.
+					</p>
+				)
+			) : null}
+		</Fragment>
+	);
 	const renderFields = (items: Field[]) =>
-		visibleFields(items).map((field) => (
-			<Fragment key={field.key}>
-				<FieldInput
-					field={
-						field.key === "search_mode" && searchModes
-							? { ...field, choices: searchModes }
-							: field
-					}
-					value={values[field.key]}
-					values={values}
-					onChange={(value) => onChange(control.id, field.key, value)}
-				/>
-				{field.key === "knowledge_embedding_model" &&
-				values.knowledge_embedding === "endpoint" &&
-				control.embedding_providers?.includes(
-					String(values.knowledge_embedding_provider),
-				) &&
-				sandbox ? (
-					<EmbeddingModels
-						values={values}
-						name={sandbox.name}
-						instance={sandbox.instance}
-						onSelect={(id) => onChange(control.id, field.key, id)}
-					/>
-				) : null}
-				{field.key === "prompt_choice" &&
-				control.prompt_previews &&
-				(values.prompt_choice ?? field.value) !== "custom" ? (
-					control.prompt_previews[
-						String(values.prompt_choice ?? field.value)
-					] ? (
-						<div className="prompt-preview">
-							<h4>
-								Selected instructions ·{" "}
-								{
-									control.prompt_previews[
-										String(values.prompt_choice ?? field.value)
-									].name
-								}
-							</h4>
-							<pre className="worker-diagnostic">
-								{
-									control.prompt_previews[
-										String(values.prompt_choice ?? field.value)
-									].text
-								}
-							</pre>
-						</div>
-					) : (values.prompt_choice ?? field.value) === "none" ? (
-						<p className="field-help">
-							The agent keeps its usual instructions. Your custom draft is
-							retained for later.
-						</p>
-					) : (
-						<p className="notice">
-							This saved add-on choice changed or was removed. Choose its
-							current entry or use Custom instructions; your draft is kept.
-						</p>
-					)
-				) : null}
-			</Fragment>
-		));
+		visibleFields(items).map(renderField);
+	// Preserve the schema's order within each group. Keep the switch mounted
+	// when its dependent fields appear, including switches nested under Slack.
+	const relatedFields = (items: Field[]): ReactNode => {
+		const parents = new Set(
+			items.filter((f) => f.type === "checkbox").map((f) => f.key),
+		);
+		const renderLevel = (parent?: string): ReactNode =>
+			visibleFields(
+				items.filter(
+					(f) =>
+						(f.depends && parents.has(f.depends) ? f.depends : undefined) ===
+						parent,
+				),
+			).map((field) => {
+				if (
+					!parents.has(field.key) ||
+					!items.some((f) => f.depends === field.key)
+				)
+					return renderField(field);
+				return (
+					<div className="dependent-setting" key={field.key}>
+						{renderInput(field)}
+						{values[field.key] ? (
+							<div className="related-fields">{renderLevel(field.key)}</div>
+						) : null}
+					</div>
+				);
+			});
+		return renderLevel();
+	};
 	const fields = (items: Field[]) => {
+		if (items.some((field) => field.key === "knowledge_embedding")) {
+			const model = items.find(
+				(field) => field.key === "knowledge_embedding_model",
+			);
+			const canFind = control.embedding_providers?.includes(
+				String(values.knowledge_embedding_provider),
+			);
+			return (
+				<>
+					{renderFields(
+						items.filter((f) => !f.key.startsWith("knowledge_embedding_")),
+					)}
+					{values.knowledge_embedding === "endpoint" ? (
+						<div className="embedding-settings">
+							{renderFields(
+								items.filter(
+									(f) =>
+										f.key.startsWith("knowledge_embedding_") && f !== model,
+								),
+							)}
+							{model && sandbox && canFind ? (
+								<EmbeddingModels
+									values={values}
+									name={sandbox.name}
+									instance={sandbox.instance}
+									onSelect={(id) => onChange(control.id, model.key, id)}
+								>
+									{renderInput({ ...model, help: "" })}
+								</EmbeddingModels>
+							) : (
+								model && renderInput(model)
+							)}
+						</div>
+					) : null}
+				</>
+			);
+		}
 		if (!items.some((field) => field.key === "voice_input"))
-			return renderFields(items);
+			return relatedFields(items);
 		const speech = items.filter((field) => field.depends === "voice_input");
 		return (
 			<>

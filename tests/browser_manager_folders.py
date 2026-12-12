@@ -171,6 +171,7 @@ def check(output):
                     expect(grant.get_by_label('Name under /mnt', exact=True)).to_be_focused()
                     page.get_by_role('button', name='Add host folder', exact=True).click()
                     second = page.locator('.folder-grant').nth(1)
+                    expect(second.get_by_label('Folder on your computer', exact=True)).to_be_focused()
                     stable_id = second.get_by_label('Name under /mnt', exact=True).get_attribute('id')
                     second.get_by_label('Name under /mnt', exact=True).press_sequentially('kept-name')
                     expect(second.get_by_label('Name under /mnt', exact=True)).to_be_focused()

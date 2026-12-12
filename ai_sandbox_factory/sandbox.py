@@ -514,6 +514,26 @@ def build(config, state=None, *, keep_roles=()):
             config['image_artifacts'] = [item for item in retained if item['role'] not in artifacts] + list(artifacts.values())
 
 
+def _build_workspace_layer(engine, target, base, source, *, factory_owned, dockerfile=None):
+    """Keep private installation modes out of root-owned COPY layers."""
+    def build_from(context):
+        flags = ['-f', Path(context) / dockerfile] if dockerfile else []
+        run([engine, 'build', '-t', target, '--build-arg', f'BASE_IMAGE={base}', *flags, context])
+
+    # Custom profiles own their permissions. Never chmod a saved snapshot.
+    if not factory_owned or not any(
+        not (item.stat().st_mode & (0o001 if item.is_dir() else 0o004))
+        for item in Path(source).rglob('*')
+    ):
+        build_from(source)
+        return
+    with sandbox_extensions.temporary_build_context('pi-workspace-layer-') as temporary:
+        context = shutil.copytree(source, temporary / 'context')
+        for item in context.rglob('*'):
+            item.chmod(0o755 if item.is_dir() or item.stat().st_mode & 0o111 else 0o644)
+        build_from(context)
+
+
 def _build(config):
     host_platform.check_engine(config['engine'], config.get('podman_connection'))
     for part in ('profile', 'common'):
@@ -574,27 +594,27 @@ def _build(config):
     if stock:
         tools = stock
     else:
-        run([engine, 'build', '-t', tools, '--build-arg', f'BASE_IMAGE={base}', profile['path']])
+        # The original bundled base predates COPY --chmod. Identify its exact
+        # contents rather than trusting a custom profile named "base".
+        _build_workspace_layer(engine, tools, base, profile['path'],
+                               factory_owned=profile['digest'] == '24504c9d952d28bf')
     if browser and not stock:
         target = stage_image(dev, '-browser') if config.get('extra_skills') or web or channels or knowledge or has_providers else dev
-        run([engine, 'build', '-t', target, '--build-arg', f'BASE_IMAGE={tools}',
-             Path(common['path']) / 'browser'])
+        _build_workspace_layer(engine, target, tools, Path(common['path']) / 'browser', factory_owned=True)
         tools = target
     if web and not stock:
         target = stage_image(dev, '-web') if config.get('extra_skills') or channels or knowledge or has_providers else dev
-        run([engine, 'build', '-t', target, '--build-arg', f'BASE_IMAGE={tools}',
-             Path(common['path']) / 'web-access'])
+        _build_workspace_layer(engine, target, tools, Path(common['path']) / 'web-access', factory_owned=True)
         tools = target
     if channels and not stock:
         target = stage_image(dev, '-communications') if config.get('extra_skills') or knowledge or has_providers else dev
-        run([engine, 'build', '-t', target, '--build-arg', f'BASE_IMAGE={tools}',
-             Path(common['path']) / 'communications'])
+        _build_workspace_layer(engine, target, tools, Path(common['path']) / 'communications', factory_owned=True)
         tools = target
     if knowledge and not stock:
         target = stage_image(dev, '-local-knowledge') if config.get('extra_skills') or has_providers else dev
         if knowledge_mode == 'endpoint':
-            run([engine, 'build', '-t', target, '--build-arg', f'BASE_IMAGE={tools}',
-                 '-f', knowledge_dir / 'Dockerfile.endpoint', knowledge_dir])
+            _build_workspace_layer(engine, target, tools, knowledge_dir, factory_owned=True,
+                                   dockerfile='Dockerfile.endpoint')
         elif run([engine, 'image', 'inspect', target], capture=True, check=False,
                  stderr=subprocess.DEVNULL).returncode:
             raise ValueError('The previously bundled embedding model is missing. Choose keyword search '

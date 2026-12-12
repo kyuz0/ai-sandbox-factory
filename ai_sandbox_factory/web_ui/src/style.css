@@ -746,6 +746,34 @@
 :where(.field) {
 	margin: var(--space-group) 0;
 }
+.dependent-setting,
+.related-fields {
+	display: grid;
+	gap: var(--space-group);
+	grid-template-columns: minmax(0, 1fr);
+	min-width: 0;
+}
+.dependent-setting {
+	gap: 12px;
+}
+:where(.dependent-setting) {
+	margin-block: var(--space-group);
+	grid-column: 1 / -1;
+}
+:where(.creation-detail .control-fields, .related-fields)
+	> :where(.dependent-setting),
+:where(.dependent-setting) .field {
+	margin: 0;
+}
+.related-fields {
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+	border-inline-start: 3px solid var(--brand-panel-quiet);
+	padding-inline-start: var(--panel-padding);
+}
+.related-fields:empty {
+	display: none;
+}
+.embedding-settings,
 .voice-settings {
 	container-type: inline-size;
 	display: grid;
@@ -756,12 +784,13 @@
 	max-width: 42rem;
 	min-width: 0;
 }
+.embedding-settings .field,
 .voice-settings .field {
 	margin: 0;
 	min-width: 0;
 }
 .speech-endpoint,
-.speech-model-entry {
+.model-discovery-entry {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
 	align-items: end;
@@ -769,7 +798,7 @@
 }
 @container (min-width: 29rem) {
 	.speech-endpoint,
-	.speech-model-entry {
+	.model-discovery-entry {
 		grid-template-columns: minmax(0, 1fr) 12rem;
 	}
 	.speech-endpoint > [data-field="voice_input_url"] {
@@ -779,23 +808,18 @@
 .voice-settings [data-field="voice_input_language"] > input {
 	max-width: 18ch;
 }
-.speech-model-entry > button {
+.model-discovery-entry > button {
 	justify-self: start;
 	max-width: 100%;
 	white-space: normal;
 }
-.speech-model .field-help {
+.model-discovery .field-help {
 	margin: var(--space-control) 0 0;
 }
-.speech-model .model-choices {
+.model-discovery .model-choices {
 	margin-top: var(--space-group);
 	gap: 0;
 	overflow-wrap: anywhere;
-}
-:where(.speech-discovery) {
-	margin: 0 0 28px;
-	padding: 0 0 20px;
-	border-bottom: 1px solid #50565c;
 }
 :where(.saved-key-row) {
 	display: flex;
@@ -837,10 +861,10 @@
 	min-width: 0;
 	align-content: start;
 }
-:where(.field .toggle-label) {
+:where(.toggle-label) {
 	display: flex;
 	align-items: center;
-	gap: 14px;
+	gap: 12px;
 }
 :where(.field-help) {
 	font-size: 14px;
@@ -851,6 +875,7 @@
 	opacity: 0.65;
 }
 :where(.toggle-label input) {
+	margin: 0;
 	width: 42px;
 	height: 23px;
 	appearance: none;
@@ -1205,7 +1230,7 @@
 	min-height: 80px;
 	overflow-y: auto;
 	overscroll-behavior: contain;
-	border-block: 1px solid var(--line);
+	border-block: var(--brand-border);
 	padding-block: 12px;
 }
 :where(.directory-list ul) {
@@ -1254,7 +1279,7 @@
 }
 :where(.folder-grant) {
 	min-width: 0;
-	border: 1px solid var(--line);
+	border: var(--brand-border);
 	border-radius: 8px;
 	padding: 20px;
 }
@@ -1883,6 +1908,8 @@
 	.creation-detail .control-fields > :not(.field),
 	.creation-detail .control-fields > [data-field-type="textarea"],
 	.creation-detail .control-fields > [data-field-type="rows"],
+	.creation-detail .control-fields > [data-field="editor"],
+	.creation-detail .control-fields > [data-field="knowledge_embedding"],
 	.creation-detail .control-fields > [data-field="workspace"],
 	.creation-detail .control-fields > [data-field="mkdir"],
 	.creation-detail .control-fields > [data-field="local_model_ports"],

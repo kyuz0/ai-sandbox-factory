@@ -3163,11 +3163,16 @@ PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar_controls.py --output /
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar_visual.py --output /tmp/factory-toolbar-visual
 PYTHONPATH=.:tests .venv/bin/python tests/browser_category_hierarchy.py --output /tmp/factory-category-hierarchy
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --output /tmp/factory-toolbar
+PYTHONPATH=.:tests .venv/bin/python tests/browser_provider_replacement.py --output /tmp/factory-provider-replacement
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --overlay-only --output /tmp/factory-toolbar-overlay
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --features-only --output /tmp/factory-toolbar-features
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --agent codex --output /tmp/factory-toolbar-codex
 PYTHONPATH=.:tests .venv/bin/python tests/browser_editor_updates.py --image WORKSPACE_IMAGE --proxy-image PROXY_IMAGE
 ```
+
+The provider replacement check uses a private installation and an older base profile.
+It applies Web Search and two groups of destinations together, then verifies the
+saved settings and the reconnected editor with a local model catalogue.
 
 Combined-settings checks exercise global drafts, grouped review, one configuration
 replacement, separate credential/package results, stale reviews and endpoint-bound

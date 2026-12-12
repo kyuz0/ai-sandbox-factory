@@ -24,7 +24,7 @@ from browser_settings_jobs import expect_completion
 from browser_geometry import exposed_editor_box
 
 
-def exercise(state, output, *, headed=False, connectors_only=False, features_only=False, categories_only=False, overlay_only=False):
+def exercise(state, output, *, headed=False, connectors_only=False, features_only=False, categories_only=False, overlay_only=False, provider_replacement=False):
     config = json.loads((state / 'config.json').read_text())
     editor = browser_editor.runtime(state)['url']
     origin = browser_shell.origin(state)
@@ -65,6 +65,8 @@ def exercise(state, output, *, headed=False, connectors_only=False, features_onl
                 page.frames[1].wait_for_function('previous => performance.timeOrigin !== previous',arg=last_editor_document,timeout=120000)
             frame.locator('.monaco-workbench').wait_for(timeout=120000)
             field = chat_composer(page, frame)
+            if provider_replacement and last_editor_container is not None:
+                expect(field).to_contain_text('Toolbar compatibility draft — not sent', timeout=30000)
             field.fill('Toolbar compatibility draft — not sent')
             actual = field.evaluate('(node) => node.value ?? node.textContent')
             assert actual.strip() == 'Toolbar compatibility draft — not sent',repr(actual)
@@ -145,6 +147,37 @@ def exercise(state, output, *, headed=False, connectors_only=False, features_onl
             popup.close()
             assert untrusted.evaluate("async () => {try{await document.documentElement.requestFullscreen();return 'allowed'}catch{return 'blocked'}}") == 'blocked'
             passed('editor cannot read authority, call controls, inherit an authorized popup or enter fullscreen')
+
+            if provider_replacement:
+                from ai_sandbox_factory import network_groups
+                before = browser_editor.runtime(state)['container']
+                section('destinations')
+                page.get_by_role('checkbox', name='Allow all Developer services', exact=True).check()
+                page.get_by_role('checkbox', name='Allow all Topics', exact=True).check()
+                section('web-search')
+                page.locator('#enabled').check()
+                page.screenshot(path=str(output/'combined-draft.png'))
+                apply('All reviewed settings changes applied.')
+                saved = json.loads((state/'config.json').read_text())
+                groups = {value for row in network_groups.category_sections()
+                          if row['label'] in ('Developer services', 'Topics') for _, value in row['choices']}
+                assert set(saved['options']['website_groups']) == groups == set(saved['website_groups'])
+                assert saved['options']['web_access']['enabled']
+                runtime = browser_editor.runtime(state)
+                assert runtime['url'] == editor and runtime['container'] != before
+                subprocess.run([saved['engine'], 'exec', runtime['container'], 'sh', '-ec',
+                    'test "$(id -u)" != 0 && test -r /opt/sandbox/provider-runner.mjs && '
+                    'test -r /opt/sandbox/providers/local/adapter.mjs && test -r /opt/pi-web-access/extension.mjs && '
+                    'test -s /home/node/.pi/agent/web-search.json && grep -q fixture-local /home/node/.pi/agent/models.json'],
+                    check=True)
+                assert request(editor, headers={'Cookie': cookie})[0] == 200
+                if page.locator('#close').is_visible():
+                    page.locator('#close').click()
+                chat()
+                page.screenshot(path=str(output/'reconnected.png'))
+                assert not errors, errors
+                passed('Web Search and categories applied with a local provider, original URL and working FrostPi')
+                return results
 
             if features_only or categories_only:
                 from browser_category_hierarchy import exercise_real_categories

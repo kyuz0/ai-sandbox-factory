@@ -70,6 +70,17 @@ def assert_field_spacing(page):
         assert row['size'] > 0 and abs(row['offset']) <= 1, row
         assert abs(row['gap'] - 8) < 0.5, row
         assert row['padding'] == '7px 12px', row
+    switches = page.locator('label.toggle-label input').evaluate_all("""inputs => inputs.flatMap(input => {
+        if (!input.getClientRects().length) return [];
+        const caption = input.nextElementSibling;
+        const a = input.getBoundingClientRect(), b = caption.getBoundingClientRect();
+        return [{label: caption.innerText, gap: b.left - a.right,
+            size: Math.min(a.height, a.width, b.height, b.width),
+            offset: (a.top + a.bottom - b.top - b.bottom) / 2}];
+    })""")
+    for switch in switches:
+        assert switch['size'] > 0 and abs(switch['offset']) <= 1, switch
+        assert abs(switch['gap'] - 12) < 0.5, switch
     return rows
 
 

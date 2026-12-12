@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT))
 from playwright.sync_api import expect, sync_playwright
 from ai_sandbox_factory import inference, manager, manager_application, operations
 from ai_sandbox_factory.sandbox_options import write_json
+from manager_geometry import assert_action_error_revealed, assert_action_groups, assert_page_width, settle_disclosures
 
 
 def check(output):
@@ -159,15 +160,54 @@ def check(output):
                 pending.fulfill(status=200, json={'models': ['abandoned-model']})
             expect(page.get_by_label('Embedding model ID', exact=True)).to_have_value('typed-during-discovery')
             expect(page.get_by_label('abandoned-model', exact=True)).to_have_count(0)
-            find().fulfill(status=409, json={'error': 'Synthetic catalogue temporarily unavailable'})
-            expect(page.get_by_role('alert')).to_contain_text('Synthetic catalogue temporarily unavailable')
-            expect(page.get_by_label('Embedding model ID', exact=True)).to_have_value('typed-during-discovery')
-            find().fulfill(status=200, json={'models': ['embedding-a', 'embedding-b']})
-            expect(page.get_by_role('group', name='Embedding models', exact=True)).to_be_visible()
+            model = page.get_by_label('Embedding model ID', exact=True)
+            lookup = page.get_by_role('button', name='Find embedding models', exact=True)
+            model.press('Tab')
+            expect(lookup).to_be_focused()
+            for _ in range(2):
+                find().fulfill(status=409, json={'error': 'Synthetic catalogue temporarily unavailable'})
+                alert = page.get_by_role('alert')
+                expect(alert).to_contain_text('Synthetic catalogue temporarily unavailable')
+                assert_action_error_revealed(page, alert)
+                expect(model).to_have_value('typed-during-discovery')
+            find().fulfill(status=200, json={'models': []})
+            expect(page.get_by_text('No embedding models found.', exact=False)).to_be_visible()
+            expect(model).to_have_value('typed-during-discovery')
+            find().fulfill(status=200, json={'models': ['embedding-a', 'embedding-b', 'long-model-' * 9, *[f'server-{i}' for i in range(12)]]})
+            choices = page.get_by_role('group', name='Embedding models', exact=True)
+            expect(choices).to_be_visible()
+            for width in (390, 820, 1440):
+                page.set_viewport_size({'width': width, 'height': 960})
+                settle_disclosures(page)
+                model.evaluate("el => el.scrollIntoView({block:'center'})")
+                assert_page_width(page)
+                assert_action_groups(page)
+                entry, button, results = [node.bounding_box() for node in (model, lookup, choices)]
+                assert all(box and min(box['width'], box['height']) > 0 for box in (entry, button, results))
+                assert results['y'] > button['y'] + button['height']
+                if width <= 820:
+                    assert button['y'] >= entry['y'] + entry['height'] + 8
+                    assert abs(button["x"] - entry["x"]) <= 1
+                else:
+                    assert button['x'] >= entry['x'] + entry['width'] + 8
+                    assert abs(button['y'] + button['height'] - entry['y'] - entry['height']) <= 1
+                page.screenshot(path=str(output / f'embedding-lookup-{width}.png'))
             with page.expect_response(lambda response: response.request.method == 'POST' and response.url.endswith('/draft')
                     and 'embedding-b' in (response.request.post_data or '')):
                 page.get_by_label('embedding-b', exact=True).check()
             expect(page.get_by_label('Embedding model ID', exact=True)).to_have_value('embedding-b')
+            search = choices.get_by_role('searchbox', name='Search embedding models')
+            choices.get_by_role('button', name='Next', exact=True).click()
+            expect(choices.get_by_role('status')).to_have_text('9–15 of 15 models')
+            search.fill('no matches')
+            expect(choices.get_by_role('status')).to_contain_text('No matching models')
+            search.fill('embedding')
+            expect(choices.get_by_role('status')).to_have_text('1–2 of 2 models')
+            find().fulfill(status=409, json={'error': 'Synthetic refresh failure'})
+            assert_action_error_revealed(page, page.get_by_role('alert'))
+            expect(search).to_have_value('embedding')
+            expect(choices.get_by_label('embedding-b', exact=True)).to_be_checked()
+            expect(model).to_have_value('embedding-b')
             assert not errors, errors
             assert (workspace / 'user.txt').read_text() == 'Keep these documents.'
             result = {'status': 'passed', 'sandbox': name, 'jobs': jobs,

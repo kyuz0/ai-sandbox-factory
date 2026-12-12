@@ -1135,6 +1135,31 @@ export function CreationView({
 			return invalidPorts
 				? "Check local model ports"
 				: "Could not load API keys";
+		if (group.id === "editor-settings") {
+			const mode = group.fields.find((f) => f.key === "editor");
+			const client = mode?.choices?.find(([, id]) => id === values.editor)?.[0];
+			const connection = displayedEdits["editor-connection"];
+			return (
+				[
+					client,
+					values.editor === "browser" && connection?.set_password && "Password",
+					values.editor === "browser" && connection?.tls && "HTTPS",
+					values.editor === "browser" && values.allow_uploads && "Uploads",
+					values.open_editor && "Offer to open",
+				]
+					.filter(Boolean)
+					.join(" · ") || "Not configured"
+			);
+		}
+		if (group.id === "communications") {
+			const slack = visibleSubcontrols
+				.find((c) => c.id === "communications")
+				?.fields.find((f) => f.key === "slack");
+			if (slack)
+				return (displayedEdits.communications?.slack ?? slack.value)
+					? "Slack on"
+					: "Slack off";
+		}
 		if (group.id === "advisors") {
 			const advisors = visibleSubcontrols.find((c) => c.id === "advisors");
 			return (

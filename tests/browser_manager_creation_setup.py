@@ -54,6 +54,78 @@ def check_advisor_groups(page, panel, output):
     summary.press('Enter')
 
 
+def check_dependent_fields(page, panel, output):
+    editor = panel('editor-settings')
+    slack = panel('communications')
+
+    def control(owner, name):
+        return owner.get_by_label(name, exact=True)
+
+    password = control(editor, 'Require a password')
+    entry = control(editor, 'New editor password')
+    https = control(editor, 'Use an HTTPS certificate and key')
+    certificate = control(editor, 'Certificate file on this computer')
+    key = control(editor, 'Private key file on this computer')
+    enable = control(slack, 'Enable Slack tools')
+    bot = control(slack, 'Set bot token')
+    user = control(slack, 'Set user token')
+    bot_token = control(slack, 'Bot token')
+    user_token = control(slack, 'User token')
+
+    for switch, child in ((password, entry), (https, certificate), (enable, bot),
+                          (bot, bot_token), (user, user_token)):
+        expect(child).to_have_count(0)
+        switch.press('Space')
+        expect(switch).to_be_focused()
+        switch.press('Tab')
+        expect(child).to_be_focused()
+    certificate.press('Tab')
+    expect(key).to_be_focused()
+    bot_token.fill('synthetic-draft')
+    bot_token.press('Tab')
+    expect(user).to_be_focused()
+    summary = slack.locator(':scope > summary')
+    expect(summary.locator('span')).to_have_text('Slack on')
+    summary.press('Enter')
+    expect(bot_token).not_to_be_visible()
+    summary.press('Enter')
+    expect(bot_token).to_have_value('synthetic-draft')
+    expect(editor.locator(':scope > summary span')).to_contain_text('Password · HTTPS')
+
+    for width in (390, 820, 1440):
+        page.set_viewport_size({'width': width, 'height': 980})
+        settle_disclosures(page)
+        assert_page_width(page)
+        assert_action_groups(page)
+        for name, controls in (
+            ('security', [password, entry, https, certificate, key]),
+            ('slack', [enable, bot, bot_token, user, user_token]),
+        ):
+            controls[0].evaluate("el => el.scrollIntoView({block:'start'})")
+            boxes = [node.bounding_box() for node in controls]
+            assert all(box and min(box['width'], box['height']) > 0 for box in boxes)
+            for first, second in zip(boxes, boxes[1:]):
+                if name == 'security' and second is boxes[-1] and width == 1440:
+                    assert second['x'] >= first['x'] + first['width'] + 12
+                    assert abs(second['y'] - first['y']) <= 1
+                else:
+                    assert second['y'] >= first['y'] + first['height'] + 8
+            if name == 'security':
+                assert boxes[1]['x'] > boxes[0]['x'] == boxes[2]['x'] < boxes[3]['x']
+                if width <= 820:
+                    assert boxes[3]['x'] == boxes[4]['x'] and boxes[3]['width'] == boxes[4]['width']
+            else:
+                assert boxes[0]['x'] < boxes[1]['x'] == boxes[3]['x'] < boxes[2]['x'] == boxes[4]['x']
+            page.screenshot(path=str(output / f'creation-{name}-{width}.png'))
+    bot_token.fill('')
+    for switch in (bot, user, enable, password, https):
+        switch.uncheck()
+    expect(bot).to_have_count(0)
+    expect(key).to_have_count(0)
+    expect(summary.locator('span')).to_have_text('Slack off')
+    summary.press('Enter')
+
+
 def check_voice_setup(page, panel, output):
     switch = panel.get_by_role('switch', name='Enable voice input in FrostPi')
     service = panel.get_by_label('Speech service', exact=True)
@@ -393,6 +465,7 @@ def check(output, *, followups_only=False):
                 first = root / 'project folder created only after review' / 'project'
                 edit(names[0], first)
                 page.get_by_label('Create the workspace folder if it does not exist',exact=True).check()
+                check_dependent_fields(page, panel, output)
                 check_advisor_groups(page, panel('advisors'), output)
                 models = panel('models')
                 ports = models.get_by_label('Local model ports', exact=True)

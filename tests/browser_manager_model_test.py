@@ -211,6 +211,11 @@ def check(output):
                     page.get_by_role('button', name='Find speech models', exact=True).click()
                     assert speech_entered.wait(5), 'First discovery did not enter its owned gate'
                     expect(page.get_by_role('button', name='Finding speech models…')).to_be_disabled()
+                    # Returning to the first port cannot revive its cancelled request.
+                    port.fill('2222')
+                    expect(page.get_by_role('button', name='Find speech models', exact=True)).to_be_enabled()
+                    port.fill('1111')
+                    expect(page.get_by_role('button', name='Find speech models', exact=True)).to_be_enabled()
                     port.fill('2222')
                     page.get_by_role('button', name='Find speech models', exact=True).click()
                     expect(page.get_by_role('radio', name='new-speech-model', exact=True)).to_be_visible()
