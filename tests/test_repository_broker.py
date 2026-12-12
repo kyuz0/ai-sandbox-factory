@@ -115,17 +115,31 @@ class RepositoryBroker(unittest.TestCase):
         self.assertEqual(self.provider.events, [])
 
     def test_api_rejects_get_bodies_and_non_object_json(self):
-        for method, body in [('GET', {}), ('PUT', []), ('PUT', None)]:
-            raw = json.dumps(body).encode()
-            from repository_fixture import UnixHTTP
-            client = UnixHTTP(self.companion.socket)
-            try:
-                client.request(method, '/api/' + self.id + '/merge_requests/1', raw)
-                response = client.getresponse()
-                self.assertEqual(response.status, 400)
-                response.read()
-            finally:
-                client.close()
+        path = '/api/' + self.id + '/merge_requests/1'
+        for method, raw in [('GET', b'{}'), ('PUT', b'[]'), ('PUT', b'null')]:
+            with self.subTest(method=method, raw=raw):
+                status, headers, response = self.companion.request_raw(method, path, raw)
+                self.assertEqual(status, 400)
+                self.assertIn(headers['X-Factory-Request-ID'].encode(), response)
+                self.assertIn(b'GET requests do not accept a body' if method == 'GET' else b'JSON object', response)
+        self.assertEqual(self.provider.events, [])
+
+    def test_get_body_rejection_arriving_before_body_write_is_read_once(self):
+        send = UnixHTTP.send
+        writes = []
+
+        def reject_body(client, data):
+            if data == b'{}':
+                writes.append(data)
+                raise BrokenPipeError(errno.EPIPE, 'closed after GET headers')
+            return send(client, data)
+
+        with patch.object(UnixHTTP, 'send', reject_body):
+            status, headers, response = self.request('GET', 'merge_requests/1', {})
+        self.assertEqual(status, 400)
+        self.assertIn(b'GET requests do not accept a body', response)
+        self.assertIn(headers['X-Factory-Request-ID'].encode(), response)
+        self.assertEqual(writes, [b'{}'])
         self.assertEqual(self.provider.events, [])
 
     def test_unix_half_closed_request_still_receives_its_reply(self):

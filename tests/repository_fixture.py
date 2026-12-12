@@ -125,8 +125,11 @@ class Companion:
         self.server.control({'operation': 'save-token', 'repository': store.identity(repository), 'token': token})
 
     def request(self, method, path, body=None, headers=None):
-        client = UnixHTTP(self.socket)
         data = json.dumps(body).encode() if body is not None else None
+        return self.request_raw(method, path, data, headers)
+
+    def request_raw(self, method, path, data, headers=None):
+        client = UnixHTTP(self.socket)
         try:
             try:
                 client.request(method, path, body=data, headers=headers or {})

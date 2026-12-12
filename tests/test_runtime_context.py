@@ -26,6 +26,18 @@ class SandboxContextTests(unittest.TestCase):
     def read(self):
         return json.loads(self.path.read_text())
 
+    def test_pi_scratch_and_display_advice_tracks_available_shells(self):
+        for inner in (True, False):
+            for mode in ('automatic', 'assisted', 'manual', 'off'):
+                with self.subTest(inner=inner, approval=mode):
+                    config = {**self.config, 'options': {'inner_sandbox': inner, 'approval': mode}}
+                    write_json(self.state / 'config.json', config)
+                    runtime_context.publish_saved(self.state)
+                    guide = self.read()['securityGuidance']
+                    for phrase in ('$TMPDIR', 'mktemp -d /tmp/', 'missing source path', 'read-only check'):
+                        self.assertEqual(phrase in guide, inner, phrase)
+                    self.assertEqual('xvfb-run -a' in guide, inner and mode != 'off')
+
     def test_all_agents_expect_update_notices_and_can_request_settings_changes(self):
         header = 'Sandbox update: current Factory settings.'
         for agent in ('pi', 'codex', 'claude', 'agy'):
