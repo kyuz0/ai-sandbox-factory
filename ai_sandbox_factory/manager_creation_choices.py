@@ -22,7 +22,10 @@ def controls(draft, profile):
         field('website_groups', 'Website categories', 'multi', selected['website_groups'],
               choices=[row for part in parts for row in part['choices']],
               groups=[dict(id=p['id'], label=p['label'], values=[v for _, v in p['choices']]) for p in parts])])
-    result = [network]
+    from . import gpu_access
+    gpu = control('gpu-access', 'resources', 'GPU access', [gpu_access.field(draft)])
+    gpu['groups'] = [{'id': 'gpu-access', 'label': 'GPU access', 'collapsed': True, 'state_field': 'gpus'}]
+    result = [network, gpu]
     specs = settings_controls.groups(draft)
     approval_id = 'approval-settings' if agent == 'pi' else 'primary-approvals'
     approvals = [spec.describe(draft, None) for spec in specs['approvals'][1]]
@@ -74,6 +77,7 @@ def public_sections(rows):
     """Validate saved edits even when their original baseline is stale or unavailable."""
     field_types = {
         'destinations': {'allowlist': str, 'website_groups': list},
+        'gpu-access': {'gpus': list},
         'approval-settings': {s.key: (bool if s.kind == 'checkbox' else str) for s in settings_controls.PI_APPROVALS} | {'approval_model': str},
         'primary-approvals': {'native_approval': str},
         'features': {s.key: (bool if s.kind == 'checkbox' else str) for s in settings_controls.FEATURES if s.key != 'browser'},
@@ -141,7 +145,10 @@ def apply_sections(draft, profile, sections, entered, *, require_private=True):
                 allowed = {v for _, v in fields[key]['choices']}
                 if any(item not in allowed for item in (value if isinstance(value, list) else [value])):
                     raise ValueError(f'Choose a displayed value for {fields[key]["label"]}.')
-        if section == 'destinations':
+        if section == 'gpu-access':
+            from . import gpu_access
+            draft['gpus'] = gpu_access.validate({**draft, 'gpus': values.get('gpus', draft.get('gpus', []))})
+        elif section == 'destinations':
             if 'allowlist' in values and draft['network'] == 'allowlist':
                 sandbox.parse_rules(values['allowlist'])
                 draft['allowlist'] = values['allowlist']

@@ -70,6 +70,12 @@ def snapshot(config, state):
                                for path, ro in folders.roots(config))
     if config.get('memory'):
         values['Memory limit'] = config['memory']
+    from . import gpu_access
+    values['GPU access'] = gpu_access.summary(config.get('gpus'))
+    if config.get('gpus'):
+        values['GPU use'] = ('Use an installed, hardware-compatible backend such as CUDA/OptiX, HIP or oneAPI. '
+                             'Verify actual device detection and rendering; a device grant does not prove acceleration. '
+                             'GPU memory and compute are shared with the host.')
     values['Browser'] = _switch(selected['browser'])
     values['Additional skills'] = _names(row['name'] + (f' ({row["digest"][:12]})' if row.get('digest') else '')
                                        for row in config.get('extra_skills', []))

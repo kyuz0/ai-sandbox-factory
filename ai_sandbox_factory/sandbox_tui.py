@@ -42,6 +42,7 @@ from .settings_catalog import (
     NO_SYSTEM_PROMPT_ADD_ON, PROVIDER_PLUGINS_LABEL, SYSTEM_PROMPT_LABEL, SYSTEM_PROMPT_LIBRARY_LABEL, WEB_SEARCH_LABEL,
 )
 from .folders_ui import FolderFields
+from .gpu_ui import GPUChoices
 from .file_browser import FolderPicker, PathField
 from .communications_ui import CommunicationsForm, communications_summary
 from .connector_dialogs import ConnectorSettings, ExternalConnectorDialog
@@ -3548,6 +3549,8 @@ class SettingsForm(Screen):
                 with Vertical(classes='setting'):
                     yield Label('Seed Pi agent directory · optional, fresh configuration by default')
                     yield PathField('pi-config', value.get('pi_config') or '', title='Choose Pi agent folder', disabled=self.editing)
+            if not self.defaults_mode:
+                yield GPUChoices(value, inventory_result=self.app.service.gpus())
 
     def compose_system_prompt(self, category, value, selected):
         if not self.editing and not self.defaults_mode:
@@ -3711,9 +3714,12 @@ class SettingsForm(Screen):
     def resource_replacement_needed(self):
         memory = self.query_one('#memory', Input).value.strip()
         env_file = self.query_one('#env-file', Input).value.strip()
-        return ((None if memory == 'none' else memory or None) != (self.draft.get('memory') or None)
+        gpu = next(iter(self.query(GPUChoices)), None)
+        return ((gpu.selected() if gpu else []) != sorted(self.draft.get('gpus', []))
+                or (None if memory == 'none' else memory or None) != (self.draft.get('memory') or None)
                 or (env_file or None) != (self.draft.get('env_file') or None))
 
+    @on(GPUChoices.Changed)
     @on(Input.Changed, '#memory')
     @on(Input.Changed, '#env-file')
     def resource_fields_changed(self):
@@ -3869,6 +3875,8 @@ class SettingsForm(Screen):
             draft['_curlie_list'] = websites.curlie_revision()
         if self.setting in (None, 'resources'):
             draft['memory'] = memory_limit(self.query_one('#memory', Input).value.strip())
+            if self.query(GPUChoices):
+                draft['gpus'] = self.query_one(GPUChoices).selected()
             draft['engine'] = self.query_one('#engine', Select).value
             draft['image_source'] = self.query_one('#image-source', Select).value
             draft['env_file'] = self.query_one('#env-file', Input).value.strip() or None
@@ -3979,6 +3987,8 @@ class SettingsForm(Screen):
                      env_file=inp('env-file') or None, pi_config=inp('pi-config') or None,
                      open_editor=check('open-editor'),
                      skill_repo='', skill_path='')
+        if self.query(GPUChoices):
+            draft['gpus'] = self.query_one(GPUChoices).selected()
         draft.update(self.query_one(SkillSelection).collect())
         if not self.editing and not self.defaults_mode:
             from . import sandbox_advisors
@@ -4013,7 +4023,7 @@ class SettingsForm(Screen):
         original = self.draft
         if draft.get('_curlie_list') or image_sources.mode(draft) != image_sources.mode(original):
             return False
-        for field in ('network', 'memory', 'subagents', 'local_model_ports', 'env_file'):
+        for field in ('network', 'memory', 'gpus', 'subagents', 'local_model_ports', 'env_file'):
             if (draft.get(field) or None) != (original.get(field) or None):
                 return False
         if options(draft.get('options')) != options(original.get('options')):

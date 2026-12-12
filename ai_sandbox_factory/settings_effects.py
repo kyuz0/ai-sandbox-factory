@@ -74,7 +74,7 @@ def configuration_changes(original, draft):
               for key, title in OPTION_GROUPS.items() if before[key] != after[key]}
     if image_sources.mode(original) != image_sources.mode(draft):
         groups.add(image_sources.LABEL)
-    for key, title in {'network': NETWORK_LABEL, 'memory': 'Memory limit',
+    for key, title in {'network': NETWORK_LABEL, 'memory': 'Memory limit', 'gpus': 'GPU access',
                        'subagents': PI_FEATURES_LABEL,
                        'local_model_ports': 'Local model access', 'env_file': 'Environment file'}.items():
         if (original.get(key) or None) != (draft.get(key) or None):

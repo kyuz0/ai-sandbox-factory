@@ -32,6 +32,7 @@ class FakeService:
     def save_approval_model(self, name, model, log):
         self.calls.append(['approval-model', name, model])
     def inventory(self):return copy.deepcopy(self.records)
+    def gpus(self):return [], []
     def config(self, name):
         return copy.deepcopy(next(record['config'] for record in self.records if record['name'] == name))
     def start(self,name,log):self.calls.append(['start',name]);log('ready')

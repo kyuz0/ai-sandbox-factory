@@ -20,7 +20,12 @@ from ai_sandbox_factory.sandbox_options import write_json
 
 class ManagerFixture:
     def setUp(self):
-        from ai_sandbox_factory import updates
+        from ai_sandbox_factory import gpu_access, updates
+        # Synthetic manager records must not discover workstation GPUs or send
+        # a driver probe through a mocked worker subprocess launcher.
+        inventory = patch.object(gpu_access, 'inventory', return_value=([], []))
+        inventory.start()
+        self.addCleanup(inventory.stop)
         checker = patch.object(updates, 'available_update', autospec=True, return_value=None)
         self.update_check = checker.start()
         self.addCleanup(checker.stop)

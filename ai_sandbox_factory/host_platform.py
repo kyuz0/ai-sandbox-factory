@@ -18,6 +18,112 @@ def is_mac():
     return platform.system() == 'Darwin'
 
 
+def gpu_inventory():
+    """Identify local Linux GPUs without opening an engine or changing the host."""
+    if is_mac():
+        return [], ['GPU rendering passthrough is unavailable in the macOS Podman Machine. '
+                    'Its experimental Vulkan compute path does not provide Blender Cycles Metal support.']
+    if platform.system() != 'Linux':
+        return [], ['GPU access requires Factory running on Linux or inside WSL2.']
+    import csv
+    import re
+    import stat
+    rows, advice = [], []
+    command = shutil.which('nvidia-smi')
+    if command:
+        try:
+            result = subprocess.run([command, '--query-gpu=uuid,name', '--format=csv,noheader'],
+                                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+            if result.returncode:
+                advice.append(f'NVIDIA driver detection failed (exit {result.returncode}): ' + (result.stderr or result.stdout).strip())
+            else:
+                for values in csv.reader(result.stdout.splitlines()):
+                    if len(values) == 2 and re.fullmatch(r'GPU-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', values[0].strip()):
+                        rows.append({'id': 'nvidia:' + values[0].strip(), 'label': values[1].strip() + ' · NVIDIA', 'device': ''})
+        except (OSError, subprocess.SubprocessError) as error:
+            advice.append(f'NVIDIA driver detection failed: {error}')
+    for path in sorted(Path('/sys/class/drm').glob('renderD*')):
+        try:
+            vendor = (path / 'device/vendor').read_text().strip()
+            name = {'0x8086': 'intel', '0x1002': 'amd'}.get(vendor)
+            pci = (path / 'device').resolve().name
+            model = (path / 'device/device').read_text().strip().removeprefix('0x')
+            if not name or not re.fullmatch(r'[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]', pci):
+                continue
+            device = Path('/dev/dri') / path.name
+            details = device.stat()
+            if (not re.fullmatch(r'[0-9a-fA-F]{4}', model) or not stat.S_ISCHR(details.st_mode)
+                    or os.major(details.st_rdev) != 226 or os.minor(details.st_rdev) < 128):
+                continue
+            rows.append({'id': name + ':' + pci + ':' + model, 'label': f'{name.upper() if name == "amd" else "Intel"} GPU · {pci}',
+                         'device': str(device)})
+        except (OSError, ValueError):
+            continue
+    if not rows:
+        advice.append('No supported local GPUs were detected. Check the host GPU driver before enabling access.')
+    labels = [row['label'] for row in rows]
+    for row in rows:
+        if row['id'].startswith('nvidia:') and labels.count(row['label']) > 1:
+            # Identical models still need a visible, stable identity when choosing one.
+            row['label'] += ' · ' + row['id'].removeprefix('nvidia:')
+    return sorted(rows, key=lambda row: (row['label'], row['id'])), advice
+
+
+def nvidia_cdi_edits(uuid, directories=()):
+    """Check the exact engine's configured CDI directories, not a separate toolkit cache."""
+    import yaml
+    winner = None
+    # CDI assigns increasing priority to later directories. Any duplicate
+    # identity at the same priority is a conflict, even if a later spec exists.
+    for directory in directories or ('/etc/cdi', '/var/run/cdi'):
+        matches = []
+        for path in sorted(Path(directory).glob('*')):
+            if path.suffix not in ('.yaml', '.json') or not path.is_file():
+                continue
+            try:
+                value = yaml.safe_load(path.read_text())
+            except (OSError, yaml.YAMLError):
+                continue
+            if not isinstance(value, dict) or value.get('kind') != 'nvidia.com/gpu' or not isinstance(value.get('devices'), list):
+                continue
+            for row in value['devices']:
+                if isinstance(row, dict) and row.get('name') == uuid:
+                    matches.append([value.get('containerEdits'), row.get('containerEdits')])
+        if len(matches) > 1:
+            raise ValueError('Conflicting NVIDIA CDI specifications for this GPU. Regenerate the CDI specification.')
+        if matches:
+            winner = matches[0]
+    if winner is None:
+        return None
+    edits = [{} if edit is None else edit for edit in winner]
+    for edit in edits:
+        if not isinstance(edit, dict):
+            raise ValueError('Invalid NVIDIA CDI container edits.')
+        for key in ('deviceNodes', 'mounts', 'hooks'):
+            records = edit.get(key)
+            records = [] if records is None else records
+            if not isinstance(records, list) or any(not isinstance(row, dict) for row in records):
+                raise ValueError('Invalid NVIDIA CDI container edits.')
+            for row in records:
+                source = ((row.get('hostPath') or row.get('path')) if key == 'deviceNodes'
+                          else row.get('hostPath' if key == 'mounts' else 'path'))
+                if not isinstance(source, str) or not source.startswith('/') or not Path(source).exists():
+                    raise ValueError(f'NVIDIA CDI references an unavailable host path: {source}. '
+                                     'Regenerate the CDI specification after installing or updating the host driver.')
+    return edits
+
+
+def nvidia_cdi_devices(uuid, directories=()):
+    edits = nvidia_cdi_edits(uuid, directories)
+    if edits is None:
+        return None
+    return sorted({row.get('hostPath') or row['path'] for edit in edits for row in (edit.get('deviceNodes') or [])})
+
+
+def nvidia_cdi_available(uuid, directories=()):
+    return nvidia_cdi_devices(uuid, directories) is not None
+
+
 def prepare_browser_process():
     """Allow a Mac editor's sockets and helper pipes without changing system limits."""
     if not is_mac():

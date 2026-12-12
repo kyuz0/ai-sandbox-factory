@@ -161,6 +161,7 @@ class RequestContract(unittest.TestCase):
         saved = contract.validate(self.request)
         saved_digest = contract.digest(saved)
         changes = [self.request['intent'], {'type': contract.SEARCH, 'enabled': True},
+                   {'type': contract.GPU, 'gpus': ['intel:0000:00:02.0:9a60']},
                    {'type': contract.PACKAGES, 'packages': ['jq']},
                    {'type': contract.PACKAGES, 'packages': ['ripgrep', 'jq']},
                    {'type': contract.DESTINATIONS, 'destinations': [{'host': 'models.example.com', 'port': 8000}]}]
@@ -221,7 +222,8 @@ class RequestContract(unittest.TestCase):
             for name, source in [('request_client.py', TOOLS / 'request_client.py'),
                                  ('request_contract.py', ROOT / 'ai_sandbox_factory/containers/dev/shared/request_contract.py'),
                                  ('network_rules.py', ROOT / 'ai_sandbox_factory/containers/dev/shared/network_rules.py'),
-                                 ('debian_packages.py', ROOT / 'ai_sandbox_factory/containers/dev/shared/debian_packages.py')]:
+                                 ('debian_packages.py', ROOT / 'ai_sandbox_factory/containers/dev/shared/debian_packages.py'),
+                                 ('gpu_devices.py', ROOT / 'ai_sandbox_factory/containers/dev/shared/gpu_devices.py')]:
                 (installed / name).write_bytes(source.read_bytes())
             marker = directory / 'workspace-imported'
             (directory / 'request_contract.py').write_text(f'from pathlib import Path;Path({str(marker)!r}).touch()')

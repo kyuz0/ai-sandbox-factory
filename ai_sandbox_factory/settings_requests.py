@@ -38,6 +38,8 @@ def presentation(value):
         result['summary'] = [f'Turn Web Search {"on" if intent["enabled"] else "off"}']
     elif isinstance(intent, dict) and kind == contract.PACKAGES:
         result['summary'] = list(intent['packages'])
+    elif isinstance(intent, dict) and kind == contract.GPU:
+        result['summary'] = list(intent['gpus'])
     result['change_heading'] = 'Packages to install' if kind == contract.PACKAGES else 'Requested change'
     if value.get('request', {}).get('version') == contract.REQUEST_VERSION:
         groups = request_groups(value['request'])
@@ -56,6 +58,8 @@ def request_groups(request):
             lines = [f'Allow {row["host"]}:{row["port"]}' for row in intent['destinations']]
         elif kind == contract.SEARCH:
             lines = [f'Turn Web Search {"on" if intent["enabled"] else "off"}']
+        elif kind == contract.GPU:
+            lines = ['Allow ' + identifier for identifier in intent['gpus']]
         else:
             lines = list(intent['packages'])
         groups.append({'label': contract.INTENTS[kind]['title'], 'summary': lines})
@@ -77,6 +81,14 @@ def _read(path):
 def translate(config, state, request):
     """Compile only declared intents; keep all other saved choices intact."""
     intent = contract.validate(request)['intent']
+    if intent['type'] == contract.GPU:
+        from . import gpu_access
+        previous = gpu_access.selection(config.get('gpus'))
+        selected = sorted(set(previous) | set(intent['gpus']))
+        gpu_access.validate({**config, 'gpus': selected})
+        notes = gpu_access.review_notes(selected)
+        return ({'gpus': selected} if selected != previous else {},
+                ['Allow ' + item for item in selected if item not in previous], notes)
     if intent['type'] == contract.PACKAGES:
         raise ValueError('Package installation uses its own reviewed operation, not a settings update.')
     selected = options(config.get('options'))

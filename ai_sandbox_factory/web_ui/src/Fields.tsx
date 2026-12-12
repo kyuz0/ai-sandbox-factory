@@ -19,6 +19,7 @@ import {
 	selectedMembers,
 	settingsRows,
 } from "./forms";
+import { GPUChoices } from "./GPUChoices";
 import { SettingRows } from "./SettingRows";
 import { SpeechModels } from "./SpeechModels";
 import type { Control, Field, Value, Values } from "./types";
@@ -190,6 +191,14 @@ function FieldInput({
 					</p>
 				) : null}
 			</fieldset>
+		);
+	if (field.type === "multi" && field.key === "gpus")
+		return (
+			<GPUChoices
+				field={field}
+				value={Array.isArray(value) ? (value as string[]) : []}
+				onChange={onChange}
+			/>
 		);
 	if (field.type === "multi")
 		return (
@@ -730,7 +739,9 @@ export function ControlFields({
 			data-control={control.id}
 			aria-label={control.label}
 		>
-			{showHeading ? <h3>{control.label}</h3> : null}
+			{showHeading && control.id !== "gpu-access" ? (
+				<h3>{control.label}</h3>
+			) : null}
 			{control.description ? (
 				<p className="field-help">{control.description}</p>
 			) : null}
@@ -801,7 +812,14 @@ export function ControlFields({
 						)
 						.map((group) => (
 							<FieldGroup
-								group={group}
+								group={
+									group.id === "gpu-access"
+										? {
+												...group,
+												label: `GPU access · ${Array.isArray(values.gpus) && values.gpus.length ? `${values.gpus.length} selected` : "Off"}`,
+											}
+										: group
+								}
 								key={group.id}
 								changed={control.fields.some(
 									(field) =>

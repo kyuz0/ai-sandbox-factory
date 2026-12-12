@@ -683,7 +683,8 @@ class HostRequests(unittest.TestCase):
         self.assertNotIn('reason', stored)
         self.assertEqual(review['summary'], ['Allow docs.example:443'])
 
-    def test_real_detached_worker_and_nested_supervisor_preserve_review_and_lifecycle_ownership(self):
+    @patch('ai_sandbox_factory.gpu_access.inventory', return_value=([], []))
+    def test_real_detached_worker_and_nested_supervisor_preserve_review_and_lifecycle_ownership(self, gpu_inventory):
         helper = Path(__file__).with_name('settings_request_worker.py')
         self.save_config(workspace=str(self.root), profile={'name': 'base', 'path': str(Path(operations.__file__).parent / 'profiles/base')})
         (self.state / 'squid.conf').write_text('previous gateway rules')

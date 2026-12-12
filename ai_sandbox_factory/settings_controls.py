@@ -24,7 +24,11 @@ class Field:
     depends: str = ''
     choice_groups: tuple = ()
 
-    def describe(self, config, state):
+    def describe(self, config, state, *, discover_gpus=True):
+        if self.key == 'gpus':
+            from . import gpu_access
+            saved = [{'id': value, 'label': value} for value in gpu_access.selection(config.get('gpus'))]
+            return gpu_access.field(config, inventory_result=None if discover_gpus else (saved, []))
         selected = options(config.get('options')) if self.option else config
         value = selected.get(self.key)
         if self.key == 'allowlist':
@@ -73,7 +77,8 @@ FEATURES = (
     Field('goals', settings_catalog.CONTROL_LABELS['goals'], option=True),
     Field('scheduling', settings_catalog.CONTROL_LABELS['scheduling'], option=True),
 )
-RESOURCES = (Field('memory', 'Memory limit', 'text', help='For example 8g. Leave empty for no explicit limit.'),
+RESOURCES = (Field('gpus', 'GPU access', 'multi'),
+             Field('memory', 'Memory limit', 'text', help='For example 8g. Leave empty for no explicit limit.'),
              Field('image_source', image_sources.LABEL, 'select', choices=image_sources.CHOICES))
 
 
@@ -120,9 +125,9 @@ def groups(config):
     return result
 
 
-def describe(config, state):
+def describe(config, state, *, discover_gpus=True):
     from . import browser_features, connector_controls
-    controls = [{'id': key, 'label': label, 'fields': [field.describe(config,state) for field in fields]}
+    controls = [{'id': key, 'label': label, 'fields': [field.describe(config,state,discover_gpus=discover_gpus) for field in fields]}
             for key,(label,fields) in groups(config).items()]
     if primary_workspace.agent(config) == 'pi':
         from . import provider_controls
@@ -136,6 +141,8 @@ def describe(config, state):
         controls.insert(controls.index(models) + 1, provider_controls.describe(config))
         index = next(index for index,row in enumerate(controls) if row['id'] == 'approvals')
         controls.insert(index,browser_features.web_search(config))
+    resources = next(row for row in controls if row['id'] == 'resources')
+    resources['groups'] = [{'id': 'gpu-access', 'label': 'GPU access', 'collapsed': True, 'state_field': 'gpus'}]
     index = next(index for index,row in enumerate(controls) if row['id'] == 'resources')
     controls.insert(index,browser_features.skills(config))
     editable = config.get(profile_edit.EDIT)
@@ -250,6 +257,11 @@ def prepare(config, state, section, values):
             raise ValueError(f'{field.label} must contain a list of its options.')
         if field.kind not in ('checkbox','multi','rows') and not isinstance(value, str):
             raise ValueError(f'{field.label} must be text.')
+        if key == 'gpus':
+            from . import gpu_access
+            value = gpu_access.selection(value)
+            if value != gpu_access.selection(config.get('gpus')):
+                gpu_access.validate({**config, 'gpus': value})
         if key == 'extra_folders':
             value = folders.prepare_rows(value, config['workspace'], Path(state).parent,
                                          private_paths=[config.get('pi_config')])
@@ -279,7 +291,8 @@ def prepare(config, state, section, values):
     return {'operation':'update', 'changes':changes, 'title':title,
             'summary':[{'label':allowed[key].label, 'before':folders.captions(allowed[key].describe(config,state)['value']) if key == 'extra_folders' else allowed[key].describe(config,state)['value'],
                         'after':folders.captions(value) if key == 'extra_folders' else value,
-                        'type':'textarea' if key == 'extra_folders' else allowed[key].kind, 'choices':allowed[key].choices}
+                        'type':'textarea' if key == 'extra_folders' else allowed[key].kind,
+                        'choices':allowed[key].describe(config,state)['choices'] if key == 'gpus' else allowed[key].choices}
                        for key,value in changed.items()]}
 
 # New settings must have fields above, a connector adapter declaration, or an

@@ -39,6 +39,7 @@ def guidance(config, state, *, request_capabilities=None):
     choices = [text for capability, text in (
         (contract.DESTINATIONS, 'ask for additional destination access'),
         (contract.SEARCH, 'turn Web Search on or off'),
+        (contract.GPU, 'request GPU access for rendering or compute'),
         (contract.PACKAGES, 'request installation of Debian packages')) if capability in available]
     if not choices:
         return []
@@ -74,11 +75,26 @@ def examples(request_capabilities):
          {'type': contract.PACKAGES, 'packages': ['jq']},
          'Use jq to inspect the JSON files for this task.'),
     )
+    gpu_rows = []
+    if contract.GPU in request_capabilities:
+        from . import gpu_access
+        gpu_rows, _ = gpu_access.inventory()
+        if gpu_rows:
+            samples += ((contract.GPU, 'Request a detected GPU needed for rendering or compute:',
+                         {'type': contract.GPU, 'gpus': [gpu_rows[0]['id']]},
+                         'Render the project using a compatible installed GPU backend.'),)
     for capability, description, change, reason in samples:
         if capability not in request_capabilities:
             continue
         request = contract.validate({'version': contract.REQUEST_VERSION, 'changes': [change], 'reason': reason})
         lines.extend([description, '```json', json.dumps({'action': 'submit', 'request': request}, indent=2), '```'])
+    if contract.GPU in request_capabilities:
+        from . import gpu_access
+        lines.append('GPU access is off unless granted in Resources. Host setup and application GPU libraries may still be needed. '
+                     'A request adds only its listed GPUs and needs Factory review; it cannot install host drivers. '
+                     'Use these detected identifiers: '
+                     + (', '.join(row['id'] for row in gpu_rows) or 'None detected on this host.')
+                     + ' Changing GPU access replaces the workspace and interrupts active tasks; save work first.')
     if contract.PACKAGES in request_capabilities:
         lines.append('Factory checks the configured APT repositories and includes any missing HTTP/HTTPS destinations '
                      'in the same review before installation. Wait for Applied before using the packages. '

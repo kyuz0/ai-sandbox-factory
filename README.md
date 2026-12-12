@@ -65,6 +65,9 @@ manager for terminal clients and specialized setup.
 Factory images and local builds. Custom profile additions are built locally.
 [Image setup](docs/image-builds.md)
 
+For Blender rendering or GPU compute, opt in under **Resources & environment →
+GPU access**. Select only the GPUs that sandbox needs. [GPU setup and application requirements](docs/gpu.md)
+
 Factory scans prebuilt images for vulnerabilities and checks dependency updates
 daily. Cached OS packages are refreshed each Monday. Updates are tested before review.
 Verified images are reused when their build inputs are unchanged.

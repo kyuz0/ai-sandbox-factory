@@ -38,6 +38,25 @@ Before pushing a release candidate, run the complete suite locally with
 `tests/check_button_heights.py` on both versions, using `--shard` if needed.
 Focused checks do not replace this final local run.
 
+## GPU changes
+
+GPU permission and request checks run without GPU hardware:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_gpu_access test_settings_requests_contract test_request_access test_settings_requests
+```
+
+Hardware validation must also use an owned disposable sandbox with GPU access
+enabled through Factory. Test the same application through the installed agent's
+protected Bash tool, with CPU/software fallback disabled. `tests/gpu_egl_probe.py`
+checks a Mesa hardware renderer and a rendered pixel; `tests/gpu_blender_probe.py`
+checks a selected Cycles backend and an actual image. Run Blender with
+`--factory-startup` and pass a new disposable output filename. Device visibility
+alone is not a rendering pass. See [GPU setup](docs/gpu.md) for host and application
+requirements. Preserve an off-by-default check, reviewed enable/disable, retained
+workspace/private-home data, unavailable-device rejection and failed-replacement
+recovery alongside successful hardware use.
+
 ## Release gates
 
 Use this order to catch setup and input failures before long builds. Keep receipts

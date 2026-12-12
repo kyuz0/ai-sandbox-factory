@@ -196,6 +196,8 @@ def copy_for_agent(value, agent):
 def update_changes(draft):
     """The settings request shared by the TUI executor and its CLI recipe."""
     changes = {key: draft[key] for key in ('network', 'memory', 'subagents', 'env_file', 'options')}
+    if 'gpus' in draft:
+        changes['gpus'] = draft['gpus']
     if 'image_source' in draft:
         changes['image_source'] = image_sources.choice(draft['image_source'])
     changes['local_model_ports'] = draft.get('local_model_ports')
@@ -261,6 +263,10 @@ class Service:
             feed = self._request_feed
         if feed:
             feed.close()
+
+    def gpus(self):
+        from . import gpu_access
+        return gpu_access.inventory()
 
     def command(self, *args):
         return host_platform.python_command('ai_sandbox_factory', '--state-dir', str(self.state), *args)
@@ -450,6 +456,11 @@ class Service:
             candidate['options'] = options(changes['options'])
         if 'memory' in changes:
             memory_limit(changes['memory'])
+        if 'gpus' in changes:
+            from . import gpu_access
+            candidate['gpus'] = gpu_access.selection(candidate['gpus'])
+            if candidate['gpus'] != gpu_access.selection(config.get('gpus')):
+                gpu_access.validate(candidate)
         if 'subagents' in changes and type(changes['subagents']) is not bool:
             raise ValueError('subagents must be a boolean')
         if 'network' in changes and changes['network'] not in ('allowlist', 'unrestricted'):
@@ -565,6 +576,9 @@ class Service:
         if 'expected_aws_installation' in changes:
             completion = ('AWS access saved for the next start.' if effect in ('replace', 'prepare')
                           else 'AWS access saved.')
+        if 'gpus' in changes and candidate.get('gpus', []) != config.get('gpus', []):
+            from . import gpu_access
+            notes.extend(gpu_access.review_notes(candidate.get('gpus')))
         return {'name': name, 'changes': changes, 'runtime_effect': effect, 'notes': notes,
                 **({'completion':completion} if completion else {}),
                 'validation': 'Settings format checked. Builds, credentials and live prerequisites are checked when applying.'}
@@ -749,6 +763,8 @@ class Service:
                 args += ['--allowlist', str(rules)]
             else:
                 args += ['--network', 'unrestricted']
+            for gpu in draft.get('gpus', []):
+                args += ['--gpu', gpu]
             for field, flag in [('memory', '--memory'), ('env_file', '--env-file'), ('pi_config', '--pi-config')]:
                 if draft.get(field):
                     args += [flag, draft[field]]

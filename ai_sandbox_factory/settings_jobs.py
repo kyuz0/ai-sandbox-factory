@@ -119,7 +119,10 @@ def start_job(state, plan, *, lock_fd=None, identifier=None, request_binding=Non
             'operation': plan.get('operation', 'update'),
             **({'request_id': request_binding['id']} if request_binding else {}),
             'network_before': json.loads((Path(state) / 'config.json').read_text()).get('network', 'allowlist'),
-            'controls_before': settings_controls.describe(json.loads((Path(state) / 'config.json').read_text()),state),
+            # A durable receipt records saved values, not current hardware choices.
+            # Driver probes must stay outside worker admission and its handoff.
+            'controls_before': settings_controls.describe(json.loads((Path(state) / 'config.json').read_text()),state,
+                                                         discover_gpus=False),
             'title': plan.get('title','Settings'), 'effect': 'replace' if replaces_editor else plan['runtime_effect'],
             'completion': plan.get('completion','Settings updated.')}
         write_json(path / 'job.json', job)
