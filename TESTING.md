@@ -58,11 +58,12 @@ check blocks the next publication step; only the owner can grant an exception.
    Check browser prerequisites in the actual browser-fixture interpreter too;
    the unit-test extra does not include Playwright. Reuse prepared browser
    environments instead of silently adding packages to the unit environment.
-3. Resolve dependency inputs before expensive verification with the existing
-   `scripts/update_image_dependencies.py --require-current --output PATH`.
-   Resolve every update or error. This working-tree check prepares inputs; it is
-   not an exact-commit release receipt. Ordinary dependency updates do not request
-   `--refresh-os`; weekly and security maintenance select that option explicitly.
+3. When preparing a dependency update, resolve it before expensive verification
+   with `scripts/update_image_dependencies.py --require-current --output PATH`.
+   Resolve every update or error in that maintenance task. Ordinary fixes may
+   keep the verified pin; they do not need a fresh dependency update first.
+   Ordinary dependency updates do not request `--refresh-os`; weekly and
+   security maintenance select that option explicitly.
 4. Exercise the basic browser and fresh-worker workflows required by `AGENTS.md`,
    plus the affected real client and failure/retry paths. Run the complete local
    Python suite through `tests/check_button_heights.py` on both runtimes before
@@ -76,11 +77,11 @@ check blocks the next publication step; only the owner can grant an exception.
    contract, then complete the existing required checks on that exact head.
    Require artifact, committed index and promotion evidence to agree. Preserve
    original run/attempt provenance; a cache hit or launched job is not a pass.
-7. Immediately before merging, including after CI or a review pause, run
-   `python scripts/prepare_factory_release.py --check-only --freshness-report PATH`
-   locally on the committed candidate and promoted index. Require exit zero and
-   verify the receipt's source commit and index hash. Green PR checks do not run
-   the main-only stable dependency freshness check.
+7. Merge after the required PR checks and promotion evidence pass for the exact
+   head. Routine availability of a newer dependency does not block this merge.
+   Stable release preflight is separate; to preview its receipt on a committed
+   candidate, run `python scripts/prepare_factory_release.py --check-only
+   --freshness-report PATH` (write the receipt outside the checkout).
 8. Verify the main run, final publication check, actual stable tag, installed
    package and retained image evidence. If publication partially succeeded,
    recover that exact run and tag rather than minting a replacement release.
@@ -88,8 +89,14 @@ check blocks the next publication step; only the owner can grant an exception.
 Source changes invalidate their affected evidence. Retain unchanged valid proof
 and rerun the affected boundaries; never omit an unfinished check or weaken an
 assertion to advance. Current upstream versions can change during verification;
-keep the independent final freshness gate enabled. No additional CI jobs are
-needed for this sequence.
+keep the independent final freshness gate enabled. Receipt entries under
+`advisory_components` report ordinary validated version drift: leave the tested
+pin and source/image evidence untouched and run the separate dependency updates.
+Pi SDK version availability in pi-packages is advisory only after the native
+source and compatibility checks pass. Unknown or failed checks, source or
+digest mismatches, non-routine lock changes and blocking security findings
+still prevent publication; preparing a newer build never substitutes for the
+candidate's own verification.
 
 These suites use fixtures without account credentials. For macOS, put fixtures
 under your home directory so Podman Machine can share them:
