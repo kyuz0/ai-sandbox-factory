@@ -521,16 +521,10 @@ def _build_workspace_layer(engine, target, base, source, *, factory_owned, docke
         run([engine, 'build', '-t', target, '--build-arg', f'BASE_IMAGE={base}', *flags, context])
 
     # Custom profiles own their permissions. Never chmod a saved snapshot.
-    if not factory_owned or not any(
-        not (item.stat().st_mode & (0o001 if item.is_dir() else 0o004))
-        for item in Path(source).rglob('*')
-    ):
+    if not factory_owned:
         build_from(source)
         return
-    with sandbox_extensions.temporary_build_context('pi-workspace-layer-') as temporary:
-        context = shutil.copytree(source, temporary / 'context')
-        for item in context.rglob('*'):
-            item.chmod(0o755 if item.is_dir() or item.stat().st_mode & 0o111 else 0o644)
+    with sandbox_extensions.readable_context(source) as context:
         build_from(context)
 
 

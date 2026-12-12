@@ -209,7 +209,7 @@ def check_port_edits(page, models, ports, editor):
             route.fulfill(response=route.fetch())
 
     # A port edit during an editor change must also finish updating the editor.
-    mode = editor.get_by_role('combobox', name='Editor', exact=True)
+    mode = editor.get_by_role('combobox', name='Open with', exact=True)
     password = editor.get_by_label('Require a password', exact=True)
     expect(password).to_be_visible()
     changing_editor = hold_change(lambda: mode.select_option('pi'))
@@ -277,10 +277,10 @@ def check(output, *, followups_only=False):
             page.get_by_label('Sandbox name',exact=True).fill(identity)
             page.get_by_label('Workspace folder',exact=True).fill(str(project))
         def choose_hosted(models):
-            table = models.get_by_role('table', name='Built-in hosted providers', exact=True)
-            chooser = models.get_by_role('region', name='Available Built-in hosted providers', exact=True)
-            available = chooser.get_by_role('table', name='Available Built-in hosted providers', exact=True)
-            search = chooser.get_by_role('searchbox', name='Search Available Built-in hosted providers', exact=True)
+            table = models.get_by_role('table', name='configured hosted providers', exact=True)
+            chooser = models.get_by_role('region', name='hosted providers', exact=True)
+            available = chooser.get_by_role('table', name='hosted providers', exact=True)
+            search = chooser.get_by_role('searchbox', name='Search hosted providers', exact=True)
             connect = button('Add hosted provider…', models)
             expect(table).to_have_count(0)
             expect(button('Add OpenRouter', models)).to_have_count(0)

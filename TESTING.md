@@ -3164,6 +3164,7 @@ PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar_visual.py --output /tm
 PYTHONPATH=.:tests .venv/bin/python tests/browser_category_hierarchy.py --output /tmp/factory-category-hierarchy
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --output /tmp/factory-toolbar
 PYTHONPATH=.:tests .venv/bin/python tests/browser_provider_replacement.py --output /tmp/factory-provider-replacement
+PYTHONPATH=.:tests .venv/bin/python tests/browser_provider_replacement.py --local --output /tmp/factory-local-provider-replacement
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --overlay-only --output /tmp/factory-toolbar-overlay
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --features-only --output /tmp/factory-toolbar-features
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --agent codex --output /tmp/factory-toolbar-codex

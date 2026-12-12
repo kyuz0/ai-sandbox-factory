@@ -1021,7 +1021,7 @@ export function CreationView({
 					id: "editor-settings",
 					label: "Editor",
 					fields: [
-						select("editor", "Editor", [
+						select("editor", "Open with", [
 							["Browser editor", "browser"],
 							["Terminal", "pi"],
 						]),

@@ -88,9 +88,16 @@
     if (!button) return;
     button.classList.toggle('nav-dirty',Boolean(edited));
     button.querySelector('.changed-label')?.remove();
-    if (edited) button.append(element('span','Changed','changed-label'));
+    if (edited) (button.querySelector('.nav-copy') || button).append(element('span','Changed','changed-label'));
   }
+  let dismissedProgress;
+  $('#dismiss-status').onclick = () => {
+    if (applying) dismissedProgress = state.job.id;
+    status('');
+    $('#close').focus();
+  };
   function status(text, error = false) {
+    $('#dismiss-status').hidden = !text;
     if ($('#status').textContent !== text) $('#status').textContent = text;
     $('#status').setAttribute('role',error ? 'alert' : 'status');
     $('#status').dataset.error = String(error);
@@ -142,7 +149,11 @@
       const button = [...$('#categories').children].find(node=>node.dataset.section === categoryFor(section.id));
       const edited = hasEdits(section,current) || draftEdited(section.id) || flatten([findSection(categoryFor(section.id)) || section]).some(child=>draftEdited(child.id));
       markChanged(button,edited);
-      if (button) button.title = edited ? 'Changed' : '';
+      if (button) {
+        const group = findSection(button.dataset.section);
+        if (group) button.querySelector('.nav-value').textContent = groupValue(group);
+        button.title = edited ? 'Changed' : '';
+      }
     }
     $('#request-approve').hidden = !requestView || requestView.state !== 'pending';
     $('#request-reject').hidden = !requestView || requestView.state !== 'pending';
@@ -232,14 +243,20 @@
     if (submittedValues?.id === job.id) submittedValues = null;
   }
   function groupValue(group) {
+    const draft = drafts.get(group.id)?.values;
+    if (group.id === 'web-search' && draft?.enabled !== undefined) return draft.enabled ? 'On' : 'Off';
     if (group.status !== undefined) return group.status;
     if (group.children) return `${group.children.length} available`;
     if (group.id === 'profile') return group.folder ? 'Editable' : 'Read-only';
-    const first = group.fields[0];
+    // Only project values already used by the public summary. Credentials
+    // and free-form input must never leak into navigation.
+    const fields = group.fields.map(field => draft && (['select','checkbox','multi'].includes(field.type)
+      || group.id === 'destinations' || field.key === 'memory') ? {...field,value:draft[field.key]} : field);
+    const first = fields[0];
     if (!first) return '';
     if (first.type === 'select') return (first.choices.find(([,value])=>value === first.value)?.[0] || first.value).split(' — ')[0];
-    if (group.id === 'destinations') return `${group.fields.find(field=>field.type === 'multi')?.value.length || 0} categories · ${group.fields.find(field=>field.type === 'textarea')?.value.split('\n').filter(line=>line.trim()).length || 0} custom`;
-    if (first.type === 'checkbox') return group.fields.length === 1 ? (first.value ? 'On' : 'Off') : `${group.fields.filter(field=>field.type === 'checkbox' && field.value).length} enabled`;
+    if (group.id === 'destinations') return `${fields.find(field=>field.type === 'multi')?.value.length || 0} categories · ${fields.find(field=>field.type === 'textarea')?.value.split('\n').filter(line=>line.trim()).length || 0} custom`;
+    if (first.type === 'checkbox') return group.fields.length === 1 ? (first.value ? 'On' : 'Off') : `${fields.filter(field=>field.type === 'checkbox' && field.value).length} enabled`;
     if (group.id === 'directory' && first.value === '.') return 'Workspace root';
     if (group.id === 'packages') return '';
     if (group.id === 'resources' && /^[0-9.]+g$/i.test(first.value)) return first.value.slice(0,-1) + ' GB memory';
@@ -766,6 +783,12 @@
     const label = document.fullscreenElement ? 'Exit full screen' : 'Full screen';
     $('#fullscreen span:last-child').textContent = label; $('#fullscreen').setAttribute('aria-label',label); $('#fullscreen').title = label;
   });
+  function jobDiagnostics(job) {
+    const errors = [job.error, ...(job.steps || []).map(step => step.error)].filter(Boolean);
+    const verbose = errors.some(message => message.length > 200 || /[\r\n]|node:fs|Traceback|Command \[/.test(message));
+    const output = [...new Set([...(verbose ? errors : []), job.output].filter(Boolean))].join('\n\n');
+    return {verbose, output};
+  }
   function render(next) {
     const initial = !state;
     state = next;
@@ -793,7 +816,9 @@
     $('#connection').textContent = state.editor || applying ? '' : 'The browser editor is not running. Open this sandbox from Factory to reconnect.';
     if (applying && !state.job.request_id) {
       sessionStorage.setItem('factory-watched-job',state.job.id);
-      status(`${state.job.title || 'Settings'}: applying. You can close this panel; the operation will continue.`);
+      if (dismissedProgress !== state.job.id) {
+        status(`${state.job.title || 'Settings'}: applying. You can close this panel; the operation will continue.`);
+      }
     } else if (state.job && !state.job.request_id && displayedJob !== state.job.id && sessionStorage.getItem('factory-watched-job') === state.job.id) {
       displayedJob = state.job.id;
       sessionStorage.removeItem('factory-watched-job');
@@ -805,6 +830,7 @@
       if (ownership?.id === state.job.id && ownership.versions) {
         reconcileSubmitted(ownership,state.job);
       }
+      const {verbose, output} = jobDiagnostics(state.job);
       if (state.job.status === 'succeeded') {
         if (applied && !ownership.versions) drafts.delete(applied);
         if (selected === applied && ownership?.root &&
@@ -813,19 +839,32 @@
         status(state.job.completion || 'Settings updated.');
       } else {
         if (selected) choose(selected,false); else categories();
-        status(state.job.error,true);
+        const failure = state.job.status === 'uncertain' || state.job.steps?.some(step=>step.status === 'uncertain')
+          ? 'Some changes could not be confirmed. Check the saved settings before retrying.'
+          : 'Some settings failed to apply. Check the results and diagnostic output before retrying.';
+        status(verbose ? failure : state.job.error || 'Settings failed to apply. Check the saved settings before retrying.',true);
         $('#drawer').hidden = false;
         $('#settings').setAttribute('aria-expanded','true');
         toolbar(false);
         dirty();
       }
-      $('#job-output').hidden = !state.job.output;
-      $('#job-output pre').textContent = state.job.output || '';
+      $('#job-output').open = false;
+      $('#job-output').hidden = !output;
+      $('#job-output pre').textContent = output;
+      if (verbose && state.job.status !== 'succeeded') {
+        $('#job-output summary').focus();
+        $('#job-output').scrollIntoView({block:'nearest'});
+      }
     }
     $('#job-steps').replaceChildren(...(state.job?.steps || []).map(step=>{
-      const labels = {pending:'Not started',running:'In progress',completed:'Completed',failed:'Failed',uncertain:'Outcome unknown',restored:'Restored'};
-      const row = element('li'); row.append(element('strong',step.label + ': '),document.createTextNode(labels[step.status] || step.status));
-      if (step.error) row.append(element('p',step.error));
+      const labels = {pending:'Not started',queued:'Queued',running:'Running',completed:'Completed',failed:'Failed',uncertain:'Failed (outcome unknown)',restored:'Restored',cancelled:'Cancelled'};
+      const marks = {pending:'○',queued:'◷',running:'◌',completed:'✓',failed:'✕',uncertain:'⚠',restored:'↶',cancelled:'⊘'};
+      const row = element('li');
+      row.dataset.state = step.status;
+      const mark = element('span', marks[step.status] || '?', 'result-icon');
+      mark.setAttribute('aria-hidden','true');
+      row.append(mark,element('strong',step.label + ': '),document.createTextNode(labels[step.status] || step.status));
+      if (step.error && !jobDiagnostics(state.job).verbose) row.append(element('p',step.error));
       return row;
     }));
     $('#job-steps').hidden = Boolean(plan) || Boolean(requestView) || !state.job?.steps?.length;

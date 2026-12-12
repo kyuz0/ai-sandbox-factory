@@ -22,7 +22,7 @@ from local_model_keys import model_server
 
 def check_editor_selection_before_review(page, name):
     from playwright.sync_api import expect
-    editor = page.get_by_role('combobox', name='Editor', exact=True)
+    editor = page.get_by_role('combobox', name='Open with', exact=True)
     review = page.get_by_role('button', name='Review sandbox', exact=True)
     expect(editor).to_have_value('browser')
     expect(page.get_by_text('Draft saved on this computer', exact=True)).to_be_visible()
@@ -136,10 +136,10 @@ def check(output):
                 grant.get_by_label('Name under /mnt', exact=True).fill('reference')
                 expect(grant.get_by_role('switch', name='Read-only', exact=True)).to_be_checked()
                 for label, value in (('Container profile', 'base'), ('Container engine', 'podman'),
-                                     ('Image setup', 'prebuilt'), ('Network mode', 'allowlist'), ('Editor', 'browser')):
+                                     ('Image setup', 'prebuilt'), ('Network mode', 'allowlist'), ('Open with', 'browser')):
                     control = page.get_by_role('combobox', name=label, exact=True)
                     if control.input_value() != value:
-                        if label in ('Coding agent', 'Container profile', 'Editor'):
+                        if label in ('Coding agent', 'Container profile', 'Open with'):
                             with page.expect_response(lambda response: response.url.endswith('/api/creation/choices')) as choices:
                                 control.select_option(value)
                             assert choices.value.status == 200, choices.value.text()

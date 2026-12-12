@@ -128,9 +128,13 @@ def expand_creation_sections(page):
         next_step.click()
     groups = page.locator('details.creation-group')
     expect(groups.first).to_be_visible()
+    # Agent choices can add sections while the workspace step is closing.
+    expect(page.get_by_text('Loading choices for this coding agent and profile…', exact=True)).to_be_hidden()
     for group in groups.all():
         if group.get_attribute('open') is None:
             group.locator(':scope > summary').click()
+            expect(group).to_have_js_property('open', True)
+    expect(page.locator('details.creation-group:not([open])')).to_have_count(0)
 
 
 def stub_application_update(page):

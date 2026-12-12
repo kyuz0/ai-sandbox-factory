@@ -65,10 +65,33 @@ async def check(output):
                 errors = []
                 page.on('pageerror', lambda error: errors.append(str(error)))
                 try:
+                    async def check_dismissal():
+                        await page.locator('#dismiss-status').click()
+                        # Wait for a full polling cycle. An unchanged job must stay dismissed.
+                        await page.wait_for_event('response', predicate=lambda reply: reply.url.endswith('/state'))
+                        await page.wait_for_event('request', predicate=lambda request: request.url.endswith('/state'))
+                        await expect(page.locator('#status')).to_be_empty()
+
                     await page.goto(shell.pair())
                     await expect(page).to_have_title('demo · Factory')
                     await page.locator('#handle').click()
                     await page.locator('#settings').click()
+                    search = page.locator('[data-section=web-search]')
+                    await search.click()
+                    await page.locator('#enabled').check()
+                    await expect(search.locator('.nav-value')).to_have_text('On')
+                    await page.locator('[data-section=destinations]').click()
+                    await page.get_by_role('checkbox', name='Allow all Developer services', exact=True).check()
+                    await page.get_by_role('checkbox', name='Allow all Topics', exact=True).check()
+                    destinations = page.locator('[data-section=destinations]')
+                    await expect(destinations.locator('.nav-value')).to_have_text('22 categories · 1 custom')
+                    await expect(search.locator('.nav-value')).to_have_text('On')
+                    await page.screenshot(path=str(output / 'pending-categories.png'))
+                    await page.locator('#discard').click()
+                    await expect(destinations.locator('.nav-value')).to_have_text('0 categories · 1 custom')
+                    await search.click()
+                    await page.locator('#discard').click()
+                    await expect(search.locator('.nav-value')).to_have_text('Off')
                     await page.locator('[data-section=features]').click()
                     await page.locator('#subagents').check()
                     await page.locator('[data-section=resources]').click()
@@ -116,6 +139,7 @@ async def check(output):
                     await expect(page.locator('#effect')).to_contain_text('Package scripts can run as root')
                     await page.locator('#apply').click()
                     await expect(page.locator('#status')).to_contain_text('applying')
+                    await check_dismissal()
                     finish(package_failure=True)
                     await expect(page.locator('#status')).to_contain_text('exit 100')
                     await expect(page.locator('#job-steps')).to_contain_text('Apply settings: Completed')
@@ -157,6 +181,41 @@ async def check(output):
                     await expect(page.locator('#review')).to_be_visible()
                     await expect(page.locator('#change')).to_contain_text('https://b.example/v1/responses')
                     assert len(launched) == 3, 'A failed key save must wait for another explicit Apply.'
+                    await page.locator('#apply').click()
+                    await expect(page.locator('#status')).to_contain_text('applying')
+                    diagnostic = 'Error: EACCES: permission denied, open /opt/sandbox/provider-runner.mjs' + '\n  at node:fs:625' * 50
+                    job.update(status='failed', error="Command ['podman', 'build', '" + 'x'*500 + "'] returned exit status 2.",
+                               steps=[{'id':'configuration','label':'Apply settings','status':'failed','error':diagnostic}])
+                    await expect(page.locator('#status')).to_contain_text('failed to apply')
+                    await expect(page.locator('#status')).not_to_contain_text('podman')
+                    await expect(page.locator('#job-steps')).not_to_contain_text('node:fs')
+                    await expect(page.locator('#job-output summary')).to_be_focused()
+                    await page.keyboard.press('Enter')
+                    await expect(page.locator('#job-output pre')).to_contain_text('node:fs')
+                    await expect(page.locator('#job-output pre')).to_contain_text('podman')
+                    for width in (1440, 820, 390):
+                        await page.set_viewport_size({'width': width, 'height': 844})
+                        for fraction in (0, 0.5, 1):
+                            await page.locator('.panel-content').evaluate('(el, f) => {el.scrollTop = el.scrollHeight*f}', fraction)
+                            for selector in ('#close', '#cancel', '#apply', '#dismiss-status'):
+                                await expect(page.locator(selector)).to_be_in_viewport(ratio=1)
+                            assert await page.locator('.panel-content').evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+                        await page.screenshot(path=str(output / f'failure-{width}.png'))
+                    await expect(page.locator('#job-output pre')).to_contain_text('node:fs')
+                    await expect(page.locator('#api_key')).to_have_value('synthetic-b')
+                    await check_dismissal()
+                    for width in (1440, 820, 390):
+                        await page.set_viewport_size({'width': width, 'height': 844})
+                        await page.keyboard.press('Escape')
+                        await expect(page.locator('#drawer')).to_be_hidden()
+                        await expect(page.locator('#handle')).to_be_focused()
+                        await page.keyboard.press('Enter')
+                        await page.locator('#settings').press('Enter')
+                        await search.click()
+                        await page.locator('[data-connector="search-provider:openai"]').click()
+                        await expect(page.locator('#api_key')).to_have_value('synthetic-b')
+                        await expect(page.locator('#status')).to_be_empty()
+                    assert len(launched) == 4
                     assert not errors, errors
                     print('PASS grouped multi-section review, Back, section discard, owned drafts, partial results, endpoint-bound keys and narrow actions', flush=True)
                 finally:

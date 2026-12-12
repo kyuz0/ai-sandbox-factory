@@ -90,7 +90,7 @@ def check(output):
 
                 open_defaults()
                 area('Model Providers')
-                providers = page.get_by_role('table', name='Provider plugins', exact=True)
+                providers = page.get_by_role('table', name='configured provider plugins', exact=True)
                 expect(providers.get_by_role('row')).to_have_count(2)
                 expect(providers).to_contain_text('Defaults fixture plugin')
                 expect(page.get_by_label('Default plugin region', exact=True)).to_have_count(0)

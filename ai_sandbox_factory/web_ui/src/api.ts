@@ -303,11 +303,7 @@ export interface ServiceSubmission {
 }
 
 type SandboxOperation =
-	| "service-setup"
-	| "transfer"
-	| "packages"
-	| "chat-copy"
-	| "service-data";
+	"service-setup" | "transfer" | "packages" | "chat-copy" | "service-data";
 const sandboxOperations = {
 	"service-setup": "service setup",
 	transfer: "transfer",

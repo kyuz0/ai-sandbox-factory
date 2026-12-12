@@ -658,7 +658,7 @@ export function ControlFields({
 		const configured = children.filter(enabled);
 		const available = children.filter((child) => !enabled(child));
 		const hosted = control.id === "hosted-providers";
-		const availableLabel = `Available ${control.label}`;
+		const availableLabel = hosted ? "hosted providers" : "provider plugins";
 		const columnLabels = {
 			name: "Provider",
 			description: "Connection",
@@ -703,7 +703,11 @@ export function ControlFields({
 				{showHeading && <h3>{hosted ? "Hosted providers" : control.label}</h3>}
 				{configured.length ? (
 					<CollectionTable
-						label={control.label}
+						label={
+							hosted
+								? "configured hosted providers"
+								: "configured provider plugins"
+						}
 						keepVersionOnNarrow
 						columnLabels={columnLabels}
 						rows={rows(configured)}

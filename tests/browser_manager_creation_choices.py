@@ -130,7 +130,7 @@ def check(output):
                 expect(agent).to_have_value('pi')
                 page.get_by_role('button', name='Continue to settings', exact=True).click()
                 expect(key_field).to_have_value(secret)
-                editor = category('editor-settings').get_by_role('combobox',name='Editor',exact=True)
+                editor = category('editor-settings').get_by_role('combobox',name='Open with',exact=True)
                 original_editor = editor.input_value()
                 changed_editor = 'pi' if original_editor == 'browser' else 'browser'
                 first = []

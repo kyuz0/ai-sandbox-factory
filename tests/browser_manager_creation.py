@@ -171,7 +171,7 @@ def check(output):
                     destinations.fill('unfinished:')
                     network.select_option('unrestricted')
                     expect(destinations).not_to_be_visible()
-                    page.get_by_role('combobox', name='Editor', exact=True).select_option('browser')
+                    page.get_by_role('combobox', name='Open with', exact=True).select_option('browser')
                     page.get_by_label('Allow file uploads', exact=True).check()
                     page.get_by_label('Environment file on this computer', exact=True).fill(str(env))
                     page.get_by_label('Pi settings folder on this computer', exact=True).fill(str(seed))

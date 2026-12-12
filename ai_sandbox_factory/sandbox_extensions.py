@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -57,6 +58,20 @@ def temporary_build_context(prefix, cache=None):
             f'Not enough storage to prepare the build in {root}. '
             'Free disk space or file entries there, or set XDG_CACHE_HOME to a directory on another filesystem.'
         ) from None
+
+
+@contextmanager
+def readable_context(source):
+    """Stage private Factory files for root-owned COPY without changing their source."""
+    if all(item.stat().st_mode & (0o001 if item.is_dir() else 0o004)
+           for item in Path(source).rglob('*')):
+        yield source
+        return
+    with temporary_build_context('pi-workspace-layer-') as temporary:
+        context = shutil.copytree(source, temporary / 'context')
+        for item in context.rglob('*'):
+            item.chmod(0o755 if item.is_dir() or item.stat().st_mode & 0o111 else 0o644)
+        yield context
 
 
 def archive(source, cache=None):
@@ -131,6 +146,13 @@ def build_contexts(common_path, *, names=None, cache=None, fetch=archive):
             print(f'Loading {name} at {source["commit"][:12]}', flush=True)
             target = temp / name
             unpack(fetch(source, cache), target)
-            (target / 'source-commit').write_text(source['commit'] + '\n')
+            # Git stores file modes only. A private worker umask must not
+            # make nested directories inaccessible after COPY --from.
+            for directory in target.rglob('*'):
+                if directory.is_dir():
+                    directory.chmod(0o755)
+            marker = target / 'source-commit'
+            marker.write_text(source['commit'] + '\n')
+            marker.chmod(0o644)
             args += ['--build-context', f'{name}={target}']
         yield args
