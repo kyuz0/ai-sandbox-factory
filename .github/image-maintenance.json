@@ -1,8 +1,8 @@
 {
-  "checked_at": "2026-12-13T01:56:08.429012+00:00",
-  "source_commit": "b46a5e020ea7a0b9ba73575afe2a06b0c4132e3d",
-  "image_index_sha256": "0faf1ed5fc9a7ea3c0faa3799ef0ca52656aa4b357e5ca9763a1e26573c76362",
-  "candidate_run": "49055075975",
+  "checked_at": "2026-12-13T10:10:49.973260+00:00",
+  "source_commit": "67b648c497f8b2fabc0aa95bcfc5204b9ea9cce9",
+  "image_index_sha256": "33a96d2ff08d89515d67a9e87493330c3af77fe4b77c4d72fd8996da2186b9a1",
+  "candidate_run": "49099892382",
   "components": {
     "pi": {
       "current": "1.10.0",
@@ -38,18 +38,21 @@
       "current": "explicit tool versions",
       "available": "unchanged",
       "changed": false,
+      "release_advisory": false,
       "status": "current"
     },
     "npm": {
       "current": "locked packages",
       "available": "unchanged",
       "changed": false,
+      "release_advisory": false,
       "status": "current"
     },
     "python": {
       "current": "resolved document and AWS SDK packages",
       "available": "unchanged",
       "changed": false,
+      "release_advisory": false,
       "status": "current"
     },
     "bases": {
@@ -59,8 +62,8 @@
       "status": "current"
     },
     "security": {
-      "current": "d436517b705945079723417836e5fd04121fd5bc",
-      "available": "d436517b705945079723417836e5fd04121fd5bc",
+      "current": "b9524d8215c42c890a311d6a1b889468a0b038ce",
+      "available": "b9524d8215c42c890a311d6a1b889468a0b038ce",
       "changed": false,
       "checked_dependencies": {
         "@anthropic-ai/sandbox-runtime": "0.0.83",
@@ -110,6 +113,7 @@
       "current": "Factory host dependencies",
       "available": "unchanged",
       "changed": false,
+      "release_advisory": false,
       "checked_dependencies": {
         "textual": "8.2.8",
         "textual-fspicker": "1.1.0",
@@ -133,6 +137,7 @@
       "current": "recipe installer versions and verified npm archives",
       "available": "unchanged",
       "changed": false,
+      "release_advisory": false,
       "status": "current"
     }
   }
