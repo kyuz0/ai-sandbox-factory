@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import select
+import shlex
 import socket
 import subprocess
 import sys
@@ -13,14 +14,28 @@ import stat
 import time
 
 from . import host_platform
+from .cli import COMMAND
 from .manager_store import Store
 
 
-def control(root, action):
+class ManagerConflict(ValueError):
+    """A running manager for this state directory needs an explicit restart."""
+
+    def __init__(self, message, endpoint):
+        super().__init__(message)
+        self.endpoint = endpoint
+
+
+def control(root, action, *, expected_endpoint=None):
     path = host_platform.control_path(Path(root).resolve() / '.manager')
     with socket.socket(socket.AF_UNIX) as client:
         client.settimeout(5)
         client.connect(str(path))
+        if expected_endpoint is not None:
+            # Check after connecting so a replacement cannot receive this stop.
+            current = path.stat()
+            if not os.path.samestat(current, expected_endpoint) or current.st_ctime_ns != expected_endpoint.st_ctime_ns:
+                raise ValueError('The web manager changed while you were deciding. Run the open command again.')
         client.sendall((action + '\n').encode())
         frame = bytearray()
         while chunk := client.recv(8192):
@@ -44,16 +59,21 @@ def start(root, port=0):
             deadline = time.monotonic() + 20
             while True:
                 try:
+                    endpoint = host_platform.control_path(store.path).stat()
                     info = control(root, 'status')
                     break
                 except (FileNotFoundError, ConnectionRefusedError):
                     if time.monotonic() >= deadline:
                         raise ValueError('The web manager owns this root but its control socket is not ready. Check its server.log; no second controller was started.') from None
                     time.sleep(.05)
-            if info.get('root') != store.identity or info.get('build') != build_identity():
-                raise ValueError('A different Factory manager build owns this root. Stop that web manager before starting this build; saved work is kept.')
+            if info.get('root') != store.identity:
+                raise ValueError('The running web manager belongs to a different state directory. Check --state-dir before trying again.')
+            if not info.get('build') or not isinstance(info.get('port'), int):
+                raise ValueError('Could not identify the running web manager. Check its server.log before restarting.')
+            if info.get('build') != build_identity():
+                raise ManagerConflict(f'The web manager on port {info["port"]} is running a different version of Factory.', endpoint)
             if port and info['port'] != port:
-                raise ValueError(f'The manager is already listening on port {info["port"]}, not requested port {port}. Stop it before changing ports.')
+                raise ManagerConflict(f'The web manager is running on port {info["port"]}. You requested port {port}.', endpoint)
             return control(root, 'pair')['url']
         read_fd, write_fd = os.pipe()
         process = None
@@ -86,8 +106,33 @@ def start(root, port=0):
                 process.wait()
 
 
-def stop(root):
-    value = control(root, 'stop')
+def open_for_cli(root, port, *, no_browser):
+    try:
+        return start(root, port)
+    except ManagerConflict as conflict:
+        command = [COMMAND]
+        if Path(root).resolve() != (Path.home() / '.local/state/ai-sandbox-factory').resolve():
+            command.extend(['--state-dir', str(Path(root).resolve())])
+        reopen = ['web'] if port or no_browser else ['--web-ui']
+        if port:
+            reopen.extend(['--port', str(port)])
+        if no_browser:
+            reopen.append('--no-browser')
+        manual = f'{shlex.join(command + ["web", "stop"])} && {shlex.join(command + reopen)}'
+        impact = 'Restarting disconnects open manager tabs. Sandboxes keep running and saved drafts stay available.'
+        if not (sys.stdin.isatty() and sys.stderr.isatty()):
+            raise ValueError(f'{conflict}\n{impact}\nTo restart the web manager, run:\n  {manual}') from None
+        print(f'{conflict}\n{impact}', file=sys.stderr)
+        print('Restart the web manager now? [y/N] ', end='', file=sys.stderr, flush=True)
+        if sys.stdin.readline().strip().lower() not in ('y', 'yes'):
+            print(f'Left the web manager running. To restart it later, run:\n  {manual}', file=sys.stderr)
+            raise SystemExit(1)
+        stop(root, expected_endpoint=conflict.endpoint)
+        return start(root, port)
+
+
+def stop(root, *, expected_endpoint=None):
+    value = control(root, 'stop', expected_endpoint=expected_endpoint)
     path = Store(root).path / 'server.lock'
     deadline = time.monotonic() + 20
     fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW)
@@ -193,7 +238,7 @@ def main():
     if args.action == 'serve':
         asyncio.run(serve(args.root, args.port, args.ready_fd, args.lock_fd))
     elif args.action == 'open':
-        url = start(args.root, args.port)
+        url = open_for_cli(args.root, args.port, no_browser=args.no_browser)
         print(url, flush=True)
         if not args.no_browser:
             host_platform.open_url(url)
