@@ -14,6 +14,16 @@ from test_manager import ManagerFixture
 
 
 class Diagnostics(ManagerFixture, unittest.TestCase):
+    def test_diagnose_requires_current_instance_and_cannot_execute_repairs(self):
+        current = self.app.instance(self.state)
+        with patch.object(self.app.service, 'diagnose', autospec=True) as check:
+            for request in ({}, {'instance': 'old'}, {'instance': current, 'repair': True}):
+                with self.assertRaises(ValueError):
+                    self.app.diagnose('example', request)
+            check.assert_not_called()
+            self.app.diagnose('example', {'instance': current})
+            check.assert_called_once_with('example')
+
     def test_projection_uses_native_container_roles_and_preserves_guide_as_text(self):
         profile = self.root / 'profile'
         profile.mkdir()

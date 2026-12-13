@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import runpy
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -69,6 +70,24 @@ class ExtensionTests(unittest.TestCase):
             self.assertEqual((context / 'package.json').read_text(), '{}')
             self.assertFalse((context / '.git').exists())
         self.assertFalse(context.exists())
+
+    def test_private_worker_stages_traversable_extension_directories(self):
+        self.lock({'pi-extension': self.source})
+        script = """
+import sys
+from pathlib import Path
+from ai_sandbox_factory import sandbox_extensions as extensions
+root = Path(sys.argv[1])
+with extensions.build_contexts(root, cache=root / 'cache', fetch=lambda *_: sys.stdin.buffer.read()) as args:
+    context = Path(args[1].split('=', 1)[1])
+    for name, mode in [('scripts', 0o755), ('scripts/models', 0o755),
+                       ('scripts/models/init.mjs', 0o644), ('source-commit', 0o644)]:
+        assert (context / name).stat().st_mode & 0o777 == mode, name
+    assert context.parent.stat().st_mode & 0o077 == 0
+"""
+        subprocess.run([sys.executable, '-c', script, str(self.root)],
+                       cwd=Path(__file__).resolve().parents[1], umask=0o077,
+                       input=bundle('scripts/models/init.mjs'), check=True)
 
     def test_full_build_cache_reports_where_to_free_space_and_cleans_partial_context(self):
         self.lock({'pi-extension': self.source})

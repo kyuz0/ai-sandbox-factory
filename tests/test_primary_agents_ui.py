@@ -35,6 +35,10 @@ class PrimaryAgentsUI(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory(prefix='factory-primary-ui-')
         self.addCleanup(self.directory.cleanup)
         self.state = Path(self.directory.name)
+        # These cases exercise host-copy controls. The Mac keychain-only path
+        # has separate rendered coverage and must not depend on this host.
+        self.enterContext(patch('ai_sandbox_factory.sandbox_tui.can_copy_primary_sign_in', return_value=True))
+        self.enterContext(patch('ai_sandbox_factory.host_platform.setup_issues', return_value=[]))
         defaults = patch('ai_sandbox_factory.sandbox_tui.load_defaults',
                          side_effect=lambda: copy.deepcopy(DEFAULT_SETTINGS))
         defaults.start()
@@ -42,6 +46,32 @@ class PrimaryAgentsUI(unittest.TestCase):
         updates = patch('ai_sandbox_factory.updates.available_update', return_value=None)
         updates.start()
         self.addCleanup(updates.stop)
+
+    async def test_mac_keychain_agents_offer_new_sign_in_without_host_copy_controls(self):
+        from ai_sandbox_factory import host_platform, primary_workspace
+        for agent in ('claude', 'agy'):
+            with self.subTest(agent=agent), patch.object(host_platform, 'is_mac', return_value=True), \
+                    patch('ai_sandbox_factory.sandbox_tui.can_copy_primary_sign_in',
+                          side_effect=primary_workspace.can_copy_sign_in):
+                draft = preset('base', copy.deepcopy(DEFAULT_SETTINGS))
+                draft.update(name='mac-sign-in', workspace=str(self.state), primary_agent=agent,
+                             primary_auth='login', model_providers={})
+                app = Cockpit(self.state, FakeService([]))
+                async with app.run_test(size=(80, 24)) as pilot:
+                    await pilot.pause()
+                    await app.workers.wait_for_complete()
+                    await app.push_screen(SettingsForm(draft))
+                    await pilot.pause()
+                    self.assertFalse(app.screen.query('#primary-auth'))
+                    self.assertEqual(app.screen.collect()[0]['primary_auth'], 'login')
+                    await app.pop_screen()
+                    await app.push_screen(PrimarySignIn({'name': draft['name'], 'config': draft}))
+                    await pilot.pause()
+                    self.assertFalse(app.screen.query('#primary-import'))
+                    login = app.screen.query_one('#primary-login', Button)
+                    self.assertIs(app.screen.focused, login)
+                    self.assertEqual(login.region.height, 1)
+                    self.assertTrue(app.screen.region.contains_region(login.region))
 
     async def test_create_and_review_native_agent_at_each_size(self):
         for size, agent in zip(((80, 24), (120, 40), (220, 50)), ('codex', 'claude', 'agy')):

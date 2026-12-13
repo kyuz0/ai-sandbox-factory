@@ -6,12 +6,7 @@ export interface FolderGrant {
 export type RowScalar = string | boolean | number;
 export type SettingsRow = Record<string, RowScalar>;
 export type Value =
-	| string
-	| boolean
-	| number
-	| string[]
-	| FolderGrant[]
-	| SettingsRow[];
+	string | boolean | number | string[] | FolderGrant[] | SettingsRow[];
 export type Values = Record<string, Value>;
 export interface Form {
 	section: string;
@@ -86,6 +81,7 @@ export interface RequestSummary {
 	status_label?: string;
 }
 export interface Sandbox {
+	gateway_down?: boolean;
 	creation_instance?: string;
 	name: string;
 	instance?: string;
@@ -102,11 +98,7 @@ export interface Sandbox {
 	request: RequestSummary;
 }
 export type CreationFollowup =
-	| "ssh-generate"
-	| "ssh-import"
-	| "models"
-	| "primary-login"
-	| "open";
+	"ssh-generate" | "ssh-import" | "models" | "primary-login" | "open";
 export interface Job {
 	creation_instance?: string;
 	creation_client?: "browser" | "pi";
@@ -147,10 +139,11 @@ export interface Job {
 	steps?: { id: string; label: string; status: string; error?: string }[];
 }
 export interface Inventory {
+	setup_issues?: string[];
+	setup_platform?: "macos" | "windows" | "linux";
 	sandboxes: Sandbox[];
 	jobs: Job[];
 	root: string;
-	preview: string;
 	capabilities: Record<string, boolean>;
 }
 export interface Draft {
@@ -162,6 +155,7 @@ export interface Draft {
 	updated: number;
 }
 export interface SettingsData {
+	sign_in?: { label: string; can_copy: boolean };
 	name: string;
 	instance: string;
 	revision: string;

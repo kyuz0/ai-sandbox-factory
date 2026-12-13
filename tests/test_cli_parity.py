@@ -24,6 +24,7 @@ ACTIONS = {
     'stop-editor': ('browser-editor', 'inspect-and-change-settings'),
     'profile-information': ('show', 'copies-and-profiles'),
     'profile-guide': ('show', 'copies-and-profiles'),
+    'diagnose': ('diagnose', 'inspect-and-change-settings'),
     'containers': ('show', 'inspect-and-change-settings'),
     'container-updates': ('update-containers', 'inspect-and-change-settings'),
     'logs': ('logs', 'inspect-and-change-settings'),

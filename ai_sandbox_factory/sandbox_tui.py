@@ -37,11 +37,12 @@ from .editor_ui import EditorFields, EditorScreen, OpenWith
 from .settings_catalog import (
     ADVISORS_LABEL, ADVISORS_PATH, CATEGORIES, CONTROL_LABELS, EDIT_FORMS, Category, network_mode_label,
     PRIMARY_CATEGORIES, primary_categories,
-    HOSTED_PROVIDERS_LABEL, INSTALL_SYSTEM_PACKAGES, LOCAL_MODELS_LABEL, LOCAL_MODELS_PATH,
-    MODEL_PROVIDERS_PATH, NETWORK_LABEL, NETWORK_MODE_LABEL, NETWORK_PATH,
+    HOSTED_PROVIDERS_LABEL, INSTALL_SYSTEM_PACKAGES, LOCAL_MODELS_LABEL,
+    MODEL_PROVIDERS_PATH, NETWORK_LABEL, NETWORK_MODE_LABEL,
     NO_SYSTEM_PROMPT_ADD_ON, PROVIDER_PLUGINS_LABEL, SYSTEM_PROMPT_LABEL, SYSTEM_PROMPT_LIBRARY_LABEL, WEB_SEARCH_LABEL,
 )
 from .folders_ui import FolderFields
+from .gpu_ui import GPUChoices
 from .file_browser import FolderPicker, PathField
 from .communications_ui import CommunicationsForm, communications_summary
 from .connector_dialogs import ConnectorSettings, ExternalConnectorDialog
@@ -1172,7 +1173,7 @@ class MoreActions(ChoiceMenu[Optional[str]]):
         profile = record.get('config', {}).get('profile') or {}
         if profile.get('path') and (Path(profile['path']) / 'start-here.md').is_file():
             related.append(('Getting started…', 'profile-guide'))
-        diagnostics = [('Containers…', 'containers'), ('Container logs', 'logs'), ('Container shell', 'shell')]
+        diagnostics = [('Containers…', 'containers'), ('Diagnose', 'diagnose'), ('Container logs', 'logs'), ('Container shell', 'shell')]
         if not native:
             diagnostics.append(('Test MCP connections', 'connections'))
         self.pages = {'diagnostics': ('Troubleshooting', diagnostics)}
@@ -3548,6 +3549,8 @@ class SettingsForm(Screen):
                 with Vertical(classes='setting'):
                     yield Label('Seed Pi agent directory · optional, fresh configuration by default')
                     yield PathField('pi-config', value.get('pi_config') or '', title='Choose Pi agent folder', disabled=self.editing)
+            if not self.defaults_mode:
+                yield GPUChoices(value, inventory_result=self.app.service.gpus())
 
     def compose_system_prompt(self, category, value, selected):
         if not self.editing and not self.defaults_mode:
@@ -3711,9 +3714,12 @@ class SettingsForm(Screen):
     def resource_replacement_needed(self):
         memory = self.query_one('#memory', Input).value.strip()
         env_file = self.query_one('#env-file', Input).value.strip()
-        return ((None if memory == 'none' else memory or None) != (self.draft.get('memory') or None)
+        gpu = next(iter(self.query(GPUChoices)), None)
+        return ((gpu.selected() if gpu else []) != sorted(self.draft.get('gpus', []))
+                or (None if memory == 'none' else memory or None) != (self.draft.get('memory') or None)
                 or (env_file or None) != (self.draft.get('env_file') or None))
 
+    @on(GPUChoices.Changed)
     @on(Input.Changed, '#memory')
     @on(Input.Changed, '#env-file')
     def resource_fields_changed(self):
@@ -3869,6 +3875,8 @@ class SettingsForm(Screen):
             draft['_curlie_list'] = websites.curlie_revision()
         if self.setting in (None, 'resources'):
             draft['memory'] = memory_limit(self.query_one('#memory', Input).value.strip())
+            if self.query(GPUChoices):
+                draft['gpus'] = self.query_one(GPUChoices).selected()
             draft['engine'] = self.query_one('#engine', Select).value
             draft['image_source'] = self.query_one('#image-source', Select).value
             draft['env_file'] = self.query_one('#env-file', Input).value.strip() or None
@@ -3979,6 +3987,8 @@ class SettingsForm(Screen):
                      env_file=inp('env-file') or None, pi_config=inp('pi-config') or None,
                      open_editor=check('open-editor'),
                      skill_repo='', skill_path='')
+        if self.query(GPUChoices):
+            draft['gpus'] = self.query_one(GPUChoices).selected()
         draft.update(self.query_one(SkillSelection).collect())
         if not self.editing and not self.defaults_mode:
             from . import sandbox_advisors
@@ -3993,17 +4003,12 @@ class SettingsForm(Screen):
             rules.append(('local-model.internal', port))
         if draft['local_model_ports']:
             rules += [('local-model.internal', p) for p in sandbox.local_model_ports(draft['local_model_ports'])]
-            if draft['network'] == 'unrestricted':
-                if self.setting == 'network-settings':
-                    raise ValueError(f'Turn off local models in {LOCAL_MODELS_PATH} before choosing Unrestricted.')
-                if self.setting == 'model-sources':
-                    raise ValueError(f'Choose Restricted in {NETWORK_PATH} before enabling local models.')
             if self.editing or self.defaults_mode:
                 actual = sandbox.choose_engine(draft['engine'], quiet=True)
                 sandbox.configure_local_gateway({'engine':actual, 'network':draft['network']}, draft['local_model_ports'], rules)
         if draft['network'] == 'allowlist':
             rules += [r for r in sandbox.parse_rules('\n'.join(provider_rules)) if r not in rules]
-        draft['allowlist'] = '\n'.join(f'{host}:{port}' for host,port in rules)
+        draft['allowlist'] = '\n'.join(f'{host}:{port}' for host,port in rules) if draft['network'] == 'allowlist' else ''
         if not self.editing and not self.defaults_mode:
             self.validate_ssh_key(draft)
         sandbox.validate_env(draft['env_file'])
@@ -4013,7 +4018,7 @@ class SettingsForm(Screen):
         original = self.draft
         if draft.get('_curlie_list') or image_sources.mode(draft) != image_sources.mode(original):
             return False
-        for field in ('network', 'memory', 'subagents', 'local_model_ports', 'env_file'):
+        for field in ('network', 'memory', 'gpus', 'subagents', 'local_model_ports', 'env_file'):
             if (draft.get(field) or None) != (original.get(field) or None):
                 return False
         if options(draft.get('options')) != options(original.get('options')):
@@ -4985,7 +4990,8 @@ class Cockpit(App):
 
     def on_resize(self):
         if self.dashboard_live() and self.is_mounted:
-            self.resize_banner()
+            # Textual applies the new App size after this message handler.
+            self.call_after_refresh(self.resize_banner)
 
     def dashboard_live(self):
         return bool(self.screen_stack) and live_ui_owner(self.screen_stack[0])
@@ -5082,15 +5088,24 @@ class Cockpit(App):
         self.refresh_inventory()
 
     def check_dependencies(self):
-        missing = []
-        try:
-            host_platform.find_engine(self.defaults['engine'])
-        except ValueError as error:
-            missing.append(str(error))
-        if not shutil.which('git'):
-            missing.append('Git was not found. Install Git to use Git repositories.')
+        self.check_host_dependencies(self.defaults['engine'])
+
+    @work(thread=True, exclusive=True, group='host-setup', exit_on_error=False)
+    def check_host_dependencies(self, engine):
+        worker = get_current_worker()
+        issues = host_platform.setup_issues(engine)
+        self.call_from_thread(self.finish_host_dependencies, worker, issues)
+
+    def finish_host_dependencies(self, worker, issues):
+        if not worker.is_cancelled and self.dashboard_live():
+            self.show_dependencies(issues)
+
+    def show_dependencies(self, missing):
+        messages = [message.split('\n', 1)[0] for message in missing]
+        if any('\n' in message for message in missing):
+            messages.append('Run ai-sandbox-factory doctor for details.')
         self.screen_stack[0].query_one('#startup-dependencies', Feedback).update(
-            '\n'.join('• ' + message for message in missing))
+            '\n'.join('• ' + message for message in messages))
         self.set_class(bool(missing), 'missing-dependencies')
 
     def receive_inventory(self, records, only_if_changed=False):
@@ -5750,6 +5765,25 @@ class Cockpit(App):
             self.operation('Stopping browser editor', ['browser-editor', name, '--stop'])
         elif action == 'more':
             self.show_sandbox_actions(name)
+        elif action == 'diagnose':
+            def show_report(report):
+                repair = bool(report['repair'])
+                notes = report['issues'] + report['checks']
+                if repair:
+                    notes.append('Repair may interrupt active requests. The workspace and editor stay open.')
+                self.push_screen(Confirm(
+                    'Check these issues first.' if report['issues'] else 'All checks passed.',
+                    'Repair connections' if repair else 'Check again', title='Diagnose · ' + name,
+                    cancel_label='Close', confirm_by_default=True, notes=notes,
+                    on_choice=lambda yes: run_checks(repair) if yes else None))
+
+            def run_checks(repair):
+                title = 'Repair connections' if repair else 'Diagnose'
+                self.start_task(name, title + ' · ' + name,
+                                lambda log: self.service.diagnose(name, repair=repair),
+                                working=title, on_success=show_report, followup_label='View results')
+
+            run_checks(False)
         elif action == 'containers':
             self.push_screen(ContainersScreen(record))
         elif action == 'profile-information':

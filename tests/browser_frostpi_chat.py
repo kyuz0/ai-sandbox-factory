@@ -41,7 +41,7 @@ def chat_composer(page, editor, *, timeout=90000):
 
     if composer() is None and onboarding() is None:
         editor.locator('.monaco-workbench').click(position={'x': 600, 'y': 400})
-        page.keyboard.press('Control+Shift+p')
+        page.keyboard.press('ControlOrMeta+Shift+p')
         editor.locator('.quick-input-widget input').fill('>FrostPi: Focus Chat')
         # Focus Chat can open onboarding. Its composer does not exist until
         # New session is accepted, so that visible result must also complete it.

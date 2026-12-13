@@ -60,7 +60,7 @@ def install(store, job, plan, config):
     binding = plan['installation']
     # The native leaf rechecks its inspected workspace and executes APT by that immutable ID.
     return system_packages.install(config, binding['packages'], _gate(store, job['id']),
-        expected_container=binding['container'], **operation_locks.engine_child(job['name']))
+        state=store.root / job['name'], expected_container=binding['container'], **operation_locks.engine_child(job['name']))
 
 
 def cli_recipe(application, name, body):

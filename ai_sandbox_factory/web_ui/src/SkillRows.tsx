@@ -112,7 +112,7 @@ export function SkillRows({
 		<>
 			<div className="collection-tools skill-options">
 				<label>
-					Filter {selection ? "found skills" : "reviewed skills"}
+					<span>Filter {selection ? "found skills" : "reviewed skills"}</span>
 					<input
 						type="search"
 						ref={search}

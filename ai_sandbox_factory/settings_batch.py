@@ -63,10 +63,15 @@ def compose(config, state, sections):
     editor, editor_private = None, {}
     additive = {'library_skills': [], 'remove_skills': []}
     skill_replacements = []
+    sections = list(sections)
+    mode = next((item['changes']['network'] for key, item in sections
+                 if key == 'network' and 'network' in item.get('changes', {})), config.get('network', 'allowlist'))
     for section, prepared in sections:
         if not isinstance(section, str) or section in seen:
             raise ValueError(f'Settings section {section!r} was supplied more than once. Review each section once.')
         seen.add(section)
+        if section == 'destinations' and mode == 'unrestricted':
+            continue
         steps = []
         operation = prepared.get('operation', 'update')
         summary = prepared.get('summary', [])
@@ -666,7 +671,7 @@ def _execute(state, plan, revision, identifier, lock_fd, keys=None, *, publish=N
                 elif current['id'] == 'editor':
                     service.save_editor(state.name, editor_value, expected=plan['editor']['expected'])
                 else:
-                    system_packages.install(service.config(state.name), plan['packages'], None, pass_fds=child['pass_fds'])
+                    system_packages.install(service.config(state.name), plan['packages'], None, state=state, pass_fds=child['pass_fds'])
                 current['status'] = 'completed'
                 save_receipt()
             receipt['status'] = 'succeeded'

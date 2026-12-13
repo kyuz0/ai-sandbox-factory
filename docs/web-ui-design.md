@@ -14,6 +14,31 @@ private input and background result. Review the normal, pending, failed and
 interrupted states before adding controls. Reuse the native operation rather
 than translating plausible field names or duplicating its settings compiler.
 
+## Walk through each view
+
+Start with a fresh browser profile. At each step, check that someone can tell
+where they are, what will change and how to continue or go back. Try the same
+task by keyboard. Capture the first screen, the result and any errors at
+desktop, tablet and phone widths. Check the rendered controls against the
+checklist below, including after the page updates.
+
+| View | What to check |
+| --- | --- |
+| Launch | Open the printed link and the automatic tab independently. Reload each. A failed connection explains how to reconnect without showing an empty inventory. |
+| Sandboxes | Find a sandbox by name or state. Open its saved client directly. Distinguish no matches from no sandboxes. |
+| New sandbox | Name, agent and workspace come first. Browse sits beside the path and the option to create the folder sits below it. Back keeps the values. |
+| Configure, Settings and Defaults | The active area stays visible. Show dependent controls only while relevant. Switch away and back to verify that inactive choices have no effect and edits survive. |
+| Models and connections | Find the local port without expanding another panel. Distinguish saved keys from model choices. A late response cannot replace a newer choice. |
+| Library and grouped choices | Search and page through long lists. The count and action labels make it clear which items a bulk action affects. Check hidden selections after clearing the filter. |
+| Review and requests | Identify the target and consequences. Return to correct an answer without retyping other answers. Check the actual changes after applying. |
+| Jobs and troubleshooting | Recognize the outcome and next action before opening diagnostics. Verify that dismissing an error leaves the result available and never retries a job. |
+
+The [VirtualBox wizard](https://docs.oracle.com/en/virtualization/virtualbox/7.2/user/create-vm.html)
+and [Azure portal](https://learn.microsoft.com/en-us/azure/virtual-machines/linux/quick-create-portal)
+illustrate staged setup. Follow [W3C guidance on multi-page forms](https://www.w3.org/WAI/tutorials/forms/multi-page/)
+for progress and [GOV.UK guidance on checking answers](https://design-system.service.gov.uk/patterns/check-answers/)
+for editing from review.
+
 ## Mandatory change checklist
 
 These are hard gates for every affected browser view. Assess UI impact for every
@@ -78,6 +103,9 @@ cannot authorize a bypass. Fix a failed gate; do not weaken its assertion.
   order. Use attached tabs for peer views, verb-led buttons for actions and
   disclosures for optional content. Keep labels, controls, status and help
   together. Separators must not divide related content. Render titles once.
+  Keep subgroup headings smaller than their parent. Place dependent options
+  directly beneath the choice that reveals them, visibly indented. Check that
+  switching the parent off excludes those options from review and execution.
 - [ ] **Bound controls and align actions.** Field width reflects expected content.
   Use responsive related columns and stack them on narrow screens. Keep actions
   together, secondary actions left and the primary action right in footers.

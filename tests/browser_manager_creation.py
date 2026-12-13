@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from ai_sandbox_factory import manager, manager_application, prompt_library, sandbox, editor_settings, operations
+from ai_sandbox_factory import host_platform, manager, manager_application, prompt_library, sandbox, editor_settings, operations
 from ai_sandbox_factory.sandbox_options import write_json
 
 
@@ -93,6 +93,16 @@ def fixture_directory(output, *, names):
         write_json(receipt, {**record, 'status': 'removed'})
 
 
+def fixture_environment(root):
+    """Isolate Factory defaults without hiding the Mac's existing Podman VM."""
+    values = {'SANDBOX_REGISTRY_DIR': str(root / 'library'), 'XDG_CONFIG_HOME': str(root / 'host-config')}
+    if host_platform.is_mac():
+        config_home = Path(os.environ.get('XDG_CONFIG_HOME', str(Path.home() / '.config')))
+        values['PODMAN_CONNECTIONS_CONF'] = os.environ.get('PODMAN_CONNECTIONS_CONF') or str(
+            config_home / 'containers/podman-connections.json')
+    return values
+
+
 def check(output):
     output.mkdir(parents=True, exist_ok=True)
     report = output / 'creation-result.json'
@@ -101,8 +111,7 @@ def check(output):
     suffix = uuid.uuid4().hex[:8]
     names = ['manager-create-' + suffix, 'manager-copy-' + suffix]
     with fixture_directory(output, names=names) as root, ExitStack() as cleanup:
-        cleanup.enter_context(patch.dict(os.environ, {'SANDBOX_REGISTRY_DIR': str(root / 'library')}))
-        cleanup.enter_context(patch.dict(os.environ, {'XDG_CONFIG_HOME': str(root / 'host-config')}))
+        cleanup.enter_context(patch.dict(os.environ, fixture_environment(root)))
         defaults = operations.load_defaults()
         defaults['options']['scheduling'] = False
         search = {'enabled': False, 'mode': 'openai', 'providers': {
@@ -148,21 +157,26 @@ def check(output):
                     page.on('pageerror', lambda error: errors.append(str(error)))
                     page.goto(url)
                     page.get_by_role('button', name='New sandbox', exact=True).click()
-                    expand_creation_sections(page)
                     page.get_by_label('Sandbox name', exact=True).fill(names[0])
                     page.get_by_label('Workspace folder', exact=True).fill(str(first))
                     page.get_by_label('Coding agent', exact=True).select_option('pi')
+                    expand_creation_sections(page)
                     page.get_by_label('Container profile', exact=True).select_option('base')
                     page.get_by_label('Memory limit', exact=True).fill('4g')
                     page.get_by_label('Container engine', exact=True).select_option('podman')
                     page.get_by_label('Image setup', exact=True).select_option('prebuilt')
-                    page.get_by_label('Network mode', exact=True).select_option('allowlist')
-                    page.get_by_role('combobox', name='Editor', exact=True).select_option('browser')
+                    network = page.get_by_label('Network mode', exact=True)
+                    network.select_option('allowlist')
+                    destinations = page.get_by_label('Additional allowed destinations', exact=True)
+                    destinations.fill('unfinished:')
+                    network.select_option('unrestricted')
+                    expect(destinations).not_to_be_visible()
+                    page.get_by_role('combobox', name='Open with', exact=True).select_option('browser')
                     page.get_by_label('Allow file uploads', exact=True).check()
                     page.get_by_label('Environment file on this computer', exact=True).fill(str(env))
                     page.get_by_label('Pi settings folder on this computer', exact=True).fill(str(seed))
                     page.get_by_label('Browser tools', exact=True).uncheck()
-                    page.get_by_label('Host-local model ports', exact=True).fill('')
+                    page.get_by_label('Local model ports', exact=True).fill('')
                     page.get_by_label('Prompt add-on', exact=True).select_option('custom')
                     page.get_by_label('Custom add-on name', exact=True).fill(custom_prompt['name'])
                     page.get_by_label('Custom instructions', exact=True).fill(custom_prompt['text'])
@@ -171,7 +185,6 @@ def check(output):
                     page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Jobs', exact=True).click()
                     page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Sandboxes', exact=True).click()
                     page.get_by_role('button', name='New sandbox', exact=True).click()
-                    expand_creation_sections(page)
                     page.get_by_text('Saved creation drafts', exact=True).click()
                     page.get_by_role('button', name='Resume ' + names[0], exact=True).click()
                     expand_creation_sections(page)
@@ -186,9 +199,19 @@ def check(output):
                     page.set_viewport_size({'width': 390, 'height': 844})
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'Creation review overflows a narrow screen'
                     page.screenshot(path=str(output / 'creation-review-narrow.png'), full_page=True)
+                    expect(page.get_by_text('unfinished:', exact=False)).to_have_count(0)
+                    page.get_by_role('button', name='Edit Network and Web Search', exact=True).press('Enter')
+                    expect(page.locator('details[data-category-id="network-settings"] > summary')).to_be_focused()
+                    expect(network).to_have_value('unrestricted')
+                    network.select_option('allowlist')
+                    expect(destinations).to_have_value('unfinished:')
+                    destinations.fill('')
                     page.set_viewport_size({'width': 1536, 'height': 1024})
+                    page.get_by_role('button', name='Review sandbox', exact=True).click()
                     page.get_by_role('button', name='Back to editing', exact=True).click()
+                    page.get_by_role('button', name='Back', exact=True).click()
                     expect(page.get_by_label('Sandbox name', exact=True)).to_have_value(names[0])
+                    page.get_by_role('button', name='Continue to settings', exact=True).click()
                     page.get_by_role('button', name='Review sandbox', exact=True).click()
                     def submit():
                         with page.expect_response(lambda response: response.url.endswith('/api/creation/apply')) as response:
@@ -237,12 +260,12 @@ def check(output):
                     expect(page.get_by_label('Environment file on this computer',exact=True)).to_have_value('')
                     expect(page.get_by_label('Pi settings folder on this computer',exact=True)).to_have_value('')
                     expect(page.get_by_label('Allow file uploads',exact=True)).to_be_checked()
+                    page.get_by_role('button', name='Back', exact=True).click()
                     page.get_by_label('Sandbox name', exact=True).fill(names[1])
                     page.get_by_label('Workspace folder', exact=True).fill(str(second))
                     page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Jobs', exact=True).click()
                     page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Sandboxes', exact=True).click()
                     page.get_by_role('button', name='New sandbox', exact=True).click()
-                    expand_creation_sections(page)
                     page.get_by_text('Saved creation drafts', exact=True).click()
                     page.get_by_role('button', name='Resume ' + names[1], exact=True).click()
                     expand_creation_sections(page)
@@ -344,7 +367,6 @@ def check(output):
                     assert prompt_library.entries()[key] == selected_prompt
                     page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Sandboxes', exact=True).click()
                     page.get_by_role('button', name='New sandbox', exact=True).click()
-                    expand_creation_sections(page)
                     page.get_by_label('Sandbox name', exact=True).fill('disposable-draft')
                     page.get_by_role('button', name='Discard draft…', exact=True).click()
                     dialog = page.get_by_role('dialog')

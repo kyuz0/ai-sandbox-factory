@@ -38,6 +38,25 @@ Before pushing a release candidate, run the complete suite locally with
 `tests/check_button_heights.py` on both versions, using `--shard` if needed.
 Focused checks do not replace this final local run.
 
+## GPU changes
+
+GPU permission and request checks run without GPU hardware:
+
+```sh
+.venv/bin/python tests/check_button_heights.py test_gpu_access test_settings_requests_contract test_request_access test_settings_requests
+```
+
+Hardware validation must also use an owned disposable sandbox with GPU access
+enabled through Factory. Test the same application through the installed agent's
+protected Bash tool, with CPU/software fallback disabled. `tests/gpu_egl_probe.py`
+checks a Mesa hardware renderer and a rendered pixel; `tests/gpu_blender_probe.py`
+checks a selected Cycles backend and an actual image. Run Blender with
+`--factory-startup` and pass a new disposable output filename. Device visibility
+alone is not a rendering pass. See [GPU setup](docs/gpu.md) for host and application
+requirements. Preserve an off-by-default check, reviewed enable/disable, retained
+workspace/private-home data, unavailable-device rejection and failed-replacement
+recovery alongside successful hardware use.
+
 ## Release gates
 
 Use this order to catch setup and input failures before long builds. Keep receipts
@@ -69,10 +88,18 @@ check blocks the next publication step; only the owner can grant an exception.
    Python suite through `tests/check_button_heights.py` on both runtimes before
    committing or pushing the candidate. Retain completed results for the exact
    source; builds, imports, selected tests and remote CI do not replace them.
-5. Review the complete public diff and build/install the package from the clean
+5. Run `python tests/browser_manager_startup.py /path/to/installed/ai-sandbox-factory`
+   with Playwright Chromium and Firefox. Use the installed wheel outside the checkout.
+   Both the desktop and terminal links must pair in fresh browser contexts,
+   survive reload and open New sandbox. A replay must fail and a fresh manual
+   link must work. This is required even when longer sandbox checks are reused.
+   Review the complete public diff and build/install the package from the clean
    commit. When image recipes changed, use the existing image-candidate workflow
    and its complete emitted index. Reuse only verified unchanged recipes; do not
    invalidate unrelated caches or assemble a partial index by hand.
+   Pi common image smoke checks interrupt a synthetic Python build-dependency
+   download inside a network-disabled container. The shipped installer must
+   recover and produce the complete package before publication can proceed.
 6. Commit the verified promotion pair using its actual producer and validation
    contract, then complete the existing required checks on that exact head.
    Require artifact, committed index and promotion evidence to agree. Preserve
@@ -366,8 +393,18 @@ requests or account credentials:
 .venv/bin/python tests/model_selection_runtime.py --image PREPARED_PI_IMAGE
 ```
 
+For the installed-package check, use the release wheel and an empty target.
+Keep the browser test dependencies in the test environment.
+
+```sh
+target=$(mktemp -d)
+(umask 077 && .venv/bin/python -m pip install --no-deps --target "$target" "$wheel")
+FACTORY_TEST_PRIVATE_INSTALL="$target" .venv/bin/python tests/browser_manager_models.py --output "$target/results"
+```
+
 The browser check creates a uniquely named sandbox through New, discovers its
-local HTTP fixture, resumes a saved model draft, applies two defaults, refreshes
+local HTTP fixture before Open, loads the editor workbench, resumes a saved
+model draft, applies two defaults, refreshes
 the catalogue and selects the current chat model for approvals. It forces old
 and new catalogue responses independently, checks the narrow layout and stopped
 sandbox diagnostic, and removes its containers and private data. The runtime
@@ -2497,6 +2534,47 @@ Use a workspace shared with Podman Machine. Check password login, reopening the
 same saved chat, read-only mounts and browser tools. Closing the launcher must
 preserve a deliberately detached editor; stopping its sandbox must close it.
 
+For native Safari, enable **Develop → Allow Remote Automation** and install
+Selenium in the browser-test environment, separate from the fresh unit-test
+environments. Install Factory normally so the fixture exercises its installed
+command, then run:
+
+```sh
+export TMPDIR="$HOME/Projects/factory-test-tmp"
+mkdir -p "$TMPDIR"
+.venv-browser/bin/python tests/browser_safari.py --image FACTORY_IMAGE \
+  --output "$HOME/Projects/factory-safari-results"
+.venv-browser/bin/python tests/browser_safari_manager.py \
+  --output "$HOME/Projects/factory-safari-manager-results"
+```
+
+This creates two real sandboxes through the installed CLI. Native Safari checks
+password login on separate hosts, FrostPi's webview, a Pi turn, the sandbox's
+browser tool, saved-chat reload and editor reopening. The fixture also checks
+container-to-host writes, atomic host edits appearing in the open editor,
+private-home preservation and public Stop/Delete. Check keyboard editing separately
+in a normal Safari window: edit a file and choose **File → Save**, then verify its
+contents on the Mac. Use **Edit → Select All** when a remote desktop maps shortcuts
+differently. Record this manual result separately from the automated fixture.
+Failed fixtures retain their recovery record and owned resources for inspection.
+Successful fixtures remove their resources and keep test evidence outside the
+checkout. The model is synthetic; no account or paid inference is needed.
+The manager check uses synthetic missing-tool diagnostics and two records. It
+checks desktop, tablet and narrow layouts, long details, keyboard dismissal,
+refresh, recovery and recurrence in native Safari.
+
+Run the real terminal lifecycle separately:
+
+```sh
+.venv-browser/bin/python tests/tui_lifecycle.py \
+  --output "$HOME/Projects/factory-terminal-results"
+```
+
+It creates a real sandbox through the terminal controls, opens the saved browser
+client from stopped and running states, saves Settings, stops and resumes the
+same container, resizes the dashboard and deletes the named fixture. It checks
+project and private-home preservation and removes only owned test resources.
+
 Historical client-independent baseline: on a 16 GB M1 with macOS 27 and Podman
 6.1.4, container creation, browser tools, editor authentication, network isolation
 and folder permissions passed.
@@ -3092,11 +3170,17 @@ PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar_controls.py --output /
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar_visual.py --output /tmp/factory-toolbar-visual
 PYTHONPATH=.:tests .venv/bin/python tests/browser_category_hierarchy.py --output /tmp/factory-category-hierarchy
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --output /tmp/factory-toolbar
+PYTHONPATH=.:tests .venv/bin/python tests/browser_provider_replacement.py --output /tmp/factory-provider-replacement
+PYTHONPATH=.:tests .venv/bin/python tests/browser_provider_replacement.py --local --output /tmp/factory-local-provider-replacement
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --overlay-only --output /tmp/factory-toolbar-overlay
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --features-only --output /tmp/factory-toolbar-features
 PYTHONPATH=.:tests .venv/bin/python tests/browser_toolbar.py --agent codex --output /tmp/factory-toolbar-codex
 PYTHONPATH=.:tests .venv/bin/python tests/browser_editor_updates.py --image WORKSPACE_IMAGE --proxy-image PROXY_IMAGE
 ```
+
+The provider replacement check uses a private installation and an older base profile.
+It applies Web Search and two groups of destinations together, then verifies the
+saved settings and the reconnected editor with a local model catalogue.
 
 Combined-settings checks exercise global drafts, grouped review, one configuration
 replacement, separate credential/package results, stale reviews and endpoint-bound

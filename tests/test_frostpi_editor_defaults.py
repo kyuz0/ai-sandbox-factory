@@ -12,6 +12,12 @@ SEND_ON_ENTER = 'frostpi.composer.sendOnEnter'
 
 
 class FrostPiEditorDefaultsTests(unittest.TestCase):
+    def test_only_explicit_shared_folder_polling_reaches_the_editor_child(self):
+        from native_editor_environment import editor_environment
+        for enabled in (None, False, 'true', True):
+            environment = editor_environment('pi', {'FACTORY_EDITOR_POLL_SHARED': 'inherited'}, poll_files=enabled)
+            self.assertEqual(environment.get('FACTORY_EDITOR_POLL_SHARED'), '1' if enabled is True else None)
+
     def launch_settings(self, root, agent='pi'):
         # Execute the shipped settings publication, including the actual file
         # reads and writes, without starting an editor or touching a user home.

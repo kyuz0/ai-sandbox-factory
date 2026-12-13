@@ -100,7 +100,8 @@ def check_frostpi(config, state, archive, expected):
                 frame.locator('.model-picker-trigger' + selector).wait_for()
                 frame.get_by_label('Message Pi', exact=True).fill('Return the synthetic response.')
                 frame.get_by_role('button', name='Send to Pi', exact=True).click()
-                frame.get_by_text('LOCAL_MODEL_KEY_OK_' + model, exact=True).wait_for(timeout=25000)
+                frame.get_by_role('paragraph').filter(has_text=re.compile(
+                    '^' + re.escape('LOCAL_MODEL_KEY_OK_' + model) + '$')).wait_for(timeout=25000)
             browser.close()
     finally:
         browser_editor.stop(state)

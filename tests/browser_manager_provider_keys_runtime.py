@@ -22,15 +22,17 @@ from local_model_keys import model_server
 
 def check_editor_selection_before_review(page, name):
     from playwright.sync_api import expect
-    editor = page.get_by_role('combobox', name='Editor', exact=True)
+    editor = page.get_by_role('combobox', name='Open with', exact=True)
     review = page.get_by_role('button', name='Review sandbox', exact=True)
     expect(editor).to_have_value('browser')
     expect(page.get_by_text('Draft saved on this computer', exact=True)).to_be_visible()
     held_save, held_choices = [], []
     page.route('**/api/creation/draft', lambda route: held_save.append(route), times=1)
     page.route('**/api/creation/choices', lambda route: held_choices.append(route), times=1)
+    page.get_by_role('button', name='Back', exact=True).click()
     with page.expect_request(lambda r: r.url.endswith('/api/creation/draft') and r.post_data_json['values']['name'] == name):
         page.get_by_role('textbox', name='Sandbox name', exact=True).fill(name)
+    page.get_by_role('button', name='Continue to settings', exact=True).click()
     editor.select_option('pi')
     expect(review).to_be_disabled()
     assert len(held_save) == 1
@@ -115,10 +117,8 @@ def check(output):
                 stub_application_update(page)
                 page.goto(url)
                 page.get_by_role('button', name='New sandbox', exact=True).click()
-                expand_creation_sections(page)
-                for label, value in (('Sandbox name', name + '-draft'),
-                                     ('Memory limit', '4g'), ('Host-local model ports', '')):
-                    page.get_by_label(label, exact=True).fill(value)
+                page.get_by_label('Sandbox name', exact=True).fill(name + '-draft')
+                page.get_by_role('combobox', name='Coding agent', exact=True).select_option('pi')
                 page.get_by_role('button', name='Browse for Workspace folder', exact=True).click()
                 page.get_by_label('Folder path', exact=True).fill(str(workspace))
                 with page.expect_response(lambda response: response.url.endswith('/api/folders/list') and response.request.post_data_json.get('path') == str(workspace)) as listed:
@@ -127,16 +127,19 @@ def check(output):
                 expect(page.get_by_role('button', name='demo-start', exact=True)).to_be_visible()
                 page.get_by_role('button', name='Use this folder', exact=True).click()
                 expect(page.get_by_label('Workspace folder', exact=True)).to_have_value(str(workspace))
+                expand_creation_sections(page)
+                page.get_by_label('Memory limit', exact=True).fill('4g')
+                page.get_by_label('Local model ports', exact=True).fill('')
                 page.get_by_role('button', name='Add host folder', exact=True).click()
                 grant = page.locator('.folder-grant').first
                 grant.get_by_label('Folder on your computer', exact=True).fill(str(reference))
                 grant.get_by_label('Name under /mnt', exact=True).fill('reference')
                 expect(grant.get_by_role('switch', name='Read-only', exact=True)).to_be_checked()
-                for label, value in (('Coding agent', 'pi'), ('Container profile', 'base'), ('Container engine', 'podman'),
-                                     ('Image setup', 'prebuilt'), ('Network mode', 'allowlist'), ('Editor', 'browser')):
+                for label, value in (('Container profile', 'base'), ('Container engine', 'podman'),
+                                     ('Image setup', 'prebuilt'), ('Network mode', 'allowlist'), ('Open with', 'browser')):
                     control = page.get_by_role('combobox', name=label, exact=True)
                     if control.input_value() != value:
-                        if label in ('Coding agent', 'Container profile', 'Editor'):
+                        if label in ('Coding agent', 'Container profile', 'Open with'):
                             with page.expect_response(lambda response: response.url.endswith('/api/creation/choices')) as choices:
                                 control.select_option(value)
                             assert choices.value.status == 200, choices.value.text()
@@ -180,11 +183,11 @@ def check(output):
                     row = page.get_by_role('row').filter(has=page.get_by_text(name, exact=True))
                     row.get_by_role('button', name='Settings', exact=True).click()
                     page.get_by_role('navigation', name='Settings areas').get_by_role('button', name='Model Providers', exact=False).click()
-                    expect(page.get_by_label('Host-local model ports', exact=True)).to_be_visible()
+                    expect(page.get_by_label('Local model ports', exact=True)).to_be_visible()
                     expect(page.get_by_role('switch', name='Enable voice input in FrostPi', exact=True)).not_to_be_visible()
                 open_model_settings()
                 page.get_by_text('Voice input', exact=True).click()
-                page.get_by_label('Host-local model ports', exact=True).fill(str(server.server_port))
+                page.get_by_label('Local model ports', exact=True).fill(str(server.server_port))
                 expect(page.get_by_role('switch', name='Enable voice input in FrostPi', exact=True)).to_be_visible()
                 page.get_by_role('navigation', name='Settings areas').get_by_role('button', name='Resources & environment', exact=False).click()
                 page.get_by_label('Memory limit', exact=True).fill('5g')
@@ -291,7 +294,7 @@ def check(output):
                 page.get_by_role('menuitem', name='Models', exact=True).click()
                 page.get_by_label('Model source', exact=True).select_option('plugin:fixture-plugin')
                 expect(page.get_by_role('heading', name='Custom adapter setup', exact=True)).to_be_visible()
-                expect(page.get_by_role('button', name='Review catalogue refresh', exact=True)).to_have_count(0)
+                expect(page.get_by_role('button', name='Refresh from server…', exact=True)).to_have_count(0)
                 expect(page.get_by_label('Find a model', exact=True)).to_have_count(0)
                 page.get_by_role('button', name='Review adapter setup', exact=True).click()
                 expect(page.get_by_role('heading', name='Configure custom adapter', exact=True)).to_be_visible()
@@ -319,7 +322,7 @@ def check(output):
                 enabled_plugin.press('Space')
                 expect(enabled_plugin).to_have_count(0)
                 expect(page.get_by_role('button', name='Add provider plugin…', exact=True)).to_be_focused()
-                page.get_by_label('Host-local model ports', exact=True).fill('')
+                page.get_by_label('Local model ports', exact=True).fill('')
                 page.get_by_role('navigation', name='Settings areas').get_by_role('button', name='Folders', exact=False).click()
                 page.get_by_role('button', name='Remove /mnt/reference, folder 1', exact=True).click()
                 page.get_by_role('button', name='Review all changes', exact=True).click()

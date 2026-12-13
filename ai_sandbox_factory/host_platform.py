@@ -18,6 +18,128 @@ def is_mac():
     return platform.system() == 'Darwin'
 
 
+def gpu_inventory():
+    """Identify local Linux GPUs without opening an engine or changing the host."""
+    if is_mac():
+        return [], ['GPU rendering passthrough is unavailable in the macOS Podman Machine. '
+                    'Its experimental Vulkan compute path does not provide Blender Cycles Metal support.']
+    if platform.system() != 'Linux':
+        return [], ['GPU access requires Factory running on Linux or inside WSL2.']
+    import csv
+    import re
+    import stat
+    rows, advice = [], []
+    command = shutil.which('nvidia-smi')
+    if command:
+        try:
+            result = subprocess.run([command, '--query-gpu=uuid,name', '--format=csv,noheader'],
+                                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+            if result.returncode:
+                advice.append(f'NVIDIA driver detection failed (exit {result.returncode}): ' + (result.stderr or result.stdout).strip())
+            else:
+                for values in csv.reader(result.stdout.splitlines()):
+                    if len(values) == 2 and re.fullmatch(r'GPU-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', values[0].strip()):
+                        rows.append({'id': 'nvidia:' + values[0].strip(), 'label': values[1].strip() + ' · NVIDIA', 'device': ''})
+        except (OSError, subprocess.SubprocessError) as error:
+            advice.append(f'NVIDIA driver detection failed: {error}')
+    for path in sorted(Path('/sys/class/drm').glob('renderD*')):
+        try:
+            vendor = (path / 'device/vendor').read_text().strip()
+            name = {'0x8086': 'intel', '0x1002': 'amd'}.get(vendor)
+            pci = (path / 'device').resolve().name
+            model = (path / 'device/device').read_text().strip().removeprefix('0x')
+            if not name or not re.fullmatch(r'[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]', pci):
+                continue
+            device = Path('/dev/dri') / path.name
+            details = device.stat()
+            if (not re.fullmatch(r'[0-9a-fA-F]{4}', model) or not stat.S_ISCHR(details.st_mode)
+                    or os.major(details.st_rdev) != 226 or os.minor(details.st_rdev) < 128):
+                continue
+            rows.append({'id': name + ':' + pci + ':' + model, 'label': f'{name.upper() if name == "amd" else "Intel"} GPU · {pci}',
+                         'device': str(device)})
+        except (OSError, ValueError):
+            continue
+    if not rows:
+        advice.append('No supported local GPUs were detected. Check the host GPU driver before enabling access.')
+    labels = [row['label'] for row in rows]
+    for row in rows:
+        if row['id'].startswith('nvidia:') and labels.count(row['label']) > 1:
+            # Identical models still need a visible, stable identity when choosing one.
+            row['label'] += ' · ' + row['id'].removeprefix('nvidia:')
+    return sorted(rows, key=lambda row: (row['label'], row['id'])), advice
+
+
+def nvidia_cdi_edits(uuid, directories=()):
+    """Check the exact engine's configured CDI directories, not a separate toolkit cache."""
+    import yaml
+    winner = None
+    # CDI assigns increasing priority to later directories. Any duplicate
+    # identity at the same priority is a conflict, even if a later spec exists.
+    for directory in directories or ('/etc/cdi', '/var/run/cdi'):
+        matches = []
+        for path in sorted(Path(directory).glob('*')):
+            if path.suffix not in ('.yaml', '.json') or not path.is_file():
+                continue
+            try:
+                value = yaml.safe_load(path.read_text())
+            except (OSError, yaml.YAMLError):
+                continue
+            if not isinstance(value, dict) or value.get('kind') != 'nvidia.com/gpu' or not isinstance(value.get('devices'), list):
+                continue
+            for row in value['devices']:
+                if isinstance(row, dict) and row.get('name') == uuid:
+                    matches.append([value.get('containerEdits'), row.get('containerEdits')])
+        if len(matches) > 1:
+            raise ValueError('Conflicting NVIDIA CDI specifications for this GPU. Regenerate the CDI specification.')
+        if matches:
+            winner = matches[0]
+    if winner is None:
+        return None
+    edits = [{} if edit is None else edit for edit in winner]
+    for edit in edits:
+        if not isinstance(edit, dict):
+            raise ValueError('Invalid NVIDIA CDI container edits.')
+        for key in ('deviceNodes', 'mounts', 'hooks'):
+            records = edit.get(key)
+            records = [] if records is None else records
+            if not isinstance(records, list) or any(not isinstance(row, dict) for row in records):
+                raise ValueError('Invalid NVIDIA CDI container edits.')
+            for row in records:
+                source = ((row.get('hostPath') or row.get('path')) if key == 'deviceNodes'
+                          else row.get('hostPath' if key == 'mounts' else 'path'))
+                if not isinstance(source, str) or not source.startswith('/') or not Path(source).exists():
+                    raise ValueError(f'NVIDIA CDI references an unavailable host path: {source}. '
+                                     'Regenerate the CDI specification after installing or updating the host driver.')
+    return edits
+
+
+def nvidia_cdi_devices(uuid, directories=()):
+    edits = nvidia_cdi_edits(uuid, directories)
+    if edits is None:
+        return None
+    return sorted({row.get('hostPath') or row['path'] for edit in edits for row in (edit.get('deviceNodes') or [])})
+
+
+def nvidia_cdi_available(uuid, directories=()):
+    return nvidia_cdi_devices(uuid, directories) is not None
+
+
+def prepare_browser_process():
+    """Allow a Mac editor's sockets and helper pipes without changing system limits."""
+    if not is_mac():
+        return
+    import resource
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    wanted = 4096 if hard == resource.RLIM_INFINITY else min(4096, hard)
+    if soft != resource.RLIM_INFINITY and soft < wanted:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (wanted, hard))
+
+
+def editor_launch_options():
+    """Enable polling for file watchers on shared Mac folders."""
+    return {'poll_files': True} if is_mac() else {}
+
+
 def is_wsl():
     return platform.system() == 'Linux' and 'microsoft' in platform.release().lower()
 
@@ -156,27 +278,161 @@ def control_path(state):
     return root / (name + '.sock')
 
 
+def setup_platform():
+    return 'macos' if is_mac() else 'windows' if is_wsl() else 'linux'
+
+
+def _install(package):
+    if is_mac():
+        prefix = 'Run ' if shutil.which('brew') else 'Install Homebrew from https://brew.sh, then run '
+        return prefix + 'brew install ' + package
+    try:
+        release = platform.freedesktop_os_release()
+    except OSError:
+        release = {}
+    family = {release.get('ID'), *release.get('ID_LIKE', '').split()}
+    if family & {'ubuntu', 'debian'}:
+        if package == 'podman':
+            if release.get('ID') == 'ubuntu' and release.get('VERSION_ID') in ('20.04', '22.04'):
+                if is_wsl():
+                    return 'use Ubuntu 26.04 on WSL2. In PowerShell, run wsl --install -d Ubuntu-26.04'
+                return 'use Ubuntu 24.04 or later for Podman 4.3+'
+            package = 'podman uidmap passt'
+        return 'run sudo apt update && sudo apt install ' + package
+    if family & {'fedora', 'rhel', 'centos'}:
+        return 'run sudo dnf install ' + ('shadow-utils' if package == 'uidmap' else package)
+    if 'arch' in family:
+        return 'run sudo pacman -S ' + ('shadow' if package == 'uidmap' else package)
+    if family & {'suse', 'opensuse'}:
+        return 'run sudo zypper install ' + ('shadow' if package == 'uidmap' else package)
+    return 'install ' + package + ' with your package manager'
+
+
+def _check_platform():
+    if is_mac():
+        release, _, architecture = platform.mac_ver()
+        if architecture == 'x86_64':
+            # An Intel Python under Rosetta can still run on Apple Silicon.
+            try:
+                arm = subprocess.run(['/usr/sbin/sysctl', '-n', 'hw.optional.arm64'],
+                                     stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+            except (OSError, subprocess.SubprocessError):
+                arm = None
+            if arm is not None and arm.returncode == 0 and arm.stdout.strip() == '0':
+                raise ValueError('This Mac has an Intel processor. Use an Apple Silicon Mac with macOS 15 or later.')
+        if release and release.split('.')[0].isdigit() and int(release.split('.')[0]) < 15:
+            raise ValueError(f'You have macOS {release}. Update to macOS 15 or later on Apple Silicon.')
+    elif is_wsl() and platform.release().lower().endswith('-microsoft'):
+        raise ValueError('Factory needs WSL2. In PowerShell, run wsl -l -v, then wsl --set-version NAME 2 '
+                         'using your Ubuntu distribution name.')
+
+
 def find_engine(requested):
     if requested not in ('auto', 'podman', 'docker'):
         raise ValueError('Choose Automatic, Podman, or Docker as the container engine.')
+    _check_platform()
+    if is_mac() and requested == 'docker':
+        raise ValueError('On macOS, select Podman in Defaults.')
+    if requested != 'docker' and shutil.which('podman'):
+        return 'podman'
+    if not is_mac() and requested != 'podman' and shutil.which('docker'):
+        return 'docker'
+    if requested == 'docker':
+        raise ValueError('Docker was not found. Start Docker or select Podman in Defaults.')
     if is_mac():
-        if requested == 'docker':
-            raise ValueError('On macOS, use rootless Podman Machine.')
-        if shutil.which('podman'):
-            return 'podman'
-        raise ValueError('Podman was not found. Install Podman and start a rootless Podman Machine.')
-    if requested == 'auto':
-        for engine in ('podman', 'docker'):
-            if shutil.which(engine):
-                return engine
-        raise ValueError('No container engine was found. Install rootless Podman, or install Docker for Pi CLI.')
-    if shutil.which(requested):
-        return requested
-    if requested == 'podman':
-        if shutil.which('docker'):
-            raise ValueError('Podman was not found. Install rootless Podman, or select Docker for Pi CLI.')
-        raise ValueError('Podman was not found. Install rootless Podman.')
-    raise ValueError('Docker was not found. Install Docker or select Podman as the container engine.')
+        raise ValueError('Podman was not found. ' + _install('podman'))
+    raise ValueError('Podman was not found. Install rootless Podman — ' + _install('podman'))
+
+
+def _mac_podman_json(arguments, advice):
+    try:
+        reply = subprocess.check_output(['podman', *arguments], text=True,
+                                        stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10)
+    except (OSError, subprocess.SubprocessError) as error:
+        diagnostic = getattr(error, 'stderr', None)
+        if isinstance(diagnostic, bytes):
+            diagnostic = diagnostic.decode(errors='replace')
+        diagnostic = (diagnostic or '').strip() or str(error).strip()
+        raise ValueError(advice + ('\n' + diagnostic if diagnostic else '')) from error
+    try:
+        return json.loads(reply)
+    except ValueError as error:
+        raise ValueError('Podman returned an unreadable reply. ' + advice) from error
+
+
+def _validate_podman(info, *, machine):
+    from packaging.version import InvalidVersion, Version
+    try:
+        rootless = info['host']['security']['rootless']
+        version = Version(info['version']['Version'])
+        if not isinstance(rootless, bool):
+            raise TypeError
+    except (KeyError, TypeError, InvalidVersion) as error:
+        raise ValueError('Cannot read the Podman version or rootless status. Check podman info.') from error
+    if not rootless:
+        if machine:
+            raise ValueError('Use rootless Podman Machine. Run podman machine set --rootful=false')
+        raise ValueError('Factory needs rootless Podman. Run Factory as your regular user without sudo.')
+    # Remote build contexts on Mac and --userns=keep-id:uid=...,gid=... on Linux.
+    minimum = '5.6' if machine else '4.3'
+    if version < Version(minimum):
+        if machine:
+            raise ValueError(f'Podman Machine {version} is too old. Update Podman and its machine to {minimum} or newer.')
+        raise ValueError(f'Podman {version} is too old. For {minimum} or newer, ' + _install('podman'))
+    if machine:
+        return
+    mappings = info['host'].get('idMappings') or {}
+    if not isinstance(mappings, dict):
+        raise ValueError('Cannot read Podman user mappings. Check podman info.')
+    for key in ('uidmap', 'gidmap'):
+        rows = mappings.get(key)
+        if isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict) and rows[0].get('size') == 1:
+            raise ValueError('Podman has no subordinate user or group IDs. Ask your administrator to assign '
+                             'ranges in /etc/subuid and /etc/subgid before starting a sandbox.')
+
+
+def check_local_engine(engine):
+    """Check the selected engine without creating a container or consuming command input."""
+    try:
+        result = subprocess.run([engine, 'info', '--format', 'json' if engine == 'podman' else '{{json .ServerVersion}}'],
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError(f'Cannot reach {engine.title()}. Check it with {engine} info.') from error
+    if engine == 'docker':
+        if result.returncode or not result.stdout.strip():
+            raise ValueError('Cannot connect to Docker. Start Docker, then run docker info.')
+        return
+    if result.returncode:
+        diagnostic = result.stderr.lower()
+        if ('newuidmap' in diagnostic or 'newgidmap' in diagnostic) and any(
+                phrase in diagnostic for phrase in ('not found', 'no such file', 'cannot find')):
+            raise ValueError('Podman needs user mapping tools. To install them, ' + _install('uidmap'))
+        if 'no space left on device' in diagnostic:
+            raise ValueError('Podman is out of disk space. Free space on the drive holding your containers.')
+        raise ValueError('Podman could not start. Run podman info as your regular user to see why.')
+    try:
+        info = json.loads(result.stdout)
+    except ValueError as error:
+        raise ValueError('Cannot read the Podman version or rootless status. Check podman info.') from error
+    _validate_podman(info, machine=False)
+
+
+def setup_issues(requested=None):
+    """Show the next actionable setup step, leaving feature checks to their owners."""
+    try:
+        if requested is None:
+            from .operations import load_defaults
+            requested = load_defaults()['engine']
+        engine = find_engine(requested)
+        if is_mac():
+            check_engine(engine)
+        else:
+            check_local_engine(engine)
+        if not shutil.which('git'):
+            return [('Git was not found. ' if is_mac() else 'Install Git — ') + _install('git')]
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        return [str(error)]
+    return []
 
 
 def check_engine(engine, expected=None, *, full=True):
@@ -187,24 +443,29 @@ def check_engine(engine, expected=None, *, full=True):
         raise ValueError('On macOS, use rootless Podman Machine.')
     if os.environ.get('CONTAINER_HOST'):
         raise ValueError('Use a local Podman Machine connection, without CONTAINER_HOST.')
-    connections = json.loads(subprocess.check_output(['podman', 'system', 'connection', 'list', '--format', 'json'], text=True))
+    connections = _mac_podman_json(['system', 'connection', 'list', '--format', 'json'],
+        'Cannot read Podman connections. Check them with: podman system connection list.')
+    if not isinstance(connections, list) or any(not isinstance(row, dict) or not isinstance(row.get('Name'), str)
+                                                or not isinstance(row.get('URI'), str) for row in connections):
+        raise ValueError('Cannot read Podman connections. Check podman system connection list.')
     selected = os.environ.get('CONTAINER_CONNECTION')
     connection = next((c for c in connections if c['Name'] == selected), None) if selected else next((c for c in connections if c.get('Default')), None)
     uri = connection.get('URI', '') if connection else ''
     parsed = urlsplit(uri)
     if parsed.scheme != 'ssh' or parsed.hostname not in ('localhost', '127.0.0.1', '::1'):
-        raise ValueError('Start a local Podman Machine and select its rootless connection with podman system connection default NAME.')
+        if not connections:
+            raise ValueError('No Podman Machine is configured. Run: '
+                             'podman machine init --cpus 4 --memory 8192 --disk-size 60. '
+                             'Then run: podman machine start.')
+        raise ValueError('Select a local rootless Podman Machine connection with '
+                         'podman system connection default NAME, then run podman machine start.')
     if expected and expected != uri:
         raise ValueError('This sandbox belongs to a different Podman connection. Select its original connection before continuing.')
     if not full:
         return uri
-    info = json.loads(subprocess.check_output(['podman', 'info', '--format', 'json'], text=True))
-    if not info['host']['security']['rootless']:
-        raise ValueError('Use rootless Podman Machine: podman machine set --rootful=false')
-    from packaging.version import Version
-    version = Version(info['version']['Version'])
-    if version < Version('5.6'):
-        raise ValueError('Podman Machine 5.6 or newer is required for additional build contexts. Update Podman and its machine.')
+    info = _mac_podman_json(['info', '--format', 'json'],
+        'Cannot connect to Podman Machine. Run: podman machine start.')
+    _validate_podman(info, machine=True)
     return uri
 
 
@@ -222,15 +483,13 @@ def check_model_gateway(config):
     if (is_mac() or config.get('engine') != 'podman'
             or not config.get('local_model_gateway')):
         return
-    advice = ('Local models on Linux require pasta --map-host-loopback support '
-              '(passt 2024_08_21.1d6142f or newer, or a distro backport). '
-              'Upgrade the passt package, or disable "Connect to models on this host" '
-              'when using OpenRouter or another hosted provider.')
+    advice = ('Upgrade the passt package (2024_08_21.1d6142f or newer, or a backport) '
+              'or disable "Connect to models on this computer" for hosted models.')
     # Prefer Podman's selected helper, which may differ from PATH.
     executable = None
     try:
         result = subprocess.run(['podman', 'info', '--format', '{{json .Host.Pasta}}'],
-                                capture_output=True, text=True, timeout=15)
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
         if result.returncode == 0:
             info = json.loads(result.stdout)
             if isinstance(info, dict):
@@ -239,9 +498,9 @@ def check_model_gateway(config):
         pass
     executable = executable or shutil.which('pasta')
     if not executable:
-        raise ValueError('pasta was not found. ' + advice)
+        raise ValueError('pasta was not found. For local models, ' + _install('passt'))
     try:
-        result = subprocess.run([executable, '--help'], capture_output=True,
+        result = subprocess.run([executable, '--help'], stdin=subprocess.DEVNULL, capture_output=True,
                                 text=True, timeout=5)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise ValueError('Could not check pasta at ' + executable + '. ' + advice) from error
@@ -353,3 +612,44 @@ for target, readonly, expected, token in json.loads(sys.argv[1]):
         for source, (_, readonly, _, token) in zip(sources, checks):
             if not readonly and (source / 'container').read_text() != token:
                 raise ValueError('Container writes are not visible in the selected host folder.')
+
+
+def wait_for_runtime_config(config, state):
+    """Wait for a running Mac VM to see atomically published Pi settings.
+
+    A shared directory can briefly retain old lookups after a host rename.
+    Confirm the actual bytes before a helper or the next Pi turn reads them.
+    """
+    if not is_mac() or config.get('engine') != 'podman' or not config.get('podman_connection'):
+        return
+    from . import sandbox
+    current = sandbox.inspect(config, sandbox.names(config)[0])
+    if not current or not current['State']['Running']:
+        return
+    root = Path(state) / 'runtime-config'
+    expected = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                for path in root.iterdir() if path.is_file() and not path.name.endswith('.new')}
+    script = """import hashlib,json,sys,time
+from pathlib import Path
+root=Path('/opt/pi-security/config'); expected=json.loads(sys.argv[1]); deadline=time.monotonic()+15
+while True:
+    missing=[]
+    for name,digest in expected.items():
+        try: actual=hashlib.sha256((root/name).read_bytes()).hexdigest()
+        except FileNotFoundError: actual=None
+        if actual!=digest: missing.append(name)
+    if not missing: print('ready'); break
+    if time.monotonic()>=deadline: raise TimeoutError('Updated settings are not visible: '+', '.join(sorted(missing)))
+    time.sleep(.02)
+"""
+    try:
+        result = subprocess.run(['podman', 'exec', current['Id'], 'python3', '-c', script,
+                                 json.dumps(expected, sort_keys=True)], stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=25)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError(f'The Mac VM could not load the saved sandbox settings: {error}. '
+                         'The saved settings are kept.') from error
+    if result.returncode or result.stdout.strip() != 'ready':
+        detail = result.stderr.strip() or result.stdout.strip() or 'No diagnostic output.'
+        raise ValueError(f'The Mac VM could not load the saved sandbox settings '
+                         f'(exit {result.returncode}): {detail}. The saved settings are kept.')

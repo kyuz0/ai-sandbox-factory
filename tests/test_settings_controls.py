@@ -184,9 +184,12 @@ class Controls(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.service.preview_settings('demo',{'working_directory':'missing-project'})
 
-    def test_local_models_refusal_and_required_provider_destinations(self):
-        with self.assertRaisesRegex(ValueError,'Turn off Local models'):
-            settings_plan.normalize({**self.config,'local_model_ports':'8000'},self.state,{'network':'unrestricted'})
+    def test_local_models_survive_mode_changes_and_restore_required_destinations(self):
+        config = {**self.config, 'local_model_ports': '8000'}
+        result = settings_plan.normalize(config, self.state, {'network': 'unrestricted'})
+        self.assertEqual(result['allowlist'], '')
+        restored = settings_plan.normalize({**config, **result}, self.state, {'network': 'allowlist'})
+        self.assertIn('local-model.internal:8000', restored['allowlist'])
         with patch.object(sandbox.model_providers,'required_rules',return_value=['provider.example:443']):
             result=settings_plan.normalize({**self.config,'network':'unrestricted'},self.state,{'network':'allowlist'})
         self.assertIn('provider.example:443',result['allowlist'])

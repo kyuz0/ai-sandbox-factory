@@ -68,7 +68,11 @@ review instead of automatically repeating the change.
 - **Install system packages:** installs the named Debian/APT packages and required
   dependencies in the running sandbox. Package scripts can run as root inside the
   sandbox, and APT can upgrade installed packages. This operation cannot remove
-  packages or change repositories or network access. If a repository is blocked,
+  packages or change repositories. Factory checks APT’s configured repositories
+  and includes missing HTTP/HTTPS hostnames and ports under **Allowed destinations**
+  in the same review. Approval applies those rules before installation; it keeps
+  Restricted mode and existing rules. If network requests are unavailable, allow
+  the listed destinations in Settings before approving installation. If a repository is blocked,
   include its hostname and port as an Allowed destinations change in the request.
 
 Installed packages remain until the container is replaced. To include them in

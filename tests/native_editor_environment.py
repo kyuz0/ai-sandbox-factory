@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 
-def editor_environment(agent, inherited):
+def editor_environment(agent, inherited, *, poll_files=False):
     path = Path(__file__).resolve().parents[1] / 'ai_sandbox_factory/containers/editor/launch.py'
     tree = ast.parse(path.read_text())
     def assigns(node, name):
@@ -22,6 +22,6 @@ def editor_environment(agent, inherited):
         raise AssertionError('Cannot inspect the shipped editor environment: its watch-fallback boundary changed. Update this test helper before executing launcher setup.')
     code = compile(ast.Module(body=tree.body[start:end], type_ignores=[]), str(path), 'exec')
     with patch.dict(os.environ, inherited, clear=True):
-        namespace = {'os': os, 'settings': {'agent': agent}}
+        namespace = {'os': os, 'settings': {'agent': agent, 'poll_files': poll_files}}
         exec(code, namespace)
         return namespace['env']

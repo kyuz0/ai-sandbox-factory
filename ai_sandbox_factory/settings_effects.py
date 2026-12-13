@@ -74,14 +74,16 @@ def configuration_changes(original, draft):
               for key, title in OPTION_GROUPS.items() if before[key] != after[key]}
     if image_sources.mode(original) != image_sources.mode(draft):
         groups.add(image_sources.LABEL)
-    for key, title in {'network': NETWORK_LABEL, 'memory': 'Memory limit',
+    for key, title in {'network': NETWORK_LABEL, 'memory': 'Memory limit', 'gpus': 'GPU access',
                        'subagents': PI_FEATURES_LABEL,
                        'local_model_ports': 'Local model access', 'env_file': 'Environment file'}.items():
         if (original.get(key) or None) != (draft.get(key) or None):
             groups.add(title)
     from .sandbox import parse_rules
-    if set(parse_rules(original.get('allowlist', ''))) != set(parse_rules(draft.get('allowlist', ''))):
-        groups.add(NETWORK_LABEL)
+    if draft.get('network', 'allowlist') == 'allowlist':
+        previous = original.get('allowlist', '') if original.get('network', 'allowlist') == 'allowlist' else ''
+        if set(parse_rules(previous)) != set(parse_rules(draft.get('allowlist', ''))):
+            groups.add(NETWORK_LABEL)
     if draft.get('_curlie_list'):
         groups.add('Curlie website list')
     providers = original.get('model_providers', {'local': {}})

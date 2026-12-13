@@ -1,7 +1,9 @@
-"""User-activated setup for the exact sandbox produced by a creation job."""
+"""User-activated terminal setup for an exact sandbox instance."""
+import secrets
 import shlex
 import subprocess
 import sys
+import time
 
 from . import editor_settings, host_platform, manager_jobs, manager_lifecycle, operation_locks, primary_workspace
 from .manager_store import identifier
@@ -65,14 +67,37 @@ def target(application, body):
         return result
 
 
+def sign_in_command(application, name, instance, config, state):
+    """Create a one-use Settings handoff without needing a retained creation job."""
+    key = secrets.token_hex(16)
+    application.store.put('reviews', key, {
+        'kind': 'settings-login', 'root': application.store.identity, 'created': time.time(),
+        'name': name, 'instance': instance, 'id': key,
+        'setup_choices': {'primary-login': manager_jobs.digest(_choice(config, state, 'primary-login'))}})
+    return host_platform.python_command(__name__, str(application.store.root), key, 'settings-login')
+
+
 def terminal(application, key, action):
+    source = 'jobs'
+    if action == 'settings-login':
+        source, action = 'reviews', 'primary-login'
+
+    def current():
+        if source == 'jobs':
+            return _reviewed(application, {'job': key, 'action': action})[0]
+        review = application.store.get('reviews', identifier(key))
+        if (not review or review.get('kind') != 'settings-login' or review.get('root') != application.store.identity
+                or review.get('interactive_setup') or time.time() - review.get('created', 0) > 900):
+            raise ValueError('This sign-in command is no longer available. Reopen Sign-in in Settings.')
+        return review
+
     if action not in ('ssh-import', 'primary-login', 'open'):
         raise ValueError('Choose an interactive follow-up from the completed creation job.')
     if not sys.stdin.isatty():
         raise ValueError('Run this setup in an interactive host terminal.')
-    job, action = _reviewed(application, {'job': key, 'action': action})
+    job = current()
     with application.sandbox(job['name'], job['instance']) as (state, _, config):
-        job, action = _reviewed(application, {'job': key, 'action': action})
+        job = current()
         _check(config, state, action, job)
         name = job['name']
         if action == 'ssh-import':
@@ -89,17 +114,19 @@ def terminal(application, key, action):
             raise ValueError('This sandbox uses the browser editor. Choose Open in Factory.')
         if action != 'open':
             with application.store.locked():
-                job = application.store.get('jobs', key)
+                job = current()
                 job.setdefault('interactive_setup', {})[action] = 'started'
-                application.store.put('jobs', key, job)
+                application.store.put(source, key, job)
         result = subprocess.run(application.service.command(*args), **operation_locks.factory_child(name))
         if result.returncode:
             raise ValueError(f'Interactive setup exited with status {result.returncode}. Check the sandbox before choosing another action.')
         if action != 'open':
             with application.store.locked():
-                job = application.store.get('jobs', key)
+                job = application.store.get(source, key)
+                if job is None:
+                    return
                 job['interactive_setup'][action] = 'completed'
-                application.store.put('jobs', key, job)
+                application.store.put(source, key, job)
 
 
 if __name__ == '__main__':

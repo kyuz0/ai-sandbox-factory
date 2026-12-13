@@ -290,9 +290,11 @@ class Lifecycle(TestCase):
                 self.assertNotIn('dispatch_warning', reopened.job(job['id']))
         finally:
             for process in processes:
-                if process.poll() is None:
-                    os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
+                try:
+                    process.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    self.assertTrue(host_platform.stop_process_group(process), 'Owned fixture process group did not stop')
+                    process.wait(timeout=20)
 
     def test_actual_detached_worker_keeps_ownership_through_parent_return_and_restart(self):
         self.run_detached()

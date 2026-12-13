@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import { newID } from "./api";
 import { DirectoryPicker } from "./DirectoryPicker";
 import type { FolderGrant } from "./types";
+import { useAddedRow } from "./useAddedRow";
 
 function GrantRow({
 	row,
@@ -97,6 +98,7 @@ export function FolderGrants({
 }) {
 	// Transfer each key across an immutable row edit. A recovered draft has new
 	// objects and deliberately gets new owners for its row controls and pickers.
+	const { list, adding } = useAddedRow(rows.length);
 	const [keys] = useState(() => new WeakMap<FolderGrant, string>());
 	function key(row: FolderGrant) {
 		let id = keys.get(row);
@@ -107,7 +109,7 @@ export function FolderGrants({
 		return id;
 	}
 	return (
-		<div className="folder-grants">
+		<div className="folder-grants" ref={list}>
 			{rows.map((row, index) => (
 				<GrantRow
 					key={key(row)}
@@ -128,9 +130,10 @@ export function FolderGrants({
 			))}
 			<button
 				type="button"
-				onClick={() =>
-					onChange([...rows, { source: "", name: "", read_only: true }])
-				}
+				onClick={() => {
+					adding();
+					onChange([...rows, { source: "", name: "", read_only: true }]);
+				}}
 			>
 				Add host folder
 			</button>

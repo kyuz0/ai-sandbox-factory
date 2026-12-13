@@ -27,6 +27,16 @@ class Setup(unittest.TestCase):
     def forms(self, **values):
         return manager_creation_choices.flatten(setup.controls(self.draft, [], **values))
 
+    def test_only_selected_advisors_receive_requested_sign_ins(self):
+        values = {'codex': False, 'copy_codex': True, 'claude': True, 'copy_claude': True, 'agy': True}
+        rows = [{'section': 'advisors', 'values': values}]
+        manager_creation_services.apply_sections(self.draft, rows, {}, {})
+        self.assertEqual(set(self.draft['advisors']['providers']), {'claude', 'agy'})
+        self.assertEqual(self.draft['_advisor_imports'], ['claude'])
+        values['claude'] = False
+        manager_creation_services.apply_sections(self.draft, rows, {}, {})
+        self.assertEqual(self.draft['_advisor_imports'], [])
+
     def test_connector_list_reuses_native_saved_status_and_public_package_description(self):
         for identity in (None, {'name':'Fixture Author', 'email':'author@example.test'}):
             self.draft['options']['git_identity'] = identity

@@ -18,7 +18,7 @@ from . import credential_inputs
 
 GATED = ('update-containers', 'update', 'recreate', 'install-system-packages', 'profile-fork', 'profile-apply',
          'service-data-export', 'service-data-restore')
-REQUEST_FIELDS = {'profile', 'workspace', 'primary_agent', 'primary_auth', 'network', 'memory',
+REQUEST_FIELDS = {'profile', 'workspace', 'primary_agent', 'primary_auth', 'network', 'memory', 'gpus',
                   'options', 'editor', 'working_directory', 'extra_folders', 'model_providers',
                   'local_model_ports', 'repositories', 'ssh', 'aws_access', 'advisors', 'library_skills',
                   'skill_repo', 'skill_path', 'system_prompt', 'connectors', 'allowlist',
@@ -290,10 +290,13 @@ def validate_draft(draft, state_root=None):
     if draft['network'] not in ('allowlist', 'unrestricted'):
         raise ValueError(f'Unknown network mode {draft["network"]!r}. Choose allowlist or unrestricted.')
     memory_limit(draft.get('memory'))
+    from . import gpu_access
+    draft['gpus'] = gpu_access.selection(draft.get('gpus'))
+    gpu_access.validate(draft)
     if type(draft.get('subagents')) is not bool:
         raise ValueError('subagents must be true or false.')
-    if draft['network'] == 'unrestricted' and draft.get('allowlist', '').strip():
-        raise ValueError('Unrestricted networking cannot include an allowlist. Remove the destinations or use allowlist networking.')
+    if draft['network'] == 'unrestricted':
+        draft['allowlist'] = ''
     if receipt := draft.get('_new_workspace'):
         from . import creation_workspace
         creation_workspace.check(draft['workspace'], receipt)
@@ -356,6 +359,8 @@ def from_arguments(args, *, opened=None):
                         ('env_file','--env-file'),('pi_config','--pi-config'),('skill_path','--skill-path'),
                         ('image_source','--image-source')):
         choose(field, flag)
+    if getattr(args, 'gpu', None) is not None:
+        value['gpus'] = args.gpu
     if args.engine != 'auto' or '--engine' in supplied:
         value['engine'] = args.engine
     # Resolve engine precedence separately from the other saved creation choices.
@@ -390,7 +395,9 @@ def from_arguments(args, *, opened=None):
             value['editor']['mode'] = args.editor
         else:
             value['editor'] = args.editor
-    if args.allowlist:
+    if value.get('network') == 'unrestricted':
+        value['allowlist'] = ''
+    elif args.allowlist:
         value['allowlist'] = host_platform.local_path(args.allowlist).read_text()
     elif args.allow_domain:
         value['allowlist'] = '\n'.join(args.allow_domain)

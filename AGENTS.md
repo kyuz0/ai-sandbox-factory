@@ -6,6 +6,11 @@ Read `README.md` and `TESTING.md`. For package work, use `docs/profiles.md`,
 
 ## Task completion
 
+HARD GATE — before release, run `tests/browser_manager_startup.py` against
+the installed package. Open the desktop and printed links independently in
+fresh browser contexts, load inventory, reload and open New sandbox. Verify
+that replay fails and a new manual link works. Serving files alone cannot pass.
+
 HARD GATE — no commit or push before the basic user workflows have passed
 locally through their actual entry points. Exercise New, Start, Open from both
 stopped and running states with the saved client, save Settings, Stop and Delete
@@ -126,6 +131,12 @@ In Factory deployments, route speech-to-text through the existing inference
 companion and gateway, with only the selected transcription operation enabled.
 Configure FrostPi's standard endpoint; never pass upstream credentials to its
 editor container or browser, or introduce a second inference proxy.
+
+HARD GATE — verify the first-use flow from the installed web manager. Choose
+the agent and workspace first. Keep the create-folder switch under the path.
+Local model ports must be visible in the next step without opening another
+panel. Verify selection with and without a filter, preserving hidden choices.
+Exercise local provider discovery and Open from a private wheel installation.
 
 HARD GATE — visually separate unrelated controls and settings groups. Use margins
 between semantic groups and padding within each group. Keep help text with the

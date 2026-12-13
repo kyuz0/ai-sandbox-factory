@@ -219,7 +219,7 @@ export const server = http.createServer((request, response) => {
       ? message.content.filter(part => part.type === 'image_url').map(part => part.image_url.url) : [];
     // A provider that cannot embed images in tool messages receives a follow-up user image.
     const toolResult = last.role === 'tool' ? last : messageImages(last).length ? messages.at(-2) : undefined;
-    const delegatedReply = knowledgeReply(messages, tools) ?? subagentReply({ messages, tools, choice });
+    const delegatedReply = knowledgeReply(messages, tools) ?? await subagentReply({ messages, tools, choice });
     if (delegatedReply) {
       sendReply(response, delegatedReply);
       return;

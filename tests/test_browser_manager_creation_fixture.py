@@ -1,16 +1,34 @@
 """Creation fixture directories retain failed and interrupted native work."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import shutil
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from browser_manager_creation import fixture_directory
+from browser_manager_creation import fixture_directory, fixture_environment
 
 
 class CreationFixtureTests(unittest.TestCase):
+    def test_private_defaults_preserve_the_selected_mac_engine_configuration(self):
+        from ai_sandbox_factory import host_platform
+        for mac, selected in ((True, None), (True, '/selected/podman.json'), (False, None)):
+            with self.subTest(mac=mac, selected=selected), \
+                    patch.object(host_platform, 'is_mac', return_value=mac), \
+                    patch.dict(os.environ, {'XDG_CONFIG_HOME': '/original/config',
+                        **({'PODMAN_CONNECTIONS_CONF': selected} if selected else {})}, clear=True):
+                values = fixture_environment(Path('/fixture'))
+                self.assertEqual(values['XDG_CONFIG_HOME'], '/fixture/host-config')
+                self.assertEqual(values['SANDBOX_REGISTRY_DIR'], '/fixture/library')
+                if mac:
+                    self.assertEqual(values['PODMAN_CONNECTIONS_CONF'], selected or
+                                     '/original/config/containers/podman-connections.json')
+                else:
+                    self.assertNotIn('PODMAN_CONNECTIONS_CONF', values)
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix='factory-fixture-retention-')
         self.addCleanup(self.temporary.cleanup)

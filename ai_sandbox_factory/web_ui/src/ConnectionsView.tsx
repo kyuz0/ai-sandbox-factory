@@ -720,20 +720,22 @@ export function ConnectionsView({
 					</section>
 					{review.confirmation ? (
 						<section className="form-section">
-							<label htmlFor="connection-confirmation">
-								Type {review.confirmation}{" "}
-								{review.action === "forget"
-									? "to forget this saved workstation key"
-									: managed
-										? "to disconnect this sandbox’s assigned key"
-										: "to remove its connection and current credential"}
-							</label>
-							<input
-								id="connection-confirmation"
-								value={confirmation}
-								onChange={(event) => setConfirmation(event.target.value)}
-								disabled={busy}
-							/>
+							<div className="field">
+								<label htmlFor="connection-confirmation">
+									Type {review.confirmation}{" "}
+									{review.action === "forget"
+										? "to forget this saved workstation key"
+										: managed
+											? "to disconnect this sandbox’s assigned key"
+											: "to remove its connection and current credential"}
+								</label>
+								<input
+									id="connection-confirmation"
+									value={confirmation}
+									onChange={(event) => setConfirmation(event.target.value)}
+									disabled={busy}
+								/>
+							</div>
 						</section>
 					) : null}
 				</>

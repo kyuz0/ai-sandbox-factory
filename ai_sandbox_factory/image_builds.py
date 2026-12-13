@@ -33,8 +33,9 @@ def common(config):
                      '--build-arg', f'PI_VERSION={pi}']
         if pendant:
             arguments += ['--build-arg', f'PENDANT_VERSION={pendant[0]}']
-        with sandbox_extensions.build_contexts(config['common']['path']) as contexts:
-            sandbox.run([config['engine'], 'build', '-t', local, *contexts, *arguments, config['common']['path']])
+        with sandbox_extensions.readable_context(config['common']['path']) as source:
+            with sandbox_extensions.build_contexts(source) as contexts:
+                sandbox.run([config['engine'], 'build', '-t', local, *contexts, *arguments, source])
     return image_sources.ensure(config, 'pi-common', local, build)
 
 

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from ai_sandbox_factory import folders, operation_locks, profile_edit, sandbox, model_providers
+from ai_sandbox_factory import creation, folders, operation_locks, profile_edit, sandbox, model_providers
 from ai_sandbox_factory.sandbox_tui import copy_draft, copy_for_agent, Service, options, shares_editable_profile
 
 
@@ -21,6 +21,8 @@ class CopySettingsTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        self.enterContext(patch.object(creation, 'resource_conflicts', autospec=True,
+            return_value=creation.ResourceConflicts('docker', None, (), ())))
         (self.root/'locks').mkdir()
         self.enterContext(patch.object(operation_locks,'private_runtime_dir',return_value=self.root/'locks'))
         self.source = self.root / 'source'

@@ -41,6 +41,71 @@ class Maintenance(fixture.ManagerFixture, TestCase):
     def apply(self, body):
         return self.app.lifecycle_apply('example', body, self.session)
 
+    def test_agent_settings_follow_the_terminal_catalog_and_have_no_empty_areas(self):
+        from ai_sandbox_factory import primary_workspace, settings_catalog
+        for agent in primary_workspace.AGENTS:
+            with self.subTest(agent=agent):
+                write_json(self.state / 'config.json', {**self.config, 'primary_agent': agent})
+                data = self.app.settings('example')
+                expected = settings_catalog.categories(agent)
+                self.assertEqual(data['categories'], [{'id': key, 'label': item.label} for key, item in expected.items()])
+                areas = {row['id']: row['category'] for row in data['controls']}
+                populated = set(areas.values())
+                if agent != 'pi':
+                    self.assertEqual(data['sign_in']['label'], primary_workspace.AGENTS[agent])
+                    self.assertEqual(areas['approvals'], 'primary-approvals')
+                    self.assertEqual(areas['browser'], 'primary-browser')
+                    populated.add('primary-sign-in')
+                else:
+                    self.assertNotIn('sign_in', data)
+                self.assertEqual(populated, set(expected))
+
+    def test_existing_agent_login_is_one_use_and_bound_to_its_instance_and_agent(self):
+        from ai_sandbox_factory import manager_creation_followups as setup
+        target = {'action': 'primary-login', 'instance': self.instance}
+        with self.assertRaisesRegex(ValueError, 'For Pi'):
+            maintenance.handoff(self.app, 'example', target)
+        with self.assertRaisesRegex(ValueError, 'cannot copy'):
+            self.review('primary-import')
+        write_json(self.state / 'config.json', {**self.config, 'primary_agent': 'codex'})
+        def command():
+            result = maintenance.handoff(self.app, 'example', target)
+            return shlex.split(result['command'])[-2:]
+        with patch.object(sys.stdin, 'isatty', return_value=True), \
+                patch.object(setup.subprocess, 'run', autospec=True, return_value=subprocess.CompletedProcess([], 0)) as run:
+            first = command()
+            setup.terminal(self.app, *first)
+            self.assertEqual(run.call_args.args[0], self.app.service.command('primary-login', 'example'))
+            with self.assertRaisesRegex(ValueError, 'no longer available'):
+                setup.terminal(self.app, *first)
+            second = command()
+            write_json(self.state / 'config.json', {**self.config, 'primary_agent': 'claude'})
+            with self.assertRaisesRegex(ValueError, 'changed'):
+                setup.terminal(self.app, *second)
+            with self.assertRaisesRegex(ValueError, 'recreated'):
+                maintenance.handoff(self.app, 'example', {**target, 'instance': secrets.token_hex(16)})
+            run.assert_called_once()
+
+    def test_copy_primary_sign_in_is_reviewed_and_keeps_private_output_out_of_jobs(self):
+        write_json(self.state / 'config.json', {**self.config, 'primary_agent': 'codex'})
+        review, body = self.review('primary-import')
+        self.assertIn('Codex', review['summary'][0])
+        def copy(service, args, log):
+            self.assertTrue(operation_locks.in_use('example'))
+            self.assertEqual(args, ['primary-import', 'example'])
+            log('synthetic-private-output')
+        with patch.object(manager_lifecycle, 'launch', autospec=True, side_effect=self.run_worker), \
+                patch.object(operations.Service, 'run', autospec=True, side_effect=copy) as run:
+            job = self.apply(body)
+            self.assertEqual(job['status'], 'succeeded', job)
+            self.assertEqual(self.apply(body)['id'], job['id'])
+            self.assertNotIn('synthetic-private-output', json.dumps(self.app.job(job['id'])))
+            run.assert_called_once()
+        with patch.object(maintenance.primary_workspace, 'can_copy_sign_in', return_value=False):
+            self.assertFalse(self.app.settings('example')['sign_in']['can_copy'])
+            with self.assertRaisesRegex(ValueError, 'cannot copy'):
+                self.review('primary-import')
+
     def test_handoffs_have_exact_quoted_arguments_and_observation_never_opens_a_session(self):
         with patch.object(maintenance.cli_recipes, 'command', autospec=True, return_value=('/path with spaces/factory',)), \
                 patch.object(operations.Service, 'run', autospec=True) as run:

@@ -276,11 +276,18 @@ def guidance(selected, subagents=False, *, network='allowlist', request_capabili
                      'This does not permit changing those files. ' + credential_text)
         lines.append('Each bash call has its own temporary directory in $TMPDIR, removed when the call ends. '
                      'Container /tmp is also writable scratch space shared between calls; it is not the host /tmp. '
+                     'Use mktemp -d /tmp/work.XXXXXXXX for a unique shared directory. Keep deliverables in the workspace. '
                      'Private runtime files live outside it.')
+        lines.append('If bwrap reports a missing source path during startup, check the named mount first. '
+                     'The shell has not reached cd or Python. Retry a read-only check on its own. '
+                     'Verify any earlier effects before repeating work.')
         if mode != 'off':
             lines.append('For Pi resource files outside the workspace, use request_file_access to ask to read a specific '
                          'instruction, skill or prompt text file, or list one resource folder. '
                          'Check active tools and skills to explain the sandbox’s capabilities.')
+            lines.append('For headless X11 rendering, use bash_escalate to run xvfb-run -a and the renderer together '
+                         'in the main container. Use a fresh process so it inherits the display. '
+                         'The inner sandbox protects /tmp/.X11-unix.')
             lines.append('The inner sandbox blocks Unix sockets, which tmux needs. '
                          'Use bash_escalate for tmux creation, send-keys, capture-pane, session checks and cleanup. '
                          "Use tmux -S with the session's socket path on every call. "

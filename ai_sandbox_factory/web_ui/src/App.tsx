@@ -124,6 +124,7 @@ export function App() {
 	const lifecycle = view.kind === "lifecycle" ? view : null;
 	const [query, setQuery] = useState("");
 	const [filter, setFilter] = useState("all");
+	const [sandboxPage, setSandboxPage] = useState(0);
 	const [error, setError] = useState("");
 	const [dismissedNotices, setDismissedNotices] = useState<
 		Record<string, string>
@@ -154,6 +155,7 @@ export function App() {
 		);
 	}
 	const [loading, setLoading] = useState(true);
+	const [pairingError, setPairingError] = useState("");
 	const [note, setNote] = useState("");
 	const guard = useRef<(() => Promise<void>) | null>(null);
 	const request = useRef(0);
@@ -237,19 +239,23 @@ export function App() {
 		}
 	}
 
-	const refresh = useCallback(async (manual = false) => {
+	const refresh = useCallback(async (manual = false, polling = false) => {
 		if (manual)
 			setDismissedNotices((current) => ({ ...current, inventory: "" }));
 		const identity = ++request.current;
 		setLoading(true);
 		try {
-			const value = await api<Inventory>("/api/inventory");
+			const value = await api<Inventory>(
+				polling ? "/api/inventory?poll=1" : "/api/inventory",
+			);
 			if (identity === request.current) {
 				setInventory(value);
 				setError("");
-				setDismissedNotices((current) =>
-					current.inventory ? { ...current, inventory: "" } : current,
-				);
+				setDismissedNotices((current) => ({
+					...current,
+					inventory: "",
+					setup: value.setup_issues?.length ? current.setup : "",
+				}));
 				try {
 					setCreationSubmission(readCreationSubmission());
 					setCreationRecoveryError("");
@@ -282,7 +288,9 @@ export function App() {
 			})
 			.catch((reason) => {
 				if (active) {
-					setError(String(reason));
+					setPairingError(
+						reason instanceof Error ? reason.message : String(reason),
+					);
 					setLoading(false);
 				}
 			});
@@ -295,10 +303,10 @@ export function App() {
 
 	const connected = inventory !== null;
 	useEffect(() => {
-		if (!connected) return;
-		const timer = setInterval(() => void refresh(), 5000);
+		if (!connected || loading) return;
+		const timer = setInterval(() => void refresh(false, true), 5000);
 		return () => clearInterval(timer);
-	}, [connected, refresh]);
+	}, [connected, loading, refresh]);
 
 	async function transition(next: View | (() => Promise<View>)) {
 		const owner = ++selectionRequest.current;
@@ -398,6 +406,10 @@ export function App() {
 
 	const requests =
 		inventory?.sandboxes.filter((row) => row.request.attention) || [];
+	const setupPlatform = inventory?.setup_platform ?? "linux";
+	const setupName = { macos: "Mac", windows: "Windows", linux: "Linux" }[
+		setupPlatform
+	];
 	const rows = (inventory?.sandboxes || []).filter(
 		(row) =>
 			`${row.name} ${row.workspace} ${row.profile}`
@@ -406,7 +418,23 @@ export function App() {
 			(filter === "all" ||
 				(filter === "running" ? running(row) : !running(row))),
 	);
-	const requestList = (
+	const perPage = 25;
+	const pages = Math.max(1, Math.ceil(rows.length / perPage));
+	const currentPage = Math.min(sandboxPage, pages - 1);
+	const start = currentPage * perPage;
+	useEffect(() => {
+		setSandboxPage((previous) => Math.min(previous, pages - 1));
+	}, [pages]);
+	if (pairingError)
+		return (
+			<main className="pairing-error">
+				<h1>Connect to AI Sandbox Factory</h1>
+				<p role="alert">{pairingError}</p>
+				<p>Run this in your terminal and open the new link once.</p>
+				<code>ai-sandbox-factory web --no-browser</code>
+			</main>
+		);
+	const requestList = inventory && (
 		<section className="requests-list">
 			<h2>Needs your review</h2>
 			{requests.length ? (
@@ -463,9 +491,7 @@ export function App() {
 				<div className="connection">
 					<Monitor size={22} />
 					<span className="connection-dot" />
-					<span>
-						Local computer<small>Prototype</small>
-					</span>
+					<span>Local computer</span>
 				</div>
 			</aside>
 			<main className="main-content">
@@ -494,6 +520,46 @@ export function App() {
 					) : null}
 				</div>
 				<ApplicationUpdate connected={connected} />
+				{inventory?.setup_issues?.length &&
+				dismissedNotices.setup !== JSON.stringify(inventory.setup_issues) ? (
+					<section
+						className="opening-status host-setup-notice"
+						aria-label={`${setupName} setup`}
+					>
+						{noticeClose(
+							"setup",
+							JSON.stringify(inventory.setup_issues),
+							`Dismiss ${setupName} setup guidance`,
+						)}
+						<strong>Finish {setupName} setup</strong>
+						{inventory.setup_issues.map((issue) => {
+							const [message, ...diagnostic] = issue.split("\n");
+							return (
+								<div className="setup-issue" key={issue}>
+									<p>{message}</p>
+									{diagnostic.length ? (
+										<details>
+											<summary>Technical details</summary>
+											<pre>{diagnostic.join("\n")}</pre>
+										</details>
+									) : null}
+								</div>
+							);
+						})}
+						<div className="buttons">
+							<a
+								href={`https://github.com/kyuz0/ai-sandbox-factory/blob/main/docs/platforms.md#${setupPlatform}`}
+								target="_blank"
+								rel="noreferrer"
+							>
+								{setupName} setup guide
+							</a>
+							<button type="button" onClick={() => void refresh(true)}>
+								Check again
+							</button>
+						</div>
+					</section>
+				) : null}
 				{inventory ? (
 					<CleanupRecovery root={inventory.root} onOpen={setCleanupTarget} />
 				) : null}
@@ -822,11 +888,20 @@ export function App() {
 					/>
 				) : selected ? (
 					<SettingsView
+						jobs={inventory?.jobs ?? []}
+						submitLibrary={submitLibrary}
 						onJob={showJob}
 						key={`${selected.name}-${selected.instance}`}
 						data={selected}
 						onModels={() => void openModels(selected.name)}
 						onConnections={() => void openConnections(selected.name)}
+						onCopySignIn={() =>
+							void openLifecycle({
+								name: selected.name,
+								instance: selected.instance,
+								action: "primary-import",
+							})
+						}
 						onServiceSetup={(tab) =>
 							void transition({ kind: "service-setup", data: selected, tab })
 						}
@@ -868,13 +943,19 @@ export function App() {
 											aria-label="Find a sandbox"
 											placeholder="Find a sandbox…"
 											value={query}
-											onChange={(event) => setQuery(event.target.value)}
+											onChange={(event) => {
+												setQuery(event.target.value);
+												setSandboxPage(0);
+											}}
 										/>
 									</label>
 									<select
 										aria-label="Sandbox state"
 										value={filter}
-										onChange={(event) => setFilter(event.target.value)}
+										onChange={(event) => {
+											setFilter(event.target.value);
+											setSandboxPage(0);
+										}}
 									>
 										<option value="all">All states</option>
 										<option value="running">Running</option>
@@ -889,6 +970,12 @@ export function App() {
 										Refresh
 									</button>
 								</div>
+								{rows.length > 0 && (
+									<p role="status" className="quiet">
+										{start + 1}–{Math.min(start + perPage, rows.length)} of{" "}
+										{rows.length} {rows.length === 1 ? "sandbox" : "sandboxes"}
+									</p>
+								)}
 								<div className="sandbox-table-wrap">
 									<table className="sandbox-table">
 										<thead>
@@ -900,11 +987,29 @@ export function App() {
 											</tr>
 										</thead>
 										<tbody>
-											{rows.map((row) => (
+											{rows.slice(start, start + perPage).map((row) => (
 												<tr key={row.name}>
 													<td>
 														<strong>{row.name}</strong>
 														<code>{row.workspace}</code>
+														{row.gateway_down && (
+															<small className="row-error gateway-warning">
+																<span>Network gateway offline</span>
+																<button
+																	type="button"
+																	className="text-button"
+																	disabled={row.client_busy}
+																	onClick={() =>
+																		void transition({
+																			kind: "diagnostics",
+																			name: row.name,
+																		})
+																	}
+																>
+																	Check connections
+																</button>
+															</small>
+														)}
 														{row.error || row.client_error ? (
 															<small className="row-error">
 																{row.error || row.client_error}
@@ -1147,6 +1252,27 @@ export function App() {
 										</tbody>
 									</table>
 								</div>
+								{pages > 1 && (
+									<nav className="collection-pages" aria-label="Sandbox pages">
+										<button
+											type="button"
+											disabled={currentPage === 0}
+											onClick={() => setSandboxPage(currentPage - 1)}
+										>
+											Previous page
+										</button>
+										<span>
+											Page {currentPage + 1} of {pages}
+										</span>
+										<button
+											type="button"
+											disabled={currentPage === pages - 1}
+											onClick={() => setSandboxPage(currentPage + 1)}
+										>
+											Next page
+										</button>
+									</nav>
+								)}
 								{!rows.length ? (
 									<div className="empty-section">
 										{loading ? (
@@ -1154,10 +1280,14 @@ export function App() {
 												<LoaderCircle className="spin" size={22} /> Reading
 												saved sandboxes…
 											</>
+										) : !inventory ? (
+											"Couldn’t load sandboxes. Choose Refresh to try again."
+										) : filter !== "all" ? (
+											"No sandboxes match these filters."
 										) : query ? (
 											"No sandboxes match your search."
 										) : (
-											"No saved sandboxes in this Factory state root. Choose New sandbox to create one."
+											"No saved sandboxes yet. Choose New sandbox to get started."
 										)}
 									</div>
 								) : null}
@@ -1214,17 +1344,6 @@ export function App() {
 						) : null}
 					</>
 				)}
-				{view.kind === "page" &&
-				view.page === "sandboxes" &&
-				inventory?.preview ? (
-					<div className="prototype-note">
-						<Info size={18} />
-						<span>
-							Development preview · Some management workflows are still being
-							added.
-						</span>
-					</div>
-				) : null}
 			</main>
 			{sandboxOpen.handoff ? (
 				<TerminalDialog

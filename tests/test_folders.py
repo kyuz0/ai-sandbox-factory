@@ -199,6 +199,7 @@ class FolderTests(unittest.TestCase):
         async def check():
             class Service:
                 def inventory(self): return []
+                def gpus(self): return [], []
             with patch('ai_sandbox_factory.updates.available_update', return_value=None), patch('ai_sandbox_factory.sandbox_tui.load_defaults', return_value=copy.deepcopy(DEFAULT_SETTINGS)):
                 app = Cockpit(self.state, Service())
                 async with app.run_test(size=(80, 24)) as pilot:
@@ -312,6 +313,7 @@ class FolderTests(unittest.TestCase):
         async def check():
             class Service:
                 def inventory(self): return []
+                def gpus(self): return [], []
             with patch('ai_sandbox_factory.updates.available_update', return_value=None), patch('ai_sandbox_factory.sandbox_tui.load_defaults', return_value=copy.deepcopy(DEFAULT_SETTINGS)):
                 app = Cockpit(self.state, Service())
                 async with app.run_test(size=(80, 24)) as pilot:

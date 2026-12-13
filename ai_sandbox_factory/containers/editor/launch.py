@@ -220,6 +220,9 @@ if settings.get('agent') in ('codex', 'claude', 'agy'):
     if settings['agent'] == 'agy':
         env['AGY_CA_CERT'] = '/home/node/.gemini/factory-ca.pem'
         env['DBUS_SESSION_BUS_ADDRESS'] = 'unix:path=/tmp/factory-agy-session/bus'
+env.pop('FACTORY_EDITOR_POLL_SHARED', None)
+if settings.get('poll_files') is True:
+    env['FACTORY_EDITOR_POLL_SHARED'] = '1'
 watch_fallback = root / 'watch-fallback.cjs'
 watch_fallback.write_text(settings['watch_fallback'])
 # Inherited by code-server's server and extension-host children. No host changes.

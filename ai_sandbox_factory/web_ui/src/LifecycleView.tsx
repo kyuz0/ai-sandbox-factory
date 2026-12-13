@@ -6,12 +6,14 @@ import { useFooterSpace } from "./useFooterSpace";
 
 export type LifecycleAction =
 	| "start"
+	| "repair"
 	| "stop"
 	| "delete"
 	| "open"
 	| "open-browser"
 	| "rebuild"
 	| "container-updates"
+	| "primary-import"
 	| "stop-editor";
 interface Review {
 	id: string;
@@ -165,16 +167,18 @@ export function LifecycleView({
 						<section className="form-section">
 							<h2>Confirm deletion</h2>
 							<p>This permanently removes the private data listed above.</p>
-							<label htmlFor="delete-confirmation">
-								Type {name} to confirm
-							</label>
-							<input
-								id="delete-confirmation"
-								value={confirmation}
-								disabled={busy || unconfirmed}
-								autoComplete="off"
-								onChange={(event) => setConfirmation(event.target.value)}
-							/>
+							<div className="field">
+								<label htmlFor="delete-confirmation">
+									Type {name} to confirm
+								</label>
+								<input
+									id="delete-confirmation"
+									value={confirmation}
+									disabled={busy || unconfirmed}
+									autoComplete="off"
+									onChange={(event) => setConfirmation(event.target.value)}
+								/>
+							</div>
 						</section>
 					) : null}
 				</>

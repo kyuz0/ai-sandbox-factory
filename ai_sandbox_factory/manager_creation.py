@@ -189,6 +189,11 @@ def _draft_sections(application, values, sections, draft_id):
     known = {r['section']:r['values'] for r in old['sections'][1:]} if old and old['name'] == NAMESPACE else {}
     changed = [r for r in extra if r['values'] != known.get(r['section'])]
     if changed:
+        # Port text can be incomplete while the user edits another setting.
+        # Only key changes need a port recipient here. Review validates the
+        # original text, which save_draft retains even when it is incomplete.
+        if not any(row['section'].startswith('local-key:') for row in changed):
+            values = {**values, 'local_model_ports': ''}
         form_values = setup.routing_values(extra)
         if values.get('import_id'):
             controls = archive_import.describe(application, values, form_values=form_values)['controls']
@@ -363,14 +368,13 @@ def compile_draft(application, values, sections=(), entered=None, *, for_cleanup
     draft['model_providers'] = providers
     if draft.get('local_model_ports') and primary_workspace.agent(draft) == 'pi':
         draft['model_providers'] = {**providers, 'local': {}}
-        rules = sandbox.parse_rules(draft.get('allowlist', ''))
-        for port in sandbox.local_model_ports(draft['local_model_ports']):
-            if ('local-model.internal', port) not in rules:
-                rules.append(('local-model.internal', port))
-        draft['allowlist'] = '\n'.join(f'{host}:{port}' for host, port in rules)
     if draft['network'] == 'allowlist':
         from . import voice_input
         rules = sandbox.parse_rules(voice_input.allowlist(draft, draft.get('allowlist', '')))
+        ports = draft.get('local_model_ports')
+        for port in (sandbox.local_model_ports(ports) if ports else ()):
+            if ('local-model.internal', port) not in rules:
+                rules.append(('local-model.internal', port))
         for rule in sandbox.parse_rules('\n'.join(model_providers.required_rules(provider_rows))):
             if rule not in rules:
                 rules.append(rule)
@@ -428,15 +432,19 @@ def review_groups(draft, profile):
     add(settings_catalog.CATEGORIES['folders'].label, [('Workspace', draft['workspace']),
         ('Starting folder', draft.get('working_directory', '.')),
         ('Additional folders', '\n'.join(f'{row["name"]}: {row["source"]} ({"read-only" if row.get("read_only", True) else "read and write"})' for row in draft.get('extra_folders', [])) or 'None')])
+    from . import gpu_access
     add(settings_catalog.CATEGORIES['resources'].label, [('Container profile', profile['name']), ('Profile revision', profile['digest']),
         ('Profile services', ', '.join(profile.get('services', {})) or 'None'), ('Memory limit', draft.get('memory') or 'No explicit limit'),
+        ('GPU access', ', '.join(draft.get('gpus', [])) or 'Off'),
+        *([('GPU sharing', ' '.join(gpu_access.review_notes(draft.get('gpus'))))] if draft.get('gpus') else []),
         ('Container engine', draft['engine']), ('Image setup', draft['image_source']), ('Environment file', draft.get('env_file') or 'None'),
         *([('Pi settings folder used to seed the private home',draft['pi_config'])] if draft.get('pi_config') else [])])
     from . import network_groups, web_access
     search = selected['web_access']
     add(settings_catalog.CATEGORIES['network-settings'].label, [('Network', settings_catalog.network_mode_label(draft['network'])),
-        ('Additional destinations', draft.get('allowlist', '') or 'None'),
-        ('Website categories', ', '.join(network_groups.catalog()[key]['title'] for key in selected['website_groups']) or 'None'),
+        *([('Additional destinations', draft.get('allowlist', '') or 'None'),
+           ('Website categories', ', '.join(network_groups.catalog()[key]['title'] for key in selected['website_groups']) or 'None')]
+          if draft['network'] == 'allowlist' else []),
         ('Web Search', 'On' if search['enabled'] else 'Off'), ('Search mode', search['mode']),
         ('Search providers', ', '.join(web_access.SERVICES[key][0] for key in web_access.active(search)) or 'None')])
     add(settings_catalog.categories(agent)['approval-settings' if agent == 'pi' else 'primary-approvals'].label, [(settings_catalog.CONTROL_LABELS[key],
@@ -446,7 +454,7 @@ def review_groups(draft, profile):
         for key in ('browser', 'goals', 'scheduling', 'question_forms')] + [('Subagents', 'On' if draft.get('subagents') else 'Off'),
         ('Conversation recall', selected['compaction_recall'])])
     providers = draft.get('model_providers') or {}
-    add(settings_catalog.CATEGORIES['models'].label, [('Host-local model ports', draft.get('local_model_ports') or 'None'),
+    add(settings_catalog.CATEGORIES['models'].label, [('Local model ports', draft.get('local_model_ports') or 'None'),
         ('Provider plugins', ', '.join(providers if isinstance(providers, dict) else (row['name'] for row in providers)) or 'None'),
         ('Voice input', 'On' if selected['voice_input'] else 'Off'), ('Speech model', selected['voice_input_model'] or 'Not selected')])
     add(settings_catalog.CATEGORIES['skills'].label, [('Additional skills', ', '.join(draft.get('library_skills', []) + [row['name'] for row in draft.get('extra_skills', []) if row['name'] not in draft.get('remove_skills', [])]) or 'None'),
@@ -553,9 +561,9 @@ def _record_review(application, row, session, draft, profile, keys, inputs, supp
         groups[0]['rows'].extend([{'label': 'Settings ZIP', 'value': archive['label']},
                                   {'label': 'Verified SHA-256', 'value': archive['sha256']}])
     return {'id': key, 'name': draft['name'], 'groups': groups,
-        'notes': ['The selected workspace is kept. This sandbox gets its own private home and saved conversations.',
-                  'Images and profile software may be downloaded or built. Closing the browser does not cancel an accepted job.',
-                  'Existing resources with this name block creation; this action never deletes conflicting data.']}
+        'notes': ['Your files stay in the workspace folder. The sandbox stores its settings and conversations separately.',
+                  'Setup may download or build software. You can close this tab and check progress in Jobs.',
+                  'If the name is already in use, setup stops without overwriting anything.']}
 
 
 def check_inputs(application, saved):
@@ -779,7 +787,10 @@ def _execute(root, key, fd, envelope):
                     creation_workspace.create(draft['workspace'], receipt)
                     cli_lifecycle.validate_draft(draft, store.root)
                 archive_import.save_connector_tokens(store, key, draft, bound.connector_tokens, steps, controller)
-            application.service.create(draft, keys or None, lambda line: print(manager_lifecycle.diagnostic(line), flush=True), cancellation=controller)
+            # Web creation only offers Open as a follow-up. No client runs here
+            # to discover providers, so finish discovery before reporting success.
+            application.service.create({**draft, 'open_editor': False}, keys or None,
+                lambda line: print(manager_lifecycle.diagnostic(line), flush=True), cancellation=controller)
             confirmed = True
             done.set()
             if watcher:

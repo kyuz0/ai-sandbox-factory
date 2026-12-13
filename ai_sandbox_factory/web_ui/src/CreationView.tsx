@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronDown, LoaderCircle } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, LoaderCircle } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import {
 	APIError,
@@ -102,7 +102,16 @@ export function CreationView({
 	const [setupFields, setSetupFields] = useState<CreationPrivateFields>({});
 	const epoch = useRef(0);
 	const [loadingChoices, setLoadingChoices] = useState(false);
+	const [updatingKeys, setUpdatingKeys] = useState(false);
+	const portTimer = useRef<number | undefined>(undefined);
 	const [choiceIssue, setChoiceIssue] = useState("");
+	const invalidPorts =
+		updatingKeys &&
+		[
+			"Invalid local model port range",
+			"Enter ports from 1 to 65535.",
+			"Enter the lower port first in each range.",
+		].includes(choiceIssue);
 	const pendingSelection = useRef<Promise<void> | null>(null);
 	const [selecting, setSelecting] = useState(false);
 	const [leaving, setLeaving] = useState(false);
@@ -124,9 +133,15 @@ export function CreationView({
 	const [sourceIssue, setSourceIssue] = useState("");
 	const admissionPending = useRef(false);
 	const [discard, setDiscard] = useState(false);
+	const [configuring, setConfiguring] = useState(false);
+	const title = useRef<HTMLHeadingElement>(null);
+	function changeStep(configure: boolean) {
+		setConfiguring(configure);
+		title.current?.focus({ preventScroll: true });
+		window.scrollTo(0, 0);
+	}
 	const [expanded, setExpanded] = useState<Record<string, boolean>>({
-		identity: true,
-		folders: true,
+		models: true,
 		"primary-sign-in": true,
 	});
 	const invocation = useRef(newID());
@@ -282,7 +297,13 @@ export function CreationView({
 		setSectionEdits(next);
 		writer.queue(forms());
 	}
-	async function reloadControls(next: Values, draftID: string) {
+	async function reloadControls(
+		next: Values,
+		draftID: string,
+		keysOnly = false,
+	) {
+		window.clearTimeout(portTimer.current);
+		setUpdatingKeys(keysOnly);
 		const token = ++epoch.current;
 		setLoadingChoices(true);
 		setChoiceIssue("");
@@ -291,7 +312,9 @@ export function CreationView({
 				"/api/creation/choices",
 				{
 					values: next,
-					...(forms().length > 1 ? { sections: forms().slice(1) } : {}),
+					...(!keysOnly && forms().length > 1
+						? { sections: forms().slice(1) }
+						: {}),
 				},
 			);
 			if (
@@ -299,14 +322,30 @@ export function CreationView({
 				epoch.current === token &&
 				writer.identity.id === draftID
 			)
-				setMetadata((data) => data && { ...data, controls: response.controls });
+				setMetadata((data) => {
+					if (!data) return data;
+					// A port edit must not reset other provider forms or connector recipients.
+					const controls = keysOnly
+						? [
+								...response.controls.filter((c) =>
+									c.id.startsWith("local-key:"),
+								),
+								...(data.controls || []).filter(
+									(c) => !c.id.startsWith("local-key:"),
+								),
+							]
+						: response.controls;
+					return { ...data, controls };
+				});
 		} catch (reason) {
 			if (
 				live.current &&
 				epoch.current === token &&
 				writer.identity.id === draftID
 			)
-				setChoiceIssue(String(reason));
+				setChoiceIssue(
+					reason instanceof Error ? reason.message : String(reason),
+				);
 		} finally {
 			if (
 				live.current &&
@@ -367,12 +406,33 @@ export function CreationView({
 		window.addEventListener("beforeunload", protect);
 		return () => {
 			active = false;
+			window.clearTimeout(portTimer.current);
 			++epoch.current;
 			live.current = false;
 			window.removeEventListener("beforeunload", protect);
 		};
 	}, [source, writer, setError]);
 	function change(key: string, value: Values[string]) {
+		if (key === "local_model_ports") {
+			saveChoice(key, value);
+			// Invalidate the previous request immediately, even during the debounce.
+			window.clearTimeout(portTimer.current);
+			const owner = ++epoch.current;
+			// If an agent, profile or editor change still needs its controls,
+			// the replacement request must finish that work too.
+			const keysOnly = updatingKeys || !(loadingChoices || choiceIssue);
+			setUpdatingKeys(keysOnly);
+			setLoadingChoices(true);
+			setChoiceIssue("");
+			portTimer.current = window.setTimeout(
+				() => {
+					if (live.current && owner === epoch.current)
+						void reloadControls(snapshot.current, writer.identity.id, keysOnly);
+				},
+				value ? 450 : 0,
+			);
+			return;
+		}
 		if (key !== "profile" && key !== "primary_agent" && key !== "editor") {
 			saveChoice(key, value);
 			return;
@@ -453,11 +513,12 @@ export function CreationView({
 			restore(result.draft.sections.slice(1));
 			clearKeys();
 			setValues(next);
+			setUpdatingKeys(false);
 			setLoadingChoices(false);
 			setChoiceIssue("");
 			setSourceIssue("");
 			setStale(false);
-			setExpanded({ identity: true, folders: true });
+			setExpanded({ models: true, "primary-sign-in": true });
 		} catch (reason) {
 			if (
 				live.current &&
@@ -470,8 +531,6 @@ export function CreationView({
 		}
 	}
 	async function recover(id: string) {
-		++epoch.current;
-		setLoadingChoices(false);
 		setBusy(true);
 		setError("");
 		try {
@@ -519,6 +578,10 @@ export function CreationView({
 					: `Could not verify the saved Copy source ${savedSource}. ${reason} Your public edits are kept. Restore the original source to review this copy.`;
 			}
 			if (!live.current) return;
+			++epoch.current;
+			window.clearTimeout(portTimer.current);
+			setUpdatingKeys(false);
+			setLoadingChoices(false);
 			setMetadata(fresh);
 			setChoiceIssue("");
 			setSourceIssue(issue);
@@ -638,6 +701,7 @@ export function CreationView({
 			});
 			if (live.current) {
 				setReview(next);
+				changeStep(true);
 				invocation.current = newID();
 			}
 		} catch (reason) {
@@ -685,12 +749,15 @@ export function CreationView({
 				return;
 			}
 			++epoch.current;
+			window.clearTimeout(portTimer.current);
+			setUpdatingKeys(false);
 			setLoadingChoices(false);
 			clearKeys();
 			restore([]);
 			setChoiceIssue("");
 			snapshot.current = initialValues.current;
 			setValues(initialValues.current);
+			changeStep(false);
 			setStale(false);
 			setMetadata((data) =>
 				data
@@ -817,6 +884,17 @@ export function CreationView({
 							"Coding agent",
 							metadata.agents.map(([id, label]) => [label, id]),
 						),
+						text(
+							"workspace",
+							"Workspace folder",
+							"Deleting the sandbox keeps the files in this folder.",
+						),
+						{
+							key: "mkdir",
+							label: "Create the workspace folder if it does not exist",
+							type: "checkbox",
+							value: values.mkdir ?? false,
+						},
 					],
 				},
 				...(values.primary_agent !== "pi"
@@ -846,11 +924,6 @@ export function CreationView({
 					id: "folders",
 					label: "Folders",
 					fields: [
-						text(
-							"workspace",
-							"Workspace folder",
-							"Enter an existing project folder on this computer. Its files are kept when you delete the sandbox.",
-						),
 						{
 							...text(
 								"working_directory",
@@ -860,12 +933,6 @@ export function CreationView({
 							...(values.workspace
 								? { browse: { within: String(values.workspace) } }
 								: {}),
-						},
-						{
-							key: "mkdir",
-							label: "Create the workspace folder if it does not exist",
-							type: "checkbox",
-							value: values.mkdir ?? false,
 						},
 						{
 							key: "extra_folders",
@@ -954,7 +1021,7 @@ export function CreationView({
 					id: "editor-settings",
 					label: "Editor",
 					fields: [
-						select("editor", "Editor", [
+						select("editor", "Open with", [
 							["Browser editor", "browser"],
 							["Terminal", "pi"],
 						]),
@@ -993,8 +1060,8 @@ export function CreationView({
 								fields: [
 									text(
 										"local_model_ports",
-										"Host-local model ports",
-										"For example, 8000 or 8081,13305. Choose Refresh model choices after changing the ports.",
+										"Local model ports",
+										"Enter the ports your server uses, for example 8000 or 8000,8081. Leave blank to skip local models.",
 									),
 								],
 							},
@@ -1006,7 +1073,9 @@ export function CreationView({
 			]
 		: [];
 	const subcontrols =
-		loadingChoices || choiceIssue ? [] : metadata?.controls || [];
+		(loadingChoices || choiceIssue) && !updatingKeys
+			? []
+			: metadata?.controls || [];
 	for (const control of subcontrols) {
 		if (!sourceGroups.some((group) => group.id === control.category))
 			sourceGroups.push({
@@ -1049,9 +1118,67 @@ export function CreationView({
 				: control,
 		);
 	const categorySummary = (group: (typeof groups)[number]) => {
-		const parts = group.fields.length
-			? [groupSummary(group.fields, values)]
-			: [];
+		if (group.id === "folders") {
+			const extras = Array.isArray(values.extra_folders)
+				? values.extra_folders.length
+				: 0;
+			return [
+				values.working_directory && values.working_directory !== "."
+					? String(values.working_directory)
+					: "Workspace root",
+				extras ? `${extras} additional` : "",
+			]
+				.filter(Boolean)
+				.join(" · ");
+		}
+		if (group.id === "models" && updatingKeys && choiceIssue)
+			return invalidPorts
+				? "Check local model ports"
+				: "Could not load API keys";
+		if (group.id === "editor-settings") {
+			const mode = group.fields.find((f) => f.key === "editor");
+			const client = mode?.choices?.find(([, id]) => id === values.editor)?.[0];
+			const connection = displayedEdits["editor-connection"];
+			return (
+				[
+					client,
+					values.editor === "browser" && connection?.set_password && "Password",
+					values.editor === "browser" && connection?.tls && "HTTPS",
+					values.editor === "browser" && values.allow_uploads && "Uploads",
+					values.open_editor && "Offer to open",
+				]
+					.filter(Boolean)
+					.join(" · ") || "Not configured"
+			);
+		}
+		if (group.id === "communications") {
+			const slack = visibleSubcontrols
+				.find((c) => c.id === "communications")
+				?.fields.find((f) => f.key === "slack");
+			if (slack)
+				return (displayedEdits.communications?.slack ?? slack.value)
+					? "Slack on"
+					: "Slack off";
+		}
+		if (group.id === "advisors") {
+			const advisors = visibleSubcontrols.find((c) => c.id === "advisors");
+			return (
+				advisors?.fields
+					.filter(
+						(f) => !f.depends && (displayedEdits.advisors?.[f.key] ?? f.value),
+					)
+					.map((f) => f.label.split(" (")[0])
+					.join(", ") || "None selected"
+			);
+		}
+		const parts =
+			group.id === "models"
+				? values.local_model_ports
+					? [`Local · ${values.local_model_ports}`]
+					: []
+				: group.fields.length
+					? [groupSummary(group.fields, values)]
+					: [];
 		for (const control of visibleSubcontrols.filter(
 			(item) => item.category === group.id,
 		)) {
@@ -1062,7 +1189,16 @@ export function CreationView({
 						child.fields.find((field) => field.key === "enabled")?.value;
 					if (enabled) parts.push(child.label);
 				}
-			} else if (control.fields.length) {
+			} else if (control.id === "voice-input") {
+				if (
+					displayedEdits[control.id]?.voice_input ??
+					control.fields.find((f) => f.key === "voice_input")?.value
+				)
+					parts.push("Voice input on");
+			} else if (
+				control.fields.length &&
+				!control.id.startsWith("local-key:")
+			) {
 				parts.push(
 					groupSummary(control.fields, displayedEdits[control.id] || {}),
 				);
@@ -1073,6 +1209,22 @@ export function CreationView({
 			"Not configured"
 		);
 	};
+	function editGroup(id: string) {
+		const workspace = id === "identity";
+		setReview(null);
+		setError("");
+		if (!workspace) setExpanded((current) => ({ ...current, [id]: true }));
+		changeStep(!workspace);
+		requestAnimationFrame(() => {
+			const target = title.current?.parentElement?.querySelector<HTMLElement>(
+				workspace
+					? '[data-field="name"] input'
+					: `[data-category-id="${id}"] > summary`,
+			);
+			target?.focus({ preventScroll: true });
+			target?.scrollIntoView({ block: "center" });
+		});
+	}
 	return (
 		<div className="settings-page creation-detail">
 			<button
@@ -1083,7 +1235,7 @@ export function CreationView({
 			>
 				<ArrowLeft size={20} /> Sandboxes
 			</button>
-			<h1>
+			<h1 ref={title} tabIndex={-1}>
 				{submission && !review
 					? "Check creation submission"
 					: review
@@ -1096,13 +1248,37 @@ export function CreationView({
 				{submission && !review
 					? `Factory may already be creating ${submission.name}. Retry the saved submission to open its job.`
 					: review
-						? "Check every section below, then create this sandbox. Your draft is kept."
-						: values.source
-							? `Copying settings from ${values.source}. Choose a new name and workspace. The copy gets a fresh private home. Search keys require an explicit selection.`
-							: metadata?.archive
-								? `Imported settings from ${metadata.archive.label}. Choose a new name, workspace and local connections.`
-								: "Choose your workspace, coding agent and container setup."}
+						? "Check your settings before you start."
+						: configuring
+							? [
+									values.name,
+									metadata?.agents.find(
+										([id]) => id === values.primary_agent,
+									)?.[1],
+									values.workspace,
+								]
+									.filter(Boolean)
+									.join(" · ")
+							: values.source
+								? `Copying settings from ${values.source}. Choose a new name and workspace. The copy gets a fresh private home. Search keys require an explicit selection.`
+								: metadata?.archive
+									? `Imported settings from ${metadata.archive.label}. Choose a new name, workspace and local connections.`
+									: "Choose a coding agent and the folder it will work in."}
 			</p>
+			{!submission && (
+				<ol className="creation-steps" aria-label="Sandbox setup">
+					{["Workspace", "Configure", "Review"].map((step, i) => (
+						<li
+							key={step}
+							aria-current={
+								i === (review ? 2 : configuring ? 1 : 0) ? "step" : undefined
+							}
+						>
+							{i + 1}. {step}
+						</li>
+					))}
+				</ol>
+			)}
 			{error ? (
 				<p
 					role="alert"
@@ -1124,7 +1300,7 @@ export function CreationView({
 					</button>
 				</div>
 			) : null}
-			{choiceIssue ? (
+			{choiceIssue && !updatingKeys ? (
 				<div role="alert" className="error">
 					{choiceIssue}{" "}
 					<button
@@ -1137,7 +1313,7 @@ export function CreationView({
 					</button>
 				</div>
 			) : null}
-			{loadingChoices ? (
+			{loadingChoices && !updatingKeys ? (
 				<p role="status">Loading choices for this coding agent and profile…</p>
 			) : null}
 			{!metadata && !error ? (
@@ -1145,21 +1321,37 @@ export function CreationView({
 			) : null}
 			{review ? (
 				<>
-					{review.groups.map((group) => (
-						<section className="form-section" key={group.label}>
-							<h2>{group.label}</h2>
-							<dl className="creation-summary">
-								{group.rows.map((row) => (
-									<div key={row.label}>
-										<dt>{row.label}</dt>
-										<dd>{row.value}</dd>
-									</div>
-								))}
-							</dl>
-						</section>
-					))}
+					{review.groups.map((group) => {
+						const target = groups.find((entry) => entry.label === group.label);
+						return (
+							<section className="form-section" key={group.label}>
+								<div className="review-heading">
+									<h2>{group.label}</h2>
+									{target && !submission && (
+										<button
+											type="button"
+											className="text-button"
+											aria-label={`Edit ${group.label}`}
+											disabled={busy}
+											onClick={() => editGroup(target.id)}
+										>
+											Edit
+										</button>
+									)}
+								</div>
+								<dl className="creation-summary">
+									{group.rows.map((row) => (
+										<div key={row.label}>
+											<dt>{row.label}</dt>
+											<dd>{row.value}</dd>
+										</div>
+									))}
+								</dl>
+							</section>
+						);
+					})}
 					<section className="form-section">
-						<h2>Before you create</h2>
+						<h2>What happens next</h2>
 						{review.notes.map((note) => (
 							<p key={note}>{note}</p>
 						))}
@@ -1196,222 +1388,293 @@ export function CreationView({
 							</button>
 						</div>
 					) : null}
-					{!source ? (
-						<details className="form-section expand-group creation-disclosure">
-							<summary>
-								<ChevronDown size={18} />
-								<span className="creation-archive-title">
-									Import settings from a ZIP
-								</span>
-							</summary>
-							<div className="accordion-body">
-								<div className="field">
-									<label htmlFor="creation-settings-archive">
-										Settings ZIP on this computer
-									</label>
-									<input
-										id="creation-settings-archive"
-										value={String(values.archive_path || "")}
-										disabled={busy}
-										onChange={(event) => pickArchive(event.target.value)}
-									/>
-								</div>
-								<div className="group-actions">
-									<button
-										type="button"
-										disabled={busy || !values.archive_path}
-										onClick={() => void inspectArchive()}
-									>
-										Inspect settings ZIP
-									</button>
-									{error && values.archive_path ? (
-										<button
-											type="button"
-											className="creation-source-action"
-											disabled={busy}
-											onClick={() => void inspectArchive(true)}
-										>
-											Inspect source in a new draft
-										</button>
-									) : null}
-								</div>
-							</div>
-						</details>
-					) : null}
-					{metadata?.archive ? (
-						<details className="form-section expand-group creation-disclosure">
-							<summary>
-								<ChevronDown size={18} />
-								<span className="creation-archive-title">
-									Imported settings · {metadata.archive.label}
-								</span>
-							</summary>
-							<div className="accordion-body">
-								<p className="creation-archive-digest">
-									Verified SHA-256 <code>{metadata.archive.sha256}</code>
-								</p>
-								{metadata.archive.requirements.extra_folders?.length ? (
-									<p>
-										Choose a local folder for each imported mount in Folders, or
-										remove the mount.
-									</p>
-								) : null}
-								{metadata.archive.requirements.aws_access ? (
-									<p>
-										Choose a local profile or turn off AWS access in Connectors.
-									</p>
-								) : null}
-								{metadata.archive.requirements.knowledge_embedding ? (
-									<p>
-										Choose keyword search or an embedding server in Document
-										search.
-									</p>
-								) : null}
-								{metadata.archive.notices.map((notice) => (
-									<p key={notice}>{notice}</p>
-								))}
-							</div>
-						</details>
-					) : null}
-					{metadata?.drafts.length ? (
-						<details className="form-section expand-group creation-disclosure">
-							<summary>
-								<ChevronDown size={18} />
-								Saved creation drafts
-							</summary>
-							<div className="accordion-body">
-								<CollectionTable
-									label="Saved creation drafts"
-									columnLabels={{
-										name: "Sandbox",
-										description: "Source",
-										version: "Revision",
-									}}
-									rows={metadata.drafts.map((draft) => ({
-										id: draft.id,
-										name: draft.label,
-										description: draft.source || "Workstation defaults",
-										version: String(draft.revision),
-										details: [
-											["Source", draft.source || "Workstation defaults"],
-											["Draft revision", String(draft.revision)],
-										],
-										actions: (
-											<button
-												type="button"
-												disabled={busy}
-												aria-label={`Resume ${draft.label}`}
-												onClick={() => void recover(draft.id)}
-											>
-												Resume
-											</button>
-										),
-									}))}
-								/>
-							</div>
-						</details>
-					) : null}
-					<fieldset disabled={busy || !metadata}>
-						{groups.map((group) => (
-							<details
-								className="form-section creation-group"
-								key={group.id}
-								data-category-id={group.id}
-								open={expanded[group.id] ?? false}
-								onToggle={(event) => {
-									const open = event.currentTarget.open;
-									setExpanded((current) =>
-										current[group.id] === open
-											? current
-											: { ...current, [group.id]: open },
-									);
-								}}
-							>
-								<summary>
-									<h2>{group.label}</h2>
-									<span>{categorySummary(group)}</span>
-								</summary>
-								{group.id === "models" ? (
-									<details
-										className="expand-group"
-										data-local-model-server
-										open={
-											expanded.localModelServer ??
-											Boolean(values.local_model_ports)
-										}
-										onToggle={(event) => {
-											const open = event.currentTarget.open;
-											setExpanded((current) =>
-												current.localModelServer === open
-													? current
-													: { ...current, localModelServer: open },
-											);
-										}}
-									>
-										<summary>
-											Local model server ·{" "}
-											{String(values.local_model_ports || "Not configured")}
-										</summary>
-										<ControlFields
-											showHeading={false}
-											control={{
-												id: group.label,
-												category: "creation",
-												label: group.label,
-												fields: group.fields,
-											}}
-											edits={{ [group.label]: values }}
-											onChange={(_section, key, value) => change(key, value)}
-										/>
-									</details>
-								) : (
+					<div hidden={configuring}>
+						{groups
+							.filter((group) => group.id === "identity")
+							.map((group) => (
+								<fieldset
+									key={group.id}
+									disabled={busy}
+									className="workspace-step"
+									data-category-id={group.id}
+								>
 									<ControlFields
 										showHeading={false}
 										control={{
 											id: group.label,
 											category: "creation",
 											label: group.label,
-											description: group.description,
 											fields: group.fields,
-											prompt_previews: group.prompt_previews,
 										}}
 										edits={{ [group.label]: values }}
 										onChange={(_section, key, value) => change(key, value)}
 									/>
-								)}
-								{(group.id === "models" || group.id === "connectors") && (
-									<button
-										type="button"
-										className="creation-refresh"
-										disabled={busy || loadingChoices}
-										onClick={() =>
-											void reloadControls(snapshot.current, writer.identity.id)
-										}
-									>
-										{group.id === "models"
-											? "Refresh model choices"
-											: "Refresh token choices"}
-									</button>
-								)}
-								{!loadingChoices &&
-									!choiceIssue &&
-									visibleSubcontrols
-										.filter((c) => c.category === group.id)
-										.map((c) => (
-											<ControlFields
-												key={c.id}
-												showHeading={c.label !== group.label}
-												control={c}
-												edits={displayedEdits}
-												onChange={changeChoice}
-											/>
-										))}
+								</fieldset>
+							))}
+						{!source ? (
+							<details className="form-section expand-group creation-disclosure">
+								<summary>
+									<ChevronDown size={18} />
+									<span className="creation-archive-title">
+										Import settings from a ZIP
+									</span>
+								</summary>
+								<div className="accordion-body">
+									<div className="field">
+										<label htmlFor="creation-settings-archive">
+											Settings ZIP on this computer
+										</label>
+										<input
+											id="creation-settings-archive"
+											value={String(values.archive_path || "")}
+											disabled={busy}
+											onChange={(event) => pickArchive(event.target.value)}
+										/>
+									</div>
+									<div className="group-actions">
+										<button
+											type="button"
+											disabled={busy || loadingChoices || !values.archive_path}
+											onClick={() => void inspectArchive()}
+										>
+											Inspect settings ZIP
+										</button>
+										{error && values.archive_path ? (
+											<button
+												type="button"
+												className="creation-source-action"
+												disabled={busy || loadingChoices}
+												onClick={() => void inspectArchive(true)}
+											>
+												Inspect source in a new draft
+											</button>
+										) : null}
+									</div>
+								</div>
 							</details>
-						))}
-					</fieldset>
+						) : null}
+						{metadata?.archive ? (
+							<details className="form-section expand-group creation-disclosure">
+								<summary>
+									<ChevronDown size={18} />
+									<span className="creation-archive-title">
+										Imported settings · {metadata.archive.label}
+									</span>
+								</summary>
+								<div className="accordion-body">
+									<p className="creation-archive-digest">
+										Verified SHA-256 <code>{metadata.archive.sha256}</code>
+									</p>
+									{metadata.archive.requirements.extra_folders?.length ? (
+										<p>
+											Choose a local folder for each imported mount in Folders,
+											or remove the mount.
+										</p>
+									) : null}
+									{metadata.archive.requirements.aws_access ? (
+										<p>
+											Choose a local profile or turn off AWS access in
+											Connectors.
+										</p>
+									) : null}
+									{metadata.archive.requirements.knowledge_embedding ? (
+										<p>
+											Choose keyword search or an embedding server in Document
+											search.
+										</p>
+									) : null}
+									{metadata.archive.notices.map((notice) => (
+										<p key={notice}>{notice}</p>
+									))}
+								</div>
+							</details>
+						) : null}
+						{metadata?.drafts.length ? (
+							<details className="form-section expand-group creation-disclosure">
+								<summary>
+									<ChevronDown size={18} />
+									Saved creation drafts
+								</summary>
+								<div className="accordion-body">
+									<CollectionTable
+										label="Saved creation drafts"
+										columnLabels={{
+											name: "Sandbox",
+											description: "Source",
+											version: "Revision",
+										}}
+										rows={metadata.drafts.map((draft) => ({
+											id: draft.id,
+											name: draft.label,
+											description: draft.source || "Workstation defaults",
+											version: String(draft.revision),
+											details: [
+												["Source", draft.source || "Workstation defaults"],
+												["Draft revision", String(draft.revision)],
+											],
+											actions: (
+												<button
+													type="button"
+													disabled={busy}
+													aria-label={`Resume ${draft.label}`}
+													onClick={() => void recover(draft.id)}
+												>
+													Resume
+												</button>
+											),
+										}))}
+									/>
+								</div>
+							</details>
+						) : null}
+					</div>
+					<div hidden={!configuring} className="configuration-step">
+						<fieldset disabled={busy || !metadata}>
+							{groups
+								.filter((group) => group.id !== "identity")
+								.map((group) => (
+									<details
+										className="form-section creation-group"
+										key={group.id}
+										data-category-id={group.id}
+										open={expanded[group.id] ?? false}
+										onToggle={(event) => {
+											const open = event.currentTarget.open;
+											setExpanded((current) =>
+												current[group.id] === open
+													? current
+													: { ...current, [group.id]: open },
+											);
+										}}
+									>
+										<summary>
+											<ChevronDown size={18} />
+											<h2>{group.label}</h2>
+											<span>{categorySummary(group)}</span>
+										</summary>
+										{group.id === "models" && (
+											<p className="model-guide">
+												Use a local server, a hosted provider or both. After
+												setup, choose a model in{" "}
+												<strong>More actions → Models</strong>.
+											</p>
+										)}
+										{group.id === "models" ? (
+											<section className="local-server-setup">
+												<h3>Local model server</h3>
+												<p>
+													Start your model server on this computer. Factory
+													looks for models when you create the sandbox.
+												</p>
+												<ControlFields
+													showHeading={false}
+													control={{
+														id: group.label,
+														category: "creation",
+														label: group.label,
+														fields: group.fields,
+													}}
+													edits={{ [group.label]: values }}
+													onChange={(_section, key, value) =>
+														change(key, value)
+													}
+												/>
+												{updatingKeys && loadingChoices ? (
+													<span role="status">Loading API key choices…</span>
+												) : updatingKeys && choiceIssue ? (
+													<div className="port-issue" role="alert">
+														{invalidPorts
+															? "Use ports from 1 to 65535, separated by commas. For a range, enter the lower port first."
+															: choiceIssue}
+														{!invalidPorts && (
+															<button
+																type="button"
+																onClick={() =>
+																	void reloadControls(
+																		snapshot.current,
+																		writer.identity.id,
+																		true,
+																	)
+																}
+															>
+																Try again
+															</button>
+														)}
+													</div>
+												) : (
+													visibleSubcontrols
+														.filter((c) => c.id.startsWith("local-key:"))
+														.map((c) => (
+															<ControlFields
+																key={c.id}
+																control={c}
+																showHeading={false}
+																edits={displayedEdits}
+																onChange={changeChoice}
+															/>
+														))
+												)}
+											</section>
+										) : (
+											<ControlFields
+												showHeading={false}
+												control={{
+													id: group.label,
+													category: "creation",
+													label: group.label,
+													description: group.description,
+													fields: group.fields,
+													prompt_previews: group.prompt_previews,
+												}}
+												edits={{ [group.label]: values }}
+												onChange={(_section, key, value) => change(key, value)}
+											/>
+										)}
+										{group.id === "connectors" ? (
+											<button
+												type="button"
+												className="creation-refresh"
+												disabled={busy || loadingChoices}
+												onClick={() =>
+													void reloadControls(
+														snapshot.current,
+														writer.identity.id,
+													)
+												}
+											>
+												Refresh token choices
+											</button>
+										) : null}
+										<div
+											className="creation-options"
+											inert={!updatingKeys && (loadingChoices || !!choiceIssue)}
+											aria-busy={!updatingKeys && loadingChoices}
+										>
+											{visibleSubcontrols
+												.filter(
+													(c) =>
+														c.category === group.id &&
+														!c.id.startsWith("local-key:"),
+												)
+												.map((c) => (
+													<ControlFields
+														key={c.id}
+														showHeading={
+															c.label !== group.label && c.id !== "advisors"
+														}
+														control={c}
+														edits={displayedEdits}
+														onChange={changeChoice}
+													/>
+												))}
+										</div>
+									</details>
+								))}
+						</fieldset>
+					</div>
 				</>
 			)}
-			{!review && !submission && metadata ? (
+			{!review && !submission && !configuring && metadata ? (
 				<div className="group-actions">
 					<button
 						type="button"
@@ -1456,9 +1719,12 @@ export function CreationView({
 						review && !submission
 							? () => {
 									setReview(null);
+									changeStep(true);
 									setError("");
 								}
-							: onBack
+							: configuring && !submission
+								? () => changeStep(false)
+								: onBack
 					}
 				>
 					{review && !submission ? "Back to editing" : "Back"}
@@ -1470,20 +1736,33 @@ export function CreationView({
 						busy ||
 						(!submission &&
 							(!metadata ||
-								!!saveError ||
-								stale ||
-								!!sourceIssue ||
-								!!choiceIssue ||
-								loadingChoices))
+								(configuring &&
+									(!!saveError ||
+										stale ||
+										!!sourceIssue ||
+										!!choiceIssue ||
+										loadingChoices))))
 					}
-					onClick={() => void (review || submission ? apply() : preview())}
+					onClick={() =>
+						review || submission
+							? void apply()
+							: configuring
+								? void preview()
+								: changeStep(true)
+					}
 				>
 					{busy ? <LoaderCircle className="spin" size={18} /> : null}
-					{submission
-						? "Retry same submission"
-						: review
-							? "Create and start sandbox"
-							: "Review sandbox"}
+					{submission ? (
+						"Retry same submission"
+					) : review ? (
+						"Create and start sandbox"
+					) : configuring ? (
+						"Review sandbox"
+					) : (
+						<>
+							Continue to settings <ArrowRight size={18} />
+						</>
+					)}
 				</button>
 			</footer>
 			{cleanupTarget ? (

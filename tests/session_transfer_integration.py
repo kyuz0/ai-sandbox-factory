@@ -2,7 +2,6 @@
 import argparse
 from contextlib import ExitStack
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -26,8 +25,9 @@ def check(image):
         project.mkdir()
         configs = {}
         for agent in ('pi', 'codex', 'claude'):
+            # Match public Podman creation and the keep-id mapping below.
             config = dict(name='copy-check-' + uuid4().hex[:10], engine='podman', primary_agent=agent,
-                          workspace=str(project), uid=os.getuid(), gid=os.getgid())
+                          workspace=str(project), uid=1000, gid=1000)
             state = root / config['name']
             state.mkdir()
             (state / 'config.json').write_text(json.dumps(config))

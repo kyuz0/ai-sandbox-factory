@@ -17,7 +17,6 @@
 .transfer-panel li + li {
 	margin-top: 0.4rem;
 }
-.transfer-field,
 .transfer-facts {
 	display: grid;
 	gap: 0.4rem;

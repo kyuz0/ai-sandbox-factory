@@ -1,5 +1,5 @@
-// Keep VS Code's non-recursive file watchers usable when Linux watch quotas run out.
-// Native watching remains the default. Poll only the exact paths that failed.
+// Keep non-recursive editor watchers usable across VM shares and exhausted quotas.
+// Native watching remains the default outside explicitly selected shared roots.
 const fs = require('node:fs');
 const path = require('node:path');
 const {fileURLToPath} = require('node:url');
@@ -7,6 +7,7 @@ const {EventEmitter} = require('node:events');
 const {syncBuiltinESMExports} = require('node:module');
 const nativeWatch = fs.watch;
 let reported = false;
+let reportedPolling = false;
 
 function pollWatch(filename, options, listener, interval = 2000) {
   const target = filename instanceof URL ? fileURLToPath(filename) : filename.toString();
@@ -80,9 +81,19 @@ function pollWatch(filename, options, listener, interval = 2000) {
   return watcher;
 }
 
-function install(watch = nativeWatch) {
+function install(watch = nativeWatch, {pollRoots = [], interval = 2000} = {}) {
+  const roots = pollRoots.map(root => path.resolve(root));
   fs.watch = function(filename, options, listener) {
     if (typeof options === 'function') { listener = options; options = {}; }
+    const target = path.resolve(filename instanceof URL ? fileURLToPath(filename) : filename.toString());
+    if (!options?.recursive && roots.some(root => target === root || target.startsWith(root + path.sep))) {
+      const watcher = pollWatch(filename, options, listener, interval);
+      if (!reportedPolling) {
+        reportedPolling = true;
+        console.warn(`[Factory] Checking shared folders for file changes every ${interval / 1000} seconds.`);
+      }
+      return watcher;
+    }
     try { return watch.call(fs, filename, options, listener); }
     catch (error) {
       if (!['EMFILE', 'ENFILE', 'ENOSPC'].includes(error.code) || options?.recursive) throw error;
@@ -97,4 +108,5 @@ function install(watch = nativeWatch) {
   syncBuiltinESMExports();
 }
 module.exports = {pollWatch, install};
-install();
+install(nativeWatch, {pollRoots: process.env.FACTORY_EDITOR_POLL_SHARED === '1'
+  ? ['/workspace', '/mnt', '/opt/pi-security/config', '/run/primary-runtime'] : []});

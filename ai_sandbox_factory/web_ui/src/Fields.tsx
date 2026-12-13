@@ -19,6 +19,7 @@ import {
 	selectedMembers,
 	settingsRows,
 } from "./forms";
+import { GPUChoices } from "./GPUChoices";
 import { SettingRows } from "./SettingRows";
 import { SpeechModels } from "./SpeechModels";
 import type { Control, Field, Value, Values } from "./types";
@@ -43,8 +44,9 @@ function MultiField({
 					values: choices.map(([, key]) => key),
 				},
 			];
+	const query = filter.trim().toLocaleLowerCase();
 	const visible = choices.filter(([label]) =>
-		label.toLocaleLowerCase().includes(filter.toLocaleLowerCase()),
+		label.toLocaleLowerCase().includes(query),
 	);
 	return (
 		<fieldset className="multi-field">
@@ -57,10 +59,14 @@ function MultiField({
 					onChange={(event) => setFilter(event.target.value)}
 				/>
 			) : null}
-			<p className="field-help">{value.length} selected</p>
+			<p className="field-help" role="status">
+				{value.length} selected{query && ` · ${visible.length} shown`}
+			</p>
 			{groups.map((group) => {
 				const members = visible.filter(([, key]) => group.values.includes(key));
 				if (!members.length) return null;
+				const shown = members.map(([, key]) => key);
+				const checked = shown.filter((key) => value.includes(key)).length;
 				const selected = group.values.filter((key) =>
 					value.includes(key),
 				).length;
@@ -76,6 +82,24 @@ function MultiField({
 									</small>
 								</span>
 							</summary>
+							<fieldset className="group-actions" aria-label={group.label}>
+								<button
+									type="button"
+									className="text-button"
+									disabled={checked === shown.length}
+									onClick={() => onChange(selectedMembers(value, shown, true))}
+								>
+									{query ? "Select shown" : "Select all"}
+								</button>
+								<button
+									type="button"
+									className="text-button"
+									disabled={!checked}
+									onClick={() => onChange(selectedMembers(value, shown, false))}
+								>
+									{query ? "Clear shown" : "Clear all"}
+								</button>
+							</fieldset>
 							<div className="group-options">
 								{members.map(([label, key]) => (
 									<label className="check-choice" key={key}>
@@ -93,26 +117,6 @@ function MultiField({
 								))}
 							</div>
 						</details>
-						<div className="group-actions">
-							<button
-								type="button"
-								className="text-button"
-								onClick={() =>
-									onChange(selectedMembers(value, group.values, true))
-								}
-							>
-								Select all
-							</button>
-							<button
-								type="button"
-								className="text-button"
-								onClick={() =>
-									onChange(selectedMembers(value, group.values, false))
-								}
-							>
-								Clear
-							</button>
-						</div>
 					</div>
 				);
 			})}
@@ -190,6 +194,14 @@ function FieldInput({
 					</p>
 				) : null}
 			</fieldset>
+		);
+	if (field.type === "multi" && field.key === "gpus")
+		return (
+			<GPUChoices
+				field={field}
+				value={Array.isArray(value) ? (value as string[]) : []}
+				onChange={onChange}
+			/>
 		);
 	if (field.type === "multi")
 		return (
@@ -419,6 +431,17 @@ export function ControlFields({
 	const visibleFields = (items: Field[]) =>
 		items.filter((field) => {
 			if (
+				(control.id.startsWith("hosted:") ||
+					control.id.startsWith("local-key:") ||
+					control.id.startsWith("model-provider:")) &&
+				(field.key === "credential" || field.key === "replace") &&
+				field.choices?.length === 1 &&
+				values[field.key] === field.value
+			)
+				return false;
+			if (field.key === "website_groups" && values.network === "unrestricted")
+				return false;
+			if (
 				control.id.startsWith("search-provider:") &&
 				values.included === false &&
 				field.key !== "included"
@@ -435,75 +458,192 @@ export function ControlFields({
 			}
 			return true;
 		});
-	const fields = (items: Field[]) =>
-		visibleFields(items).map((field) => (
-			<Fragment key={field.key}>
-				<FieldInput
-					field={
-						field.key === "search_mode" && searchModes
-							? { ...field, choices: searchModes }
-							: field
-					}
-					value={values[field.key]}
-					values={values}
-					onChange={(value) => onChange(control.id, field.key, value)}
-				/>
-				{field.key === "voice_input_model" && values.voice_input ? (
-					<SpeechModels
-						values={values}
-						onSelect={(id) => onChange(control.id, field.key, id)}
-					/>
-				) : null}
-				{field.key === "knowledge_embedding_model" &&
-				values.knowledge_embedding === "endpoint" &&
-				control.embedding_providers?.includes(
-					String(values.knowledge_embedding_provider),
-				) &&
-				sandbox ? (
-					<EmbeddingModels
-						values={values}
-						name={sandbox.name}
-						instance={sandbox.instance}
-						onSelect={(id) => onChange(control.id, field.key, id)}
-					/>
-				) : null}
-				{field.key === "prompt_choice" &&
-				control.prompt_previews &&
-				(values.prompt_choice ?? field.value) !== "custom" ? (
-					control.prompt_previews[
-						String(values.prompt_choice ?? field.value)
-					] ? (
-						<div className="prompt-preview">
-							<h4>
-								Selected instructions ·{" "}
-								{
-									control.prompt_previews[
-										String(values.prompt_choice ?? field.value)
-									].name
-								}
-							</h4>
-							<pre className="worker-diagnostic">
-								{
-									control.prompt_previews[
-										String(values.prompt_choice ?? field.value)
-									].text
-								}
-							</pre>
+	const renderInput = (field: Field) => (
+		<FieldInput
+			field={
+				field.key === "search_mode" && searchModes
+					? { ...field, choices: searchModes }
+					: field
+			}
+			value={values[field.key]}
+			values={values}
+			onChange={(value) => onChange(control.id, field.key, value)}
+		/>
+	);
+	const renderField = (field: Field) => (
+		<Fragment key={field.key}>
+			{renderInput(field)}
+			{field.key === "prompt_choice" &&
+			control.prompt_previews &&
+			(values.prompt_choice ?? field.value) !== "custom" ? (
+				control.prompt_previews[String(values.prompt_choice ?? field.value)] ? (
+					<div className="prompt-preview">
+						<h4>
+							Selected instructions ·{" "}
+							{
+								control.prompt_previews[
+									String(values.prompt_choice ?? field.value)
+								].name
+							}
+						</h4>
+						<pre className="worker-diagnostic">
+							{
+								control.prompt_previews[
+									String(values.prompt_choice ?? field.value)
+								].text
+							}
+						</pre>
+					</div>
+				) : (values.prompt_choice ?? field.value) === "none" ? (
+					<p className="field-help">
+						The agent keeps its usual instructions. Your custom draft is
+						retained for later.
+					</p>
+				) : (
+					<p className="notice">
+						This saved add-on choice changed or was removed. Choose its current
+						entry or use Custom instructions; your draft is kept.
+					</p>
+				)
+			) : null}
+		</Fragment>
+	);
+	const renderFields = (items: Field[]) =>
+		visibleFields(items).map(renderField);
+	// Preserve the schema's order within each group. Keep the switch mounted
+	// when its dependent fields appear, including switches nested under Slack.
+	const relatedFields = (items: Field[]): ReactNode => {
+		const parents = new Set(
+			items.filter((f) => f.type === "checkbox").map((f) => f.key),
+		);
+		const renderLevel = (parent?: string): ReactNode =>
+			visibleFields(
+				items.filter(
+					(f) =>
+						(f.depends && parents.has(f.depends) ? f.depends : undefined) ===
+						parent,
+				),
+			).map((field) => {
+				if (
+					!parents.has(field.key) ||
+					!items.some((f) => f.depends === field.key)
+				)
+					return renderField(field);
+				return (
+					<div className="dependent-setting" key={field.key}>
+						{renderInput(field)}
+						{values[field.key] ? (
+							<div className="related-fields">{renderLevel(field.key)}</div>
+						) : null}
+					</div>
+				);
+			});
+		return renderLevel();
+	};
+	const fields = (items: Field[]) => {
+		if (items.some((field) => field.key === "knowledge_embedding")) {
+			const model = items.find(
+				(field) => field.key === "knowledge_embedding_model",
+			);
+			const canFind = control.embedding_providers?.includes(
+				String(values.knowledge_embedding_provider),
+			);
+			return (
+				<>
+					{renderFields(
+						items.filter((f) => !f.key.startsWith("knowledge_embedding_")),
+					)}
+					{values.knowledge_embedding === "endpoint" ? (
+						<div className="embedding-settings">
+							{renderFields(
+								items.filter(
+									(f) =>
+										f.key.startsWith("knowledge_embedding_") && f !== model,
+								),
+							)}
+							{model && sandbox && canFind ? (
+								<EmbeddingModels
+									values={values}
+									name={sandbox.name}
+									instance={sandbox.instance}
+									onSelect={(id) => onChange(control.id, model.key, id)}
+								>
+									{renderInput({ ...model, help: "" })}
+								</EmbeddingModels>
+							) : (
+								model && renderInput(model)
+							)}
 						</div>
-					) : (values.prompt_choice ?? field.value) === "none" ? (
-						<p className="field-help">
-							The agent keeps its usual instructions. Your custom draft is
-							retained for later.
-						</p>
-					) : (
-						<p className="notice">
-							This saved add-on choice changed or was removed. Choose its
-							current entry or use Custom instructions; your draft is kept.
-						</p>
-					)
+					) : null}
+				</>
+			);
+		}
+		if (!items.some((field) => field.key === "voice_input"))
+			return relatedFields(items);
+		const speech = items.filter((field) => field.depends === "voice_input");
+		return (
+			<>
+				{renderFields(items.filter((field) => field.depends !== "voice_input"))}
+				{values.voice_input ? (
+					<div className="voice-settings">
+						<div className="speech-endpoint">
+							{renderFields(
+								speech.filter(
+									(field) =>
+										field.key !== "voice_input_model" &&
+										field.key !== "voice_input_language",
+								),
+							)}
+						</div>
+						<SpeechModels
+							values={values}
+							onSelect={(id) => onChange(control.id, "voice_input_model", id)}
+						>
+							{renderFields(
+								speech.filter((field) => field.key === "voice_input_model"),
+							)}
+						</SpeechModels>
+						{renderFields(
+							speech.filter((field) => field.key === "voice_input_language"),
+						)}
+					</div>
 				) : null}
-			</Fragment>
-		));
+			</>
+		);
+	};
+	if (
+		control.id === "advisors" &&
+		!sandbox &&
+		control.fields.some((f) => f.key.startsWith("copy_"))
+	) {
+		return (
+			<div className="advisor-choices" data-control={control.id}>
+				<p>
+					Choose who Pi can consult. You can sign in after setup or copy a
+					sign-in now.
+				</p>
+				{control.fields
+					.filter((f) => !f.depends)
+					.map((advisor) => (
+						<fieldset
+							className="advisor-choice"
+							key={advisor.key}
+							aria-label={advisor.label}
+						>
+							{fields([advisor])}
+							{values[advisor.key] &&
+							control.fields.some((f) => f.depends === advisor.key) ? (
+								<div className="advisor-signin">
+									{fields(
+										control.fields.filter((f) => f.depends === advisor.key),
+									)}
+								</div>
+							) : null}
+						</fieldset>
+					))}
+			</div>
+		);
+	}
 	if (
 		control.action === "choose-creation-provider" ||
 		control.id === "provider-plugins"
@@ -518,7 +658,7 @@ export function ControlFields({
 		const configured = children.filter(enabled);
 		const available = children.filter((child) => !enabled(child));
 		const hosted = control.id === "hosted-providers";
-		const availableLabel = `Available ${control.label}`;
+		const availableLabel = hosted ? "hosted providers" : "provider plugins";
 		const columnLabels = {
 			name: "Provider",
 			description: "Connection",
@@ -560,18 +700,27 @@ export function ControlFields({
 				className="form-section creation-provider-list"
 				ref={providerPicker}
 			>
-				<h3>{control.label}</h3>
+				{showHeading && <h3>{hosted ? "Hosted providers" : control.label}</h3>}
 				{configured.length ? (
 					<CollectionTable
-						label={control.label}
+						label={
+							hosted
+								? "configured hosted providers"
+								: "configured provider plugins"
+						}
 						keepVersionOnNarrow
 						columnLabels={columnLabels}
 						rows={rows(configured)}
 					/>
 				) : (
 					<p className="quiet">
-						No {hosted ? "hosted provider" : "provider plugin"} selected.
+						{hosted
+							? "Connect an account such as OpenAI, Anthropic or OpenRouter."
+							: "Use a provider plugin installed from the Library."}
 					</p>
+				)}
+				{selected && enabled(selected) && (
+					<ControlFields control={selected} edits={edits} onChange={onChange} />
 				)}
 				<button
 					ref={providerAdd}
@@ -599,9 +748,6 @@ export function ControlFields({
 							rows={rows(available)}
 						/>
 					</section>
-				)}
-				{selected && enabled(selected) && (
-					<ControlFields control={selected} edits={edits} onChange={onChange} />
 				)}
 			</section>
 		);
@@ -730,7 +876,14 @@ export function ControlFields({
 			data-control={control.id}
 			aria-label={control.label}
 		>
-			{showHeading ? <h3>{control.label}</h3> : null}
+			{showHeading && control.id !== "gpu-access" ? (
+				control.id.startsWith("hosted:") ||
+				control.id.startsWith("model-provider:") ? (
+					<h4>{control.label}</h4>
+				) : (
+					<h3>{control.label}</h3>
+				)
+			) : null}
 			{control.description ? (
 				<p className="field-help">{control.description}</p>
 			) : null}
@@ -785,8 +938,7 @@ export function ControlFields({
 				</>
 			) : control.action ? (
 				<p className="notice">
-					Setup for {control.label} is available in the terminal manager in this
-					prototype.
+					Could not load {control.label}. Reload Settings to try again.
 				</p>
 			) : (
 				<>
@@ -801,7 +953,14 @@ export function ControlFields({
 						)
 						.map((group) => (
 							<FieldGroup
-								group={group}
+								group={
+									group.id === "gpu-access"
+										? {
+												...group,
+												label: `GPU access · ${Array.isArray(values.gpus) && values.gpus.length ? `${values.gpus.length} selected` : "Off"}`,
+											}
+										: group
+								}
 								key={group.id}
 								changed={control.fields.some(
 									(field) =>
@@ -817,14 +976,16 @@ export function ControlFields({
 				</>
 			)}
 			{(control.id !== "web-search" || values.enabled) &&
-				(control.children || []).map((child) => (
-					<ControlFields
-						key={child.id}
-						control={child}
-						edits={edits}
-						onChange={onChange}
-					/>
-				))}
+				(control.children || [])
+					.filter((child) => child.action !== "discover-skills")
+					.map((child) => (
+						<ControlFields
+							key={child.id}
+							control={child}
+							edits={edits}
+							onChange={onChange}
+						/>
+					))}
 			{control.help ? (
 				<details className="explanation">
 					<summary>About {control.label}</summary>

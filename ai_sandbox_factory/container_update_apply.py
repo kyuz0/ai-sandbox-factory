@@ -146,7 +146,7 @@ def apply(config, state, reviewed, *, apply_gate=None):
     # Workspace readiness uses the main gateway and native agent controller.
     # A stopped sandbox can need them briefly just to validate its replacement.
     dependencies = set()
-    if main and sandbox.network_mode(config) == 'allowlist':
+    if main and sandbox.needs_gateway(config):
         dependencies.add(sandbox.names(config)[1])
     if main and primary_agents.enabled(config):
         dependencies.update(primary_agents.names(config)[:2])

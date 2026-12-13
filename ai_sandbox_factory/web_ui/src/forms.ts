@@ -112,6 +112,15 @@ export function changedForms(
 	edits: Record<string, Values>,
 ): Form[] {
 	return flatten(controls).flatMap((control) => {
+		if (control.action === "discover-skills") {
+			const values = edits[control.id];
+			return values &&
+				Object.values(values).some((v) =>
+					Array.isArray(v) ? v.length : Boolean(v),
+				)
+				? [{ section: control.id, values }]
+				: [];
+		}
 		if (control.id === "profile") {
 			const operation = edits.profile?.operation;
 			if (!operation) return [];

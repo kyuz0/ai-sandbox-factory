@@ -14,7 +14,7 @@ FIELD_POLICY = {
     'connection': frozenset({'ssh', 'repositories', 'aws_access', 'connector_ids', 'connector_operations', 'hosted_connections'}),
     'options': frozenset({'primary_agent', 'primary_auth', 'image_source', 'options'}),
     'package': frozenset({'profile', 'model_providers', 'extra_skills', 'website_groups'}),
-    'local': frozenset({'editable_profile', 'env_file', 'pi_config'}),
+    'local': frozenset({'gpus', 'editable_profile', 'env_file', 'pi_config'}),
     'runtime': frozenset({'name', 'uid', 'gid', 'common', 'podman_connection', 'local_model_gateway',
                           'image_refs', 'image_artifacts', 'imported_website_groups_pending',
                           'profile_service_retained_volumes', 'profile_service_volumes', 'profile_service_recovery'}),

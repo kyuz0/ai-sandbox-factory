@@ -26,6 +26,18 @@ class SandboxContextTests(unittest.TestCase):
     def read(self):
         return json.loads(self.path.read_text())
 
+    def test_pi_scratch_and_display_advice_tracks_available_shells(self):
+        for inner in (True, False):
+            for mode in ('automatic', 'assisted', 'manual', 'off'):
+                with self.subTest(inner=inner, approval=mode):
+                    config = {**self.config, 'options': {'inner_sandbox': inner, 'approval': mode}}
+                    write_json(self.state / 'config.json', config)
+                    runtime_context.publish_saved(self.state)
+                    guide = self.read()['securityGuidance']
+                    for phrase in ('$TMPDIR', 'mktemp -d /tmp/', 'missing source path', 'read-only check'):
+                        self.assertEqual(phrase in guide, inner, phrase)
+                    self.assertEqual('xvfb-run -a' in guide, inner and mode != 'off')
+
     def test_all_agents_expect_update_notices_and_can_request_settings_changes(self):
         header = 'Sandbox update: current Factory settings.'
         for agent in ('pi', 'codex', 'claude', 'agy'):
@@ -85,6 +97,9 @@ class SandboxContextTests(unittest.TestCase):
         return runtime
 
     def test_initial_guidance_and_reference_follow_enrollment_on_all_agents(self):
+        gpu = 'intel:0000:00:02.0:9a60'
+        self.enterContext(patch('ai_sandbox_factory.gpu_access.inventory',
+                                return_value=([{'id': gpu, 'label': 'Intel GPU', 'device': '/dev/dri/renderD128'}], [])))
         for agent in ('pi', 'codex', 'claude', 'agy'):
             config = {**self.config, 'primary_agent': agent}
             for caps in (tuple(contract.INTENTS), (contract.PACKAGES,), (contract.DESTINATIONS,), (contract.SEARCH,), ()):
@@ -114,6 +129,18 @@ class SandboxContextTests(unittest.TestCase):
                     self.assertEqual('ask the user to allow its hostname and port' in reference, contract.DESTINATIONS not in caps)
                     for intent in contract.INTENTS:
                         self.assertEqual(f'"type": "{intent}"' in reference, intent in caps)
+                    self.assertEqual(gpu in reference, contract.GPU in caps)
+
+    def test_enrollment_without_a_gpu_keeps_other_request_examples(self):
+        with patch('ai_sandbox_factory.gpu_access.inventory', return_value=([], [])):
+            for agent in ('pi', 'codex', 'claude', 'agy'):
+                with self.subTest(agent=agent):
+                    runtime = self.publish_enrolled({**self.config, 'primary_agent': agent}, contract.INTENTS)
+                    reference = (runtime / 'sandbox-context.md').read_text()
+                    self.assertIn('None detected on this host.', reference)
+                    self.assertNotIn(f'"type": "{contract.GPU}"', reference)
+                    for intent in (contract.PACKAGES, contract.DESTINATIONS, contract.SEARCH):
+                        self.assertIn(f'"type": "{intent}"', reference)
 
     def test_resumed_hook_does_not_repeat_request_examples_after_enrollment(self):
         hook = runpy.run_path(str(sandbox.ROOT / 'containers/primary-worker/sandbox-update.py'))

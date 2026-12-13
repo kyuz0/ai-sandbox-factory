@@ -41,6 +41,7 @@ class HTTP:
         self.pairs = {}
         self.inventory_guard = asyncio.Lock()
         self.inventory_task = None
+        self.inventory_polling = False
         self.update_guard = asyncio.Lock()
         self.update_task = None
         self.update_checked = 0
@@ -87,10 +88,16 @@ class HTTP:
             raise ValueError('The manager request must be a JSON object.')
         return value
 
-    async def inventory(self):
+    async def inventory(self, *, polling=False):
         async with self.inventory_guard:
+            if self.inventory_polling and not polling and not self.inventory_task.done():
+                # A background poll reuses the previous setup result. Finish it
+                # before serving Check again so the two inventories cannot race.
+                await asyncio.shield(self.inventory_task)
             if self.inventory_task is None or self.inventory_task.done():
-                self.inventory_task = asyncio.create_task(asyncio.to_thread(self.application.inventory))
+                self.inventory_polling = polling
+                kwargs = {'polling': True} if polling else {}
+                self.inventory_task = asyncio.create_task(asyncio.to_thread(self.application.inventory, **kwargs))
             task = self.inventory_task
         return await asyncio.shield(task)
 
@@ -201,7 +208,7 @@ class HTTP:
                 if path == '/api/pair' and request.method == 'POST':
                     code = body.get('code')
                     if set(body) != {'code'} or not isinstance(code, str) or self.pairs.pop(code, 0) <= time.monotonic():
-                        raise PermissionError('This pairing link expired or was already used. Run Factory web again for a fresh link.')
+                        raise PermissionError('This pairing link expired or was already used.')
                     session = secrets.token_urlsafe(32)
                     self.sessions.add(session)
                     value = {'token': session, 'root': self.application.store.identity, 'build': self.build}
@@ -214,7 +221,7 @@ class HTTP:
                         raise ValueError('This page belongs to another Factory build. Reload and pair again; your saved drafts remain available.')
                     parts = path.strip('/').split('/')
                     if request.method == 'GET' and path == '/api/inventory':
-                        value = await self.inventory()
+                        value = await self.inventory(polling=request.query_params.get('poll') == '1')
                     elif request.method == 'GET' and path == '/api/application-update':
                         value = await self.application_update()
                     elif request.method == 'POST' and path == '/api/folders/list':
@@ -368,6 +375,8 @@ class HTTP:
                         name, action = parts[2:]
                         if request.method == 'GET' and action == 'diagnostics':
                             value = await self.diagnostic_read(self.application.diagnostics, name)
+                        elif request.method == 'POST' and action == 'diagnose':
+                            value = await self.diagnostic_read(self.application.diagnose, name, body)
                         elif request.method == 'POST' and action == 'maintenance':
                             value = await self.diagnostic_read(self.application.maintenance, name, body)
                         elif request.method == 'POST' and action == 'terminal-handoff':
@@ -411,12 +420,12 @@ class HTTP:
                         elif request.method == 'POST' and action == 'preview':
                             value = await asyncio.to_thread(self.application.preview, name, body, session)
                         else:
-                            raise ValueError(f'Action {action!r} is not enabled in this local prototype. No operation was started.')
+                            raise ValueError(f'Unknown sandbox action {action!r}. No operation was started.')
                     elif request.method == 'POST' and path == '/api/logout':
                         self.sessions.discard(session)
                         value = {'signed_out': True}
                     else:
-                        return JSONResponse({'error': 'This manager route is not available in this prototype.'}, status_code=404)
+                        return JSONResponse({'error': 'Unknown manager route.'}, status_code=404)
                 response = JSONResponse(value)
         except PermissionError as error:
             response = JSONResponse({'error': str(error)}, status_code=403)

@@ -70,6 +70,12 @@ def snapshot(config, state):
                                for path, ro in folders.roots(config))
     if config.get('memory'):
         values['Memory limit'] = config['memory']
+    from . import gpu_access
+    values['GPU access'] = gpu_access.summary(config.get('gpus'))
+    if config.get('gpus'):
+        values['GPU use'] = ('Use an installed, hardware-compatible backend such as CUDA/OptiX, HIP or oneAPI. '
+                             'Verify actual device detection and rendering; a device grant does not prove acceleration. '
+                             'GPU memory and compute are shared with the host.')
     values['Browser'] = _switch(selected['browser'])
     values['Additional skills'] = _names(row['name'] + (f' ({row["digest"][:12]})' if row.get('digest') else '')
                                        for row in config.get('extra_skills', []))
@@ -175,6 +181,10 @@ def publish_saved(state):
                              f'Cannot restore its previous reference at {reference}: {recovery}. '
                              'Check the saved context before retrying.') from error
         raise
+
+    if primary_workspace.agent(config) == 'pi':
+        from . import host_platform
+        host_platform.wait_for_runtime_config(config, state)
 
 
 def reference_text(config, state, current):

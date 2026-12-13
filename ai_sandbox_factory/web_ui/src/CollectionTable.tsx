@@ -80,7 +80,7 @@ export function CollectionTable({
 		<>
 			<div className="collection-tools">
 				<label htmlFor={`${id}-search`}>
-					Search {label}
+					<span>Search {label}</span>
 					<input
 						ref={search}
 						id={`${id}-search`}

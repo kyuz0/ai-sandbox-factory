@@ -186,7 +186,8 @@ class RequestAccess(unittest.TestCase):
         entry.unlink()
         self.assertEqual(request_access.capabilities(self.config, self.state), legacy)
 
-    def test_reference_examples_match_the_advertised_schema_and_submit_receiver(self):
+    @patch('ai_sandbox_factory.gpu_access.inventory', return_value=([{'id': 'intel:0000:00:02.0:9a60', 'label': 'Synthetic Intel GPU'}], []))
+    def test_reference_examples_match_the_advertised_schema_and_submit_receiver(self, inventory):
         self.assertEqual(request_access.examples(()), [])
         for capabilities in [tuple(contract.INTENTS), *((name,) for name in contract.INTENTS)]:
             with self.subTest(capabilities=capabilities):

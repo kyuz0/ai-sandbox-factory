@@ -103,9 +103,6 @@ def check(output):
                     page.get_by_role('button', name='New sandbox', exact=True).click()
                     expect(page.get_by_role('heading', name='New sandbox', exact=True)).to_be_visible()
                     page.get_by_label('Sandbox name', exact=True).fill(name)
-                    folders = page.locator('details.creation-group[data-category-id="folders"]')
-                    if folders.get_attribute('open') is None:
-                        folders.locator(':scope > summary').click()
                     page.get_by_label('Workspace folder', exact=True).fill(str(project))
                     trigger = page.get_by_role('button', name='Review name conflicts…', exact=True)
                     expect(trigger).to_be_enabled()

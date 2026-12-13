@@ -14,7 +14,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from manager_geometry import assert_action_error_revealed, assert_action_groups, assert_page_width, expand_creation_sections, stub_application_update
+from manager_geometry import assert_confirmation_spacing, assert_action_error_revealed, assert_action_groups, assert_page_width, expand_creation_sections, stub_application_update
 from ai_sandbox_factory import manager, manager_application, model_providers, operations, sandbox
 from ai_sandbox_factory.sandbox_options import write_json
 
@@ -59,13 +59,15 @@ def check(output, key):
                     page.goto(url)
                     expect(page).to_have_title('AI Sandbox Factory')
                     page.get_by_role('button', name='New sandbox', exact=True).click()
+                    page.get_by_label('Sandbox name', exact=True).fill(name)
+                    page.get_by_label('Coding agent', exact=True).select_option('pi')
+                    page.get_by_label('Workspace folder', exact=True).fill(str(workspace))
                     expand_creation_sections(page)
-                    for label, value in (('Sandbox name', name), ('Workspace folder', str(workspace)),
-                                         ('Memory limit', '4g'), ('Host-local model ports', '')):
+                    for label, value in (('Memory limit', '4g'), ('Local model ports', '')):
                         page.get_by_label(label, exact=True).fill(value)
-                    for label, value in (('Coding agent', 'pi'), ('Container profile', 'base'), ('Container engine', 'podman'),
+                    for label, value in (('Container profile', 'base'), ('Container engine', 'podman'),
                                          ('Image setup', 'prebuilt'), ('Network mode', 'allowlist'), ('Editor', 'browser')):
-                        page.get_by_label(label, exact=True).select_option(value)
+                        page.get_by_role('combobox', name=label, exact=True).select_option(value)
                     page.get_by_label('Browser tools', exact=True).uncheck()
                     page.get_by_role('button', name='Review sandbox', exact=True).click()
                     def submit(button, suffix):
@@ -161,6 +163,7 @@ def check(output, key):
                     open_connections()
                     page.get_by_role('button', name='Edit Hugging Face', exact=True).click()
                     page.get_by_role('button', name='Review removal', exact=True).click()
+                    assert_confirmation_spacing(page, page.get_by_label('Type huggingface to remove its connection and current credential', exact=True))
                     page.get_by_label('Type huggingface to remove its connection and current credential', exact=True).fill('huggingface')
                     removed = submit('Remove connection', '/connections/apply')
                     service = operations.Service(state_root)

@@ -192,9 +192,12 @@ class FrozenInputTests(unittest.TestCase):
             sandbox.create(args, target)
         saved = json.loads((target / 'config.json').read_text())
         self.assertEqual((Path(saved['profile']['path']) / 'readonly').stat().st_mode & 0o777, 0o555)
-        with patch.object(sandbox, 'inspect', return_value=None), patch.object(sandbox, 'run') as run:
+        with patch.object(sandbox, 'inspect', return_value=None), patch.object(sandbox, 'run') as run, \
+                patch.object(inference, 'check_ownership', autospec=True), \
+                patch.object(inference, 'delete_volumes', autospec=True) as delete_inference:
             run.return_value.stdout = ''
             sandbox.delete(saved, target)
+            delete_inference.assert_called_once_with(saved)
         self.assertFalse(target.exists())
         self.assertTrue(self.workspace.is_dir())
         self.assertEqual(source.stat().st_mode & 0o777, 0o555)

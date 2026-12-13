@@ -30,7 +30,43 @@ APPROVAL_LABELS = {
 sys.path.insert(0, str(REPO))
 from knowledge_documents import write_documents
 from browser_frostpi_chat import new_session as new_ready_session
-from ai_sandbox_factory import browser_editor, connector_settings, folders, inference, prompt_library, runtime_context, sandbox
+from ai_sandbox_factory import browser_editor, connector_settings, folders, host_platform, inference, prompt_library, runtime_context, sandbox
+
+
+def start_editor_relay(container, address, host_socket, log):
+    if not host_platform.is_mac():
+        return subprocess.Popen(['socat', f'TCP-LISTEN:{address.split(":")[-1]},bind=127.0.0.1,reuseaddr,fork',
+                                 'UNIX-CONNECT:' + str(host_socket)])
+    # Unix sockets inside Podman Machine are reached through the production
+    # container connector, rather than through the Mac's shared filesystem.
+    script = f'import sys; sys.path.insert(0, {str(REPO)!r})\n' + '''
+import asyncio,signal
+from ai_sandbox_factory.browser_editor import Relay
+async def main():
+    relay=Relay(sys.argv[1]);relay.host=sys.argv[2]
+    loop=asyncio.get_running_loop();task=asyncio.current_task()
+    for signum in (signal.SIGTERM,signal.SIGINT):loop.add_signal_handler(signum,task.cancel)
+    host,port=relay.host.rsplit(':',1)
+    server=await asyncio.start_server(relay.handle,host,int(port),limit=16384)
+    try:
+        print('ready',flush=True)
+        async with server:await server.serve_forever()
+    finally:await relay.close()
+try:asyncio.run(main())
+except asyncio.CancelledError:pass
+'''
+    process = subprocess.Popen([sys.executable, '-I', '-u', '-c', script, container, address],
+                               stdout=subprocess.PIPE, stderr=log, text=True)
+    try:
+        with selectors.DefaultSelector() as ready:
+            ready.register(process.stdout, selectors.EVENT_READ)
+            assert ready.select(90) and process.stdout.readline() == 'ready\n', 'Mac editor relay did not become ready'
+    except BaseException:
+        process.terminate()
+        process.wait(timeout=20)
+        process.stdout.close()
+        raise
+    return process
 
 
 def check_external_link(page, frame, send, workspace, output):
@@ -1388,7 +1424,7 @@ def check(image, code_server, output, chromium, startup_only, chat_workflows, se
             args += ['--security-opt', 'seccomp=unconfined']
         for source, target, access in mounts:
             args += ['-v', f'{source}:{target}:{access}']
-        podman(*args, image, 'infinity')
+        container = podman(*args, image, 'infinity').strip()
         supervisor = relay = None
         try:
             inside('python3', '/usr/local/lib/sandbox-bootstrap.py')
@@ -1488,6 +1524,7 @@ p.write_text(json.dumps(v))
                                      f'(exit {prepared.returncode}):\n{prepared.stdout}')
             settings = {'binary': editor_dir + '/bin/code-server', 'cwd': cwd,
                         'authority': address, 'password_hash': '', 'watch_fallback': (EDITOR / 'watch-fallback.cjs').read_text()}
+            settings.update(host_platform.editor_launch_options())
             with (output / 'editor.log').open('w') as log, sync_playwright() as playwright:
                 supervisor = subprocess.Popen(['podman', 'exec', '-i', name, 'python3', '-u', '-c',
                                                (EDITOR / 'launch.py').read_text()],
@@ -1497,8 +1534,7 @@ p.write_text(json.dumps(v))
                 with selectors.DefaultSelector() as ready:
                     ready.register(supervisor.stdout, selectors.EVENT_READ)
                     assert ready.select(90) and supervisor.stdout.readline() == 'ready\n'
-                relay = subprocess.Popen(['socat', f'TCP-LISTEN:{address.split(":")[-1]},bind=127.0.0.1,reuseaddr,fork',
-                                          'UNIX-CONNECT:' + str(root / 'editor/editor.sock')])
+                relay = start_editor_relay(container, address, root / 'editor/editor.sock', log)
                 browser = playwright.chromium.launch(headless=True, executable_path=chromium)
                 page = browser.new_page(viewport={'width': 1440, 'height': 960})
                 errors = []
@@ -1875,6 +1911,8 @@ p.write_text(json.dumps(v))
             if relay:
                 relay.terminate()
                 relay.wait(timeout=10)
+                if relay.stdout:
+                    relay.stdout.close()
             if supervisor:
                 supervisor.stdin.close()
                 try:

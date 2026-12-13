@@ -1,22 +1,26 @@
-# Local web manager prototype
+# Local web manager
 
-The native browser manager uses Factory’s saved sandboxes and shared settings
-forms. It runs on an automatically selected IPv4 loopback port. This prototype
-supports inventory, filtering, settings drafts, combined review and background
-settings Apply with saved job results, model-request review and decisions,
-New and Copy, model catalogue and selection controls, reviewed Start, Stop and
-Delete actions, and one-click Open.
-Troubleshooting shows container roles and status, recent logs, profile details
-and guides, and current alerts.
-Starting the web manager does not start
-or stop any sandbox.
+Run `ai-sandbox-factory --web-ui` in Terminal on macOS, Ubuntu on Windows, or
+your Linux shell. It opens the same sandboxes you see in the terminal manager.
+Opening the manager leaves running and stopped sandboxes as they are.
 
-Choose **Open** beside a sandbox to use its saved client. A browser editor starts
-if needed and opens in a new tab; a terminal client shows the exact command to
-run. Allow popups for Factory. Progress appears on the button;
-errors offer a retry and a link to Jobs. A retry recovers the same accepted job.
-After a confirmed terminal result, **New Open attempt** explicitly prepares the
-editor again. Closing or navigating the manager keeps accepted jobs in Jobs.
+![Sandbox list with the New sandbox button and per-project actions](web-manager.png)
+
+- **New sandbox** creates a workspace. Choose **Browser editor** to work in VS Code.
+- **Open** launches the saved client. Allow popups for browser editors. For a terminal client, use the command shown.
+- **Settings** saves drafts while you edit. Review the changes before applying them.
+- **Requests** lets you review access an agent has requested. **Jobs** shows progress, results and failures, even after you close the tab.
+
+The web manager listens only on your computer. [Pairing and shutdown](#open-and-stop)
+
+For an existing Codex, Claude Code or Antigravity sandbox, choose
+**Settings → Sign-in**. **Sign in** gives you a command to run in your terminal.
+Where available, **Copy sign-in from this computer** lets you review and replace
+the sandbox account without entering credentials in the browser.
+
+To add skills to Pi, open **Settings → Skills → Add skills from source**.
+Enter a repository URL or local folder, choose **Find skills**, then select the
+skills and choose **Review all changes**.
 
 ## Troubleshooting
 
@@ -54,8 +58,10 @@ From an installed checkout or package:
 ai-sandbox-factory --web-ui
 ```
 
-Use `ai-sandbox-factory web --no-browser` to print a pairing link without opening
-it, or `ai-sandbox-factory web --port 8765` to choose a port. The one-use pairing link expires after two minutes. Running
+Factory opens your browser and prints a separate backup link in the terminal.
+Each link works once and expires after two minutes. If you need a fresh link
+without opening another tab, run `ai-sandbox-factory web --no-browser`.
+Use `ai-sandbox-factory web --port 8765` to choose a port. Running
 `web` again creates a fresh link for the same controller. Keep pairing links
 private. The browser removes the code from its address after pairing.
 
@@ -90,12 +96,38 @@ manager does not create example sandboxes or seed fictitious running containers.
 
 ## Create and copy
 
-Choose **New sandbox**, enter the workspace folder, and choose the coding
-agent, profile, resources, networking and editor. Resources also accepts an optional
-environment file and, for Pi, a settings folder used to seed its private home.
-Select **Create the workspace folder if it does not exist** to create the reviewed
-folder when the job starts. New starts from your saved workstation defaults. The review includes retained
-choices, including independent local speech settings and skill sources.
+1. Choose **New sandbox**. Give it a name, pick a coding agent and enter or
+   browse for your workspace folder. If the folder is new, turn on **Create the
+   workspace folder if it does not exist** below the path.
+2. Choose **Continue to settings**. Keep your defaults or change the editor,
+   folders, network and resources. **Back** keeps your edits.
+3. Choose **Review sandbox**. Use **Edit** to change a section. When ready,
+   choose **Create and start sandbox**. Follow progress in **Jobs** and choose
+   **Open** when the sandbox is ready.
+
+Allowed destinations apply only to **Restricted** networking. **Unrestricted**
+ignores them. Switch back to **Restricted** while editing to see your entries.
+
+In step 2, open **Model Providers** to connect Pi to a local server, a hosted
+provider or both.
+
+- **Local server** — Start your server and enter its port in **Local model ports**.
+  Separate multiple ports with commas, for example `8000,8081`. Leave **No API key**
+  selected unless the server requires one. Both network modes support local servers.
+  Factory looks for models when it creates the sandbox.
+- **Hosted provider** — Choose **Add hosted provider…**, find your provider and
+  add it. Enter its connection details in the form that opens.
+
+Once the sandbox is ready, choose **More actions → Models** to set your default
+model. To let Pi consult another agent, turn it on under **Advisors**.
+You can copy its sign-in from this computer using the switch beneath that
+advisor, or sign in after setup.
+
+In a filtered group, **Select shown** and **Clear shown** affect only visible
+matches. Clear the search to select or clear the whole group.
+
+Resources also accepts an optional environment file and, for Pi, a settings
+folder used to seed its private home.
 If defaults change while the form is open, **Copy edits into current defaults**
 creates a separate draft for a fresh review and keeps the original. Older New
 drafts without a recorded baseline use the same explicit step.
@@ -105,8 +137,8 @@ The Pi folder needs a valid `models.json` for restricted networking. These host 
 are left empty when copying a sandbox; file-upload permission is retained.
 Choose a Library prompt add-on,
 write custom instructions, or keep the agent’s usual prompt. Under **Model Providers**,
-expand **Local model server** to enter ports, or choose **Add hosted provider…**
-or **Add provider plugin…**. Selected providers stay in the list; choose **Edit**
+choose **Add hosted provider…** or **Add provider plugin…**.
+Selected providers stay in the list. Choose **Edit**
 to change their settings. Enter credentials or choose a saved key for the endpoint.
 Under **Connectors**, choose **Configure** for the service you want to use,
 then select its permitted operations. **Configure SSH & Git** also contains SSH
@@ -115,10 +147,8 @@ service token on this computer is a separate choice shown in the review.
 Private fields such as provider keys and the browser editor password stay in the
 current form. When you resume a draft, reenter the credentials its selections need.
 
-**Review sandbox** shows the configuration under its settings categories before
-**Create and start sandbox** starts a background job. Edits save as you type;
-**Saved creation drafts** resumes an acknowledged draft. **Back to editing**
-keeps it. **Discard draft…** asks before removing that exact draft. Creation
+Edits save as you type. Use **Saved creation drafts** to resume a draft
+or **Back to editing** to return from review. **Discard draft…** asks before removing that exact draft. Creation
 and settings drafts remain separate.
 
 Before Apply, the browser saves the exact submission receipt. After a lost reply
@@ -434,7 +464,7 @@ ports or ranges. The change joins edits from other settings areas in one review
 and Apply. Factory includes the local provider and required gateway destinations
 while keeping other network rules. Leave the ports empty to turn off local chat
 discovery. Voice input has its own service setting. Host-local connections require
-rootless Podman with Restricted networking.
+rootless Podman and work in both network modes.
 
 **Provider plugins** lists installed packages and the versions already applied to
 this sandbox. Enable or disable a plugin and edit its public settings alongside
@@ -557,8 +587,9 @@ diagnostic and uncertain outcome; setup is never repeated automatically.
 **Review model choice** shows the current and proposed choice before **Apply model
 operation** starts a saved background job. The chat default applies to new
 conversations; existing chats and project model overrides keep their choices.
-**Review catalogue refresh** explicitly fetches updated metadata without making
-an inference request. Reading a catalogue never starts a stopped sandbox.
+**Reload saved list** reads the models Factory already knows about.
+**Refresh from server…** lets you review and fetch the latest list without
+sending a prompt. Reading a catalogue never starts a stopped sandbox.
 
 Model choices save as private drafts, separately from settings edits. **Saved
 model drafts** can resume a choice; after sandbox recreation, **Recover as new

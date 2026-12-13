@@ -394,10 +394,10 @@ class Connections(ManagerFixture, unittest.TestCase):
                 os.close(fd)
             for process in processes:
                 try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                process.wait()
+                    process.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    self.assertTrue(host_platform.stop_process_group(process), 'Owned fixture process group did not stop')
+                    process.wait(timeout=20)
             if processes:
                 wait_for(lambda: not operation_locks.in_use('example'), 'Killed credential process group retained lifecycle ownership')
 

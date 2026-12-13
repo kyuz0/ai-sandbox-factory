@@ -54,7 +54,10 @@ class CurlieJobLifetimes(unittest.IsolatedAsyncioTestCase):
         with patch('ai_sandbox_factory.curlie_catalog.refresh', side_effect=refresh):
             try:
                 groups.query_one('#refresh-curlie', Button).press()
-                await wait_for(pilot, lambda: isinstance(app.screen, Confirm))
+                # The new screen can be current before its buttons have mounted.
+                await wait_for(pilot, lambda: isinstance(app.screen, Confirm)
+                               and (yes := app.screen.query_one_optional('#yes', Button)) is not None
+                               and yes.is_mounted)
                 app.screen.query_one('#yes', Button).press()
                 self.assertTrue(await asyncio.to_thread(started.wait, 10))
                 await pilot.pause()

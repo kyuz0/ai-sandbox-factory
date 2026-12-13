@@ -21,6 +21,12 @@ def service(args):
     return operations.Service(host_platform.resolve_path(args.state_dir))
 
 
+def gpus(args):
+    from . import gpu_access
+    rows, advice = gpu_access.inventory()
+    emit(args, {'gpus': rows, 'information': advice})
+
+
 def requests(args):
     from .settings_requests import Requests
     manager = Requests(service(args))
@@ -271,6 +277,10 @@ def self_update(args):
 
 
 def register(sub):
+    gpu = sub.add_parser('gpu', help='List local GPU identifiers and setup guidance').add_subparsers(dest='action', required=True)
+    p = gpu.add_parser('list')
+    p.add_argument('--json', action='store_true')
+    p.set_defaults(cli_handler=gpus)
     group = sub.add_parser('requests', help='Review sandbox settings requests and their outcomes').add_subparsers(dest='action', required=True)
     for action in ('list', 'show', 'review', 'approve', 'reject'):
         p = group.add_parser(action)

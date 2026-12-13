@@ -78,6 +78,7 @@ def check(output):
                 expect(page.get_by_role('button',name='Add repository',exact=True)).to_be_focused()
                 page.get_by_role('button',name='Add repository',exact=True).click()
                 repo=page.get_by_role('group',name='Repository 1',exact=True)
+                expect(repo.locator('input,select,textarea').first).to_be_focused()
                 repo.get_by_label('Repository URL',exact=True).fill('https://github.com/example/fixture')
                 expect(repo.get_by_label('Hosting service',exact=True)).to_have_value('github')
                 repo.get_by_label('Repository URL',exact=True).fill('https://gitlab.com/example/fixture')

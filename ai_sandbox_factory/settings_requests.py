@@ -17,6 +17,10 @@ class SetupNeeded(ValueError):
     action = 'network-settings'
 
 
+class RepositoryAccessNeeded(SetupNeeded):
+    section = 'network'
+
+
 STATES = {'none': 'No settings request', 'pending': 'Awaiting review', 'applying': 'Applying',
           'applied': 'Applied', 'rejected': 'Rejected', 'cancelled': 'Cancelled', 'failed': 'Update failed',
           'interrupted': 'Update interrupted', 'already_satisfied': 'Already available', 'unavailable': 'Connection unavailable'}
@@ -34,6 +38,8 @@ def presentation(value):
         result['summary'] = [f'Turn Web Search {"on" if intent["enabled"] else "off"}']
     elif isinstance(intent, dict) and kind == contract.PACKAGES:
         result['summary'] = list(intent['packages'])
+    elif isinstance(intent, dict) and kind == contract.GPU:
+        result['summary'] = list(intent['gpus'])
     result['change_heading'] = 'Packages to install' if kind == contract.PACKAGES else 'Requested change'
     if value.get('request', {}).get('version') == contract.REQUEST_VERSION:
         groups = request_groups(value['request'])
@@ -52,6 +58,8 @@ def request_groups(request):
             lines = [f'Allow {row["host"]}:{row["port"]}' for row in intent['destinations']]
         elif kind == contract.SEARCH:
             lines = [f'Turn Web Search {"on" if intent["enabled"] else "off"}']
+        elif kind == contract.GPU:
+            lines = ['Allow ' + identifier for identifier in intent['gpus']]
         else:
             lines = list(intent['packages'])
         groups.append({'label': contract.INTENTS[kind]['title'], 'summary': lines})
@@ -73,6 +81,14 @@ def _read(path):
 def translate(config, state, request):
     """Compile only declared intents; keep all other saved choices intact."""
     intent = contract.validate(request)['intent']
+    if intent['type'] == contract.GPU:
+        from . import gpu_access
+        previous = gpu_access.selection(config.get('gpus'))
+        selected = sorted(set(previous) | set(intent['gpus']))
+        gpu_access.validate({**config, 'gpus': selected})
+        notes = gpu_access.review_notes(selected)
+        return ({'gpus': selected} if selected != previous else {},
+                ['Allow ' + item for item in selected if item not in previous], notes)
     if intent['type'] == contract.PACKAGES:
         raise ValueError('Package installation uses its own reviewed operation, not a settings update.')
     selected = options(config.get('options'))
@@ -229,7 +245,22 @@ class Requests:
     def __init__(self, service):
         self.service = service
 
-    def _plan(self, name, config, state, request):
+    def _plan(self, name, config, state, request, *, enrollment):
+        request = contract.validate(request)
+        required = []
+        if any(intent['type'] == contract.PACKAGES for intent in contract.intents(request)):
+            required = system_packages.missing_destinations(config, state)
+            if required:
+                if contract.DESTINATIONS not in enrollment.get('capabilities', [contract.DESTINATIONS, contract.SEARCH]):
+                    hosts = ', '.join(f'{row["host"]}:{row["port"]}' for row in required)
+                    raise RepositoryAccessNeeded(f'APT needs repository access to {hosts}. '
+                        'Network requests are unavailable for this sandbox. Allow these destinations in Settings, then review installation again.')
+                # A package request includes its prerequisites in the same user
+                # review. Never install first or change the network mode. The
+                # executable batch and every derived destination are digest-bound.
+                request = contract.validate({'version': contract.REQUEST_VERSION,
+                    'changes': [*contract.intents(request), {'type': contract.DESTINATIONS, 'destinations': required}],
+                    'reason': request['reason']})
         if request['version'] == contract.REQUEST_VERSION:
             sections, extra = [], []
             for intent in contract.intents(contract.validate(request)):
@@ -244,6 +275,10 @@ class Requests:
                                 'summary': [{'label': title, 'type': 'multi', 'before': [], 'after': summary}] if changes else []}
                 sections.append((intent['type'], prepared))
             plan = settings_batch.preview(self.service, name, settings_batch.compose(config, state, sections))
+            if required:
+                plan['notes'].append('Includes the APT repository destinations required for this installation. '
+                                     'Approval adds the listed destinations before APT runs; Restricted mode and other rules are kept. '
+                                     'These destinations stay saved even if installation fails. Redirects to other hosts still need approval.')
             groups = request_groups(request)
             plan['request_groups'] = groups
             return plan, [line for group in groups for line in group['summary']], list(dict.fromkeys(extra + plan['notes'])), plan['runtime_effect'] != 'none'
@@ -402,7 +437,7 @@ class Requests:
             if not current or current['state'] != 'pending':
                 raise ValueError(f'Request {request_id} is no longer pending. Check its current status.')
             try:
-                plan, summary, notes, needed = self._plan(name, config, state, current['request'])
+                plan, summary, notes, needed = self._plan(name, config, state, current['request'], enrollment=value)
             except SetupNeeded as error:
                 (request_access.directory(state) / 'review.json').unlink(missing_ok=True)
                 return {'name': name, 'id': request_id, 'ready': False, 'message': str(error),
@@ -415,7 +450,7 @@ class Requests:
             review = {'review_id': secrets.token_hex(32), 'instance': value['instance'], 'id': request_id,
                       'hash': current['hash'], 'revision': plan['revision'],
                       'operation_digest': operation_digest(execution(plan)),
-                      'approve_label': 'Approve installation' if all(row['type'] == contract.PACKAGES for row in contract.intents(current['request'])) else 'Approve changes' if needed else 'Confirm available',
+                      'approve_label': 'Approve installation' if all(row['type'] == contract.PACKAGES for row in contract.intents(current['request'])) and len(plan.get('request_groups', [])) <= 1 else 'Approve changes' if needed else 'Confirm available',
                       **intent_fields(current['request']), 'summary': summary,
                       **({'groups': plan['request_groups']} if plan.get('request_groups') else {}),
                       'notes': notes, 'information': plan.get('information', []),
@@ -457,7 +492,7 @@ class Requests:
                     or current['id'] != review['id'] or current['hash'] != review['hash'] or current['state'] != 'pending'):
                 raise ValueError('This settings-request review is no longer current. Review the pending request again before approving.')
             settings_plan.check(state, review['revision'])
-            plan, summary, notes, needed = self._plan(name, config, state, current['request'])
+            plan, summary, notes, needed = self._plan(name, config, state, current['request'], enrollment=value)
             if (summary != review['summary'] or plan['runtime_effect'] != review['runtime_effect']
                     or operation_digest(execution(plan)) != review['operation_digest']
                     or plan.get('request_groups', []) != review.get('groups', [])

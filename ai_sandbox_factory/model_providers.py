@@ -130,9 +130,22 @@ def build(config, base, target):
         (path / "provider-resources.json").write_text(json.dumps(resources))
         for file in ("provider-runner.mjs", "provider-lock.mjs"):
             shutil.copy(sandbox.ROOT / "providers" / file, path / file)
-        (path / "Dockerfile").write_text(
-            "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nUSER root\nCOPY providers/ /opt/sandbox/providers/\nCOPY providers.json provider-resources.json provider-runner.mjs provider-lock.mjs /opt/sandbox/\nUSER node\n"
-        )
+        # Old engines can reuse a COPY layer containing root-only files. Fix
+        # the installed tree as well, and check it before replacing a workspace.
+        (path / "Dockerfile").write_text("""ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+USER root
+COPY providers/ /opt/sandbox/providers/
+COPY providers.json provider-resources.json provider-runner.mjs provider-lock.mjs /opt/sandbox/
+RUN cd /opt/sandbox && chmod -R a+rX providers && chmod 0644 providers.json provider-resources.json provider-runner.mjs provider-lock.mjs
+USER node
+RUN cd /opt/sandbox && node -e 'const fs = require("node:fs"); for (const file of ["providers.json", "provider-resources.json", "provider-runner.mjs", "provider-lock.mjs", ...fs.readdirSync("providers", {recursive:true}).map(p => "providers/" + p)]) fs.accessSync(file, fs.constants.R_OK)'
+""")
+        # A private pip installation can leave even the bundled scripts at 0600.
+        # COPY makes them root-owned. Normalize only the disposable build inputs.
+        for item in path.rglob("*"):
+            executable = item.is_dir() or item.stat().st_mode & 0o111
+            item.chmod(0o755 if executable else 0o644)
         sandbox.run(
             [config["engine"], "build", "-t", target, "--build-arg", f"BASE_IMAGE={base}", path]
         )

@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from .sandbox_options import RESOURCE_PREFIX
 
 PORT = 19431
+PROBE = "const http=require('http');const r=http.get({socketPath:'/run/inference/proxy.sock',path:'/'},s=>{s.resume();s.on('end',()=>process.exit(s.statusCode===404?0:1));});r.on('error',()=>process.exit(1));r.setTimeout(1000,()=>process.exit(1));"
 SENTINEL = 'factory-inference'
 
 
@@ -290,7 +291,7 @@ def up(config, state):
         subprocess.run(args + image_sources.container_labels(config, 'inference') + [runtime_image], check=True, capture_output=True)
     for _ in range(80):
         result = subprocess.run([config['engine'], 'exec', worker, 'node', '-e',
-            "const http=require('http');const r=http.get({socketPath:'/run/inference/proxy.sock',path:'/'},s=>{s.resume();s.on('end',()=>process.exit(s.statusCode===404?0:1));});r.on('error',()=>process.exit(1));r.setTimeout(1000,()=>process.exit(1));"], capture_output=True)
+            PROBE], capture_output=True)
         if not result.returncode:
             return
         time.sleep(.25)

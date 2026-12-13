@@ -10,7 +10,7 @@ from . import (browser_editor, cli_recipes, container_updates, editor_settings, 
 from .manager_store import identifier
 
 ACTIONS = {'container-updates': 'Update containers', 'rebuild': 'Rebuild sandbox',
-           'stop-editor': 'Stop browser editor'}
+           'stop-editor': 'Stop browser editor', 'primary-import': 'Copy sign-in from this computer'}
 
 
 def workspace_status(config):
@@ -48,13 +48,21 @@ def status(application, name, body):
 
 def handoff(application, name, body):
     from .manager_lifecycle import check_recovery, validate_config
-    if set(body) != {'action', 'instance'} or body['action'] not in ('open-cli', 'saved-cli', 'shell'):
+    if set(body) != {'action', 'instance'} or body['action'] not in ('open-cli', 'saved-cli', 'shell', 'primary-login'):
         raise ValueError('Choose the agent CLI or container shell for this sandbox.')
     with application.sandbox(name, identifier(body['instance'])) as (state, generation, config):
         validate_config(config, name)
         check_recovery(state)
         prefix = [*cli_recipes.command(), '--state-dir', str(application.store.root)]
-        if body['action'] == 'shell':
+        if body['action'] == 'primary-login':
+            from . import manager_creation_followups
+            agent = primary_workspace.agent(config)
+            if agent == 'pi':
+                raise ValueError('For Pi, open Model Providers.')
+            title = 'Sign in to ' + primary_workspace.AGENTS[agent]
+            explanation = f'Run this command in a host terminal to sign in for {name}. It starts the sandbox if needed.'
+            argv = [manager_creation_followups.sign_in_command(application, name, generation, config, state)]
+        elif body['action'] == 'shell':
             argv = [[*prefix, 'up', name], [*prefix, 'shell', name]]
             title = 'Container shell'
             explanation = 'Run this in a host terminal to start the sandbox if needed and open its shell.'
@@ -116,6 +124,13 @@ def rebuild_title(config):
 def reviewed(action, config, state):
     """Return the native operation inputs and the corresponding review text."""
     title = ACTIONS[action]
+    if action == 'primary-import':
+        agent = primary_workspace.agent(config)
+        if agent == 'pi' or not primary_workspace.can_copy_sign_in(agent):
+            raise ValueError('This agent cannot copy a sign-in on this computer.')
+        return {'agent': agent}, title, [
+            f'Start {config["name"]} if needed and replace its {primary_workspace.AGENTS[agent]} sign-in with the current one from this computer.',
+            'The account will be available to the coding agent in this sandbox.']
     if action == 'container-updates':
         update = container_updates.plan(config, state)
         if update['status'] != 'available':
@@ -167,6 +182,13 @@ def execute(plan, service, name, log):
             args.extend(['--profile', plan['maintenance']['profile']])
     elif action == 'stop-editor':
         args = ['browser-editor', name, '--stop']
+    elif action == 'primary-import':
+        # The CLI reads and installs the private sign-in. Never capture its output in Jobs.
+        try:
+            service.run(['primary-import', name], lambda line: None)
+        except Exception:
+            raise ValueError('Could not confirm the sign-in copy. Check the host account and the sandbox before retrying.') from None
+        return
     else:
         raise ValueError('Choose a reviewed sandbox maintenance operation.')
     service.run(args, log)

@@ -510,9 +510,11 @@ class Models(unittest.TestCase):
             finally:
                 os.close(fd)
             for process in processes:
-                if process.poll() is None:
-                    os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
+                try:
+                    process.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    self.assertTrue(host_platform.stop_process_group(process), 'Owned fixture process group did not stop')
+                    process.wait(timeout=20)
 
     def test_real_detached_model_worker_finishes_through_owned_engine_rpc(self):
         self.detached_model(False)

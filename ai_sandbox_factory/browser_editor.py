@@ -185,6 +185,7 @@ class Relay:
     def __init__(self, container):
         if not re.fullmatch('[a-f0-9]{64}', container):
             raise ValueError('Expected immutable container ID')
+        host_platform.prepare_browser_process()
         self.container = container
         self.socket = SOCKET
         self.host = ''
@@ -441,6 +442,7 @@ async def serve(container, cwd, preferences, state, ready=None, connection=None)
         from . import primary_workspace, native_editor
         selected = primary_workspace.agent(config)
         settings.update(agent=selected, native_settings=native_editor.settings(selected))
+        settings.update(host_platform.editor_launch_options())
         if selected == 'pi':
             from . import voice_input
             settings['native_settings'].update(voice_input.editor_settings(config))
