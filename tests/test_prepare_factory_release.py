@@ -89,6 +89,45 @@ class ReleaseRetry(unittest.TestCase):
         self.assertEqual(json.loads(report.read_text())['components'], {'tools': row})
         self.assertEqual(self.git('ls-remote', 'origin', 'refs/tags/v*'), '')
 
+    def test_routine_drift_keeps_preflight_and_final_green_without_changing_candidate(self):
+        report = self.root / 'preflight.json'
+        rows = {'pi': {'status': 'available', 'current': '1.9.1', 'available': '1.10.0', 'changed': True},
+                'security': {'status': 'available', 'available': ['Pi SDK 1.9.1 → 1.10.0'],
+                             'changed': True, 'release_advisory': True},
+                'npm': {'status': 'available', 'available': ['compatible lock update'],
+                        'changed': True, 'release_advisory': True}}
+        with patch.object(release.Path, 'cwd', return_value=self.checkout), \
+                patch.object(dependency_updates, 'update', return_value=rows):
+            release.main(['--check-only', '--freshness-report', str(report)])
+            release.check_freshness(self.checkout, report)
+        self.assertEqual(json.loads(report.read_text())['advisory_components'], list(rows))
+        self.assertEqual(self.git('rev-parse', 'HEAD'), self.tested)
+        self.assertEqual(self.git('status', '--porcelain'), '')
+        self.assertEqual(self.git('ls-remote', 'origin', 'refs/tags/v*'), '')
+
+    def test_prepared_release_tags_the_tested_source_when_drift_is_only_advisory(self):
+        report = self.root / 'freshness.json'
+        rows = {'pi': {'status': 'available', 'current': '1.9.1', 'available': '1.10.0', 'changed': True}}
+        with patch.object(dependency_updates, 'update', return_value=rows):
+            version = release.prepare(self.checkout, '123', self.output, now=self.now,
+                                      freshness=lambda root: release.check_freshness(root, report))
+        self.assertEqual(version, 'v2026.11.27.123456')
+        self.assertEqual(self.git('rev-parse', 'HEAD^'), self.tested)
+        self.assertEqual(self.git('diff', '--name-only', self.tested, 'HEAD'), 'pyproject.toml')
+        self.assertEqual(json.loads(report.read_text())['advisory_components'], ['pi'])
+
+    def test_routine_update_does_not_mask_security_unknown_or_unclassified_drift(self):
+        for row in ({'status': 'failed', 'error': 'pinned SHA-256 mismatch'},
+                    {'status': 'available', 'available': 'different native source', 'changed': True},
+                    {'status': 'unexpected', 'release_advisory': True, 'changed': True}):
+            report = self.root / 'preflight.json'
+            rows = {'pi': {'status': 'available', 'current': '1.9.1', 'available': '1.10.0', 'changed': True},
+                    'security': row}
+            with self.subTest(row=row), patch.object(dependency_updates, 'update', return_value=rows):
+                with self.assertRaisesRegex(ValueError, 'Stable publication stopped.*security'):
+                    release.check_freshness(self.checkout, report)
+                self.assertEqual(json.loads(report.read_text())['advisory_components'], ['pi'])
+
     def test_dirty_release_inputs_fail_before_resolution_and_are_preserved(self):
         path = self.checkout / 'ai_sandbox_factory/test.py'
         original = path.read_bytes()

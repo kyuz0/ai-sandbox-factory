@@ -251,6 +251,27 @@ class DependencyUpdates(unittest.TestCase):
         self.assertEqual(json.loads((folder / 'package.json').read_text()), package)
         self.assertEqual(json.loads((folder / 'package-lock.json').read_text())['packages']['node_modules/child']['version'], '1.0.1')
 
+    def test_npm_only_registry_version_advances_are_advisories(self):
+        folder = self.root / 'ai_sandbox_factory/containers/test-tool'
+        folder.mkdir()
+        package = {'dependencies': {'tool': '1.0.0'}}
+        (folder / 'package.json').write_text(json.dumps(package))
+        def entry(version, integrity):
+            return {'version': version, 'resolved': 'https://registry.npmjs.org/tool/-/tool-' + version + '.tgz',
+                    'integrity': integrity}
+        before = {'packages': {'': package, 'node_modules/tool': entry('1.0.0', 'sha512-old'),
+                               'node_modules/child': entry('1.0.0', 'sha512-child')}}
+        (folder / 'package-lock.json').write_text(json.dumps(before))
+        for bump in (False, True):
+            candidate = {'packages': dict(before['packages'])}
+            candidate['packages']['node_modules/child'] = entry('1.0.1' if bump else '1.0.0', 'sha512-new')
+            with self.subTest(bump=bump), patch.object(updates, 'npm_version', return_value='1.0.0'), \
+                    patch.object(updates, 'compile_lock', return_value=json.dumps(candidate)):
+                row = updates.update(self.root, check_lock=True, components=['npm'])['npm']
+            self.assertEqual(row['status'], 'available')
+            self.assertIs(row['release_advisory'], bump)
+            self.assertEqual(json.loads((folder / 'package-lock.json').read_text()), before)
+
     def test_python_compiler_refreshes_document_and_aws_sdk_locks(self):
         names = ['ai_sandbox_factory/containers/dev/document-requirements',
                  'ai_sandbox_factory/containers/aws-access/client/requirements']

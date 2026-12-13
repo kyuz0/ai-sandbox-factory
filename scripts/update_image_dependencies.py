@@ -162,7 +162,85 @@ def archive_manifests(blob, checksum):
     return files
 
 
-def security_sources(edits):
+PI_SDK = frozenset(f'@earendil-works/pi-{component}' for component in ('ai', 'coding-agent', 'tui', 'server'))
+
+
+def only_pi_sdk_refresh(previous, candidate, comparison):
+    # Treat an advanced fork revision as advisory only when GitHub reports
+    # solely existing manifest/lock modifications and their direct dependency
+    # changes are ordinary Pi SDK version advances. Native and runtime sources
+    # must not change. Neither candidate archive nor lock is adopted here.
+    files = comparison.get('files')
+    if comparison.get('status') != 'ahead' or not files:
+        return False
+    allowed = {path for path in previous if path.endswith('package.json')} | {'package-lock.json'}
+    paths = {row.get('filename') for row in files}
+    if len(files) >= 300 or len(paths) != len(files) or not paths <= allowed or any(
+            row.get('status') != 'modified' for row in files):
+        return False
+    if previous.keys() != candidate.keys() or previous['scripts/container-sources.json'] != candidate['scripts/container-sources.json']:
+        return False
+    edits, allowed_aliases = 0, set(PI_SDK)
+    for path in sorted(allowed - {'package-lock.json'}):
+        old, new = previous[path].copy(), candidate[path].copy()
+        for group in ('dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'):
+            before, after = old.pop(group, {}), new.pop(group, {})
+            if before.keys() != after.keys():
+                return False
+            for name, value in before.items():
+                replacement = after[name]
+                if value == replacement:
+                    continue
+                pattern = r'(npm:[^@]+@|npm:@[^@]+@)?([~^]?)([0-9]+\.[0-9]+\.[0-9]+)'
+                matched = re.fullmatch(pattern, value)
+                revised = re.fullmatch(pattern, replacement)
+                if not matched or not revised or matched.groups()[:2] != revised.groups()[:2]:
+                    return False
+                actual = matched[1][4:-1] if matched[1] else name
+                if actual not in PI_SDK or not newer(revised[3], matched[3]):
+                    return False
+                allowed_aliases.add(name)
+                edits += 1
+        if old != new:
+            return False
+    old_lock = previous['package-lock.json'].copy()
+    new_lock = candidate['package-lock.json'].copy()
+    old_entries, new_entries = old_lock.pop('packages'), new_lock.pop('packages')
+    if old_lock != new_lock or old_entries.keys() != new_entries.keys():
+        return False
+    workspace_paths = {path.removesuffix('package.json').rstrip('/') for path in allowed - {'package-lock.json'}}
+    for key in old_entries:
+        if old_entries[key] == new_entries[key]:
+            continue
+        if key in workspace_paths:
+            before, after = old_entries[key].copy(), new_entries[key].copy()
+            path = (key + '/' if key else '') + 'package.json'
+            for group in ('dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'):
+                if before.pop(group, {}) != previous[path].get(group, {}) or after.pop(group, {}) != candidate[path].get(group, {}):
+                    return False
+            if before != after:
+                return False
+        else:
+            old, new = old_entries[key], new_entries[key]
+            package = key.removeprefix('node_modules/').rsplit('/node_modules/', 1)[-1]
+            if package not in allowed_aliases or not newer(new.get('version'), old.get('version')) or any(
+                not isinstance(entry.get('resolved'), str) or not entry['resolved'].startswith('https://registry.npmjs.org/')
+                or not entry.get('integrity') for entry in (old, new)
+            ):
+                return False
+    return bool(edits)
+
+
+def require_source_compatibility(repository, commit):
+    runs = request(f'https://api.github.com/repos/{repository}/actions/workflows/compat-latest.yml/runs?head_sha={commit}&per_page=100')['workflow_runs']
+    # The remote status filter can omit a completed run in the exact-commit
+    # listing. Check completion on the returned record itself.
+    if not any(run.get('head_sha') == commit and run.get('status') == 'completed'
+               and run.get('conclusion') == 'success' for run in runs):
+        raise ValueError(f'{repository} {commit}: no successful compatibility workflow for this exact revision. Complete its checks before Factory consumes it.')
+
+
+def security_sources(edits, *, release_check=False):
     name = 'ai_sandbox_factory/containers/dev/security/sources.json'
     sources = edits.json(name)
     old = sources['pi-packages']
@@ -177,10 +255,14 @@ def security_sources(edits):
     blob = request(url, binary=True)
     checksum = hashlib.sha256(blob).hexdigest()
     files = archive_manifests(blob, old['sha256'] if commit == old['commit'] else checksum)
+    previous = None
+    if release_check and commit != old['commit']:
+        # A refresh proposal must not hide a damaged pinned archive.
+        previous = archive_manifests(request(old['url'], binary=True), old['sha256'])
     packages = {path: value for path, value in files.items() if path.endswith('package.json')}
     local = {value['name'] for value in packages.values() if 'name' in value}
     locked = files['package-lock.json']['packages']
-    latest, outdated = {}, []
+    latest, outdated, routine = {}, [], []
     for path, package in packages.items():
         for group in ('dependencies', 'devDependencies', 'optionalDependencies'):
             for dependency, declared in package.get(group, {}).items():
@@ -199,7 +281,8 @@ def security_sources(edits):
                 if actual not in latest:
                     latest[actual] = npm_version(actual)
                 if newer(latest[actual], resolved):
-                    outdated.append(f'{actual} {resolved} → {latest[actual]} ({path})')
+                    issues = routine if release_check and actual in PI_SDK else outdated
+                    issues.append(f'{actual} {resolved} → {latest[actual]} ({path})')
     build_sources = files['scripts/container-sources.json']
     runtime = files['package.json']['dependencies']['@anthropic-ai/sandbox-runtime']
     for dependency, repository_name, tag in (
@@ -218,14 +301,24 @@ def security_sources(edits):
             outdated.append(f'{dependency} source must match {tag}: {expected}')
     if outdated:
         raise ValueError(f'{repository} has newer dependencies or mismatched native sources despite its main revision. '
-                         + '; '.join(dict.fromkeys(outdated))
+                         + '; '.join(dict.fromkeys(outdated + routine))
                          + f'. Run its dependency refresh and compatibility checks: https://github.com/{repository}/actions/workflows/compat-latest.yml. Factory left its source pin unchanged.')
-    runs = request(f'https://api.github.com/repos/{repository}/actions/workflows/compat-latest.yml/runs?head_sha={commit}&per_page=100')['workflow_runs']
-    # The remote status filter can omit a completed run in the exact-commit
-    # listing. Check completion on the returned record itself.
-    if not any(run.get('head_sha') == commit and run.get('status') == 'completed'
-               and run.get('conclusion') == 'success' for run in runs):
-        raise ValueError(f'{repository} {commit}: no successful compatibility workflow for this exact main revision. Complete its checks before Factory consumes it.')
+    require_source_compatibility(repository, commit)
+    if previous is not None:
+        comparison = request(f'https://api.github.com/repos/{repository}/compare/{old["commit"]}...{commit}')
+        if (comparison.get('base_commit', {}).get('sha') != old['commit'] or
+                comparison.get('merge_base_commit', {}).get('sha') != old['commit'] or
+                comparison.get('status') != 'ahead' or comparison.get('behind_by') != 0):
+            raise ValueError(f'{repository} {old["commit"]}: cannot establish that the verified pin is an ancestor of {commit}.')
+        if only_pi_sdk_refresh(previous, files, comparison):
+            require_source_compatibility(repository, old['commit'])
+            routine.append(f'Pi SDK-only refresh {old["commit"]} → {commit}')
+        else:
+            routine = []
+    if routine:
+        return {'current': old['commit'], 'available': list(dict.fromkeys(routine)),
+                'changed': True, 'release_advisory': True,
+                'refresh_workflow': f'https://github.com/{repository}/actions/workflows/compat-latest.yml'}
     if commit != old['commit']:
         sources['pi-packages'] = {'commit': commit, 'url': url, 'sha256': checksum}
         edits.write(name, json.dumps(sources, indent=2) + '\n')
@@ -311,11 +404,12 @@ def host_packages(edits):
             raise ValueError(f'{requirement.name}: latest stable {available} is excluded by {requirement.specifier}; test the new version and revise the constraint before claiming current.')
     if changed:
         edits.write(name, text)
-    return {'current': 'Factory host dependencies', 'available': changed or 'unchanged', 'changed': bool(changed), 'checked_dependencies': checked}
+    return {'current': 'Factory host dependencies', 'available': changed or 'unchanged', 'changed': bool(changed),
+            'release_advisory': bool(changed), 'checked_dependencies': checked}
 
 
 def npm_packages(edits, *, apply, check_lock=False):
-    changed = []
+    changed, routine = [], True
     for manifest in (edits.root / 'ai_sandbox_factory').rglob('package.json'):
         if 'node_modules' in manifest.parts:
             continue
@@ -338,6 +432,7 @@ def npm_packages(edits, *, apply, check_lock=False):
                     if comparison['status'] not in ('ahead', 'identical'):
                         raise ValueError(f'{dependency}: {old} is not on {repository} main {latest}; review the source history.')
                     if latest != old:
+                        routine = False
                         package[group][dependency] = f'https://github.com/{repository}/archive/{latest}.tar.gz'
                         modifications.append(f'{dependency}: {old} → {latest}')
                     continue
@@ -379,13 +474,29 @@ def npm_packages(edits, *, apply, check_lock=False):
                     return {name: {key: entry.get(key) for key in ('version','resolved','integrity','dependencies','optionalDependencies')}
                             for name, entry in value.get('packages', {}).items()}
                 if modifications or installed(before) != installed(after):
+                    previous, candidate = installed(before), installed(after)
+                    for key in (previous.keys() & candidate.keys()) - {''}:
+                        old_entry, new_entry = previous[key], candidate[key]
+                        if old_entry != new_entry and not (
+                            old_entry['version'] and new_entry['version']
+                            and newer(new_entry['version'], old_entry['version'])
+                            and old_entry['resolved'] and new_entry['resolved']
+                            and old_entry['resolved'].startswith('https://registry.npmjs.org/')
+                            and new_entry['resolved'].startswith('https://registry.npmjs.org/')
+                        ):
+                            routine = False
+                    # A package appearing/disappearing may reflect more than
+                    # a bump. Keep graph shape changes blocking.
+                    if previous.keys() != candidate.keys():
+                        routine = False
                     if not modifications:
                         changed.append(name + ': compatible dependency lock refreshed')
                     # The compiler returns data, never a replacement manifest.
                     edits.write(name, json.dumps(package, indent=2) + '\n')
                     edits.write(str(path.relative_to(edits.root)), after_text)
     return {'current': 'locked packages', 'available': (changed or 'unchanged') if apply or check_lock else 'compatible lock not resolved',
-            'changed': bool(changed), **({'status': 'unchecked'} if not apply and not check_lock else {})}
+            'changed': bool(changed), 'release_advisory': bool(changed) and routine,
+            **({'status': 'unchecked'} if not apply and not check_lock else {})}
 
 
 def base_images(edits):
@@ -571,7 +682,8 @@ def tools(edits):
         edits.write(name, edits.read(name).replace(f'version={old}; asset="fd-', f'version={latest}; asset="fd-'))
         changes.append(f'fd: {old} → {latest}')
     changes.extend(bundled_installers(edits))
-    return {'current': 'explicit tool versions', 'available': changes or 'unchanged', 'changed': bool(changes)}
+    return {'current': 'explicit tool versions', 'available': changes or 'unchanged',
+            'changed': bool(changes), 'release_advisory': bool(changes)}
 
 
 
@@ -627,7 +739,8 @@ def installer_packages(edits):
             changes.append(f'{package}: {old} → {latest}')
         if text != edits.read(name):
             edits.write(name, text)
-    return {'current': 'recipe installer versions and verified npm archives', 'available': changes or 'unchanged', 'changed': bool(changes)}
+    return {'current': 'recipe installer versions and verified npm archives', 'available': changes or 'unchanged',
+            'changed': bool(changes), 'release_advisory': bool(changes)}
 
 
 def ci_tools(edits):
@@ -762,7 +875,27 @@ def validate_npm_lock(lock, package):
 
 
 def python_packages(edits, *, apply):
-    changed = []
+    from packaging.requirements import Requirement
+    from packaging.version import Version
+
+    def exact_resolutions(text):
+        rows = {}
+        for line in text.splitlines():
+            if not line.strip() or line.startswith('#'):
+                continue
+            if line.strip().startswith('-'):
+                raise ValueError(f'The Python lock contains a source or installer directive: {line!r}.')
+            requirement = Requirement(line)
+            pins = list(requirement.specifier)
+            if requirement.url or len(pins) != 1 or pins[0].operator != '==' or '*' in pins[0].version:
+                raise ValueError(f'The Python lock contains unsupported requirement {line!r}; expected an exact package pin.')
+            key = (requirement.name.lower(), tuple(sorted(requirement.extras)), str(requirement.marker))
+            if key in rows:
+                raise ValueError(f'The Python lock contains a duplicate package pin for {requirement.name}.')
+            rows[key] = Version(pins[0].version)
+        return rows
+
+    changed, routine = [], True
     for base in ('ai_sandbox_factory/containers/dev/document-requirements',
                  'ai_sandbox_factory/containers/aws-access/client/requirements'):
         with tempfile.TemporaryDirectory(prefix='factory-python-lock-') as temporary:
@@ -774,29 +907,28 @@ def python_packages(edits, *, apply):
                 '/tmp/compiler/bin/pip-compile --upgrade --strip-extras --no-header --no-annotate '
                 '--no-emit-index-url --no-emit-trusted-host --output-file requirements.txt /inputs/requirements.in '
                 '&& cp requirements.txt /outputs/requirements.txt', 'requirements.txt')
-            from packaging.requirements import Requirement
-            for line in resolved.splitlines():
-                if not line.strip() or line.startswith('#'):
-                    continue
-                requirement = Requirement(line)
-                pins = list(requirement.specifier)
-                if requirement.url or len(pins) != 1 or pins[0].operator != '==' or '*' in pins[0].version:
-                    raise ValueError(f'The Python lock compiler returned unsupported requirement {line!r}; expected an exact package pin.')
             before = edits.read(base + '.txt')
             after = '# Resolved build dependencies; direct requirements: ' + Path(base).name + '.in\n' + resolved
-            if sorted(line for line in before.splitlines() if '==' in line) != sorted(line for line in after.splitlines() if '==' in line):
+            previous, candidate = exact_resolutions(before), exact_resolutions(after)
+            if previous != candidate:
+                routine = routine and previous.keys() == candidate.keys() and all(
+                    candidate[key] >= previous[key] and not candidate[key].is_prerelease
+                    and not candidate[key].is_devrelease for key in previous)
                 edits.write(base + '.txt', after)
                 changed.append(base)
-    return {'current': 'resolved document and AWS SDK packages', 'available': changed or 'unchanged', 'changed': bool(changed)}
+    return {'current': 'resolved document and AWS SDK packages', 'available': changed or 'unchanged',
+            'changed': bool(changed), 'release_advisory': bool(changed) and routine}
 
 
-def update(root=ROOT, *, apply=False, components=None, refresh_os=False, check_lock=False):
+def update(root=ROOT, *, apply=False, components=None, refresh_os=False, check_lock=False, release_check=False):
+    if apply and release_check:
+        raise ValueError('An advisory release check must not update pins or lockfiles.')
     all_edits = Edits(root)
     result = {}
     resolvers = {'pi': pi, **{name: (lambda edits, name=name: agent(edits, name)) for name in ('codex', 'claude', 'agy')},
                  'editor': editor, 'tools': tools, 'npm': lambda edits: npm_packages(edits, apply=apply, check_lock=check_lock),
                  'python': lambda edits: python_packages(edits, apply=apply), 'bases': base_images,
-                 'security': security_sources, 'extensions': extensions, 'host': host_packages, 'ci-tools': ci_tools, 'installers': installer_packages}
+                 'security': lambda edits: security_sources(edits, release_check=release_check), 'extensions': extensions, 'host': host_packages, 'ci-tools': ci_tools, 'installers': installer_packages}
     if apply and refresh_os:
         refresh_os_cache(all_edits)
     for name in components or resolvers:
