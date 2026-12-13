@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from manager_geometry import assert_action_groups, assert_page_width, settle_disclosures, stub_application_update
+from manager_geometry import assert_confirmation_spacing, assert_action_groups, assert_page_width, settle_disclosures, stub_application_update
 from playwright.sync_api import expect, sync_playwright
 from ai_sandbox_factory import manager, manager_application, skill_library
 
@@ -317,6 +317,7 @@ def check(output):
                         page.locator(f'[data-skill-id="{first_id}"]').get_by_role('button', name='Remove…', exact=True).click()
                         page.get_by_role('button', name='Review skill changes', exact=True).click()
                         expect(page.get_by_role('button', name='Remove Library skill', exact=True)).to_be_disabled()
+                        assert_confirmation_spacing(page, page.get_by_label('Type first to remove this exact Library entry', exact=True))
                         page.get_by_label('Type first to remove this exact Library entry', exact=True).fill('first')
                         page.route('**/api/library/apply', lambda route: held_apply.append((route, route.fetch())))
                         page.get_by_role('button', name='Remove Library skill', exact=True).click()

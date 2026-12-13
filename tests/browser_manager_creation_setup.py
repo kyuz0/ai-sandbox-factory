@@ -19,7 +19,215 @@ from playwright.sync_api import expect, sync_playwright
 
 from ai_sandbox_factory import editor_settings, manager, manager_creation_followups, manager_jobs, operations
 from ai_sandbox_factory.manager_store import Store, atomic_json
-from manager_geometry import assert_action_groups, assert_page_width, stub_application_update
+from manager_geometry import assert_action_groups, assert_page_width, settle_disclosures, stub_application_update
+
+
+def check_advisor_groups(page, panel, output):
+    codex = panel.get_by_role('switch', name='Codex (OpenAI)', exact=True)
+    claude = panel.get_by_role('switch', name='Claude (Anthropic)', exact=True)
+    copy = panel.get_by_role('switch', name='Copy Codex (OpenAI) sign-in from this computer', exact=True)
+    codex.check()
+    expect(copy).not_to_be_checked()
+    copy.press('Space')
+    claude.check()
+    summary = panel.locator(':scope > summary')
+    expect(summary.locator('span')).to_have_text('Codex, Claude')
+    summary.press('Enter')
+    expect(copy).not_to_be_visible()
+    summary.press('Enter')
+    expect(copy).to_be_checked()
+    for width in (390, 820, 1440):
+        page.set_viewport_size({'width': width, 'height': 900})
+        settle_disclosures(page)
+        panel.evaluate("el => el.scrollIntoView({block:'start'})")
+        assert_page_width(page)
+        assert_action_groups(page)
+        parent, child, following = [node.bounding_box() for node in (codex, copy, claude)]
+        assert all(box and min(box['width'], box['height']) > 0 for box in (parent, child, following))
+        assert child['x'] > parent['x'] and abs(parent['x'] - following['x']) <= 1
+        assert parent['y'] + parent['height'] < child['y'] < following['y'] - child['height']
+        page.screenshot(path=str(output / f'creation-advisors-{width}.png'))
+    codex.uncheck()
+    expect(copy).to_have_count(0)
+    expect(summary.locator('span')).to_have_text('Claude')
+    claude.uncheck()
+    summary.press('Enter')
+
+
+def check_dependent_fields(page, panel, output):
+    editor = panel('editor-settings')
+    slack = panel('communications')
+
+    def control(owner, name):
+        return owner.get_by_label(name, exact=True)
+
+    password = control(editor, 'Require a password')
+    entry = control(editor, 'New editor password')
+    https = control(editor, 'Use an HTTPS certificate and key')
+    certificate = control(editor, 'Certificate file on this computer')
+    key = control(editor, 'Private key file on this computer')
+    enable = control(slack, 'Enable Slack tools')
+    bot = control(slack, 'Set bot token')
+    user = control(slack, 'Set user token')
+    bot_token = control(slack, 'Bot token')
+    user_token = control(slack, 'User token')
+
+    for switch, child in ((password, entry), (https, certificate), (enable, bot),
+                          (bot, bot_token), (user, user_token)):
+        expect(child).to_have_count(0)
+        switch.press('Space')
+        expect(switch).to_be_focused()
+        switch.press('Tab')
+        expect(child).to_be_focused()
+    certificate.press('Tab')
+    expect(key).to_be_focused()
+    bot_token.fill('synthetic-draft')
+    bot_token.press('Tab')
+    expect(user).to_be_focused()
+    summary = slack.locator(':scope > summary')
+    expect(summary.locator('span')).to_have_text('Slack on')
+    summary.press('Enter')
+    expect(bot_token).not_to_be_visible()
+    summary.press('Enter')
+    expect(bot_token).to_have_value('synthetic-draft')
+    expect(editor.locator(':scope > summary span')).to_contain_text('Password · HTTPS')
+
+    for width in (390, 820, 1440):
+        page.set_viewport_size({'width': width, 'height': 980})
+        settle_disclosures(page)
+        assert_page_width(page)
+        assert_action_groups(page)
+        for name, controls in (
+            ('security', [password, entry, https, certificate, key]),
+            ('slack', [enable, bot, bot_token, user, user_token]),
+        ):
+            controls[0].evaluate("el => el.scrollIntoView({block:'start'})")
+            boxes = [node.bounding_box() for node in controls]
+            assert all(box and min(box['width'], box['height']) > 0 for box in boxes)
+            for first, second in zip(boxes, boxes[1:]):
+                if name == 'security' and second is boxes[-1] and width == 1440:
+                    assert second['x'] >= first['x'] + first['width'] + 12
+                    assert abs(second['y'] - first['y']) <= 1
+                else:
+                    assert second['y'] >= first['y'] + first['height'] + 8
+            if name == 'security':
+                assert boxes[1]['x'] > boxes[0]['x'] == boxes[2]['x'] < boxes[3]['x']
+                if width <= 820:
+                    assert boxes[3]['x'] == boxes[4]['x'] and boxes[3]['width'] == boxes[4]['width']
+            else:
+                assert boxes[0]['x'] < boxes[1]['x'] == boxes[3]['x'] < boxes[2]['x'] == boxes[4]['x']
+            page.screenshot(path=str(output / f'creation-{name}-{width}.png'))
+    bot_token.fill('')
+    for switch in (bot, user, enable, password, https):
+        switch.uncheck()
+    expect(bot).to_have_count(0)
+    expect(key).to_have_count(0)
+    expect(summary.locator('span')).to_have_text('Slack off')
+    summary.press('Enter')
+
+
+def check_voice_setup(page, panel, output):
+    switch = panel.get_by_role('switch', name='Enable voice input in FrostPi')
+    service = panel.get_by_label('Speech service', exact=True)
+    port = panel.get_by_label('Speech-to-text server port', exact=True)
+    model = panel.get_by_label('Speech-to-text model ID', exact=True)
+    find = panel.get_by_role('button', name='Find speech models', exact=True)
+    language = panel.get_by_label('Language (optional)', exact=True)
+    switch.press('Space')
+    expect(find).to_be_disabled()
+    port.fill('8081')
+    model.fill('fixture-transcription-model')
+    language.fill('it')
+    model.press('Tab')
+    expect(find).to_be_focused()
+    find.press('Tab')
+    expect(language).to_be_focused()
+    for source in ('custom', 'openrouter', 'local'):
+        service.select_option(source)
+        if source == 'custom':
+            expect(find).to_be_disabled()
+            panel.get_by_label('Transcription API base URL').fill('https://speech.example.test/v1')
+        expect(find).to_be_enabled()
+        expect(port).to_have_count(int(source == 'local'))
+        for width in (390, 820, 1440):
+            page.set_viewport_size({'width': width, 'height': 920})
+            settle_disclosures(page)
+            switch.evaluate("el => el.scrollIntoView({block:'start'})")
+            assert_page_width(page)
+            assert_action_groups(page)
+            boxes = [node.bounding_box() for node in (switch, service, model, find, language)]
+            assert all(box and min(box['width'], box['height']) > 0 for box in boxes)
+            toggle, server, entry, button, last = boxes
+            assert toggle['y'] + toggle['height'] < server['y'] < entry['y']
+            assert server['x'] == entry['x'] == last['x'] and last['y'] > button['y'] + button['height']
+            if width == 390:
+                assert button['y'] >= entry['y'] + entry['height'] + 8
+            else:
+                assert button['x'] >= entry['x'] + entry['width'] + 8
+                assert abs(button['y'] + button['height'] - entry['y'] - entry['height']) <= 1
+                if source == 'local':
+                    address = port.bounding_box()
+                    assert address and address['width'] > 0 and address['height'] > 0
+                    assert abs(address['x'] - button['x']) <= 1
+            page.screenshot(path=str(output / f'voice-{source}-{width}.png'))
+    switch.press('Space')
+    expect(service).to_have_count(0)
+    switch.press('Space')
+    expect(port).to_have_value('8081')
+    expect(model).to_have_value('fixture-transcription-model')
+    expect(language).to_have_value('it')
+    switch.press('Space')
+
+
+def check_port_edits(page, models, ports, editor):
+    toggle = models.locator(':scope > summary')
+    ports.fill('70000')
+    expect(models.locator('.port-issue')).to_contain_text('65535')
+    toggle.press('Enter')
+    expect(toggle).to_contain_text('Check local model ports')
+    toggle.press('Enter')
+    pattern = '**/api/creation/choices'
+    page.route(pattern, lambda route: route.fulfill(status=503, json={'error': 'Key service unavailable'}), times=1)
+    ports.fill('8338')
+    expect(models.locator('.port-issue')).to_contain_text('Key service unavailable')
+    models.get_by_role('button', name='Try again', exact=True).press('Enter')
+    expect(models.get_by_label('API key for port 8338', exact=True)).to_be_visible()
+
+    def hold_change(change):
+        held = []
+        page.route(pattern, lambda route: held.append(route), times=1)
+        with page.expect_request(lambda req: req.url.endswith('/api/creation/choices')):
+            change()
+        deadline = time.monotonic() + 15
+        while not held and time.monotonic() < deadline:
+            page.wait_for_timeout(20)
+        assert held
+        return held[0]
+
+    def release(route):
+        with page.expect_response(lambda res: res.request == route.request):
+            route.fulfill(response=route.fetch())
+
+    # A port edit during an editor change must also finish updating the editor.
+    mode = editor.get_by_role('combobox', name='Open with', exact=True)
+    password = editor.get_by_label('Require a password', exact=True)
+    expect(password).to_be_visible()
+    changing_editor = hold_change(lambda: mode.select_option('pi'))
+    ports.fill('8340')
+    expect(models.get_by_label('API key for port 8340', exact=True)).to_be_visible()
+    expect(password).to_have_count(0)
+    release(changing_editor)
+    mode.select_option('browser')
+    expect(password).to_be_visible()
+
+    # Hold the earlier response until the newer port is editable.
+    earlier = hold_change(lambda: ports.fill('8339'))
+    ports.fill('8341')
+    current = models.get_by_label('API key for port 8341', exact=True)
+    expect(current).to_be_visible()
+    release(earlier)
+    current.select_option('enter')
+    expect(models.get_by_label('API key for port 8339', exact=True)).to_have_count(0)
 
 
 def wait_activation_expired(page):
@@ -57,18 +265,22 @@ def check(output, *, followups_only=False):
         def button(name, owner=page):
             return owner.get_by_role('button', name=name, exact=True)
         def panel(identifier):
+            if button('Continue to settings').is_visible():
+                button('Continue to settings').click()
             node = page.locator(f'details[data-category-id="{identifier}"]')
             if node.get_attribute('open') is None:
                 node.locator(':scope > summary').click()
             return node
         def edit(identity, project):
+            if button('Review sandbox').is_visible():
+                button('Back').click()
             page.get_by_label('Sandbox name',exact=True).fill(identity)
             page.get_by_label('Workspace folder',exact=True).fill(str(project))
         def choose_hosted(models):
-            table = models.get_by_role('table', name='Built-in hosted providers', exact=True)
-            chooser = models.get_by_role('region', name='Available Built-in hosted providers', exact=True)
-            available = chooser.get_by_role('table', name='Available Built-in hosted providers', exact=True)
-            search = chooser.get_by_role('searchbox', name='Search Available Built-in hosted providers', exact=True)
+            table = models.get_by_role('table', name='configured hosted providers', exact=True)
+            chooser = models.get_by_role('region', name='hosted providers', exact=True)
+            available = chooser.get_by_role('table', name='hosted providers', exact=True)
+            search = chooser.get_by_role('searchbox', name='Search hosted providers', exact=True)
             connect = button('Add hosted provider…', models)
             expect(table).to_have_count(0)
             expect(button('Add OpenRouter', models)).to_have_count(0)
@@ -82,7 +294,7 @@ def check(output, *, followups_only=False):
             expect(table.get_by_role('row')).to_have_count(2)
             expect(models.locator(':scope > summary')).to_contain_text('OpenRouter')
             expect(models.locator(':scope > summary')).not_to_contain_text('Local speech server')
-            expect(models.get_by_label('Host-local model ports', exact=True)).not_to_be_visible()
+            expect(models.get_by_label('Local model ports', exact=True)).to_be_visible()
             hosted = models.locator('[data-control="hosted:openrouter"]')
             expect(hosted.get_by_label('Enable OpenRouter', exact=True)).to_be_focused()
             label = hosted.get_by_label('Save key on this computer as (optional)', exact=True)
@@ -253,19 +465,21 @@ def check(output, *, followups_only=False):
                 first = root / 'project folder created only after review' / 'project'
                 edit(names[0], first)
                 page.get_by_label('Create the workspace folder if it does not exist',exact=True).check()
+                check_dependent_fields(page, panel, output)
+                check_advisor_groups(page, panel('advisors'), output)
                 models = panel('models')
-                local_server = models.locator('details[data-local-model-server]')
-                ports = models.get_by_label('Host-local model ports', exact=True)
+                ports = models.get_by_label('Local model ports', exact=True)
+                expect(ports).to_be_visible()
+                expect(models.locator('details').filter(has=ports)).to_have_count(0)
+                check_voice_setup(page, models, output)
+                check_port_edits(page, models, ports, panel('editor-settings'))
+                toggle = models.locator(':scope > summary')
+                toggle.press('Enter')
                 expect(ports).not_to_be_visible()
-                local_server.locator(':scope > summary').click()
-                ports.fill('8341')
-                local_server.locator(':scope > summary').click()
-                expect(ports).not_to_be_visible()
-                local_server.locator(':scope > summary').click()
+                toggle.press('Enter')
                 expect(ports).to_have_value('8341')
-                button('Refresh model choices', models).click()
                 local = models.locator('[data-control="local-key:8341"]')
-                local.get_by_label('Credential', exact=True).select_option('enter')
+                expect(local.get_by_label('API key for port 8341', exact=True)).to_have_value('enter')
                 save()
                 nav = page.get_by_role('navigation', name='Main navigation')
                 button('Sandboxes', nav).click()
@@ -274,16 +488,13 @@ def check(output, *, followups_only=False):
                 with page.expect_response(lambda reply: reply.url.endswith('/api/creation/choices')):
                     button('Resume ' + names[0]).click()
                 models = panel('models')
-                expect(local.get_by_label('Credential', exact=True)).to_have_value('enter')
+                expect(local.get_by_label('API key for port 8341', exact=True)).to_have_value('enter')
                 expect(local.get_by_label('API key', exact=True)).to_have_value('')
-                local.get_by_label('Credential', exact=True).select_option('later')
+                local.get_by_label('API key for port 8341', exact=True).select_option('later')
                 save()
                 ports.fill('')
-                button('Refresh model choices', models).click()
                 expect(local).to_have_count(0)
                 results.append('Resumed local model recipient matches the edited port and requires key reentry')
-                if local_server.get_attribute('open') is not None:
-                    local_server.locator(':scope > summary').click()
                 hosted = choose_hosted(models)
                 hosted.get_by_label('API key',exact=True).fill(key)
                 editor = panel('editor-settings')

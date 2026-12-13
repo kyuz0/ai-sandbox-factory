@@ -446,16 +446,20 @@ export function LibraryView({
 							</section>
 							{review.confirmation ? (
 								<div className="form-section">
-									<label htmlFor="library-confirmation">
-										Type {review.confirmation} to{" "}
-										{prompt ? "remove this add-on" : "unregister this package"}
-									</label>
-									<input
-										id="library-confirmation"
-										value={confirmation}
-										disabled={busy || unconfirmed}
-										onChange={(event) => setConfirmation(event.target.value)}
-									/>
+									<div className="field">
+										<label htmlFor="library-confirmation">
+											Type {review.confirmation} to{" "}
+											{prompt
+												? "remove this add-on"
+												: "unregister this package"}
+										</label>
+										<input
+											id="library-confirmation"
+											value={confirmation}
+											disabled={busy || unconfirmed}
+											onChange={(event) => setConfirmation(event.target.value)}
+										/>
+									</div>
 								</div>
 							) : null}
 						</>

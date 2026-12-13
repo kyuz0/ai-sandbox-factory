@@ -134,7 +134,7 @@ def preset(profile, defaults, profile_defaults=None):
     if 'subagents' in profile_defaults:
         value['subagents'] = profile_defaults['subagents']
     rules = [f'local-model.internal:{p}' for p in sandbox.local_model_ports(value['local_model_ports'])] if value.get('local_model_ports') else []
-    value['allowlist'] = '\n'.join(rules)
+    value['allowlist'] = '\n'.join(rules) if value['network'] == 'allowlist' else ''
     return value
 
 
@@ -338,18 +338,30 @@ class Service:
             log('› ' + ' '.join(args))
             update.run(self.command(*args), log, **operation_locks.factory_child(args[1]))
 
+    def diagnose(self, name, *, repair=False):
+        from . import diagnose
+        with operation_locks.sandbox(name, 'diagnose'):
+            state = self.state / name
+            config = self.config(name)
+            if state.is_symlink() or config.get('name') != name or config.get('engine') not in ('podman', 'docker'):
+                raise ValueError('Check the saved sandbox name, state folder and container engine.')
+            if not repair:
+                return diagnose.check(config, state)
+            with sandbox.native_chat_lock(state):
+                return diagnose.recover(config, state)
+
     def start(self, name, log):
         with operation_locks.sandbox(name, 'start'):
             config = self.config(name)
             dev, proxy = sandbox.names(config)[:2]
-            restricted = sandbox.network_mode(config) == 'allowlist'
-            required = [dev, proxy] if restricted else [dev]
+            gateway = sandbox.needs_gateway(config)
+            required = [dev, proxy] if gateway else [dev]
             # Existing containers can resume even after their original image tags are removed.
             if any(sandbox.inspect(config, container) is None for container in required):
                 needs_build = 'image_refs' in config and 'workspace' not in config['image_refs']
                 if not needs_build:
                     images = sandbox.image_names(config)
-                    needed = images if restricted else images[:1]
+                    needed = images if gateway else images[:1]
                     needs_build = any(subprocess.run([config['engine'], 'image', 'inspect', image],
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode for image in needed)
                 if needs_build:
@@ -473,13 +485,13 @@ class Service:
         if 'advisors' in changes:
             sandbox_advisors.validate(changes['advisors'])
         if {'network', 'allowlist', 'local_model_ports'} & changes.keys():
-            text = changes['allowlist'] if 'allowlist' in changes else (self.state / name / 'allowlist.txt').read_text()
-            if not isinstance(text, str):
-                raise ValueError('allowlist must contain one hostname:port rule per line as a string.')
-            rules = sandbox.parse_rules(text)
+            rules = []
+            if sandbox.network_mode(candidate) == 'allowlist':
+                text = changes['allowlist'] if 'allowlist' in changes else (self.state / name / 'allowlist.txt').read_text()
+                if not isinstance(text, str):
+                    raise ValueError('allowlist must contain one hostname:port rule per line as a string.')
+                rules = sandbox.parse_rules(text)
             sandbox.configure_local_gateway(candidate, candidate.get('local_model_ports'), rules)
-            if sandbox.network_mode(candidate) == 'unrestricted' and rules:
-                raise ValueError('Unrestricted networking cannot include an active allowlist')
             if 'model_providers' not in changes:
                 model_providers.validate_network(candidate, rules)
         if 'env_file' in changes:
@@ -1176,6 +1188,11 @@ class SandboxAlert(NamedTuple):
     blocking: bool = False
 
 
+def gateway_down(record):
+    return (record.get('dev') == 'running' and record.get('proxy') in ('exited', 'stopped', 'missing', 'dead')
+            and sandbox.needs_gateway(record.get('config', {})))
+
+
 def sandbox_alerts(record):
     if record.get('creation') == 'interrupted':
         return [SandboxAlert('Creation interrupted',
@@ -1186,6 +1203,9 @@ def sandbox_alerts(record):
             'Another Factory process is still creating this sandbox. Refresh to check it again.',
             'Refresh sandbox list', 'refresh-creation', True)]
     alerts = []
+    if gateway_down(record):
+        alerts.append(SandboxAlert('Network gateway offline',
+            'Check your sandbox connections and restore the gateway.', 'Diagnose', 'diagnose'))
     request = record.get('settings_request') or {}
     if request.get('attention'):
         alerts.append(SandboxAlert('Settings request',

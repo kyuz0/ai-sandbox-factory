@@ -37,8 +37,8 @@ from .editor_ui import EditorFields, EditorScreen, OpenWith
 from .settings_catalog import (
     ADVISORS_LABEL, ADVISORS_PATH, CATEGORIES, CONTROL_LABELS, EDIT_FORMS, Category, network_mode_label,
     PRIMARY_CATEGORIES, primary_categories,
-    HOSTED_PROVIDERS_LABEL, INSTALL_SYSTEM_PACKAGES, LOCAL_MODELS_LABEL, LOCAL_MODELS_PATH,
-    MODEL_PROVIDERS_PATH, NETWORK_LABEL, NETWORK_MODE_LABEL, NETWORK_PATH,
+    HOSTED_PROVIDERS_LABEL, INSTALL_SYSTEM_PACKAGES, LOCAL_MODELS_LABEL,
+    MODEL_PROVIDERS_PATH, NETWORK_LABEL, NETWORK_MODE_LABEL,
     NO_SYSTEM_PROMPT_ADD_ON, PROVIDER_PLUGINS_LABEL, SYSTEM_PROMPT_LABEL, SYSTEM_PROMPT_LIBRARY_LABEL, WEB_SEARCH_LABEL,
 )
 from .folders_ui import FolderFields
@@ -1173,7 +1173,7 @@ class MoreActions(ChoiceMenu[Optional[str]]):
         profile = record.get('config', {}).get('profile') or {}
         if profile.get('path') and (Path(profile['path']) / 'start-here.md').is_file():
             related.append(('Getting started…', 'profile-guide'))
-        diagnostics = [('Containers…', 'containers'), ('Container logs', 'logs'), ('Container shell', 'shell')]
+        diagnostics = [('Containers…', 'containers'), ('Diagnose', 'diagnose'), ('Container logs', 'logs'), ('Container shell', 'shell')]
         if not native:
             diagnostics.append(('Test MCP connections', 'connections'))
         self.pages = {'diagnostics': ('Troubleshooting', diagnostics)}
@@ -4003,17 +4003,12 @@ class SettingsForm(Screen):
             rules.append(('local-model.internal', port))
         if draft['local_model_ports']:
             rules += [('local-model.internal', p) for p in sandbox.local_model_ports(draft['local_model_ports'])]
-            if draft['network'] == 'unrestricted':
-                if self.setting == 'network-settings':
-                    raise ValueError(f'Turn off local models in {LOCAL_MODELS_PATH} before choosing Unrestricted.')
-                if self.setting == 'model-sources':
-                    raise ValueError(f'Choose Restricted in {NETWORK_PATH} before enabling local models.')
             if self.editing or self.defaults_mode:
                 actual = sandbox.choose_engine(draft['engine'], quiet=True)
                 sandbox.configure_local_gateway({'engine':actual, 'network':draft['network']}, draft['local_model_ports'], rules)
         if draft['network'] == 'allowlist':
             rules += [r for r in sandbox.parse_rules('\n'.join(provider_rules)) if r not in rules]
-        draft['allowlist'] = '\n'.join(f'{host}:{port}' for host,port in rules)
+        draft['allowlist'] = '\n'.join(f'{host}:{port}' for host,port in rules) if draft['network'] == 'allowlist' else ''
         if not self.editing and not self.defaults_mode:
             self.validate_ssh_key(draft)
         sandbox.validate_env(draft['env_file'])
@@ -5770,6 +5765,25 @@ class Cockpit(App):
             self.operation('Stopping browser editor', ['browser-editor', name, '--stop'])
         elif action == 'more':
             self.show_sandbox_actions(name)
+        elif action == 'diagnose':
+            def show_report(report):
+                repair = bool(report['repair'])
+                notes = report['issues'] + report['checks']
+                if repair:
+                    notes.append('Repair may interrupt active requests. The workspace and editor stay open.')
+                self.push_screen(Confirm(
+                    'Check these issues first.' if report['issues'] else 'All checks passed.',
+                    'Repair connections' if repair else 'Check again', title='Diagnose · ' + name,
+                    cancel_label='Close', confirm_by_default=True, notes=notes,
+                    on_choice=lambda yes: run_checks(repair) if yes else None))
+
+            def run_checks(repair):
+                title = 'Repair connections' if repair else 'Diagnose'
+                self.start_task(name, title + ' · ' + name,
+                                lambda log: self.service.diagnose(name, repair=repair),
+                                working=title, on_success=show_report, followup_label='View results')
+
+            run_checks(False)
         elif action == 'containers':
             self.push_screen(ContainersScreen(record))
         elif action == 'profile-information':

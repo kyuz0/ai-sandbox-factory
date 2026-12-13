@@ -1756,6 +1756,40 @@ class TUITests(unittest.TestCase):
             await pilot.press('enter')
             self.assertEqual(app.screen.record['name'], 'beta')
 
+    async def test_diagnose_and_repair_from_troubleshooting(self):
+        service = FakeService(self.records)
+        calls = []
+
+        def diagnose(name, *, repair=False):
+            calls.append((name, repair))
+            return {'issues': [] if repair else ['The network gateway is stopped.'],
+                    'repair': [] if repair else ['gateway'], 'checks': ['The workspace is running.']}
+
+        service.diagnose = diagnose
+        app = Cockpit(self.root, service)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.ready(app, pilot)
+            name = app.selected_name()
+            app.show_sandbox_actions(name)
+            await pilot.pause()
+            for action in ('diagnostics', 'diagnose'):
+                menu = app.screen
+                choices = menu.pages[menu.page][1] if menu.page else menu.actions
+                menu.query_one(OptionList).highlighted = next(i for i, (_, value) in enumerate(choices) if value == action)
+                await pilot.press('enter')
+            for repair in (False, True):
+                for _ in range(100):
+                    await pilot.pause(0.05)
+                    if isinstance(app.screen, Confirm) and bool(calls[-1][1]) == repair:
+                        break
+                self.assertIsInstance(app.screen, Confirm)
+                self.assertEqual(calls[-1], (name, repair))
+                self.assertEqual(app.screen.action, 'Check again' if repair else 'Repair connections')
+                await settle_capture(pilot, app.screen)
+                self.assertTrue(app.screen.region.contains_region(app.screen.query_one('#yes').region))
+                await pilot.press('escape' if repair else 'enter')
+            self.assertEqual(calls, [(name, False), (name, True)])
+
     async def test_keyboard_menu_refreshes_if_the_sandbox_changes_state(self):
         service = FakeService(self.records)
         app = Cockpit(self.root, service)

@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 from . import browser_editor, browser_shell, cli_support, editor_settings, host_platform, manager_jobs, manager_maintenance, manager_packages, manager_service_data, operation_locks, operations, primary_workspace, sandbox, settings_plan
 from .manager_store import Store, identifier, sandbox_instance
 
-ACTIONS = {'start': 'Start sandbox', 'stop': 'Stop sandbox', 'delete': 'Delete sandbox', 'open': 'Open editor',
+ACTIONS = {'repair': 'Repair connections', 'start': 'Start sandbox', 'stop': 'Stop sandbox', 'delete': 'Delete sandbox', 'open': 'Open editor',
            'open-browser': 'Open with browser editor', manager_packages.ACTION: manager_packages.TITLE,
            **manager_maintenance.ACTIONS, **manager_service_data.ACTIONS}
 EDITOR_ACTIONS = ('open', 'open-browser')
@@ -129,6 +129,9 @@ def preview(application, name, body, session):
                    [f'Start {name} using its saved configuration. Missing images may need preparation.'] if action == 'start' else
                    [f'Stop {name}, including its active agent tasks, terminals and browser processes.'] if action == 'stop' else
                    [f'Delete {name}: its containers, private home, saved conversations, service data and saved configuration.'])
+        if action == 'repair':
+            summary = ['Check the gateway and model service again. Restore missing services and saved local ports.',
+                       'Active network requests may be interrupted. The workspace and editor stay open.']
         if action in manager_maintenance.ACTIONS:
             plan['maintenance'], title, summary = manager_maintenance.reviewed(action, config, state)
         if package_review:
@@ -315,6 +318,8 @@ def execute(root, key, fd):
                         if not current or not current['State']['Running'] or not ready or ready.get('container') != current['Id']:
                             raise ValueError('The browser editor did not confirm readiness for the current sandbox container. Inspect its editor log and review Open again.')
                         result = {'editor_ready': True, 'editor_container': current['Id']}
+                elif action == 'repair':
+                    service.diagnose(job['name'], repair=True)
                 elif action in ('stop', 'delete'):
                     service.run(['down' if action == 'stop' else 'delete', job['name']], lambda line: print(line, flush=True))
                 elif action == manager_packages.ACTION:

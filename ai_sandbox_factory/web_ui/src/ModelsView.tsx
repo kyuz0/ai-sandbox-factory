@@ -16,6 +16,7 @@ interface Model {
 	contextWindow?: number;
 }
 interface Source {
+	ports?: string;
 	id: string;
 	kind: string;
 	provider: string;
@@ -490,7 +491,11 @@ export function ModelsView({
 							>
 								{data?.sources.map((item) => (
 									<option value={item.id} key={item.id}>
-										{item.label}
+										{item.kind === "local"
+											? item.ports
+												? `Local servers · ${item.ports}`
+												: "Local servers"
+											: item.label}
 									</option>
 								))}
 								<option value="approval">Approval reviewer</option>
@@ -522,13 +527,33 @@ export function ModelsView({
 					) : (
 						<section className="form-section">
 							<h2>{approval ? "Approval models" : "Chat models"}</h2>
-							<button
-								type="button"
-								disabled={busy || loading || !data}
-								onClick={() => setReadRevision((value) => value + 1)}
-							>
-								Read saved catalogue again
-							</button>
+							<div className="model-catalogue-actions">
+								<button
+									type="button"
+									disabled={busy || loading || !data}
+									onClick={() => setReadRevision((value) => value + 1)}
+								>
+									Reload saved list
+								</button>
+								{!approval ? (
+									<button
+										type="button"
+										disabled={busy || !source || !!saveError}
+										onClick={() => void preview("refresh")}
+									>
+										Refresh from server…
+									</button>
+								) : null}
+								{source?.kind === "hosted" ? (
+									<button
+										type="button"
+										disabled={busy || !!saveError || !choice}
+										onClick={() => void preview("test")}
+									>
+										Review model test
+									</button>
+								) : null}
+							</div>
 							<label className="search-box">
 								<Search size={20} />
 								<input
@@ -608,7 +633,9 @@ export function ModelsView({
 								<p className="quiet">
 									{query
 										? "No models match this search."
-										: "No saved models are available from this source. Check its configuration or refresh the catalogue."}
+										: approval || !source
+											? "No saved models."
+											: "No saved models. Choose Refresh from server to look for models."}
 								</p>
 							) : null}
 						</section>
@@ -698,24 +725,6 @@ export function ModelsView({
 				>
 					{review && !submitted ? "Back to models" : "Back"}
 				</button>
-				{!review && !approval && !adapter ? (
-					<button
-						type="button"
-						disabled={busy || !source || !!saveError}
-						onClick={() => void preview("refresh")}
-					>
-						Review catalogue refresh
-					</button>
-				) : null}
-				{!review && source?.kind === "hosted" ? (
-					<button
-						type="button"
-						disabled={busy || !!saveError || !choice}
-						onClick={() => void preview("test")}
-					>
-						Review model test
-					</button>
-				) : null}
 				<button
 					type="button"
 					className="primary"

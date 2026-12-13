@@ -177,7 +177,7 @@ class CliContracts(CliCase):
 
     def test_invalid_creation_does_not_check_or_delete_conflicts(self):
         bad = [{'network': 'typo'}, {'subagents': 'false'},
-               {'network': 'unrestricted', 'allowlist': 'example.test:443'},
+               {'network': 'allowlist', 'allowlist': 'unfinished:'},
                {'primary_agent': 'codex', 'model_providers': {'fixture': {}}},
                {'hosted_connections': {'openrouter': {'credential': {'key': 'private-fixture'}}}}]
         with patch.object(operations.Service, 'check_creation') as conflicts, \

@@ -324,7 +324,23 @@ def squid_config(rules, groups=None):
     return '\n'.join(lines + category_access + ['http_access deny all', ''])
 
 
+def needs_gateway(config):
+    return network_mode(config) == 'allowlist' or bool(config.get('local_model_gateway'))
+
+
+def local_gateway_rules(config):
+    from . import voice_input
+    ports = set(local_model_ports(config['local_model_ports'])) if config.get('local_model_ports') else set()
+    if speech := voice_input.port(config):
+        ports.add(speech)
+    return [('local-model.internal', port) for port in sorted(ports)]
+
+
 def network_policy(config, rules):
+    # On a bridge only the inference companion uses this socket. The workspace
+    # keeps its own networking and no unrestricted destinations are proxied.
+    if network_mode(config) == 'unrestricted':
+        return squid_config(local_gateway_rules(config))
     from . import hosted_models
     selected = options(config.get('options'))
     destinations = [('aws-access.internal', 19432)] if config.get('aws_access') else []
@@ -498,6 +514,20 @@ def build(config, state=None, *, keep_roles=()):
             config['image_artifacts'] = [item for item in retained if item['role'] not in artifacts] + list(artifacts.values())
 
 
+def _build_workspace_layer(engine, target, base, source, *, factory_owned, dockerfile=None):
+    """Keep private installation modes out of root-owned COPY layers."""
+    def build_from(context):
+        flags = ['-f', Path(context) / dockerfile] if dockerfile else []
+        run([engine, 'build', '-t', target, '--build-arg', f'BASE_IMAGE={base}', *flags, context])
+
+    # Custom profiles own their permissions. Never chmod a saved snapshot.
+    if not factory_owned:
+        build_from(source)
+        return
+    with sandbox_extensions.readable_context(source) as context:
+        build_from(context)
+
+
 def _build(config):
     host_platform.check_engine(config['engine'], config.get('podman_connection'))
     for part in ('profile', 'common'):
@@ -558,27 +588,27 @@ def _build(config):
     if stock:
         tools = stock
     else:
-        run([engine, 'build', '-t', tools, '--build-arg', f'BASE_IMAGE={base}', profile['path']])
+        # The original bundled base predates COPY --chmod. Identify its exact
+        # contents rather than trusting a custom profile named "base".
+        _build_workspace_layer(engine, tools, base, profile['path'],
+                               factory_owned=profile['digest'] == '24504c9d952d28bf')
     if browser and not stock:
         target = stage_image(dev, '-browser') if config.get('extra_skills') or web or channels or knowledge or has_providers else dev
-        run([engine, 'build', '-t', target, '--build-arg', f'BASE_IMAGE={tools}',
-             Path(common['path']) / 'browser'])
+        _build_workspace_layer(engine, target, tools, Path(common['path']) / 'browser', factory_owned=True)
         tools = target
     if web and not stock:
         target = stage_image(dev, '-web') if config.get('extra_skills') or channels or knowledge or has_providers else dev
-        run([engine, 'build', '-t', target, '--build-arg', f'BASE_IMAGE={tools}',
-             Path(common['path']) / 'web-access'])
+        _build_workspace_layer(engine, target, tools, Path(common['path']) / 'web-access', factory_owned=True)
         tools = target
     if channels and not stock:
         target = stage_image(dev, '-communications') if config.get('extra_skills') or knowledge or has_providers else dev
-        run([engine, 'build', '-t', target, '--build-arg', f'BASE_IMAGE={tools}',
-             Path(common['path']) / 'communications'])
+        _build_workspace_layer(engine, target, tools, Path(common['path']) / 'communications', factory_owned=True)
         tools = target
     if knowledge and not stock:
         target = stage_image(dev, '-local-knowledge') if config.get('extra_skills') or has_providers else dev
         if knowledge_mode == 'endpoint':
-            run([engine, 'build', '-t', target, '--build-arg', f'BASE_IMAGE={tools}',
-                 '-f', knowledge_dir / 'Dockerfile.endpoint', knowledge_dir])
+            _build_workspace_layer(engine, target, tools, knowledge_dir, factory_owned=True,
+                                   dockerfile='Dockerfile.endpoint')
         elif run([engine, 'image', 'inspect', target], capture=True, check=False,
                  stderr=subprocess.DEVNULL).returncode:
             raise ValueError('The previously bundled embedding model is missing. Choose keyword search '
@@ -740,7 +770,7 @@ def list_sandboxes(state_root, structured=False, updates=False):
                 if owner != config['name']:
                     status = 'unrelated'
             states.append(status)
-        if config.get('network') == 'unrestricted' and states[1] == 'missing':
+        if not needs_gateway(config) and states[1] == 'missing':
             states[1] = 'not used'
         sandbox_name = config['name']
         reservation = reservations.get(sandbox_name)
@@ -819,7 +849,7 @@ def resume_existing(config, name, current):
         print(f'Recovering stale running state: {name}')
         restart_existing(config, name)
     else:
-        run([config['engine'], 'start', name])
+        run([config['engine'], 'start', name], capture=True)
     return True
 
 
@@ -835,6 +865,42 @@ def ensure_gateway(config):
         except ValueError as exc:
             raise ValueError(f'{exc}. Automatic gateway recovery was attempted once; '
                              'workspace and home volumes were preserved.') from exc
+
+
+def local_policy_update(config, state):
+    # Older launchers wrote the website policy even on unrestricted networks.
+    # The bridge for a local model or speech server has a separate, finite scope.
+    if network_mode(config) != 'unrestricted' or not config.get('local_model_gateway'):
+        return None
+    expected = network_policy(config, [])
+    path = state / 'squid.conf'
+    if path.is_symlink():
+        raise ValueError('Refusing to change a linked gateway configuration.')
+    if not path.exists() or path.read_text() != expected:
+        return expected
+    return None
+
+
+def restore_local_policy(config, state, current):
+    policy = local_policy_update(config, state)
+    if policy is None:
+        return False
+    path = state / 'squid.conf'
+    previous = path.read_bytes() if path.exists() else None
+    running = current and current['State']['Running']
+    try:
+        # This is a single-file bind mount. Preserve the inode and SELinux label.
+        path.write_text(policy)
+        if running:
+            restart_existing(config, names(config)[1])
+            wait_gateway(config)
+    except Exception:
+        if previous is not None:
+            path.write_bytes(previous)
+            if running:
+                restart_existing(config, names(config)[1])
+        raise
+    return True
 
 
 def upgrade_gateway_config(state):
@@ -872,6 +938,7 @@ def up(config, state, *, prepare_sign_in=True, workspace_only=False):
 
 def create_gateway(config, state, rules):
     _, name, socket_volume, _ = names(config)
+    restore_local_policy(config, state, None)
     base = [config['engine'], 'run', '-d', '--name', name, '--label', f'{LABEL}={config["name"]}',
             '--security-opt=no-new-privileges', '--pids-limit=-1']
     args = [
@@ -885,9 +952,9 @@ def create_gateway(config, state, rules):
         args += host_platform.model_gateway_args()
     if any(host == 'host.docker.internal' for host, _ in rules):
         args += ['--add-host=host.docker.internal:host-gateway']
-    if config.get('aws_access'):
+    if network_mode(config) == 'allowlist' and config.get('aws_access'):
         args += aws_access.client_mount(state)
-    run(base + image_sources.container_labels(config, 'gateway') + args + [image_names(config)[1]])
+    run(base + image_sources.container_labels(config, 'gateway') + args + [image_names(config)[1]], capture=True)
     ensure_gateway(config)
 
 
@@ -916,15 +983,16 @@ def _up(config, state, *, prepare_sign_in=True, workspace_only=False):
     if current[dev]:
         gpu_access.check_existing(current[dev], gpu_binding)
     profile_runtime.select(config, state, current[dev])
-    if restricted:
+    if needs_gateway(config):
         host_platform.check_model_gateway(config)
         upgrade_gateway_config(state)
+    if restricted:
         groups = (config['website_groups'] if config.get('imported_website_groups_pending') else
                   network_groups.snapshots(options(config.get('options'))['website_groups'],
                                            config.get('website_groups'), download_curlie=False))
         if groups != config.get('website_groups', {}):
             config.update(update_network(config, state, (state / 'allowlist.txt').read_text(), download_curlie=False))
-    active = (proxy, dev) if restricted else (dev,)
+    active = (proxy, dev) if needs_gateway(config) else (dev,)
     if any(current[name] is None for name in active):
         dev_image, proxy_image = image_names(config)
         for name, tag in ((proxy, proxy_image), (dev, dev_image)):
@@ -965,6 +1033,8 @@ def _up(config, state, *, prepare_sign_in=True, workspace_only=False):
     started_dev = current[dev] is None
     for name in active:
         if current[name]:
+            if name == proxy:
+                restore_local_policy(config, state, current[name])
             restarted = resume_existing(config, name, current[name])
             if name == dev:
                 started_dev = bool(restarted)
@@ -1109,11 +1179,14 @@ def _up(config, state, *, prepare_sign_in=True, workspace_only=False):
     raise ValueError(f'Sandbox did not become ready; inspect with {engine} logs {dev}')
 
 
+GATEWAY_PROBE = 'test -S /run/egress/proxy.sock && echo >/dev/tcp/127.0.0.1/3128'
+
+
 def wait_gateway(config, proxy=None):
     proxy = proxy or names(config)[1]
     for _ in range(40):
         result = run([config['engine'], 'exec', proxy, 'bash', '-c',
-                      'test -S /run/egress/proxy.sock && echo >/dev/tcp/127.0.0.1/3128'],
+                      GATEWAY_PROBE],
                      capture=True, check=False, stderr=subprocess.DEVNULL)
         if result.returncode == 0:
             return
@@ -1231,19 +1304,29 @@ def local_model_ports(value):
     return sorted(ports)
 
 
+def destination_text(mode, filename, domains=()):
+    # A saved Restricted draft may still have a file or unfinished rules.
+    # Never read, validate or activate them when Unrestricted is selected.
+    if mode == 'unrestricted':
+        return ''
+    if filename:
+        return host_platform.local_path(filename).read_text()
+    return ''.join(f'{domain}\n' for domain in domains)
+
+
 def configure_local_gateway(config, value, rules):
     config['local_model_ports'] = value or None
-    from . import voice_input
-    voice_port = voice_input.port(config)
-    config['local_model_gateway'] = bool(value or voice_port)
-    if not config['local_model_gateway']:
+    required = local_gateway_rules(config)
+    config['local_model_gateway'] = bool(required)
+    if not required:
         return
-    if config['engine'] != 'podman' or network_mode(config) != 'allowlist':
-        raise ValueError('Host-local models require rootless Podman with restricted networking')
-    allowed = set(rules)
-    for port in sorted(set(local_model_ports(value) if value else []) | ({voice_port} if voice_port else set())):
-        if ('local-model.internal', port) not in allowed:
-            raise ValueError(f'Add local-model.internal:{port} to the allowlist')
+    if config['engine'] != 'podman':
+        raise ValueError('Host-local models require rootless Podman')
+    if network_mode(config) == 'allowlist':
+        allowed = set(rules)
+        for host, port in required:
+            if (host, port) not in allowed:
+                raise ValueError(f'Add {host}:{port} to the allowlist')
 
 
 def config_revision(config):
@@ -1335,8 +1418,6 @@ def _create(args, state):
     if not profile_spec.compatible(profile, selected):
         raise ValueError(f'Profile {profile["name"]!r} does not declare support for {primary_workspace.AGENTS[selected]}. Choose a compatible profile.')
     mode = getattr(args, 'network', 'allowlist')
-    if mode == 'unrestricted' and (args.allowlist or args.allow_domain):
-        raise ValueError('--network unrestricted cannot be combined with an allowlist')
     preset = profile.get('defaults', {})
     selected_options = (json.loads(Path(args.options_file).read_text()) if getattr(args, 'options_file', None)
                         else {'web_access': {'enabled': preset.get('web_search', False)}})
@@ -1361,8 +1442,7 @@ def _create(args, state):
     for first, second in pairs:
         if folders.overlaps(first, second):
             raise ValueError('Workspace, shared Pi config, and the entire Factory state root must be separate, non-nested directories. Choose a project folder outside Factory’s private state.')
-    policy_text = (host_platform.local_path(args.allowlist).read_text() if args.allowlist
-                   else '\n'.join(args.allow_domain) + '\n')
+    policy_text = destination_text(mode, args.allowlist, args.allow_domain)
     rules = parse_rules(policy_text)
     if shared and mode == 'allowlist':
         validate_models(shared, rules, strict=False)
@@ -1405,8 +1485,9 @@ def _create(args, state):
     model_ports = getattr(args, 'local_model_ports', None)
     config['options'] = selected_options
     from . import voice_input
-    policy_text = voice_input.allowlist(config, policy_text)
-    rules = parse_rules(policy_text)
+    if mode == 'allowlist':
+        policy_text = voice_input.allowlist(config, policy_text)
+        rules = parse_rules(policy_text)
     configure_local_gateway(config, model_ports, rules)
     if getattr(args, 'browser', None) is not None:
         config['options'] = options({**config.get('options', {}), 'browser': args.browser})
@@ -1993,13 +2074,12 @@ def prepare_settings(config, state, changes):
         raise ValueError('subagents must be a boolean')
     validate_env(updated.get('env_file'), state_root=Path(state).parent)
     old_text = (state / 'allowlist.txt').read_text()
-    text = changes.get('allowlist', old_text)
-    from . import voice_input
-    text = voice_input.allowlist(updated, text, config)
+    text = ''
+    if network_mode(updated) == 'allowlist':
+        from . import voice_input
+        text = voice_input.allowlist(updated, changes.get('allowlist', old_text), config)
     rules = parse_rules(text)
     configure_local_gateway(updated, updated.get('local_model_ports'), rules)
-    if network_mode(updated) == 'unrestricted' and rules:
-        raise ValueError('Unrestricted networking cannot include an active allowlist')
     from . import skill_library
     reviewed_skills = {'expected':changes['expected_library_skills']} if 'expected_library_skills' in changes else {}
     updated['extra_skills'] = skill_library.snapshot(changes.get('library_skills', []), state, updated['extra_skills'], **reviewed_skills)
@@ -2187,6 +2267,10 @@ def main(*, startup_notice=''):
     sub = parser.add_subparsers(dest='command')
     sub.add_parser('tui', help='Open the terminal manager')
     sub.add_parser('doctor', help='Check required host tools and show setup commands')
+    diagnose = sub.add_parser('diagnose', help='Check sandbox health and model connectivity')
+    diagnose.add_argument('name')
+    diagnose.add_argument('--repair', action='store_true', help='Restore failed network and model services without restarting the workspace')
+    diagnose.add_argument('--json', action='store_true')
     web = sub.add_parser('web', help='Open the local web manager prototype')
     web.add_argument('web_action', choices=('open', 'status', 'stop'), nargs='?', default='open')
     web.add_argument('--port', type=int, default=0, help='Loopback port; automatic when omitted')
@@ -2412,6 +2496,26 @@ def main(*, startup_notice=''):
 
     if startup_notice and args.command != 'tui':
         print(startup_notice, file=sys.stderr)
+    if args.command == 'diagnose':
+        from contextlib import redirect_stdout
+        service = cli_lifecycle.operations.Service(host_platform.resolve_path(args.state_dir))
+        try:
+            with redirect_stdout(sys.stderr):
+                result = service.diagnose(args.name, repair=args.repair)
+            if args.json:
+                print(json.dumps(result))
+            else:
+                for line in result['checks']:
+                    print('OK ·', line)
+                for issue in result['issues']:
+                    print('Check ·', issue)
+                if result['repair']:
+                    print(f'Run {COMMAND} diagnose {args.name} --repair to restore connections.')
+            if result['issues']:
+                raise SystemExit(1)
+        finally:
+            service.close()
+        return
     if args.command == 'doctor':
         issues = host_platform.setup_issues()
         if not issues:
@@ -2431,7 +2535,8 @@ def main(*, startup_notice=''):
             url = manager.start(root, args.port)
             print(url, flush=True)
             if not args.no_browser:
-                host_platform.open_url(url)
+                # The desktop opener must never consume the terminal's one-use link.
+                host_platform.open_url(manager.control(root, 'pair')['url'])
         else:
             print(json.dumps(manager.stop(root) if args.web_action == 'stop' else manager.control(root, args.web_action)))
         return
@@ -2897,11 +3002,9 @@ def sandbox_command(args, state, parser):
         update_network(config, state, text, args.website_groups,
                        curlie_revision=args.curlie_list)
     elif args.command == 'policy':
-        if args.network == 'unrestricted' and args.allowlist:
-            parser.error('--network unrestricted cannot be combined with --allowlist')
         if args.network == 'allowlist' and not args.allowlist:
             parser.error('--allowlist is required for allowlist networking')
-        text = host_platform.local_path(args.allowlist).read_text() if args.allowlist else ''
+        text = destination_text(args.network, args.allowlist)
         rules = parse_rules(text)
         if args.network == 'allowlist' and config.get('pi_config'):
             validate_models(Path(config['pi_config']), rules, strict=False)

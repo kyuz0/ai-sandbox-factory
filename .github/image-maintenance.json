@@ -1,8 +1,8 @@
 {
-  "checked_at": "2026-12-12T10:52:50.751130+00:00",
-  "source_commit": "8d605b01c2a952f44961f74986131cbdda5097a4",
-  "image_index_sha256": "5acf32897b3fa569f084c100b0066df39f5f04d42f867df5968e57d23549fbbb",
-  "candidate_run": "48967841062",
+  "checked_at": "2026-12-13T01:56:08.429012+00:00",
+  "source_commit": "b46a5e020ea7a0b9ba73575afe2a06b0c4132e3d",
+  "image_index_sha256": "0faf1ed5fc9a7ea3c0faa3799ef0ca52656aa4b357e5ca9763a1e26573c76362",
+  "candidate_run": "49055075975",
   "components": {
     "pi": {
       "current": "1.10.0",
@@ -11,8 +11,8 @@
       "status": "current"
     },
     "codex": {
-      "current": "0.177.3",
-      "available": "0.177.3",
+      "current": "0.177.4",
+      "available": "0.177.4",
       "changed": false,
       "status": "current"
     },
@@ -59,14 +59,14 @@
       "status": "current"
     },
     "security": {
-      "current": "1b268a99d364a937160ae73b7112a3c7d84f2e74",
-      "available": "1b268a99d364a937160ae73b7112a3c7d84f2e74",
+      "current": "d436517b705945079723417836e5fd04121fd5bc",
+      "available": "d436517b705945079723417836e5fd04121fd5bc",
       "changed": false,
       "checked_dependencies": {
         "@anthropic-ai/sandbox-runtime": "0.0.83",
         "@earendil-works/pi-ai": "1.10.0",
         "@earendil-works/pi-coding-agent": "1.10.0",
-        "@gotgenes/pi-permission-system": "51.0.0",
+        "@gotgenes/pi-permission-system": "51.1.1",
         "@earendil-works/pi-tui": "1.10.0",
         "jiti": "2.7.0",
         "pi-goal": "0.1.7",
@@ -94,7 +94,7 @@
       "changed": false,
       "checked_paths": {
         "pi-session-naming": {
-          "main": "8302c84449e5a8a8b70b671aa733d1fdb65b2a8c",
+          "main": "99d3726cfb5a211983f29b7ba99bca2b227fe4dc",
           "paths": [
             "LICENSE",
             "pi-packages/session-naming/config.ts",

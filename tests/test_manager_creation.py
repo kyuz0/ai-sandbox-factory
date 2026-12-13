@@ -247,15 +247,13 @@ class Creation(unittest.TestCase):
         defaults = operations.load_defaults()
         defaults['options'].update(voice_input=True,voice_input_source='local',voice_input_port='8021',voice_input_model='fixture')
         write_json(operations.defaults_path(),defaults)
+        self.refresh_baseline()
         for mode, text, expected in (('allowlist','docs.fixture.test:443',{('docs.fixture.test',443),('local-model.internal',8021)}),
                                      ('unrestricted','incomplete host:',set())):
-            # Local speech requires restricted networking in the native receiver.
-            defaults['options']['voice_input'] = mode == 'allowlist'
-            write_json(operations.defaults_path(),defaults)
-            self.refresh_baseline()
             root = {**self.values,'network':mode}
             saved = self.choice_draft(root,{'destinations':{'allowlist':text}})
             compiled, _, _ = manager_creation.compile_draft(self.app,root,saved['sections'][1:])
+            self.assertTrue(compiled['options']['voice_input'])
             self.assertEqual(set(sandbox.parse_rules(compiled['allowlist'])), expected)
 
     def test_copy_uses_the_native_portable_profile_context_including_archive_only_members(self):
@@ -648,6 +646,49 @@ class Creation(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn(b'trusted startup object', result.stderr)
             self.assertFalse(state.exists())
+
+    def test_offering_open_does_not_defer_model_discovery(self):
+        _, _, body = self.reviewed({**self.values, 'open_editor': True, 'local_model_ports': '18080'})
+
+        def leaf(service, draft, keys, token, log):
+            self.assertFalse(draft['open_editor'])
+            self.assertEqual(draft['local_model_ports'], '18080')
+            self.leaf(service, draft, keys, token, log)
+
+        job = self.run_worker(body, leaf)
+        self.assertEqual(job['status'], 'succeeded', job.get('error'))
+        self.assertIn('open', job['creation_followups'])
+
+    def test_unrestricted_review_ignores_an_unfinished_restricted_draft(self):
+        saved = self.choice_draft({**self.values, 'network': 'unrestricted'},
+                                  {'destinations': {'allowlist': 'unfinished:'}})
+        review = self.app.creation_review({'draft': saved['id'], 'revision': saved['revision']}, 'session')
+        draft = self.app.store.get('reviews', review['id'])['plan']['draft']
+        self.assertEqual(draft['network'], 'unrestricted')
+        self.assertEqual(draft['allowlist'], '')
+        self.assertNotIn('unfinished:', str(review))
+
+    def test_incomplete_port_does_not_prevent_saving_voice_edits(self):
+        values = {**self.values, 'local_model_ports': '8000,'}
+        voice = {'section': 'voice-input', 'values': {'voice_input_language': 'it'}}
+        body = {'id': secrets.token_hex(16), 'revision': 0, 'values': values, 'sections': [voice]}
+        saved = self.app.creation_draft(body)
+        self.assertEqual(saved['sections'][0]['values']['local_model_ports'], '8000,')
+        self.assertEqual(saved['sections'][1], voice)
+        with self.assertRaisesRegex(ValueError, 'port range'):
+            manager_creation.compile_draft(self.app, values, [voice])
+        key = {'section': 'local-key:8000', 'values': {'credential': 'enter'}}
+        with self.assertRaisesRegex(ValueError, 'port range'):
+            self.app.creation_draft({**body, 'revision': saved['revision'], 'sections': [voice, key]})
+
+    def test_unrestricted_network_keeps_local_models_without_active_destinations(self):
+        values = {**self.values, 'network': 'unrestricted', 'local_model_ports': '18080'}
+        _, review, _ = self.reviewed(values)
+        draft = self.app.store.get('reviews', review['id'])['plan']['draft']
+        self.assertEqual(draft['network'], 'unrestricted')
+        self.assertFalse(draft['allowlist'])
+        self.assertEqual(draft['local_model_ports'], '18080')
+        self.assertIn('local', draft['model_providers'])
 
     def test_local_model_ports_compile_the_required_provider_and_reviewed_destinations(self):
         saved, review, body = self.reviewed({**self.values, 'local_model_ports': '18080,18081'})

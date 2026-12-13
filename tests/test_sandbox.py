@@ -117,11 +117,13 @@ class PolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sandbox.network_mode({'network': 'host'})
 
-    def test_unrestricted_creation_rejects_misleading_allowlist(self):
-        args = sandbox.argparse.Namespace(profile='base', network='unrestricted',
-                                          allowlist=None, allow_domain=['example.com:443'])
-        with self.assertRaisesRegex(ValueError, 'cannot be combined'):
-            sandbox.create(args, Path('/unused'))
+    def test_only_restricted_mode_reads_destination_inputs(self):
+        with patch.object(sandbox.host_platform, 'local_path', side_effect=FileNotFoundError):
+            self.assertEqual(sandbox.destination_text('unrestricted', 'missing'), '')
+            with self.assertRaises(FileNotFoundError):
+                sandbox.destination_text('allowlist', 'missing')
+        self.assertEqual(sandbox.destination_text('unrestricted', None, ['unfinished:']), '')
+        self.assertEqual(sandbox.destination_text('allowlist', None, ['example.com:443']), 'example.com:443\n')
 
     def test_exact_hosts_work_without_address_class_exceptions(self):
         rules = sandbox.parse_rules('API.Example.com:443 # inference\nllm.lan:8000\n')
@@ -186,6 +188,39 @@ class PolicyTests(unittest.TestCase):
 
 
 class ProfileTests(unittest.TestCase):
+    def test_private_layer_files_are_staged_only_for_factory_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'layer'
+            tools = source / 'tools'
+            tools.mkdir(parents=True)
+            tools.chmod(0o700)
+            script = tools / 'check.py'
+            script.write_text('print(1)')
+            script.chmod(0o600)
+            executable = tools / 'run'
+            executable.write_text('#!/bin/sh')
+            executable.chmod(0o700)
+            (source / 'Dockerfile.endpoint').write_text('FROM scratch')
+            def inspect_context(command):
+                staged = command[-1]
+                self.assertNotEqual(staged, source)
+                self.assertEqual(command[-2], staged / 'Dockerfile.endpoint')
+                self.assertEqual(sandbox.tree_digest(source), sandbox.tree_digest(staged))
+                for item, mode in [('tools', 0o755), ('tools/check.py', 0o644), ('tools/run', 0o755)]:
+                    self.assertEqual((staged / item).stat().st_mode & 0o777, mode)
+            with patch.object(sandbox.sandbox_extensions, 'cache_root', return_value=root), \
+                    patch.object(sandbox, 'run', side_effect=inspect_context) as build:
+                sandbox._build_workspace_layer('podman', 'target', 'base', source, factory_owned=True,
+                                               dockerfile='Dockerfile.endpoint')
+                self.assertFalse(build.call_args.args[0][-1].exists())
+            with patch.object(sandbox, 'run') as build:
+                sandbox._build_workspace_layer('podman', 'target', 'base', source, factory_owned=False)
+                self.assertEqual(build.call_args.args[0][-1], source)
+            self.assertEqual(script.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(executable.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(tools.stat().st_mode & 0o777, 0o700)
+
     def test_git_sources_snapshot_recorded_submodules_without_git_metadata(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'GIT_ALLOW_PROTOCOL': 'file'}):
             root = Path(tmp)
@@ -386,10 +421,15 @@ class LocalModelSetupTests(unittest.TestCase):
         sandbox.configure_local_gateway(c,None,[])
         self.assertFalse(c['local_model_gateway'])
 
-    def test_gateway_rejects_unimplemented_engine_or_network(self):
-        for engine,network in [('docker','allowlist'),('podman','unrestricted')]:
-            with self.assertRaises(ValueError):
-                sandbox.configure_local_gateway({'engine':engine,'network':network},'8000',[('local-model.internal',8000)])
+    def test_local_gateway_requires_podman_in_both_modes(self):
+        for mode in ('allowlist', 'unrestricted'):
+            rules = [('local-model.internal', 8000)] if mode == 'allowlist' else []
+            with self.assertRaisesRegex(ValueError, 'require rootless Podman'):
+                sandbox.configure_local_gateway({'engine': 'docker', 'network': mode}, '8000', rules)
+            config = {'engine': 'podman', 'network': mode}
+            sandbox.configure_local_gateway(config, '8000', rules)
+            self.assertTrue(sandbox.needs_gateway(config))
+            self.assertEqual(sandbox.local_gateway_rules(config), [('local-model.internal', 8000)])
 
     def test_configure_invokes_local_discovery(self):
         c={'engine':'podman','name':'example','local_model_ports':'8000'}

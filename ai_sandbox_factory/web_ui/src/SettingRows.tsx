@@ -2,6 +2,7 @@ import { ChevronDown } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { newID } from "./api";
 import type { Field, RowColumn, RowScalar, SettingsRow } from "./types";
+import { useAddedRow } from "./useAddedRow";
 
 function Entry({
 	field,
@@ -138,6 +139,7 @@ export function SettingRows({
 	rows: SettingsRow[];
 	onChange: (rows: SettingsRow[]) => void;
 }) {
+	const { list, adding } = useAddedRow(rows.length);
 	const [keys] = useState(() => new WeakMap<SettingsRow, string>());
 	function key(row: SettingsRow) {
 		let value = keys.get(row);
@@ -148,7 +150,7 @@ export function SettingRows({
 		return value;
 	}
 	return (
-		<div className="folder-grants">
+		<div className="folder-grants" ref={list}>
 			{rows.map((row, index) => (
 				<Entry
 					key={key(row)}
@@ -170,7 +172,8 @@ export function SettingRows({
 			))}
 			<button
 				type="button"
-				onClick={() =>
+				onClick={() => {
+					adding();
 					onChange([
 						...rows,
 						Object.fromEntries(
@@ -182,8 +185,8 @@ export function SettingRows({
 										: (column.choices?.[0]?.[1] ?? "")),
 							]),
 						),
-					])
-				}
+					]);
+				}}
 			>
 				{field.add_label || "Add row"}
 			</button>

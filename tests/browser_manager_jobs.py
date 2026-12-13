@@ -67,6 +67,8 @@ def check(output):
                    'steps': [{'id': 'settings', 'label': 'Save reviewed configuration',
                               'status': 'completed' if status == 'succeeded' else 'pending'}]}
             if i == 3:
+                job['error'] = ("EACCES: permission denied, open '/opt/sandbox/provider-runner.mjs'\n"
+                                + '    at Object.readFileSync (node:fs:491:35)\n' * 25)
                 job['steps'] = [{'id': f'check-{n}', 'label': f'Check reviewed settings for fixture item {n}', 'status': 'completed'} for n in range(45)]
             if i == 0:
                 job['editor_ready'] = True
@@ -203,6 +205,15 @@ def check(output):
         trigger.focus()
         page.keyboard.press('Enter')
         detail = details(3)
+        expect(detail.get_by_text('The editor can’t read', exact=False)).to_be_visible()
+        trace = detail.get_by_text('Error details', exact=True)
+        frames = detail.get_by_text('at Object.readFileSync', exact=False)
+        expect(frames).to_be_hidden()
+        trace.press('Enter')
+        expect(frames).to_be_visible()
+        expect(frames).to_contain_text('provider-runner.mjs')
+        trace.press('Enter')
+        expect(frames).to_be_hidden()
         diagnostic = detail.get_by_text('Worker diagnostic', exact=True)
         diagnostic.click()
         expect(detail.get_by_text('Synthetic worker diagnostic')).to_be_visible()

@@ -178,6 +178,18 @@ Model keys are stored in the sandbox's inference companion.
 
 ## Inspect and change settings
 
+Run `ai-sandbox-factory diagnose dev` or select **Troubleshooting → Diagnose**
+in the terminal or web manager. Check storage, workspace access, the gateway,
+the model service and the first eight configured local model ports. This reads
+model catalogues without sending prompts. Use `--json` for structured results.
+An unresolved issue returns exit status 1.
+
+If a running sandbox has a connection issue, choose **Repair connections** or
+run `ai-sandbox-factory diagnose dev --repair`. Factory checks again, restores
+the saved local gateway rules and recovers failed network or model services as
+needed. Active requests may be interrupted. The workspace and editor stay open.
+A stopped model server on your computer must be started separately.
+
 ```sh
 ai-sandbox-factory list --json
 ai-sandbox-factory show dev --section settings --json

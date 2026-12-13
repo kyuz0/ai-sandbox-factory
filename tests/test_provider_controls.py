@@ -4,12 +4,50 @@ import json
 from pathlib import Path
 import secrets
 import shutil
+import tempfile
 import unittest
 from unittest.mock import patch
 
 from ai_sandbox_factory import model_providers, provider_controls, registry, sandbox, settings_batch, settings_controls
 from ai_sandbox_factory.sandbox_options import write_json
 from test_manager import ManagerFixture
+
+
+class ProviderBuild(unittest.TestCase):
+    def test_private_install_is_readable_only_in_the_image_context(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            package = root / 'providers' / 'local'
+            package.mkdir(parents=True)
+            package.chmod(0o700)
+            files = [package / 'adapter.mjs', package / 'provider.json',
+                     root / 'providers/provider-lock.mjs', root / 'providers/provider-runner.mjs']
+            for file in files:
+                file.write_text('fixture')
+                file.chmod(0o600)
+            helper = package / 'helper'
+            helper.write_text('#!/bin/sh')
+            helper.chmod(0o700)
+            config = {'engine': 'podman', 'model_providers': [{
+                'name': 'local', 'settings': {}, 'manifest': {'extensions': ['adapter.mjs']},
+                'path': str(package), 'digest': sandbox.tree_digest(package)}]}
+
+            def inspect_context(command):
+                context = command[-1]
+                for item in context.rglob('*'):
+                    executable = item.is_dir() or item.name == 'helper'
+                    self.assertEqual(item.stat().st_mode & 0o777, 0o755 if executable else 0o644, item)
+                self.assertTrue((context / 'providers/local/loader-0.mjs').exists())
+
+            with (
+                patch('ai_sandbox_factory.sandbox_extensions.cache_root', return_value=root),
+                patch.object(sandbox, 'ROOT', root),
+                patch.object(sandbox, 'run', side_effect=inspect_context),
+            ):
+                model_providers.build(config, 'base', 'target')
+            for file in files:
+                self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(package.stat().st_mode & 0o777, 0o700)
 
 
 class ProviderFixture(ManagerFixture):

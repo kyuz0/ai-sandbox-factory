@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
 from playwright.sync_api import expect, sync_playwright
 from ai_sandbox_factory import creation, manager, manager_store, operations, sandbox
-from manager_geometry import assert_action_groups, assert_page_width, stub_application_update
+from manager_geometry import assert_confirmation_spacing, assert_action_groups, assert_page_width, stub_application_update
 
 
 def check(output, image):
@@ -65,16 +65,14 @@ def check(output, image):
             button=lambda label: page.get_by_role('button',name=label,exact=True)
             button('New sandbox').click()
             page.get_by_label('Sandbox name',exact=True).fill(name)
-            folders=page.locator('details.creation-group[data-category-id="folders"]')
-            # The shared category owns the actual controls; do not guess its order.
-            if not folders.count(): folders=page.locator('details.creation-group').filter(has=page.get_by_label('Workspace folder',exact=True))
-            if folders.get_attribute('open') is None: folders.locator(':scope > summary').click()
             page.get_by_label('Workspace folder',exact=True).fill(str(workspace))
+            page.get_by_role('button', name='Continue to settings', exact=True).click()
             editor=page.locator('details[data-category-id="editor-settings"]')
             if editor.get_attribute('open') is None: editor.locator(':scope > summary').click()
             editor.get_by_label('Require a password',exact=True).check()
             password=editor.get_by_label('New editor password',exact=True)
             password.fill(secret)
+            page.get_by_role('button', name='Back', exact=True).click()
             with page.expect_response(lambda r:r.url.endswith('/api/creation/cleanup-review')) as reviewed:
                 button('Review name conflicts…').click()
             assert reviewed.value.ok,reviewed.value.text()
@@ -91,6 +89,7 @@ def check(output, image):
             for tab in dialog.get_by_role('tab').all():
                 tab.click()
                 dialog.get_by_role('checkbox').check()
+            assert_confirmation_spacing(page, dialog.get_by_label('Type '+name+' to confirm deletion',exact=True))
             dialog.get_by_label('Type '+name+' to confirm deletion',exact=True).fill(name)
             for width in (1440,820,390):
                 page.set_viewport_size({'width':width,'height':900})
@@ -151,6 +150,7 @@ def check(output, image):
             row.get_by_role('button',name='More actions for '+partial,exact=True).click()
             page.get_by_role('menuitem',name='Delete incomplete creation…',exact=True).click()
             expect(dialog.get_by_role('heading',name='Delete incomplete creation',exact=True)).to_be_visible()
+            assert_confirmation_spacing(page, dialog.get_by_label('Type '+partial+' to confirm deletion',exact=True))
             dialog.get_by_label('Type '+partial+' to confirm deletion',exact=True).fill(partial)
             # Lose the response and reload. Recovery must remain possible after state deletion.
             def lose_partial(route):

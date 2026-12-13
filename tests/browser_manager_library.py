@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from manager_geometry import stub_application_update, assert_action_error_revealed, assert_action_groups, assert_page_width
+from manager_geometry import assert_confirmation_spacing, stub_application_update, assert_action_error_revealed, assert_action_groups, assert_page_width
 from ai_sandbox_factory import manager, manager_application, prompt_library, registry, sandbox
 from ai_sandbox_factory.sandbox_options import write_json
 
@@ -182,6 +182,7 @@ def check(output):
                 expect(page.get_by_role('heading', name='Package source', exact=True)).to_have_count(0)
                 page.get_by_role('button', name='Review package action', exact=True).click()
                 expect(page.get_by_role('button', name='Unregister package', exact=True)).to_be_disabled()
+                assert_confirmation_spacing(page, page.get_by_label('Type browser-provider to unregister this package', exact=True))
                 page.get_by_label('Type browser-provider to unregister this package', exact=True).fill('browser-provider')
                 submit('Unregister package')
                 assert 'browser-provider' not in registry.installed('provider')
@@ -207,6 +208,7 @@ def check(output):
                 library('profile')
                 page.get_by_role('button', name='Unregister browser-profile', exact=True).click()
                 page.get_by_role('button', name='Review package action', exact=True).click()
+                assert_confirmation_spacing(page, page.get_by_label('Type browser-profile to unregister this package', exact=True))
                 page.get_by_label('Type browser-profile to unregister this package', exact=True).fill('browser-profile')
                 submit('Unregister package')
                 assert registry.installed('profile') == {}
@@ -293,6 +295,7 @@ def check(output):
                 expect(page.get_by_role('heading', name='Package source', exact=True)).to_have_count(0)
                 page.get_by_role('button', name='Review add-on changes', exact=True).click()
                 expect(page.get_by_role('button', name='Remove add-on', exact=True)).to_be_disabled()
+                assert_confirmation_spacing(page, page.get_by_label('Type Edited browser notes to remove this add-on', exact=True))
                 page.get_by_label('Type Edited browser notes to remove this add-on', exact=True).fill('Edited browser notes')
                 submit('Remove add-on')
                 assert prompt_library.entries() == {}

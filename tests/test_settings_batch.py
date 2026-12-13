@@ -135,13 +135,16 @@ class CombinedSettings(unittest.TestCase):
         plan = settings_batch.compose(self.config, self.state, [self.prepare('models', {'local_model_ports': ' 18080 '})])
         self.assertEqual(plan['changes']['local_model_ports'], '18080')
         self.assertEqual(self.prepare('models', {'local_model_ports': '   '})[1]['changes'], {})
-        for config in ({**self.config, 'network': 'unrestricted'}, {**self.config, 'engine': 'docker'}):
-            with self.subTest(config={key: config[key] for key in ('engine', 'network')}), \
-                    self.assertRaisesRegex(ValueError, 'Host-local models require rootless Podman with restricted networking'):
-                settings_batch.compose(config, self.state, [('models', settings_controls.prepare(config, self.state, 'models', {'local_model_ports': '18080'}))])
-        with self.assertRaisesRegex(ValueError, 'Turn off Local models.*before choosing Unrestricted'):
-            settings_batch.compose(self.config, self.state, [self.prepare('models', {'local_model_ports': '18080'}),
-                self.prepare('network', {'network': 'unrestricted'})])
+        docker = {**self.config, 'engine': 'docker'}
+        with self.assertRaisesRegex(ValueError, 'Host-local models require rootless Podman'):
+            settings_batch.compose(docker, self.state, [self.prepare('models', {'local_model_ports': '18080'})])
+        models = self.prepare('models', {'local_model_ports': '18080'})
+        plan = settings_batch.compose({**self.config, 'network': 'unrestricted'}, self.state, [models])
+        self.assertEqual(plan['changes']['local_model_ports'], '18080')
+        self.assertFalse(plan['changes'].get('allowlist'))
+        plan = settings_batch.compose(self.config, self.state, [models, self.prepare('network', {'network': 'unrestricted'})])
+        self.assertEqual(plan['changes']['local_model_ports'], '18080')
+        self.assertEqual(plan['changes']['allowlist'], '')
 
     def test_search_provider_edits_merge_with_mode_and_other_options(self):
         providers = {name: web_access.provider_settings(name, {'has_key': True})
@@ -334,6 +337,21 @@ class CombinedSettings(unittest.TestCase):
             self.prepare('network', {'network': 'unrestricted'}),
             self.prepare('resources', {'memory': '16g'})])
         self.assertEqual(plan['changes'], {'network': 'unrestricted', 'allowlist': '', 'memory': '16g'})
+
+    def test_unrestricted_ignores_unfinished_rules_in_either_form_order(self):
+        sections = [self.prepare('destinations', {'allowlist': 'unfinished:'}),
+                    self.prepare('network', {'network': 'unrestricted'})]
+        for forms in (sections, reversed(sections)):
+            plan = settings_batch.compose(self.config, self.state, forms)
+            self.assertEqual(plan['changes'], {'network': 'unrestricted', 'allowlist': ''})
+            self.assertNotIn('destinations', plan['sections'])
+        unrestricted = {**self.config, 'network': 'unrestricted'}
+        for changes in ({}, {'network': 'unrestricted'}):
+            result = settings_plan.normalize(unrestricted, self.state,
+                {**changes, 'allowlist': 'unfinished:', 'memory': '4g'})
+            self.assertEqual(result, {'memory': '4g'})
+        with self.assertRaises(ValueError):
+            settings_plan.normalize(unrestricted, self.state, {'network': 'allowlist', 'allowlist': 'unfinished:'})
 
     def test_stale_search_form_is_checked_against_the_saved_config(self):
         revision = browser_features.web_search(self.config)['settings_revision']
