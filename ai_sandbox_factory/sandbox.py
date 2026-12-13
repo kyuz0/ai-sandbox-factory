@@ -2271,7 +2271,7 @@ def main(*, startup_notice=''):
     diagnose.add_argument('name')
     diagnose.add_argument('--repair', action='store_true', help='Restore failed network and model services without restarting the workspace')
     diagnose.add_argument('--json', action='store_true')
-    web = sub.add_parser('web', help='Open the local web manager prototype')
+    web = sub.add_parser('web', help='Open, check or stop the local web manager')
     web.add_argument('web_action', choices=('open', 'status', 'stop'), nargs='?', default='open')
     web.add_argument('--port', type=int, default=0, help='Loopback port; automatic when omitted')
     web.add_argument('--no-browser', action='store_true', help='Print the pairing link without opening a browser')
@@ -2532,7 +2532,7 @@ def main(*, startup_notice=''):
         if not 0 <= args.port <= 65535:
             parser.error('Web port must be between 0 and 65535; use 0 for automatic selection.')
         if args.web_action == 'open':
-            url = manager.start(root, args.port)
+            url = manager.open_for_cli(root, args.port, no_browser=args.no_browser)
             print(url, flush=True)
             if not args.no_browser:
                 # The desktop opener must never consume the terminal's one-use link.

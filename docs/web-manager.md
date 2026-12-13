@@ -70,13 +70,15 @@ ai-sandbox-factory web status
 ai-sandbox-factory web stop
 ```
 
-Stopping the web manager keeps saved drafts and does not stop sandbox containers.
-A different Factory build cannot attach to an older controller: stop and reopen
-it after updating the checkout. The normal terminal startup is unchanged.
+After a Factory update, run `ai-sandbox-factory --web-ui`. If another version is
+still running, type **y** to restart the web manager or press Enter to leave it
+running. A restart disconnects existing manager tabs. Sandboxes keep running
+and saved drafts are preserved. In a script, use the command printed by Factory
+to stop and reopen the manager.
 
 When a newer Factory release is available, a notice shows the installed and
 available versions and `pipx upgrade ai-sandbox-factory`. Run the update in your
-terminal, then stop and reopen the web manager. Installations managed another
+terminal, then run `ai-sandbox-factory --web-ui` again. Installations managed another
 way should use their original installation method.
 
 Library uses tabs for Profiles, Provider plugins, Skills, AWS access and System
