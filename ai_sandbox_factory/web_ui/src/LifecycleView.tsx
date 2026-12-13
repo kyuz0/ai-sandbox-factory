@@ -6,6 +6,7 @@ import { useFooterSpace } from "./useFooterSpace";
 
 export type LifecycleAction =
 	| "start"
+	| "repair"
 	| "stop"
 	| "delete"
 	| "open"

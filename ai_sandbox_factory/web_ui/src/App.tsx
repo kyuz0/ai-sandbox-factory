@@ -992,6 +992,24 @@ export function App() {
 													<td>
 														<strong>{row.name}</strong>
 														<code>{row.workspace}</code>
+														{row.gateway_down && (
+															<small className="row-error gateway-warning">
+																<span>Network gateway offline</span>
+																<button
+																	type="button"
+																	className="text-button"
+																	disabled={row.client_busy}
+																	onClick={() =>
+																		void transition({
+																			kind: "diagnostics",
+																			name: row.name,
+																		})
+																	}
+																>
+																	Check connections
+																</button>
+															</small>
+														)}
 														{row.error || row.client_error ? (
 															<small className="row-error">
 																{row.error || row.client_error}

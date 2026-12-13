@@ -56,6 +56,40 @@
 	margin: 4px 4px 12px;
 	overflow-wrap: anywhere;
 }
+.health-check button {
+	justify-self: end;
+}
 .diagnostic-alerts details > button {
 	margin: 0 4px 12px;
+}
+
+.health-check {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 12px 20px;
+	padding: 16px;
+	margin-bottom: 24px;
+	border: var(--brand-border);
+	border-radius: 6px;
+	overflow-wrap: anywhere;
+}
+.health-check h2,
+.health-check p {
+	margin: 0;
+}
+.health-check p,
+.health-check details {
+	margin-top: 8px;
+}
+.health-check [role="status"]:empty {
+	display: none;
+}
+.health-check .error {
+	grid-column: 1 / -1;
+}
+@media (max-width: 680px) {
+	.health-check {
+		grid-template-columns: minmax(0, 1fr);
+	}
 }

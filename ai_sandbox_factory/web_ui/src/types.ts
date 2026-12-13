@@ -81,6 +81,7 @@ export interface RequestSummary {
 	status_label?: string;
 }
 export interface Sandbox {
+	gateway_down?: boolean;
 	creation_instance?: string;
 	name: string;
 	instance?: string;

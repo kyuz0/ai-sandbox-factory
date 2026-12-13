@@ -14,6 +14,7 @@ import { CollectionTable } from "./CollectionTable";
 import type { LifecycleAction } from "./LifecycleView";
 import { MaintenanceActions } from "./MaintenanceActions";
 import { Tabs } from "./Tabs";
+import { useActionError } from "./useActionError";
 import type { Opening } from "./useSandboxOpen";
 import "./DiagnosticsView.css";
 
@@ -66,6 +67,89 @@ const areas = [
 	"Maintenance",
 ] as const;
 type Area = (typeof areas)[number];
+
+interface Health {
+	checks: string[];
+	issues: string[];
+	repair: string[];
+}
+
+function HealthCheck({
+	base,
+	instance,
+	onRepair,
+}: {
+	base: string;
+	instance: string;
+	onRepair: () => void;
+}) {
+	const [result, setResult] = useState<Health | null>(null);
+	const [pending, setPending] = useState(false);
+	const [error, setError, errorRef] = useActionError<HTMLDivElement>();
+	async function diagnose() {
+		setPending(true);
+		setError("");
+		setResult(null);
+		try {
+			setResult(await api<Health>(`${base}/diagnose`, { instance }));
+		} catch (reason) {
+			setError(String(reason));
+		} finally {
+			setPending(false);
+		}
+	}
+	return (
+		<section className="health-check" aria-label="Sandbox health">
+			<div>
+				<h2>Sandbox health</h2>
+				<p>
+					Check storage, the workspace, network access and model connections.
+				</p>
+			</div>
+			<button type="button" disabled={pending} onClick={diagnose}>
+				{pending ? "Checking…" : result ? "Check again" : "Diagnose"}
+			</button>
+			<div role="status">
+				{pending && "Checking sandbox connections…"}
+				{result && (
+					<>
+						<strong>
+							{result.issues.length ? "Needs attention" : "All checks passed"}
+						</strong>
+						{result.issues.length > 0 && (
+							<ul>
+								{result.issues.map((item) => (
+									<li key={item}>{item}</li>
+								))}
+							</ul>
+						)}
+						<details>
+							<summary>Passed checks ({result.checks.length})</summary>
+							<ul>
+								{result.checks.map((item) => (
+									<li key={item}>{item}</li>
+								))}
+							</ul>
+						</details>
+					</>
+				)}
+			</div>
+			{result && result.repair.length > 0 && (
+				<button type="button" className="primary" onClick={onRepair}>
+					Repair connections
+				</button>
+			)}
+			{error && (
+				<div role="alert" ref={errorRef} tabIndex={-1} className="error">
+					{error}
+					<button type="button" onClick={() => setError("")}>
+						Dismiss
+					</button>
+				</div>
+			)}
+		</section>
+	);
+}
 
 function containerStatus(status: string) {
 	const label =
@@ -253,6 +337,13 @@ export function DiagnosticsView({
 						<div className="diagnostic-panel">
 							{area === "Containers" ? (
 								<>
+									{!stale && (
+										<HealthCheck
+											base={base}
+											instance={data.instance}
+											onRepair={() => onLifecycle("repair", data.instance)}
+										/>
+									)}
 									<h2>Containers</h2>
 									{data.inspection_error ? (
 										<div className="error" role="alert">

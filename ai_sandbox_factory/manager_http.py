@@ -375,6 +375,8 @@ class HTTP:
                         name, action = parts[2:]
                         if request.method == 'GET' and action == 'diagnostics':
                             value = await self.diagnostic_read(self.application.diagnostics, name)
+                        elif request.method == 'POST' and action == 'diagnose':
+                            value = await self.diagnostic_read(self.application.diagnose, name, body)
                         elif request.method == 'POST' and action == 'maintenance':
                             value = await self.diagnostic_read(self.application.maintenance, name, body)
                         elif request.method == 'POST' and action == 'terminal-handoff':

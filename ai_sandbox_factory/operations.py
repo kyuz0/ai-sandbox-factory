@@ -338,6 +338,18 @@ class Service:
             log('› ' + ' '.join(args))
             update.run(self.command(*args), log, **operation_locks.factory_child(args[1]))
 
+    def diagnose(self, name, *, repair=False):
+        from . import diagnose
+        with operation_locks.sandbox(name, 'diagnose'):
+            state = self.state / name
+            config = self.config(name)
+            if state.is_symlink() or config.get('name') != name or config.get('engine') not in ('podman', 'docker'):
+                raise ValueError('Check the saved sandbox name, state folder and container engine.')
+            if not repair:
+                return diagnose.check(config, state)
+            with sandbox.native_chat_lock(state):
+                return diagnose.recover(config, state)
+
     def start(self, name, log):
         with operation_locks.sandbox(name, 'start'):
             config = self.config(name)
@@ -1176,6 +1188,11 @@ class SandboxAlert(NamedTuple):
     blocking: bool = False
 
 
+def gateway_down(record):
+    return (record.get('dev') == 'running' and record.get('proxy') in ('exited', 'stopped', 'missing', 'dead')
+            and sandbox.needs_gateway(record.get('config', {})))
+
+
 def sandbox_alerts(record):
     if record.get('creation') == 'interrupted':
         return [SandboxAlert('Creation interrupted',
@@ -1186,6 +1203,9 @@ def sandbox_alerts(record):
             'Another Factory process is still creating this sandbox. Refresh to check it again.',
             'Refresh sandbox list', 'refresh-creation', True)]
     alerts = []
+    if gateway_down(record):
+        alerts.append(SandboxAlert('Network gateway offline',
+            'Check your sandbox connections and restore the gateway.', 'Diagnose', 'diagnose'))
     request = record.get('settings_request') or {}
     if request.get('attention'):
         alerts.append(SandboxAlert('Settings request',

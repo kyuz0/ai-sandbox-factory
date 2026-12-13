@@ -1173,7 +1173,7 @@ class MoreActions(ChoiceMenu[Optional[str]]):
         profile = record.get('config', {}).get('profile') or {}
         if profile.get('path') and (Path(profile['path']) / 'start-here.md').is_file():
             related.append(('Getting started…', 'profile-guide'))
-        diagnostics = [('Containers…', 'containers'), ('Container logs', 'logs'), ('Container shell', 'shell')]
+        diagnostics = [('Containers…', 'containers'), ('Diagnose', 'diagnose'), ('Container logs', 'logs'), ('Container shell', 'shell')]
         if not native:
             diagnostics.append(('Test MCP connections', 'connections'))
         self.pages = {'diagnostics': ('Troubleshooting', diagnostics)}
@@ -5765,6 +5765,25 @@ class Cockpit(App):
             self.operation('Stopping browser editor', ['browser-editor', name, '--stop'])
         elif action == 'more':
             self.show_sandbox_actions(name)
+        elif action == 'diagnose':
+            def show_report(report):
+                repair = bool(report['repair'])
+                notes = report['issues'] + report['checks']
+                if repair:
+                    notes.append('Repair may interrupt active requests. The workspace and editor stay open.')
+                self.push_screen(Confirm(
+                    'Check these issues first.' if report['issues'] else 'All checks passed.',
+                    'Repair connections' if repair else 'Check again', title='Diagnose · ' + name,
+                    cancel_label='Close', confirm_by_default=True, notes=notes,
+                    on_choice=lambda yes: run_checks(repair) if yes else None))
+
+            def run_checks(repair):
+                title = 'Repair connections' if repair else 'Diagnose'
+                self.start_task(name, title + ' · ' + name,
+                                lambda log: self.service.diagnose(name, repair=repair),
+                                working=title, on_success=show_report, followup_label='View results')
+
+            run_checks(False)
         elif action == 'containers':
             self.push_screen(ContainersScreen(record))
         elif action == 'profile-information':

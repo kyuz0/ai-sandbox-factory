@@ -849,7 +849,7 @@ def resume_existing(config, name, current):
         print(f'Recovering stale running state: {name}')
         restart_existing(config, name)
     else:
-        run([config['engine'], 'start', name])
+        run([config['engine'], 'start', name], capture=True)
     return True
 
 
@@ -865,6 +865,42 @@ def ensure_gateway(config):
         except ValueError as exc:
             raise ValueError(f'{exc}. Automatic gateway recovery was attempted once; '
                              'workspace and home volumes were preserved.') from exc
+
+
+def local_policy_update(config, state):
+    # Older launchers wrote the website policy even on unrestricted networks.
+    # The bridge for a local model or speech server has a separate, finite scope.
+    if network_mode(config) != 'unrestricted' or not config.get('local_model_gateway'):
+        return None
+    expected = network_policy(config, [])
+    path = state / 'squid.conf'
+    if path.is_symlink():
+        raise ValueError('Refusing to change a linked gateway configuration.')
+    if not path.exists() or path.read_text() != expected:
+        return expected
+    return None
+
+
+def restore_local_policy(config, state, current):
+    policy = local_policy_update(config, state)
+    if policy is None:
+        return False
+    path = state / 'squid.conf'
+    previous = path.read_bytes() if path.exists() else None
+    running = current and current['State']['Running']
+    try:
+        # This is a single-file bind mount. Preserve the inode and SELinux label.
+        path.write_text(policy)
+        if running:
+            restart_existing(config, names(config)[1])
+            wait_gateway(config)
+    except Exception:
+        if previous is not None:
+            path.write_bytes(previous)
+            if running:
+                restart_existing(config, names(config)[1])
+        raise
+    return True
 
 
 def upgrade_gateway_config(state):
@@ -902,6 +938,7 @@ def up(config, state, *, prepare_sign_in=True, workspace_only=False):
 
 def create_gateway(config, state, rules):
     _, name, socket_volume, _ = names(config)
+    restore_local_policy(config, state, None)
     base = [config['engine'], 'run', '-d', '--name', name, '--label', f'{LABEL}={config["name"]}',
             '--security-opt=no-new-privileges', '--pids-limit=-1']
     args = [
@@ -917,7 +954,7 @@ def create_gateway(config, state, rules):
         args += ['--add-host=host.docker.internal:host-gateway']
     if network_mode(config) == 'allowlist' and config.get('aws_access'):
         args += aws_access.client_mount(state)
-    run(base + image_sources.container_labels(config, 'gateway') + args + [image_names(config)[1]])
+    run(base + image_sources.container_labels(config, 'gateway') + args + [image_names(config)[1]], capture=True)
     ensure_gateway(config)
 
 
@@ -996,6 +1033,8 @@ def _up(config, state, *, prepare_sign_in=True, workspace_only=False):
     started_dev = current[dev] is None
     for name in active:
         if current[name]:
+            if name == proxy:
+                restore_local_policy(config, state, current[name])
             restarted = resume_existing(config, name, current[name])
             if name == dev:
                 started_dev = bool(restarted)
@@ -1140,11 +1179,14 @@ def _up(config, state, *, prepare_sign_in=True, workspace_only=False):
     raise ValueError(f'Sandbox did not become ready; inspect with {engine} logs {dev}')
 
 
+GATEWAY_PROBE = 'test -S /run/egress/proxy.sock && echo >/dev/tcp/127.0.0.1/3128'
+
+
 def wait_gateway(config, proxy=None):
     proxy = proxy or names(config)[1]
     for _ in range(40):
         result = run([config['engine'], 'exec', proxy, 'bash', '-c',
-                      'test -S /run/egress/proxy.sock && echo >/dev/tcp/127.0.0.1/3128'],
+                      GATEWAY_PROBE],
                      capture=True, check=False, stderr=subprocess.DEVNULL)
         if result.returncode == 0:
             return
@@ -2225,6 +2267,10 @@ def main(*, startup_notice=''):
     sub = parser.add_subparsers(dest='command')
     sub.add_parser('tui', help='Open the terminal manager')
     sub.add_parser('doctor', help='Check required host tools and show setup commands')
+    diagnose = sub.add_parser('diagnose', help='Check sandbox health and model connectivity')
+    diagnose.add_argument('name')
+    diagnose.add_argument('--repair', action='store_true', help='Restore failed network and model services without restarting the workspace')
+    diagnose.add_argument('--json', action='store_true')
     web = sub.add_parser('web', help='Open the local web manager prototype')
     web.add_argument('web_action', choices=('open', 'status', 'stop'), nargs='?', default='open')
     web.add_argument('--port', type=int, default=0, help='Loopback port; automatic when omitted')
@@ -2450,6 +2496,26 @@ def main(*, startup_notice=''):
 
     if startup_notice and args.command != 'tui':
         print(startup_notice, file=sys.stderr)
+    if args.command == 'diagnose':
+        from contextlib import redirect_stdout
+        service = cli_lifecycle.operations.Service(host_platform.resolve_path(args.state_dir))
+        try:
+            with redirect_stdout(sys.stderr):
+                result = service.diagnose(args.name, repair=args.repair)
+            if args.json:
+                print(json.dumps(result))
+            else:
+                for line in result['checks']:
+                    print('OK ·', line)
+                for issue in result['issues']:
+                    print('Check ·', issue)
+                if result['repair']:
+                    print(f'Run {COMMAND} diagnose {args.name} --repair to restore connections.')
+            if result['issues']:
+                raise SystemExit(1)
+        finally:
+            service.close()
+        return
     if args.command == 'doctor':
         issues = host_platform.setup_issues()
         if not issues:

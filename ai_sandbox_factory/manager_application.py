@@ -55,6 +55,12 @@ class Application:
         from . import manager_defaults
         return manager_defaults.apply(self, body, session)
 
+    def diagnose(self, name, body):
+        if set(body) != {'instance'} or not body['instance']:
+            raise ValueError('Choose the current sandbox before running Diagnose.')
+        with self.sandbox(name, body['instance']):
+            return self.service.diagnose(name)
+
     def diagnostics(self, name):
         from . import manager_diagnostics
         return manager_diagnostics.metadata(self, name)
@@ -167,6 +173,7 @@ class Application:
                            'engine': row.get('engine', config.get('engine', 'Unknown')),
                            'agent': primary_workspace.agent(config) if config.get('engine') in ('podman', 'docker') else '', 'profile': row.get('profile', ''),
                            'status': row.get('dev', 'unknown'), 'creation': row.get('creation'),
+                           **({'gateway_down': True} if operations.gateway_down(row) else {}),
                            'error': row.get('error') or row.get('inspection_error'),
                            'request': {key: request[key] for key in
                                        ('id', 'state', 'attention', 'label', 'summary', 'status_label') if key in request}})

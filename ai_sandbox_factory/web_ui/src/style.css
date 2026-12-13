@@ -401,6 +401,13 @@
 	margin-top: 8px;
 	max-width: 450px;
 }
+.gateway-warning {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 16px;
+	font-size: 14px;
+}
 :where(.requests-list) {
 	margin-top: var(--space-section);
 }
