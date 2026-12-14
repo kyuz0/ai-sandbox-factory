@@ -1,6 +1,6 @@
 {
-  "checked_at": "2026-12-14T20:13:53.129529+00:00",
-  "candidate_run": "49380027331",
+  "checked_at": "2026-12-14T21:16:30.821992+00:00",
+  "candidate_run": "49392525050",
   "components": {
     "security": {
       "current": "b9524d8215c42c890a311d6a1b889468a0b038ce",
@@ -51,9 +51,18 @@
         }
       },
       "status": "updated"
+    },
+    "python": {
+      "current": "resolved document and AWS SDK packages",
+      "available": [
+        "ai_sandbox_factory/containers/aws-access/client/requirements"
+      ],
+      "changed": true,
+      "release_advisory": false,
+      "status": "updated"
     }
   },
   "base_commit": "2db6eb817665c07940886893b855399a759f59a3",
   "review_head": "",
-  "image_index_sha256": "1f57c013cf15543685512d5ef3a0eceaa14c4f1466d110e20b105a7ecea60d45"
+  "image_index_sha256": "3487beed19d381c5310f0fe6fd4440bf7d6143d58aab36e4d612494cbfe5fc0b"
 }
