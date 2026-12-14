@@ -1,75 +1,16 @@
 {
-  "checked_at": "2026-12-13T10:10:49.973260+00:00",
-  "source_commit": "67b648c497f8b2fabc0aa95bcfc5204b9ea9cce9",
-  "image_index_sha256": "33a96d2ff08d89515d67a9e87493330c3af77fe4b77c4d72fd8996da2186b9a1",
-  "candidate_run": "49099892382",
+  "checked_at": "2026-12-14T20:13:53.129529+00:00",
+  "candidate_run": "49380027331",
   "components": {
-    "pi": {
-      "current": "1.10.0",
-      "available": "1.10.0",
-      "changed": false,
-      "status": "current"
-    },
-    "codex": {
-      "current": "0.177.4",
-      "available": "0.177.4",
-      "changed": false,
-      "status": "current"
-    },
-    "claude": {
-      "current": "2.1.346",
-      "available": "2.1.346",
-      "changed": false,
-      "status": "current"
-    },
-    "agy": {
-      "current": "1.5.30",
-      "available": "1.5.30",
-      "changed": false,
-      "status": "current"
-    },
-    "editor": {
-      "current": "4.150.0",
-      "available": "4.150.0",
-      "changed": false,
-      "status": "current"
-    },
-    "tools": {
-      "current": "explicit tool versions",
-      "available": "unchanged",
-      "changed": false,
-      "release_advisory": false,
-      "status": "current"
-    },
-    "npm": {
-      "current": "locked packages",
-      "available": "unchanged",
-      "changed": false,
-      "release_advisory": false,
-      "status": "current"
-    },
-    "python": {
-      "current": "resolved document and AWS SDK packages",
-      "available": "unchanged",
-      "changed": false,
-      "release_advisory": false,
-      "status": "current"
-    },
-    "bases": {
-      "current": "declared base tags",
-      "available": "unchanged",
-      "changed": false,
-      "status": "current"
-    },
     "security": {
       "current": "b9524d8215c42c890a311d6a1b889468a0b038ce",
-      "available": "b9524d8215c42c890a311d6a1b889468a0b038ce",
-      "changed": false,
+      "available": "4d87edf8096c2edc751f62387995304a301469fd",
+      "changed": true,
       "checked_dependencies": {
         "@anthropic-ai/sandbox-runtime": "0.0.83",
         "@earendil-works/pi-ai": "1.10.0",
         "@earendil-works/pi-coding-agent": "1.10.0",
-        "@gotgenes/pi-permission-system": "51.1.1",
+        "@gotgenes/pi-permission-system": "52.0.0",
         "@earendil-works/pi-tui": "1.10.0",
         "jiti": "2.7.0",
         "pi-goal": "0.1.7",
@@ -89,15 +30,17 @@
           "sha256": "b14d917140deeee7c0696feb49a93699f1a4c745125d28e9dc8d8775ac7a5a45"
         }
       },
-      "status": "current"
+      "status": "updated"
     },
     "extensions": {
       "current": "reviewed extension sources",
-      "available": "unchanged",
-      "changed": false,
+      "available": [
+        "frostpi: 638b944439ec0d41e08ff93750b0420f7c38854a \u2192 62fd6d45eb3d8f59949d5edbd77562b7c9893a13"
+      ],
+      "changed": true,
       "checked_paths": {
         "pi-session-naming": {
-          "main": "99d3726cfb5a211983f29b7ba99bca2b227fe4dc",
+          "main": "57a48a4b2373682e8ab6f5a01332abaefe7752fb",
           "paths": [
             "LICENSE",
             "pi-packages/session-naming/config.ts",
@@ -107,38 +50,10 @@
           "content_changed": false
         }
       },
-      "status": "current"
-    },
-    "host": {
-      "current": "Factory host dependencies",
-      "available": "unchanged",
-      "changed": false,
-      "release_advisory": false,
-      "checked_dependencies": {
-        "textual": "8.2.8",
-        "textual-fspicker": "1.1.0",
-        "pyfiglet": "1.0.4",
-        "packaging": "26.4",
-        "argon2-cffi": "25.1.0",
-        "PyYAML": "6.0.4",
-        "keyring": "25.7.0",
-        "starlette": "1.10.0",
-        "uvicorn": "0.56.0"
-      },
-      "status": "current"
-    },
-    "ci-tools": {
-      "current": "CI scanner, setup action and workflow linter",
-      "available": "Trivy 0.77.0, setup-trivy v0.3.1, actionlint 1.7.12",
-      "changed": false,
-      "status": "current"
-    },
-    "installers": {
-      "current": "recipe installer versions and verified npm archives",
-      "available": "unchanged",
-      "changed": false,
-      "release_advisory": false,
-      "status": "current"
+      "status": "updated"
     }
-  }
+  },
+  "base_commit": "2db6eb817665c07940886893b855399a759f59a3",
+  "review_head": "",
+  "image_index_sha256": "1f57c013cf15543685512d5ef3a0eceaa14c4f1466d110e20b105a7ecea60d45"
 }
