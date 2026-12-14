@@ -1469,8 +1469,8 @@ forking into a separate session. The check continues the original after the fork
 and verifies that the new messages stay in their respective session files.
 
 Use `--session-controls` to check that saved and temporary editor tabs inherit the
-source tab’s model in a two-folder workspace while the sidebar keeps its selection. The same check edits,
-reorders, removes and steers queued messages during a held response. It verifies
+source tab’s model in a two-folder workspace while the sidebar keeps its selection. The same check sends a steer and two follow-ups during a held response,
+then collapses and reopens Pending. It verifies
 the delivered order and the original queued image bytes at the synthetic provider.
 The workspace check gates the real renderer's cached and live configuration reads
 so the live folder list arrives before the first workspace assignment. The test
@@ -3196,7 +3196,12 @@ PYTHONPATH=.:tests .venv/bin/python tests/settings_batch_ownership.py --image WO
 It kills the owning worker during a controlled container command and verifies
 that the surviving engine client retains both lifecycle and job ownership until
 its command finishes. It uses no package download or account credentials.
-`settings_requests_lifecycle.py` also approves a grouped destination and Web Search
+`settings_requests_lifecycle.py` starts with a restricted sandbox without local
+ports. It requests one loopback service through the installed client, verifies
+its response through Squid and checks that another port stays blocked. On Linux
+it also omits the new gateway's host entry once and verifies rollback, the failed
+receipt and a successful retry. It separately checks live policy repair on an
+already configured port and approves a grouped destination and Web Search
 request through the production receiver and worker, then verifies the saved rules,
 search result and a file saved through the reconnected authenticated editor.
 

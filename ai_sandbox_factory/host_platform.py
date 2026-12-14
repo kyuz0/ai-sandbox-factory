@@ -509,11 +509,21 @@ def check_model_gateway(config):
         raise ValueError('pasta at ' + executable + ' lacks --map-host-loopback. ' + advice)
 
 
+_MODEL_GATEWAY_IP = '169.254.1.2'
+
+
 def model_gateway_args():
     if platform.system() == 'Darwin':
         return ['--env', 'SANDBOX_MODEL_HOST=host.containers.internal']
-    return ['--network=pasta:--map-host-loopback,169.254.1.2',
-            '--add-host=local-model.internal:169.254.1.2']
+    return [f'--network=pasta:--map-host-loopback,{_MODEL_GATEWAY_IP}',
+            f'--add-host=local-model.internal:{_MODEL_GATEWAY_IP}']
+
+
+def model_gateway_probe():
+    """Check the proxy's resolver without contacting the user's service."""
+    expected = '$(getent ahostsv4 host.containers.internal | head -1)' if is_mac() else _MODEL_GATEWAY_IP
+    return ('resolved=$(getent ahostsv4 local-model.internal | head -1) && '
+            f'expected={expected} && test -n "$resolved" && test "${{resolved%% *}}" = "${{expected%% *}}"')
 
 
 def _private_home_paths(home):

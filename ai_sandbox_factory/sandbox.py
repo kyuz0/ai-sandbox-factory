@@ -1189,6 +1189,11 @@ def wait_gateway(config, proxy=None):
                       GATEWAY_PROBE],
                      capture=True, check=False, stderr=subprocess.DEVNULL)
         if result.returncode == 0:
+            if config.get('local_model_gateway') and run(
+                    [config['engine'], 'exec', proxy, 'bash', '-c', host_platform.model_gateway_probe()],
+                    capture=True, check=False).returncode:
+                raise ValueError(f'Gateway {proxy} cannot resolve local-model.internal to the host. '
+                                 'Check host-loopback support and recreate the gateway.')
             return
         time.sleep(0.25)
     raise ValueError(f'Gateway did not become ready; inspect with {config["engine"]} logs {proxy}')

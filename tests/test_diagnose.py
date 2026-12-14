@@ -22,6 +22,14 @@ class Diagnosis(unittest.TestCase):
         self.policy.write_text(self.old)
         self.running = {'Id': 'a' * 64, 'State': {'Running': True}}
 
+    def test_restricted_rule_without_gateway_needs_review(self):
+        config = dict(self.config, network='allowlist', local_model_ports=None, local_model_gateway=False)
+        (self.state / 'allowlist.txt').write_text('local-model.internal:5003\n')
+        with patch.object(sandbox, 'inspect', autospec=True, return_value=None):
+            result = diagnose.check(config, self.state)
+        self.assertRegex(' '.join(result['issues']), 'local-model.internal:5003.*disabled.*Request')
+        self.assertFalse(result['repair'])
+
     def test_old_website_policy_repaired_without_crash_or_allowlist(self):
         inode = self.policy.stat().st_ino
         with patch.object(sandbox, 'restart_existing', autospec=True) as restart, \

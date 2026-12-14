@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 
 from . import primary_workspace, settings_plan, system_packages
+from .containers.dev.shared import request_contract
 from .sandbox_options import options
 
 
@@ -55,6 +56,7 @@ def compose(config, state, sections):
     from . import model_providers
     baseline['model_providers'] = model_providers.selected_settings(config)
     combined, edits, guards = {}, {}, {}
+    requested_ports = _ABSENT
     groups, keys, clear, packages, imports, profile = [], {}, set(), [], None, None
     seen, section_steps = set(), {}
     instructions = []
@@ -106,6 +108,11 @@ def compose(config, state, sections):
             if prepared.get('changes') or prepared.get('skill_import'):
                 steps.append('configuration')
             for key, value in prepared.get('changes', {}).items():
+                if section == request_contract.DESTINATIONS and key == 'local_model_ports':
+                    # A missing gateway needs replacement even if a stale
+                    # configuration already lists the requested port.
+                    requested_ports = value
+                    continue
                 if key in additive:
                     additive[key] = list(dict.fromkeys([*additive[key], *value]))
                     continue
@@ -196,7 +203,12 @@ def compose(config, state, sections):
         combined['options'] = {**options(combined.get('options', config.get('options'))), **selected}
     else:
         combined.update(selected)
-    combined = settings_plan.normalize_mode(config, state, settings_plan.local_port_changes(config, state, combined))
+    combined = settings_plan.local_port_changes(config, state, combined)
+    if requested_ports is not _ABSENT:
+        # This is a network grant. The model form would also install a
+        # provider and grant destinations for unrelated saved ports.
+        combined['local_model_ports'] = requested_ports
+    combined = settings_plan.normalize_mode(config, state, combined)
     previous_rules = combined.get('allowlist', (Path(state) / 'allowlist.txt').read_text())
     combined = model_providers.network_changes(config, state, combined)
     provider_rules = combined.get('allowlist', previous_rules)
@@ -377,7 +389,7 @@ def preview(service, name, plan):
     reviewed_changes = {**changes, 'library_skills':changes.get('library_skills', [])} if plan.get('skill_import') else changes
     reviewed = service.preview_settings(name, reviewed_changes)
     notes = list(reviewed['notes']) if reviewed_changes else []
-    if 'local_model_ports' in changes:
+    if 'local_model_ports' in changes and request_contract.DESTINATIONS not in plan.get('sections', ()):
         notes.append('Connects selected host-local model ports through the model gateway and adds their required destinations. Other network rules are kept.'
                      if changes['local_model_ports'] else 'Turns off local chat-model discovery. Voice input keeps its own speech-service setting.'
                      + (' Unrestricted networking has no active allowlist.' if changes.get('network', config.get('network', 'allowlist')) == 'unrestricted' else ' Other network rules are kept.'))

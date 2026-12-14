@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import secrets
 
-from . import operation_locks, primary_workspace, request_access, settings_batch, settings_jobs, settings_plan, system_packages, web_access
+from . import host_platform, operation_locks, primary_workspace, request_access, settings_batch, settings_jobs, settings_plan, system_packages, web_access
 from .containers.dev.shared import request_contract as contract
 from .sandbox_options import options
 
@@ -78,6 +78,58 @@ def _read(path):
         return None
 
 
+def _destinations(config, state, intent):
+    from . import sandbox
+    mode = config.get('network', 'allowlist')
+    if mode not in ('allowlist', 'unrestricted'):
+        raise ValueError(f'Cannot review destinations with Network mode {mode!r}. Choose Restricted or Unrestricted in Settings first.')
+    requested = [(row['host'], row['port']) for row in intent['destinations']]
+    local = {port for host, port in requested if host == 'local-model.internal'}
+    if mode == 'unrestricted':
+        if local:
+            # On an unrestricted network only the inference companion has the
+            # gateway socket. The workspace cannot resolve this private alias.
+            raise ValueError('local-model.internal is a Restricted gateway address. Use a reachable server address '
+                             'or switch to Restricted networking in Settings before requesting this address.')
+        return {}, [], ['Network mode is Unrestricted; these destinations are already accessible.']
+
+    text = (Path(state) / 'allowlist.txt').read_text()
+    existing = set(contract.parse_rules(text))
+    additions = [rule for rule in requested if rule not in existing]
+    changes, notes = {}, []
+    summary = [f'Allow {host}:{port}' for host, port in additions]
+    if additions:
+        # Preserve comments and ordering in the user's existing rules.
+        changes['allowlist'] = text + ('\n' if text and not text.endswith('\n') else '') + ''.join(
+            f'{host}:{port}\n' for host, port in additions)
+    if local:
+        configured = {port for _, port in sandbox.local_gateway_rules(config)}
+        if not config.get('local_model_gateway'):
+            # Installing the mapping activates every existing rule for the alias.
+            other = {port for host, port in existing if host == 'local-model.internal'} - local
+            if other:
+                ports = ', '.join(map(str, sorted(other)))
+                raise ValueError(f'Enabling local-model.internal would also open ports {ports}. Include them in '
+                                 'the request or remove their unused rules in Network settings first.')
+        missing = local - configured
+        if missing or not config.get('local_model_gateway'):
+            previous = config.get('local_model_ports')
+            ports = [previous] if previous else []
+            ports.extend(map(str, sorted(missing)))
+            changes['local_model_ports'] = ','.join(ports) or None
+            candidate = dict(config)
+            sandbox.configure_local_gateway(candidate, changes['local_model_ports'], existing.union(additions))
+            host_platform.check_model_gateway(candidate)
+            summary.extend(f'Connect local-model.internal:{port}' for port in sorted(local)
+                           if ('local-model.internal', port) in existing)
+            label = 'port' if len(local) == 1 else 'ports'
+            notes.append(f'Gives the sandbox access to {label} {", ".join(map(str, sorted(local)))} on this computer. '
+                         'Factory replaces the gateway and workspace containers, interrupting running processes.')
+    if not changes:
+        return {}, [], ['All requested destinations are already allowed.']
+    return changes, summary, notes
+
+
 def translate(config, state, request):
     """Compile only declared intents; keep all other saved choices intact."""
     intent = contract.validate(request)['intent']
@@ -93,19 +145,7 @@ def translate(config, state, request):
         raise ValueError('Package installation uses its own reviewed operation, not a settings update.')
     selected = options(config.get('options'))
     if intent['type'] == contract.DESTINATIONS:
-        mode = config.get('network', 'allowlist')
-        if mode not in ('allowlist', 'unrestricted'):
-            raise ValueError(f'Cannot review destinations with Network mode {mode!r}. Choose Restricted or Unrestricted in Settings first.')
-        if mode == 'unrestricted':
-            return {}, [], ['Network mode is Unrestricted; these destinations are already accessible.']
-        text = (Path(state) / 'allowlist.txt').read_text()
-        existing = contract.parse_rules(text)
-        additions = [(row['host'], row['port']) for row in intent['destinations'] if (row['host'], row['port']) not in existing]
-        if not additions:
-            return {}, [], ['All requested destinations are already allowed.']
-        # Preserve comments and ordering in the user's existing rules.
-        updated = text + ('\n' if text and not text.endswith('\n') else '') + ''.join(f'{host}:{port}\n' for host, port in additions)
-        return {'allowlist': updated}, [f'Allow {host}:{port}' for host, port in additions], []
+        return _destinations(config, state, intent)
     enabled = intent['enabled']
     agent = primary_workspace.agent(config)
     if agent == 'pi':

@@ -23,6 +23,7 @@ from playwright.sync_api import sync_playwright, expect
 from ai_sandbox_factory import browser_editor, browser_shell, operations, request_access, sandbox, settings_requests
 from browser_editor_lifecycle import request
 from browser_toolbar import _run
+from settings_requests_loopback import run as run_loopback
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -97,6 +98,18 @@ def exercise(state, output, model, server, retry, fault, launcher):
     def destination(key):
         host,port=endpoint(key)
         return {'type':'add_destinations','destinations':[{'host':host,'port':port}]}
+    def remove_rule(key):
+        # Model a saved port whose policy entry is missing. The existing
+        # mapping must stay live while the request restores just that rule.
+        config = saved()
+        path = state / 'allowlist.txt'
+        rules = sandbox.parse_rules(path.read_text())
+        rules.remove(endpoint(key))
+        path.write_text(''.join(f'{host}:{port}\n' for host, port in rules))
+        (state / 'squid.conf').write_text(sandbox.network_policy(config, rules))
+        sandbox.restart_existing(config, gateway)
+        sandbox.ensure_gateway(config)
+        assert probe(key).endswith('403')
     with sync_playwright() as p:
         browser = p.chromium.launch()
         timeline=[]
@@ -120,7 +133,7 @@ def exercise(state, output, model, server, retry, fault, launcher):
             frame=page.frame_locator('#editor')
             frame.locator('input[name=password]').fill('synthetic-toolbar-test-password'); frame.get_by_role('button',name='Submit').click()
             frame.locator('.monaco-workbench').wait_for(timeout=120000)
-            assert probe('request-target.test').endswith('403')
+            remove_rule('request-target.test')
             current=submit(destination('request-target.test'))
             expect(page.locator('#request-alert')).to_be_visible(timeout=30000)
             page.locator('#handle').click(); page.locator('#request-open').click()
@@ -135,6 +148,7 @@ def exercise(state, output, model, server, retry, fault, launcher):
             passed('browser approval applies only the requested destination through the real worker; open editor and workspace container are preserved')
             # A one-shot failure affects this owned gateway only; rollback uses
             # the real engine after the wrapper consumes its marker.
+            remove_rule('request-retry.test')
             current=submit(destination('request-retry.test'))
             review=cli('review',state.name,current['id'])
             fault.write_text(gateway)
@@ -230,6 +244,7 @@ def exercise(state, output, model, server, retry, fault, launcher):
 
 
 def run(output):
+    run_loopback()
     model=ThreadingHTTPServer(('127.0.0.1',0),Handler)
     server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
     retry=ThreadingHTTPServer(('127.0.0.1',0),Handler)
@@ -247,8 +262,10 @@ def run(output):
                 'os.execv('+repr(real)+',["podman",*sys.argv[1:]])\n')
             (bin_dir/'podman').chmod(0o700)
             with patch.dict(os.environ,{'PATH':str(bin_dir)+os.pathsep+os.environ['PATH'],'SANDBOX_REGISTRY_DIR':str(root/'library')}):
+                ports = [str(item.server_port) for item in (model, server, retry)]
                 _run(output,exercise_check=lambda state,out,launcher:exercise(state,out,model,server,retry,fault,launcher),expect_editor=False,
-                    create_configuration={'model_providers':{'local':{}},'local_model_ports':str(model.server_port),'allowlist':f'local-model.internal:{model.server_port}'},
+                    create_configuration={'model_providers':{'local':{}},'local_model_ports':','.join(ports),
+                                          'allowlist':'\n'.join('local-model.internal:' + port for port in ports)},
                     create_options={'web_access':{'enabled':False,'mode':'searxng','providers':{'searxng':{'endpoint':f'http://local-model.internal:{server.server_port}'}}}})
     finally:
         for item in (model,server,retry): item.shutdown();item.server_close()

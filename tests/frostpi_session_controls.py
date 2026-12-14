@@ -1,4 +1,4 @@
-"""Exercise FrostPi session models and editable follow-ups through the installed webview."""
+"""Exercise FrostPi session models and native Queue and Steer through the installed webview."""
 import json
 import time
 
@@ -100,28 +100,32 @@ def check_session_controls(page, frame, inside, output):
         editor.dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true}));
     }''', PNG)
     expect(temporary.locator('.attachment-item')).to_have_count(1)
-    for label in ('image original', 'first', 'discard', 'steered'):
-        send(temporary, label, 'Send as Queue')
-        expect(row(label)).to_be_visible()
-
-    expect(row('image original')).to_contain_text('1 image')
-    row('image original').get_by_role('button', name='Edit queued message').click()
-    queue.get_by_role('textbox', name='Edit queued message').fill('Factory controls image saved')
-    queue.get_by_role('button', name='Save', exact=True).click()
+    send(temporary, 'image saved', 'Send as Queue')
     expect(row('image saved')).to_contain_text('1 image')
-    row('first').get_by_role('button', name='Move up').click()
-    row('discard').get_by_role('button', name='Remove queued message').click()
-    expect(rows).to_have_text(['Factory controls first', 'Factory controls image saved', 'Factory controls steered'])
-    row('steered').get_by_role('button', name='Steer', exact=True).click()
-    expect(row('steered').get_by_role('button', name='Edit queued message')).to_have_count(0)
+    expect(queue.get_by_role('button', name='Restore all')).to_be_disabled()
+    composer.fill('Factory controls steered')
+    temporary.get_by_role('button', name='Choose streaming delivery').click()
+    temporary.get_by_role('option', name='Steer').click()
+    temporary.get_by_role('button', name='Send as Steer', exact=True).click()
+    expect(row('steered')).to_contain_text('Steer')
+    composer.fill('Factory controls last')
+    temporary.get_by_role('button', name='Choose streaming delivery').click()
+    temporary.get_by_role('option', name='Queue').click()
+    temporary.get_by_role('button', name='Send as Queue', exact=True).click()
+    expect(rows).to_have_text(['Factory controls steered', 'Factory controls image saved', 'Factory controls last'])
+    queue.get_by_title('Collapse queued messages').click()
+    expect(rows).to_have_count(0)
+    queue.get_by_title('Expand queued messages').click()
+    expect(row('image saved')).to_contain_text('1 image')
+    expect(queue.get_by_role('button', name='Edit queued message')).to_have_count(0)
     assert receipts() == expected, receipts()
     page.screenshot(path=str(output / 'pending-messages.png'))
 
     inside('touch', '/tmp/factory-controls-release')
-    for label in ('steered', 'first', 'image saved'):
+    for label in ('steered', 'image saved', 'last'):
         expect_reply(temporary, label)
         expected.append(['Factory controls ' + label, 'fixture-alt'])
     expect(queue).to_have_count(0)
     assert receipts() == expected, receipts()
     page.screenshot(path=str(output / 'delivered-messages.png'))
-    print('PASS FrostPi saved and temporary tabs inherited the source model in a two-folder workspace. Pi received the steered and reordered messages once, including the edited message and its original image.')
+    print('PASS FrostPi saved and temporary tabs inherited the source model in a two-folder workspace. Pi received the steer before both follow-ups, each exactly once, with the original image.')
