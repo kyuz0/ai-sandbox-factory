@@ -77,11 +77,24 @@ def check(output, browsers):
                 page = browser.new_page(viewport={'width': 1000, 'height': 700})
                 errors = []
                 page.on('pageerror', lambda error: errors.append(str(error)))
-                for mode in ('restored', 'onboarding', 'command', 'onboarding-replaced', 'onboarding-disabled'):
+                for mode in ('restored', 'onboarding', 'command', 'onboarding-replaced', 'onboarding-disabled', 'narrow'):
                     page.set_content('<iframe id="editor" style="width:950px;height:550px"></iframe>')
                     document = page.frames[1]
                     document.set_content(HTML)
-                    if mode == 'restored':
+                    if mode == 'narrow':
+                        document.evaluate("""() => {
+                          onboarding.className = 'onboarding-view';
+                          const launcher = document.createElement('div');
+                          launcher.className = 'session-launcher';
+                          const button = onboarding.querySelector('button');
+                          button.textContent = 'New';
+                          button.setAttribute('aria-label', 'New session');
+                          launcher.append(button);
+                          launcher.insertAdjacentHTML('afterbegin', '<button aria-label="Temporary session">New</button>');
+                          onboarding.append(launcher);
+                          onboarding.hidden = false;
+                        }""")
+                    elif mode == 'restored':
                         document.evaluate("""() => {
                           const composer = document.querySelector('textarea');
                           composer.hidden = false; composer.value = 'Retained draft';
