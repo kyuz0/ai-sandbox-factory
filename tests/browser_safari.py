@@ -38,9 +38,11 @@ def find_chat(driver):
                 d.switch_to.frame(d.find_element(By.ID, 'editor'))
                 for index in path:
                     d.switch_to.frame(d.find_elements(By.CSS_SELECTOR, 'iframe')[index])
-                for selector in ('[aria-label="Message Pi"]', '.onboarding-actions button'):
+                for selector in ('[aria-label="Message Pi"]', '.onboarding-view button[aria-label="New session"]',
+                                 '.onboarding-actions button'):
                     for element in d.find_elements(By.CSS_SELECTOR, selector):
-                        if element.is_displayed():
+                        if element.is_displayed() and (element.get_attribute('aria-label') == 'Message Pi'
+                                                       or element.accessible_name == 'New session'):
                             return element
                 if len(path) < 4:
                     pending.extend((*path, index) for index, frame in enumerate(d.find_elements(By.CSS_SELECTOR, 'iframe'))
@@ -61,7 +63,7 @@ def chat_composer(driver, wait):
     from selenium.webdriver.common.by import By
     chat = wait.until(find_chat)
     if chat.get_attribute('aria-label') != 'Message Pi':
-        assert 'New session' in chat.text, chat.text
+        assert chat.accessible_name == 'New session', chat.accessible_name
         chat.click()
     composer = wait.until(lambda d: (element if (element := find_chat(d)) and
         element.get_attribute('aria-label') == 'Message Pi' else False))

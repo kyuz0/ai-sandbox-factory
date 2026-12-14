@@ -51,6 +51,13 @@ def check(config, state):
     else:
         checks.append('Workspace responds to commands.')
 
+    if sandbox.network_mode(config) == 'allowlist' and not config.get('local_model_gateway'):
+        rules = (Path(state) / 'allowlist.txt').read_text()
+        missing = [f'{host}:{port}' for host, port in sandbox.parse_rules(rules) if host == 'local-model.internal']
+        if missing:
+            issues.append(f'Allowed destinations include {", ".join(missing)}, but the host gateway is disabled. '
+                          'Request these destinations again to review and enable the connection.')
+
     if sandbox.needs_gateway(config):
         proxy = sandbox.inspect(config, gateway)
         policy = sandbox.local_policy_update(config, state)

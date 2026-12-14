@@ -422,6 +422,104 @@ class HostRequests(unittest.TestCase):
         self.config.update(changes)
         write_json(self.state / 'config.json', self.config)
 
+    def route_request(self, *ports):
+        return {'version': 2, 'reason': 'Read a local service.', 'changes': [
+            {'type': contract.DESTINATIONS, 'destinations': [
+                {'host': 'LOCAL-MODEL.internal', 'port': port} for port in ports]}]}
+
+    def reviewed_route(self, *ports):
+        identifier = self.submit(self.route_request(*ports))
+        with patch.object(settings_requests.host_platform, 'check_model_gateway', autospec=True), \
+                patch.object(settings_jobs, 'start_job', autospec=True, return_value={'status': 'running'}) as launch:
+            review = self.requests.review('example', identifier)
+            self.requests.approve('example', review['review_id'])
+        return review, launch.call_args.args[1]['changes']
+
+    def test_first_loopback_request_binds_mapping_and_exact_rule_to_review(self):
+        review, changes = self.reviewed_route(5003, 5003)
+        self.assertEqual(review['runtime_effect'], 'replace')
+        self.assertRegex(' '.join(review['notes']), 'port 5003 on this computer.*replaces.*interrupt')
+        self.assertEqual(changes, {'allowlist': '# Keep this comment\nexisting.example:443\nlocal-model.internal:5003\n',
+                                   'local_model_ports': '5003'})
+        candidate = dict(self.config)
+        sandbox.configure_local_gateway(candidate, changes['local_model_ports'], sandbox.parse_rules(changes['allowlist']))
+        self.assertTrue(candidate['local_model_gateway'])
+
+    def test_loopback_request_extends_saved_range_only_once(self):
+        self.save_config(local_model_ports='8000-8001', local_model_gateway=True)
+        existing = 'local-model.internal:8000\nlocal-model.internal:8001'
+        (self.state / 'allowlist.txt').write_text(existing)
+        review, changes = self.reviewed_route(8001, 5003, 5003)
+        self.assertEqual(review['runtime_effect'], 'replace')
+        self.assertEqual(changes, {'local_model_ports': '8000-8001,5003',
+                                   'allowlist': existing + '\nlocal-model.internal:5003\n'})
+
+    def test_loopback_configured_port_only_needs_live_policy(self):
+        self.save_config(local_model_ports='5003', local_model_gateway=True)
+        review, changes = self.reviewed_route(5003)
+        self.assertEqual(review['runtime_effect'], 'live-network')
+        self.assertEqual(list(changes), ['allowlist'])
+        self.assertEqual(changes['allowlist'].count('local-model.internal:5003'), 1)
+
+    def test_repeat_loopback_request_is_already_satisfied(self):
+        self.save_config(local_model_ports='5003', local_model_gateway=True)
+        (self.state / 'allowlist.txt').write_text('local-model.internal:5003\n')
+        identifier = self.submit(self.route_request(5003))
+        review = self.requests.review('example', identifier)
+        self.assertEqual(review['runtime_effect'], 'none')
+        with patch.object(settings_jobs, 'start_job', autospec=True) as launch:
+            self.assertEqual(self.requests.approve('example', review['review_id'])['state'], 'already_satisfied')
+            launch.assert_not_called()
+
+    def test_previous_allowlist_only_grant_can_be_requested_again(self):
+        (self.state / 'allowlist.txt').write_text('local-model.internal:5003\n')
+        review, changes = self.reviewed_route(5003)
+        self.assertEqual(review['runtime_effect'], 'replace')
+        self.assertEqual(changes, {'local_model_ports': '5003'})
+
+    def test_stale_disabled_gateway_requires_replacement_even_if_port_saved(self):
+        self.save_config(local_model_ports='5003', local_model_gateway=False)
+        (self.state / 'allowlist.txt').write_text('local-model.internal:5003\n')
+        review, changes = self.reviewed_route(5003)
+        self.assertEqual(review['runtime_effect'], 'replace')
+        self.assertEqual(changes, {'local_model_ports': '5003'})
+
+    def test_loopback_review_does_not_activate_unrequested_old_grants(self):
+        (self.state / 'allowlist.txt').write_text('local-model.internal:5004\n')
+        with self.assertRaisesRegex(ValueError, '5004'):
+            self.requests.review('example', self.submit(self.route_request(5003)))
+
+    def test_loopback_review_fails_without_host_support_and_rechecks_before_approval(self):
+        identifier = self.submit(self.route_request(5003))
+        original = (self.state / 'allowlist.txt').read_bytes()
+        self.save_config(network='unrestricted')
+        with self.assertRaisesRegex(ValueError, 'Restricted gateway'):
+            self.requests.review('example', identifier)
+        self.save_config(network='allowlist')
+        # Changing the enrolled engine would invalidate the request identity.
+        # Exercise translation with the unsupported engine before admission.
+        legacy = dict(self.request, intent=self.route_request(5003)['changes'][0])
+        with self.assertRaisesRegex(ValueError, 'rootless Podman'):
+            settings_requests.translate(dict(self.config, engine='docker'), self.state, legacy)
+        with patch.object(settings_requests.host_platform, 'check_model_gateway', autospec=True) as check:
+            check.side_effect = ValueError('Upgrade passt for --map-host-loopback')
+            with self.assertRaisesRegex(ValueError, 'Upgrade passt'):
+                self.requests.review('example', identifier)
+            check.side_effect = None
+            review = self.requests.review('example', identifier)
+            check.side_effect = ValueError('Upgrade passt for --map-host-loopback')
+            with self.assertRaisesRegex(ValueError, 'Upgrade passt'):
+                self.requests.approve('example', review['review_id'])
+        self.assertEqual(self.store.get(self.instance)['state'], 'pending')
+        self.assertEqual((self.state / 'allowlist.txt').read_bytes(), original)
+
+    def test_legacy_destination_request_also_requires_a_mapping(self):
+        legacy = dict(self.request, intent=self.route_request(5003)['changes'][0])
+        with patch.object(settings_requests.host_platform, 'check_model_gateway', autospec=True):
+            review = self.requests.review('example', self.submit(legacy))
+        self.assertEqual(review['runtime_effect'], 'replace')
+        self.assertIn('5003', ' '.join(review['notes']))
+
     @contextmanager
     def busy_job(self):
         with (settings_jobs.directory(self.state) / 'job.lock').open('a+') as file:

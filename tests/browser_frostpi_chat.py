@@ -22,11 +22,11 @@ def chat_composer(page, editor, *, timeout=90000):
     deadline = time.monotonic() + timeout / 1000
     last_error = None
 
-    def visible(selector):
+    def visible(locate):
         nonlocal last_error
         for frame in page.frames[1:]:
             try:
-                control = frame.locator(selector)
+                control = locate(frame)
                 if control.count() and control.is_visible():
                     return control
             except Error as error:
@@ -34,10 +34,12 @@ def chat_composer(page, editor, *, timeout=90000):
         return None
 
     def composer():
-        return visible('[aria-label="Message Pi"]')
+        return visible(lambda frame: frame.get_by_label('Message Pi', exact=True))
 
     def onboarding():
-        return visible('.onboarding-actions button:has-text("New session")')
+        # The launcher shortens the visible label to “New” in a narrow sidebar.
+        return visible(lambda frame: frame.locator('.onboarding-view, .onboarding-actions').get_by_role(
+            'button', name='New session', exact=True))
 
     if composer() is None and onboarding() is None:
         editor.locator('.monaco-workbench').click(position={'x': 600, 'y': 400})

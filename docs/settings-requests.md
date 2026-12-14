@@ -57,8 +57,17 @@ review instead of automatically repeating the change.
 ## Available changes
 
 - **Allowed destinations:** adds exact DNS names and ports, preserving existing
-  destinations and website categories. With Unrestricted networking selected,
-  these destinations are already accessible and no rules change.
+  destinations and website categories. Unrestricted networking needs no rule
+  for ordinary internet destinations.
+- **Services on this computer** use `local-model.internal:<port>` in a destination
+  request. This address uses the Restricted workspace gateway. Review the port
+  carefully because it can reach a local service on your computer. Adding a new
+  port replaces the gateway and main agent sandbox and stops running tasks.
+  Project files, private home data and saved chats are kept. If the port is
+  already configured and only its rule is missing, the workspace keeps running.
+  If a rule exists without a gateway, request the same address again to enable it.
+  Factory checks the gateway mapping. The service itself must be running when
+  you connect.
 - **Web Search:** Pi uses the provider and search mode configured for this sandbox.
   If setup is missing, configure Web Search and review the request again. After
   the request to enable it is applied, start a new Pi or FrostPi chat to use the
