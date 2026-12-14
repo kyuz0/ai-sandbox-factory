@@ -1,8 +1,6 @@
 {
-  "checked_at": "2026-12-13T10:10:49.973260+00:00",
-  "source_commit": "67b648c497f8b2fabc0aa95bcfc5204b9ea9cce9",
-  "image_index_sha256": "33a96d2ff08d89515d67a9e87493330c3af77fe4b77c4d72fd8996da2186b9a1",
-  "candidate_run": "49099892382",
+  "checked_at": "2026-12-14T19:09:58.158201+00:00",
+  "candidate_run": "49368519664",
   "components": {
     "pi": {
       "current": "1.10.0",
@@ -43,17 +41,25 @@
     },
     "npm": {
       "current": "locked packages",
-      "available": "unchanged",
-      "changed": false,
-      "release_advisory": false,
-      "status": "current"
+      "available": [
+        "ai_sandbox_factory/containers/dev/compaction-recall/package.json: compatible dependency lock refreshed",
+        "ai_sandbox_factory/containers/dev/web-access/package.json: compatible dependency lock refreshed",
+        "ai_sandbox_factory/containers/inference/package.json: compatible dependency lock refreshed",
+        "@types/react: 19.3.3 \u2192 19.3.4",
+        "vite: 8.4.2 \u2192 8.4.3"
+      ],
+      "changed": true,
+      "release_advisory": true,
+      "status": "updated"
     },
     "python": {
       "current": "resolved document and AWS SDK packages",
-      "available": "unchanged",
-      "changed": false,
-      "release_advisory": false,
-      "status": "current"
+      "available": [
+        "ai_sandbox_factory/containers/dev/document-requirements"
+      ],
+      "changed": true,
+      "release_advisory": true,
+      "status": "updated"
     },
     "bases": {
       "current": "declared base tags",
@@ -63,13 +69,13 @@
     },
     "security": {
       "current": "b9524d8215c42c890a311d6a1b889468a0b038ce",
-      "available": "b9524d8215c42c890a311d6a1b889468a0b038ce",
-      "changed": false,
+      "available": "4d87edf8096c2edc751f62387995304a301469fd",
+      "changed": true,
       "checked_dependencies": {
         "@anthropic-ai/sandbox-runtime": "0.0.83",
         "@earendil-works/pi-ai": "1.10.0",
         "@earendil-works/pi-coding-agent": "1.10.0",
-        "@gotgenes/pi-permission-system": "51.1.1",
+        "@gotgenes/pi-permission-system": "52.0.0",
         "@earendil-works/pi-tui": "1.10.0",
         "jiti": "2.7.0",
         "pi-goal": "0.1.7",
@@ -89,7 +95,7 @@
           "sha256": "b14d917140deeee7c0696feb49a93699f1a4c745125d28e9dc8d8775ac7a5a45"
         }
       },
-      "status": "current"
+      "status": "updated"
     },
     "extensions": {
       "current": "reviewed extension sources",
@@ -97,7 +103,7 @@
       "changed": false,
       "checked_paths": {
         "pi-session-naming": {
-          "main": "99d3726cfb5a211983f29b7ba99bca2b227fe4dc",
+          "main": "57a48a4b2373682e8ab6f5a01332abaefe7752fb",
           "paths": [
             "LICENSE",
             "pi-packages/session-naming/config.ts",
@@ -123,7 +129,7 @@
         "PyYAML": "6.0.4",
         "keyring": "25.7.0",
         "starlette": "1.10.0",
-        "uvicorn": "0.56.0"
+        "uvicorn": "0.57.0"
       },
       "status": "current"
     },
@@ -140,5 +146,7 @@
       "release_advisory": false,
       "status": "current"
     }
-  }
+  },
+  "base_commit": "2db6eb817665c07940886893b855399a759f59a3",
+  "review_head": "e718e7255bd3d7dfdad17d9f53cf4791b8e36a78"
 }
