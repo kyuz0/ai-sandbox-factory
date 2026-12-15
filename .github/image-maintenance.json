@@ -1,16 +1,16 @@
 {
-  "checked_at": "2026-12-14T21:16:30.821992+00:00",
-  "candidate_run": "49441513653",
+  "checked_at": "2026-12-15T09:27:30.885829+00:00",
+  "candidate_run": "49506081569",
   "components": {
     "security": {
-      "current": "b9524d8215c42c890a311d6a1b889468a0b038ce",
-      "available": "4d87edf8096c2edc751f62387995304a301469fd",
+      "current": "4d87edf8096c2edc751f62387995304a301469fd",
+      "available": "db6b1f5a3691a2f5bb5feab5364ab8c4573f7277",
       "changed": true,
       "checked_dependencies": {
         "@anthropic-ai/sandbox-runtime": "0.0.83",
         "@earendil-works/pi-ai": "1.10.0",
         "@earendil-works/pi-coding-agent": "1.10.0",
-        "@gotgenes/pi-permission-system": "52.0.0",
+        "@gotgenes/pi-permission-system": "52.1.0",
         "@earendil-works/pi-tui": "1.10.0",
         "jiti": "2.7.0",
         "pi-goal": "0.1.7",
@@ -31,38 +31,9 @@
         }
       },
       "status": "updated"
-    },
-    "extensions": {
-      "current": "reviewed extension sources",
-      "available": [
-        "frostpi: 638b944439ec0d41e08ff93750b0420f7c38854a \u2192 62fd6d45eb3d8f59949d5edbd77562b7c9893a13"
-      ],
-      "changed": true,
-      "checked_paths": {
-        "pi-session-naming": {
-          "main": "57a48a4b2373682e8ab6f5a01332abaefe7752fb",
-          "paths": [
-            "LICENSE",
-            "pi-packages/session-naming/config.ts",
-            "pi-packages/session-naming/extensions/index.ts",
-            "pi-packages/session-naming/generator.ts"
-          ],
-          "content_changed": false
-        }
-      },
-      "status": "updated"
-    },
-    "python": {
-      "current": "resolved document and AWS SDK packages",
-      "available": [
-        "ai_sandbox_factory/containers/aws-access/client/requirements"
-      ],
-      "changed": true,
-      "release_advisory": false,
-      "status": "updated"
     }
   },
-  "base_commit": "2db6eb817665c07940886893b855399a759f59a3",
+  "base_commit": "92169ab0e7cefa2f32146398c7ac813d3ee131ea",
   "review_head": "",
-  "image_index_sha256": "bf42d27b790133ad0303a1bd37a172baa67aae5d10a2bf8be9a1485bcde14eb5"
+  "image_index_sha256": "3549694876e73c168a049f8c9ffa9d375785fb7ef0b9eb24766f198bdc1cfd33"
 }

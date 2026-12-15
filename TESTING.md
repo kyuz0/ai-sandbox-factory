@@ -11,7 +11,7 @@ From the checkout, install the package into a virtual environment:
 python3 -m venv .venv
 .venv/bin/pip install -e '.[test]'
 .venv/bin/python tests/check_button_heights.py --preflight
-.venv/bin/python -m unittest discover -s tests -p 'test_*.py'
+.venv/bin/python tests/check_button_heights.py
 npm ci --prefix ai_sandbox_factory/containers/inference --ignore-scripts
 node --test tests/test_knowledge_policy.mjs tests/test_provider_runtime.mjs tests/test_web_search_policy.mjs tests/test_inference_broker.mjs tests/test_editor_watch_fallback.cjs tests/test_sandbox_context.mjs tests/test_reviewed_actions.mjs
 ```
@@ -37,6 +37,25 @@ minimum and latest supported Python when changing test setup or the runner.
 Before pushing a release candidate, run the complete suite locally with
 `tests/check_button_heights.py` on both versions, using `--shard` if needed.
 Focused checks do not replace this final local run.
+
+## Choosing checks during development
+
+After preflight, pass the affected test modules to the geometry runner, for
+example `python tests/check_button_heights.py test_web_access test_tui`.
+Combine overlapping selections in one invocation. Use the full command above
+once the candidate inputs are ready, including any dependency updates.
+The geometry runner already runs unittest discovery.
+
+| Change | Focused checks |
+| --- | --- |
+| Website categories | `test_web_access`, affected terminal forms, installed browser selection and a restricted sandbox download |
+| Pi permission dependency | Permission and cancellation tests in Pi packages, affected image builds and the clients using those images |
+| Image publication records | Image source, maintenance, promotion and release tests against the emitted index |
+| Container job scheduling | `test_verification_reuse`, workflow lint and the moved commands with their target runner prerequisites |
+
+The eight CI groups partition one suite per Python version. If a group fails,
+rerun that group on unchanged inputs with `--shard GROUP 8`. Retain the other
+successful groups and check that all eight finished on the same source.
 
 ## GPU changes
 
@@ -131,7 +150,7 @@ under your home directory so Podman Machine can share them:
 ```sh
 export TMPDIR="$HOME/Projects/pi-sandbox-test-tmp"
 mkdir -p "$TMPDIR"
-.venv/bin/python -m unittest discover -s tests -p 'test_*.py'
+.venv/bin/python tests/check_button_heights.py
 ```
 
 Workstation defaults and reusable Web Search keys share one save owner:
@@ -640,6 +659,11 @@ reply recovered as one native write. The native suite also rejects changed model
 preferences before writing and restores immutable snapshots without re-exporting.
 
 ### Reusing merged PR verification
+
+The prebuilt image job runs profile rollback, service data recovery and
+editor replacement after image acquisition. This lets the editor build reuse
+local image layers while the fresh sandbox job tests the browser and installed
+CLI. Find the three recovery logs in the `prebuilt-images` artifact.
 
 The two long container jobs can carry their original PR result onto an ordinary
 `main` merge. Their setup and Docker Hub sign-in still run. Reuse requires the
