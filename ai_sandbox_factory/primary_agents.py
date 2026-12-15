@@ -20,7 +20,8 @@ PRIMARY_HOSTS = {**sandbox_advisors.HOSTS,
 
 
 def enabled(config):
-    return agent(config) != 'pi'
+    from .primary_workspace import uses_inference
+    return not uses_inference(agent(config))
 
 
 def network_rules(selected):
@@ -413,7 +414,7 @@ def login(config, state):
 def copy_host(config, state):
     from . import sandbox as core
     selected = agent(config)
-    if selected == 'pi':
+    if selected in ('pi', 'hermes'):
         raise ValueError('Choose Codex, Claude or Antigravity to copy a host sign-in')
     if host_platform.is_mac() and selected == 'agy':
         raise ValueError('This host stores the Antigravity sign-in in its keychain. Choose Sign in instead.')

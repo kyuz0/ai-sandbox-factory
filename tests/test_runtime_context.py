@@ -38,6 +38,24 @@ class SandboxContextTests(unittest.TestCase):
                         self.assertEqual(phrase in guide, inner, phrase)
                     self.assertEqual('xvfb-run -a' in guide, inner and mode != 'off')
 
+    def test_hermes_turn_uses_the_saved_profile_and_available_tools(self):
+        import runpy
+        config = {**self.config, 'primary_agent': 'hermes', 'profile': sandbox.load_profile('base')}
+        write_json(self.state / 'config.json', config)
+        runtime_context.publish_saved(self.state)
+        plugin = runpy.run_path(str(sandbox.ROOT / 'containers/hermes/factory/__init__.py'))
+        hook = plugin['context']
+        hook.__globals__['RUNTIME'] = self.path.parent
+        for mode, label in [('allowlist', 'Restricted'), ('unrestricted', 'Unrestricted')]:
+            write_json(self.state / 'config.json', {**config, 'network': mode})
+            runtime_context.publish_saved(self.state)
+            text = hook()['context']
+            self.assertIn('Network: ' + label, text)
+            self.assertIn('workspace_shell', text)
+            self.assertIn((sandbox.ROOT / 'profiles/base/profile.md').read_text().strip(), text)
+            self.assertNotIn('bash_escalate', text)
+            self.assertNotIn('Goal tracking', self.read()['values'])
+
     def test_all_agents_expect_update_notices_and_can_request_settings_changes(self):
         header = 'Sandbox update: current Factory settings.'
         for agent in ('pi', 'codex', 'claude', 'agy'):

@@ -234,6 +234,7 @@ class Shell:
                 'controls': controls,
                 'settings_request': await asyncio.to_thread(self.request_service.request_status, config, self.state),
                 'editor': editor['url'] if editor else None,
+                'hermes': bool(editor and editor.get('hermes')),
                 # The process token also authorizes local control; expose only
                 # its digest so the browser can recognize a same-URL restart.
                 'editor_revision': hashlib.sha256(editor['token'].encode()).hexdigest() if editor and editor.get('token') else None,
@@ -326,6 +327,11 @@ class Shell:
             return {'token': self.bearer}
         if target == '/state' and body == {}:
             return await self.snapshot()
+        if target == '/hermes-launch' and set(body) == {'revision'}:
+            editor = await asyncio.to_thread(browser_editor.runtime, self.state)
+            if not editor or body['revision'] != hashlib.sha256(editor['token'].encode()).hexdigest():
+                raise ValueError('Hermes restarted. Reopen the sandbox.')
+            return {'url': await asyncio.to_thread(browser_editor.hermes_launch, editor)}
         if target == '/voice-models':
             from . import voice_input
             from .containers.dev.shared import request_contract as contract

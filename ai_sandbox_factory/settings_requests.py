@@ -148,7 +148,7 @@ def translate(config, state, request):
         return _destinations(config, state, intent)
     enabled = intent['enabled']
     agent = primary_workspace.agent(config)
-    if agent == 'pi':
+    if primary_workspace.uses_inference(agent):
         search = selected['web_access']
         if enabled and not web_access.active({**search, 'enabled': True}):
             raise SetupNeeded('Web Search has no ready provider for this sandbox. Configure Web Search in Settings, then review this request again.')

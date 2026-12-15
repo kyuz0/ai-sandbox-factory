@@ -36,6 +36,16 @@ class ContainerBaseTests(unittest.TestCase):
                     self.assertIn('COPY --from=native-codex /usr/local/bin/factory-agent /usr/local/bin/factory-codex',
                                   dockerfile.read_text())
                     continue
+                if image.startswith('docker.io/nousresearch/hermes-agent@'):
+                    # Only the vendor application is copied into the Factory workspace.
+                    self.assertEqual(relative, Path('containers/hermes/Dockerfile'))
+                    self.assertRegex(line, r'^FROM docker\.io/nousresearch/hermes-agent@sha256:[0-9a-f]{64} AS upstream$')
+                    source = dockerfile.read_text().splitlines()
+                    self.assertEqual([s for s in source if s.upper().startswith('FROM ')],
+                                     [line, 'FROM ${BASE_IMAGE}'])
+                    self.assertEqual([s for s in source if '--from=upstream' in s],
+                                     ['COPY --from=upstream /opt/hermes /opt/hermes'])
+                    continue
                 if image.startswith('docker.io/amazon/aws-cli:'):
                     # Vendor tooling is copied into our own Debian runtime.
                     self.assertIn(' AS awscli', line)

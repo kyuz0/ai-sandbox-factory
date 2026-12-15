@@ -117,9 +117,11 @@ def _controls(values, baseline, *, source_has_keys=(), form_values=None):
         draft['_source_has_search_keys'] = source_has_keys
     else:
         draft = operations.preset(values['profile'], baseline, profile.get('defaults'))
-        if agent != 'pi':
+        if not primary_workspace.uses_inference(agent):
             draft['options'] = options({key: draft['options'][key] for key in ('git_identity', 'website_groups')})
     draft['primary_agent'] = agent
+    if agent == 'hermes':
+        draft['options']['web_access'] = web_access.hermes_settings(draft['options']['web_access'])
     draft['local_model_ports'] = values.get('local_model_ports', draft.get('local_model_ports')) or None
     draft['editor'] = {**draft.get('editor', {}), 'mode': values.get('editor', 'browser')}
     records = baseline.get('model_providers', [])
@@ -250,6 +252,8 @@ def compile_draft(application, values, sections=(), entered=None, *, for_cleanup
     workspace, pending = creation_workspace.requested(values.get('workspace'), mkdir=values.get('mkdir', False))
     values['workspace'] = workspace
     source = values.get('source', '')
+    if primary_workspace.agent(values) == 'hermes':
+        values['primary_auth'] = 'login'
     if values.get('primary_auth') == 'copy' and not primary_workspace.can_copy_sign_in(primary_workspace.agent(values)):
         raise ValueError('Choose a separate sign-in for this coding agent on this computer.')
     entered = private_keys({} if entered is None else entered)
@@ -270,7 +274,7 @@ def compile_draft(application, values, sections=(), entered=None, *, for_cleanup
             target_agent = values.get('primary_agent') or primary_workspace.agent(draft)
             if target_agent != primary_workspace.agent(draft):
                 draft = operations.copy_for_agent(draft, target_agent)
-            draft['local_model_ports'] = (values.get('local_model_ports') or None) if target_agent == 'pi' else None
+            draft['local_model_ports'] = (values.get('local_model_ports') or None) if primary_workspace.uses_inference(target_agent) else None
             draft['_reuse_instance'] = instance
             draft['_reuse_state_revision'] = values['source_revision']
     else:
@@ -286,7 +290,7 @@ def compile_draft(application, values, sections=(), entered=None, *, for_cleanup
         # These displayed fields are normalized below. Suppress inherited paths
         # and generated rules before the CLI compiler validates its first draft.
         initial.update(env_file='', pi_config='', local_model_ports=None, allowlist='')
-        if primary_workspace.agent(initial) == 'pi':
+        if primary_workspace.uses_inference(primary_workspace.agent(initial)):
             from . import voice_input
             initial['local_model_ports'] = values.get('local_model_ports') or None
             ports = sandbox.local_model_ports(initial['local_model_ports']) if initial['local_model_ports'] else []
@@ -323,7 +327,13 @@ def compile_draft(application, values, sections=(), entered=None, *, for_cleanup
         current = draft.get('system_prompt') if source else defaults.get('system_prompt')
         draft['system_prompt'] = prompt_controls.resolve({key: values[key] for key in prompt_controls.FIELDS if key in values}, current)
     draft['options'] = options(draft.get('options'))
-    draft['options']['browser'] = values.get('browser', draft['options']['browser'])
+    if primary_workspace.agent(draft) == 'hermes':
+        draft['options']['browser'] = False
+        draft['options']['web_access'] = web_access.hermes_settings(draft['options']['web_access'])
+        draft['editor']['allow_uploads'] = False
+        draft['primary_auth'] = 'login'
+    else:
+        draft['options']['browser'] = values.get('browser', draft['options']['browser'])
     profile = sandbox.load_profile(draft['profile'])
     previous_providers = draft.get('model_providers', [])
     previous_providers = previous_providers if isinstance(previous_providers, list) else []
@@ -366,7 +376,7 @@ def compile_draft(application, values, sections=(), entered=None, *, for_cleanup
         from . import manager_library
         manager_library.safe_values({'source': draft['skill_repo']})
     draft['model_providers'] = providers
-    if draft.get('local_model_ports') and primary_workspace.agent(draft) == 'pi':
+    if draft.get('local_model_ports') and primary_workspace.uses_inference(primary_workspace.agent(draft)):
         draft['model_providers'] = {**providers, 'local': {}}
     if draft['network'] == 'allowlist':
         from . import voice_input
@@ -424,11 +434,11 @@ def review_groups(draft, profile):
         groups.append({'label': label, 'rows': [{'label': key, 'value': str(value)} for key, value in rows]})
     agent = primary_workspace.agent(draft)
     add('Sandbox', [('Name', draft['name']), ('Coding agent', primary_workspace.AGENTS[agent])])
-    if agent != 'pi':
+    if not primary_workspace.uses_inference(agent):
         add(settings_catalog.categories(agent)['primary-sign-in'].label,
             [('Host sign-in', 'Copy the host sign-in into this sandbox’s private service' if draft.get('primary_auth') == 'copy' else 'Sign in separately')])
     add(settings_catalog.CATEGORIES['editor-settings'].label, [('Editor', editor_settings.modes(agent)[draft['editor']['mode']]),
-        ('Browser file uploads', 'On' if draft['editor']['allow_uploads'] else 'Off')])
+        *([] if agent == 'hermes' else [('Browser file uploads', 'On' if draft['editor']['allow_uploads'] else 'Off')])])
     add(settings_catalog.CATEGORIES['folders'].label, [('Workspace', draft['workspace']),
         ('Starting folder', draft.get('working_directory', '.')),
         ('Additional folders', '\n'.join(f'{row["name"]}: {row["source"]} ({"read-only" if row.get("read_only", True) else "read and write"})' for row in draft.get('extra_folders', [])) or 'None')])
@@ -447,7 +457,7 @@ def review_groups(draft, profile):
           if draft['network'] == 'allowlist' else []),
         ('Web Search', 'On' if search['enabled'] else 'Off'), ('Search mode', search['mode']),
         ('Search providers', ', '.join(web_access.SERVICES[key][0] for key in web_access.active(search)) or 'None')])
-    add(settings_catalog.categories(agent)['approval-settings' if agent == 'pi' else 'primary-approvals'].label, [(settings_catalog.CONTROL_LABELS[key],
+    add(settings_catalog.CATEGORIES['approval-settings'].label if primary_workspace.uses_inference(agent) else settings_catalog.categories(agent)['primary-approvals'].label, [(settings_catalog.CONTROL_LABELS[key],
         'On' if selected[key] is True else 'Off' if selected[key] is False else selected[key])
         for key in ('approval', 'inner_sandbox', 'protect_credentials', 'protect_browser_credentials', 'native_approval')])
     add(settings_catalog.CATEGORIES['agent-tools'].label, [(settings_catalog.CONTROL_LABELS[key], 'On' if selected[key] else 'Off')
@@ -488,7 +498,7 @@ def review_groups(draft, profile):
     network_group['rows'].append({'label': 'Search provider settings', 'value': '\n'.join(
         f'{web_access.SERVICES[name][0]}: {row["endpoint"] or "Default endpoint"}; {row["model"] or "Automatic model"}; '
         + ('saved API key selected' if row['has_key'] else 'no saved API key') for name, row in search['providers'].items()) or 'None'})
-    if agent != 'pi':
+    if not primary_workspace.uses_inference(agent):
         native_search = primary_workspace.WEB_SEARCH_OPTIONS[agent]
         shared_network = ('Network', 'Additional destinations', 'Website categories', REVIEW_OPTIONS['network-settings'][native_search])
         network_group['rows'] = [row for row in network_group['rows'] if row['label'] in shared_network]
@@ -499,6 +509,10 @@ def review_groups(draft, profile):
         native_approvals['rows'] = [{'label':settings_catalog.CONTROL_LABELS['native_approval'], 'value':display(selected['native_approval'])}]
         available = {category.label for category in settings_catalog.categories(agent).values()}
         groups = [group for group in groups if group['label'] in available or group['label'] == 'Sandbox']
+    if agent == 'hermes':
+        available = {category.label for category in settings_catalog.categories(agent).values()}
+        groups = [group for group in groups if group['label'] in available or group['label'] == 'Sandbox']
+        network_group['rows'].append({'label': 'Read pages through Exa', 'value': display(search['enabled'] and selected['hermes_read_pages'])})
     order = {category.label: index for index, category in enumerate(settings_catalog.categories(primary_workspace.agent(draft)).values())}
     return sorted(groups, key=lambda group: -1 if group['label'] == 'Sandbox' else order.get(group['label'], len(order)))
 

@@ -15,7 +15,7 @@ ACTIONS = {'select': 'Select default chat model', 'approval': 'Select approval m
 
 
 def sources(config):
-    if primary_workspace.agent(config) != 'pi':
+    if not primary_workspace.uses_inference(primary_workspace.agent(config)):
         raise ValueError('Factory model selection applies to Pi sandboxes. Use the selected coding agent’s model controls for this sandbox.')
     result = []
     if config.get('local_model_ports'):

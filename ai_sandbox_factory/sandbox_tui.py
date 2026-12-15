@@ -36,7 +36,7 @@ from .advisors_ui import AdvisorChoices
 from .editor_ui import EditorFields, EditorScreen, OpenWith
 from .settings_catalog import (
     ADVISORS_LABEL, ADVISORS_PATH, CATEGORIES, CONTROL_LABELS, EDIT_FORMS, Category, network_mode_label,
-    PRIMARY_CATEGORIES, primary_categories,
+    PRIMARY_CATEGORIES, primary_categories, categories as agent_categories,
     HOSTED_PROVIDERS_LABEL, INSTALL_SYSTEM_PACKAGES, LOCAL_MODELS_LABEL,
     MODEL_PROVIDERS_PATH, NETWORK_LABEL, NETWORK_MODE_LABEL,
     NO_SYSTEM_PROMPT_ADD_ON, PROVIDER_PLUGINS_LABEL, SYSTEM_PROMPT_LABEL, SYSTEM_PROMPT_LIBRARY_LABEL, WEB_SEARCH_LABEL,
@@ -58,7 +58,7 @@ from .aws_ui import AWSAccessDialog, AWSProfileChoices, AWSProfilePicker
 from .document_search_ui import CUSTOM, DocumentSearchDialog, DocumentSearchHelp, search_description, search_summary
 from . import embedding_models
 from . import sandbox_skills
-from .primary_workspace import AGENTS as PRIMARY_AGENTS, DEFAULT_AUTH, WEB_SEARCH_OPTIONS, agent as coding_agent
+from .primary_workspace import AGENTS as PRIMARY_AGENTS, DEFAULT_AUTH, WEB_SEARCH_OPTIONS, agent as coding_agent, uses_inference
 from .skills_ui import SkillLibrary, SkillSelection, saved_skills_summary
 from .prompt_ui import PromptChoice, PromptLibrary, SandboxPromptScreen
 from .reviewer_ui import ReviewerFields
@@ -105,7 +105,7 @@ def can_copy_primary_sign_in(agent):
 
 
 def settings_client(config, state):
-    return editor_settings.load(state)['mode'] if coding_agent(config) == 'pi' else None
+    return editor_settings.load(state)['mode'] if uses_inference(coding_agent(config)) else None
 
 
 from .operations import (
@@ -1155,7 +1155,7 @@ class MoreActions(ChoiceMenu[Optional[str]]):
             self.pages = {}
             self.page = None
             return
-        native = coding_agent(record.get('config', {})) != 'pi'
+        native = not uses_inference(coding_agent(record.get('config', {})))
         use_saved_profile = saved_profile_only(record.get('config', {}))
         opening = [('Open', 'open'), ('Open with…', 'launch-with'), ('Settings', 'settings'),
                    ('Export settings…', 'export-settings'), (cli_recipes.LABEL, 'cli-commands')]
@@ -1446,14 +1446,16 @@ class SettingsMenu(ChoiceMenu[Optional[str]]):
         self.sandbox_name = name
         agent = coding_agent(config)
         self.actions = ([(profile_edit.PROFILE_LABEL, 'profile-information'),
-                         *((category.label, action) for action, category in primary_categories(agent).items())]
+                         *((category.label, action) for action, category in agent_categories(agent).items())]
                         if agent != 'pi' else self.ACTIONS)
+        if agent == 'hermes':
+            self.actions.append(('Connect Telegram, Slack or Discord…', 'hermes-chat'))
         self.set_class(agent != 'pi', 'native-settings-menu')
         self.summaries = {'editor-settings': editor_settings.modes(agent)[editor_mode], 'connectors': connector_summary(config, state)}
         if request_status and (request_status.get('id') or request_status.get('attention')):
             self.actions = [('Settings request', 'settings-request'), *self.actions]
             self.summaries['settings-request'] = request_status.get('status_label', 'Review needed')
-        if agent != 'pi':
+        if not uses_inference(agent):
             self.summaries['primary-sign-in'] = PRIMARY_AGENTS[agent]
             self.summaries['primary-approvals'] = ('Ask for approval' if options(config.get('options'))['native_approval'] == 'manual'
                 else {'codex': 'Approve for me', 'claude': 'Auto', 'agy': 'Allow configured tools'}[agent])
@@ -1471,7 +1473,7 @@ class SettingsMenu(ChoiceMenu[Optional[str]]):
                 return
             self.summaries.update({
                 'network-settings': (network_search_summary(network, selected[WEB_SEARCH_OPTIONS[agent]]) if agent in WEB_SEARCH_OPTIONS else
-                                     network_mode_label(network) if agent != 'pi' else
+                                     network_mode_label(network) if not uses_inference(agent) else
                                      network_search_summary(network, selected['web_access']['enabled'])),
                 'approval-settings': approval_mode_summary(selected['approval'], selected['inner_sandbox']),
                 'agent-tools': pi_features_summary(config.get('subagents', False), selected),
@@ -2600,7 +2602,7 @@ class CreateFromSandbox(EntryDialog):
         self.query_one('#copy-share-profile', Checkbox).value = False
         checkbox = self.query_one('#copy-keys', Checkbox)
         checkbox.value = False
-        native = coding_agent(record.get('config', {})) != 'pi'
+        native = not uses_inference(coding_agent(record.get('config', {})))
         checkbox.display = not native and has_web_search_keys(record.get('config', {}))
         self.query_one('#copy-credentials').display = checkbox.display
         checkbox.disabled = native or record['dev'] != 'running'
@@ -2901,6 +2903,9 @@ class NewSandbox(Screen):
                                  editor={'mode': editor_settings.default_for_agent(agent, draft['engine'])})
                     draft['options'] = options({'git_identity': draft['options']['git_identity'],
                                                 'website_groups': draft['options']['website_groups']})
+                if agent == 'hermes':
+                    draft['primary_auth'] = 'login'
+                    draft['options']['browser'] = False
                 draft.update({k: v for k, v in self.connector_draft.items() if k != 'git_identity'})
                 if 'git_identity' in self.connector_draft:
                     draft['options']['git_identity'] = self.connector_draft['git_identity']
@@ -3023,7 +3028,7 @@ class SettingsForm(Screen):
         self.setting = setting
         self.set_class(setting == 'resources' or defaults, 'bounded-form')
         self.primary = coding_agent(draft)
-        self.native = self.primary != 'pi'
+        self.native = not uses_inference(self.primary)
         self.categories = primary_categories(self.primary) if self.native else CATEGORIES
         if self.native:
             self.AUTO_FOCUS = '#' + self.categories[setting].focus if setting else '#primary-auth'
@@ -3360,7 +3365,7 @@ class SettingsForm(Screen):
     def compose_voice_input(self, category, value, selected):
         from . import voice_input
         with Collapsible(title=voice_input.title(selected), collapsed=True, id=category.section, classes='spaced-form-fields'):
-            yield Checkbox('Enable voice input in FrostPi', value=selected['voice_input'], id='voice-enabled')
+            yield Checkbox('Enable voice input in Hermes' if self.primary == 'hermes' else 'Enable voice input in FrostPi', value=selected['voice_input'], id='voice-enabled')
             from .voice_input_ui import VoiceInputFields
             yield VoiceInputFields(selected)
 
@@ -3399,7 +3404,13 @@ class SettingsForm(Screen):
         with Collapsible(title=category.label, collapsed=True, id=category.section, classes='spaced-form-fields'):
             with Collapsible(title=NETWORK_LABEL, collapsed=True, id='network-section'):
                 yield from self.compose_network_fields(value, selected)
-            yield WebAccessForm(selected['web_access'], self.defaults_mode)
+            if self.primary == 'hermes':
+                with Vertical(classes='setting'):
+                    yield Checkbox('Search with Exa', value=selected['web_access']['enabled'], id='web-enabled')
+                    yield Checkbox('Read pages through Exa', value=selected['hermes_read_pages'], id='hermes-read-pages')
+                    yield Static('Exa receives your searches and any page URLs you ask it to read.', classes='setting-help')
+            else:
+                yield WebAccessForm(selected['web_access'], self.defaults_mode)
 
     def compose_network_fields(self, value, selected):
         from . import settings_catalog
@@ -3546,7 +3557,7 @@ class SettingsForm(Screen):
                 yield Label('Credentials environment file · optional path')
                 yield PathField('env-file', value.get('env_file') or '', title='Choose environment file', mode='file')
             if not self.native:
-                with Vertical(classes='setting'):
+                with Vertical(classes='setting', id='pi-seed-setting'):
                     yield Label('Seed Pi agent directory · optional, fresh configuration by default')
                     yield PathField('pi-config', value.get('pi_config') or '', title='Choose Pi agent folder', disabled=self.editing)
             if not self.defaults_mode:
@@ -3595,6 +3606,13 @@ class SettingsForm(Screen):
             if self.setting in (None, 'network-settings'):
                 self.network_changed()
             return
+        if self.primary == 'hermes':
+            for key, category in CATEGORIES.items():
+                if key not in agent_categories(self.primary):
+                    for widget in self.query('#' + category.section):
+                        widget.display = False
+            for widget in self.query('#pi-seed-setting'):
+                widget.display = False
         self.approval_summary()
         self.network_changed()
         self.local_models_changed()
@@ -3775,6 +3793,8 @@ class SettingsForm(Screen):
             self.query_one('#network-rules-setting').display = mode == 'allowlist'
             return
         search = self.query_one('#web-enabled', Checkbox).value
+        if self.primary == 'hermes':
+            self.query_one('#hermes-read-pages').display = search
         category = CATEGORIES['network-settings']
         self.query_one('#' + category.section, Collapsible).title = (
             category.label + ' · ' + network_search_summary(mode, search))
@@ -3950,7 +3970,10 @@ class SettingsForm(Screen):
             from .repository_ui import GitIdentityFields
             selected['git_identity'] = self.query_one(GitIdentityFields).collect()
         key = {}
-        if self.setting in (None, 'network-settings'):
+        if self.primary == 'hermes':
+            selected['web_access'] = web_access.settings({'enabled': check('web-enabled')})
+            selected['hermes_read_pages'] = check('hermes-read-pages')
+        elif self.setting in (None, 'network-settings'):
             web_search = self.query_one(WebAccessForm)
             if self.setting is None or web_search.has_changes(selected['web_access']):
                 selected['web_access'], key = web_search.collect()
@@ -4048,6 +4071,8 @@ class SettingsForm(Screen):
                 return ('reviewer', fields.selected) if fields.selected != previous['approval_model'] else ('none', {})
         if self.setting == 'network-settings':
             mode = self.query_one('#network', Select).value
+            if self.primary == 'hermes':
+                return None
             if mode == self.draft['network'] and (self.native or not self.query_one(WebAccessForm).has_changes(previous['web_access'])):
                 if mode == 'allowlist' and (self.primary not in WEB_SEARCH_OPTIONS or self.network_rules_changed()):
                     text = self.query_one('#allowlist', TextArea).text
@@ -5510,7 +5535,7 @@ class Cockpit(App):
         mode = (draft.get('editor', editor_settings.DEFAULTS) if creating else
                 editor_settings.load(self.state_root / name))['mode']
         open_requested = draft.get('open_editor')
-        login = creating and draft.get('primary_auth') == 'login' and agent != 'pi' and mode != 'pi'
+        login = creating and draft.get('primary_auth') == 'login' and not uses_inference(agent) and mode != 'pi'
         providers = tuple(draft.get('_provider_credential_choices', {}))
         hosted = bool(draft.get('_hosted_changes'))
         approval = options(draft.get('options'))
@@ -5747,7 +5772,7 @@ class Cockpit(App):
         if record.get('creation') and action not in ('more', 'alerts', 'delete'):
             self.push_screen(SandboxAlerts(record, on_choice=lambda choice: self.perform(choice, record=record)))
             return
-        native = coding_agent(config) != 'pi'
+        native = not uses_inference(coding_agent(config))
         if action in ('container-updates', 'updates'):
             self.push_screen(ContainerUpdates(record))
         elif action == 'cli-commands':
@@ -5755,6 +5780,8 @@ class Cockpit(App):
             self.push_screen(CLICommands(loader=lambda: self.service.cli_recipe(name, existing_names=names)))
         elif action == 'export-settings':
             self.push_screen(SettingsTransfer(name))
+        elif action == 'hermes-chat' and coding_agent(config) == 'hermes':
+            self.interactive('hermes-chat', name)
         elif action == 'primary-sign-in' and native:
             self.push_screen(PrimarySignIn(record))
         elif action == 'launch-with':
@@ -5971,8 +5998,10 @@ class Cockpit(App):
             self.show_job(self.upgrade_job)
             return
         with self.suspend():
-            if command in ('pi', 'open', 'primary-login'):
+            if command in ('pi', 'open', 'primary-login', 'hermes-chat'):
                 result = subprocess.run(self.service.command(command, name), check=False)
+                if command == 'hermes-chat' and result.returncode not in (0, 130):
+                    input('Press Enter to return to Factory.')
             else:
                 result = subprocess.run(self.service.command('up', name), check=False)
                 if result.returncode == 0:

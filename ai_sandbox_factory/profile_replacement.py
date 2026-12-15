@@ -21,7 +21,7 @@ def runtime_names(config):
     names.update((sandbox_ssh.names(config)[0], inference.names(config)[0], aws_access.worker_name(config)))
     names.add(repository_access.names(config)[0])
     names.update(connectors.worker_name(config, identifier) for identifier in config.get('connector_ids', []))
-    if primary_workspace.agent(config) != 'pi':
+    if not primary_workspace.uses_inference(primary_workspace.agent(config)):
         names.update(primary_agents.resources(config)['container'])
     return names
 

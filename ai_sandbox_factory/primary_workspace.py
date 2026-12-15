@@ -13,6 +13,7 @@ from .sandbox_options import options
 
 AGENTS = {
     'pi': 'Pi',
+    'hermes': 'Hermes',
     'codex': 'Codex',
     'claude': 'Claude Code',
     'agy': 'Antigravity',
@@ -24,11 +25,18 @@ WEB_SEARCH_OPTIONS = {'codex': 'codex_web_search', 'claude': 'claude_web_search'
 def agent(config):
     value = config.get('primary_agent', 'pi')
     if not isinstance(value, str) or value not in AGENTS:
-        raise ValueError('Choose Pi, Codex, Claude Code, or Antigravity.')
+        raise ValueError('Choose Pi, Hermes, Codex, Claude Code, or Antigravity.')
     return value
 
 
+def uses_inference(agent):
+    # These clients run in the workspace and share Factory's model catalogue.
+    return agent in ('pi', 'hermes')
+
+
 def can_copy_sign_in(agent):
+    if agent == 'hermes':
+        return False
     from . import host_platform
     return not (host_platform.is_mac() and agent in ('claude', 'agy'))
 
@@ -54,7 +62,7 @@ def validate_mounts(config, state_root):
     protected = [
         state_root, os.environ.get('CODEX_HOME', home / '.codex'),
         os.environ.get('CLAUDE_CONFIG_DIR', home / '.claude'),
-        home / '.gemini', home / '.local/share/keyrings',
+        home / '.hermes', home / '.gemini', home / '.local/share/keyrings',
     ]
     paths = [config['workspace'], *(row['source'] for row in config.get('extra_folders', []))]
     env_file = config.get('env_file')

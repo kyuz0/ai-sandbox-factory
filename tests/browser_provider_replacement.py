@@ -34,6 +34,9 @@ def private_install(output, local):
                                   ignore=shutil.ignore_patterns('__pycache__', 'node_modules', 'web_ui'))
         recipe = package / 'profiles/base/Dockerfile'
         recipe.write_text(recipe.read_text().replace('COPY --chmod=0644 ', 'COPY '))
+        # Reproduce the same historic profile manifest as the pre-chmod image.
+        manifest = recipe.with_name('profile.json')
+        manifest.write_text(manifest.read_text().replace('"hermes", ', ''))
         for folder in ('profiles/base', 'providers', 'containers/dev'):
             for path in (package / folder).rglob('*'):
                 path.chmod(0o700 if path.is_dir() or path.stat().st_mode & 0o111 else 0o600)

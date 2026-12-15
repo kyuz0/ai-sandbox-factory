@@ -24,6 +24,13 @@ def field(key, label, kind='text', value='', **extra):
 def web_search(config):
     value = options(config.get('options'))['web_access']
     children, available = [], []
+    if config.get('primary_agent') == 'hermes':
+        pages = options(config.get('options'))['hermes_read_pages']
+        return dict(id='web-search', label='Web Search', status='On' if value['enabled'] else 'Off',
+                    settings_revision=revision([value, pages]), fields=[
+                        field('enabled', 'Search with Exa', 'checkbox', value['enabled']),
+                        field('hermes_read_pages', 'Read pages through Exa', 'checkbox', pages, depends='enabled')],
+                    help='Exa receives your searches and, if enabled, the page URLs. Direct browsing still follows your network rules.')
     for name, (label, _, _) in web_access.SERVICES.items():
         saved = value['providers'].get(name)
         row = saved or web_access.provider_settings(name, {})
@@ -62,6 +69,20 @@ def web_search(config):
 def prepare_search(config, section, values):
     value = copy.deepcopy(options(config.get('options'))['web_access'])
     values = dict(values)
+    if config.get('primary_agent') == 'hermes':
+        selected = options(config.get('options'))
+        if section != 'web-search' or values.pop('settings_revision', None) != revision([value, selected['hermes_read_pages']]):
+            raise ValueError('Reopen Web Search to review the current settings.')
+        if values.keys() - {'enabled', 'hermes_read_pages'} or any(type(v) is not bool for v in values.values()):
+            raise ValueError('Choose whether to search and read pages with Exa.')
+        summary = []
+        for k, label in [('enabled', 'Search with Exa'), ('hermes_read_pages', 'Read pages through Exa')]:
+            source = selected['web_access'] if k == 'enabled' else selected
+            if k in values and source[k] != values[k]:
+                summary.append(dict(label=label, type='checkbox', before=source[k], after=values[k]))
+                source[k] = values[k]
+        return dict(operation='update', title='Web Search', changes={'options': selected} if summary else {},
+                    web_keys={}, clear_keys=[], summary=summary, completion='Reopen Hermes to use the new tools.')
     if values.pop('settings_revision', None) != revision(value):
         raise ValueError('Web Search changed while this form was open. Discard edits and review its current settings.')
     keys, clear_keys, summary = {}, [], []

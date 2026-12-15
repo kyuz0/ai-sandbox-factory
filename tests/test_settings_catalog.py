@@ -10,9 +10,9 @@ class SharedCategories(unittest.TestCase):
     def test_catalog_has_unique_known_orders_and_actual_category_fields(self):
         path = Path(settings_catalog.__file__).parent / 'browser_assets/settings-categories.json'
         value = json.loads(path.read_text())
-        self.assertEqual(set(value), {'categories', 'pi', 'native', 'native_overrides'})
+        self.assertEqual(set(value), {'categories', 'pi', 'hermes', 'native', 'native_overrides'})
         self.assertEqual(set(value['categories']), set(value['pi']) | set(value['native']))
-        for order in ('pi', 'native'):
+        for order in ('pi', 'hermes', 'native'):
             self.assertEqual(len(value[order]), len(set(value[order])))
         for key, row in value['categories'].items():
             with self.subTest(category=key):
@@ -34,6 +34,10 @@ class SharedCategories(unittest.TestCase):
             actual = settings_catalog.categories(agent)
             if agent == 'pi':
                 self.assertIs(actual, settings_catalog.CATEGORIES)
+                continue
+            if agent == 'hermes':
+                self.assertEqual(list(actual), ['models', 'editor-settings', 'folders', 'network-settings',
+                                                'system-prompt', 'connectors', 'resources'])
                 continue
             expected = [key for key in settings_catalog.PRIMARY_CATEGORIES
                         if key != 'editor-settings' or len(editor_settings.modes(agent)) > 1]

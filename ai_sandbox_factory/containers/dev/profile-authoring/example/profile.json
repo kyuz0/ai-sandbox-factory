@@ -4,6 +4,7 @@
   "description": "Developer + two PostgreSQL hosts",
   "agents": [
     "pi",
+    "hermes",
     "codex",
     "claude",
     "agy"

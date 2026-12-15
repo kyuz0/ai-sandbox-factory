@@ -277,6 +277,14 @@ def self_update(args):
 
 
 def register(sub):
+    from . import hermes_chat
+    chat = sub.add_parser('hermes-chat', help='Connect a running Hermes sandbox to a private chat bot')
+    chat.set_defaults(cli_handler=hermes_chat.run)
+    chat.add_argument('name')
+    chat.add_argument('platform', nargs='?', choices=('telegram', 'slack', 'discord'))
+    chat.add_argument('--sender', help='Only accept this user ID')
+    chat.add_argument('--channel', help='Slack or Discord channel ID')
+    chat.add_argument('--team', help='Slack workspace or Discord server ID')
     gpu = sub.add_parser('gpu', help='List local GPU identifiers and setup guidance').add_subparsers(dest='action', required=True)
     p = gpu.add_parser('list')
     p.add_argument('--json', action='store_true')

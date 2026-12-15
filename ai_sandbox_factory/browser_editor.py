@@ -108,7 +108,7 @@ def ensure_installation(container, cache, archive=None, arch='x86_64'):
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def validate_head(head, host, scheme="http", *, embedded_navigation=False, toolbar_origin='', public_document_navigation=False):
+def validate_head(head, host, scheme="http", *, embedded_navigation=False, toolbar_origin='', public_document_navigation=False, hermes=False):
     """Validate browser origin and authority before creating the fixed connector."""
     if len(head) > 16384:
         raise ValueError('Headers too large')
@@ -137,7 +137,7 @@ def validate_head(head, host, scheme="http", *, embedded_navigation=False, toolb
                         re.fullmatch(r'/c/[0-9a-f-]{36}', target.split('?', 1)[0])))
     toolbar_navigation = (bool(toolbar_origin) and method == 'GET' and
         headers.get('sec-fetch-mode') == 'navigate' and headers.get('sec-fetch-dest') == 'iframe'
-        and target.split('?', 1)[0] in ('/', '/login'))
+        and (target.split('?', 1)[0] in ('/', '/login') or (hermes and target == '/webapp/launch')))
     safe_navigation = safe_navigation or toolbar_navigation
     # Firefox marks a cross-origin iframe's redirect as cross-site even when
     # both URLs use the same host. Its origin-only referrer still identifies
@@ -188,6 +188,7 @@ class Relay:
         host_platform.prepare_browser_process()
         self.container = container
         self.socket = SOCKET
+        self.webapp_port = None
         self.host = ''
         self.scheme = 'http'
         self.tasks = set()
@@ -195,7 +196,7 @@ class Relay:
         self.state = None
 
     def validate(self, head):
-        return validate_head(head, self.host, self.scheme, toolbar_origin=self.toolbar_origin())
+        return validate_head(head, self.host, self.scheme, toolbar_origin=self.toolbar_origin(), hermes=bool(self.webapp_port))
 
     def toolbar_origin(self):
         from . import browser_shell
@@ -206,7 +207,20 @@ class Relay:
         return frame_ancestors(lines, [toolbar]) if toolbar else lines
 
     def request_head(self, head):
-        return head
+        if not self.webapp_port:
+            return head
+        # Only after validate_head has checked the original authority and origin.
+        local = f'127.0.0.1:{self.webapp_port}'.encode()
+        lines = []
+        for line in head.split(b'\r\n'):
+            if line.lower().startswith(b'host:'):
+                line = b'Host: ' + local
+            elif line.lower().startswith(b'origin:'):
+                line = b'Origin: http://' + local
+            elif line.lower().startswith((b'forwarded:', b'x-forwarded-')):
+                continue
+            lines.append(line)
+        return b'\r\n'.join(lines)
 
     def response_body_transform(self, head, status, fields):
         return None
@@ -214,7 +228,7 @@ class Relay:
     async def connector(self):
         return await asyncio.create_subprocess_exec(
             'podman', 'exec', '-i', self.container,
-            'socat', 'STDIO', 'UNIX-CONNECT:' + self.socket,
+            'socat', 'STDIO', (f'TCP:127.0.0.1:{self.webapp_port}' if self.webapp_port else 'UNIX-CONNECT:' + self.socket),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL, start_new_session=True)
 
@@ -441,6 +455,10 @@ async def serve(container, cwd, preferences, state, ready=None, connection=None)
         config = json.loads(config_path.read_text()) if config_path.exists() else {}
         from . import primary_workspace, native_editor
         selected = primary_workspace.agent(config)
+        if selected == 'hermes':
+            relay.webapp_port = 30000 + secrets.randbelow(30000)
+            settings['webapp_port'] = relay.webapp_port
+            command = ['python3', '-I', '-u', '-c', (source / 'hermes_webapp.py').read_text()]
         settings.update(agent=selected, native_settings=native_editor.settings(selected))
         settings.update(host_platform.editor_launch_options())
         if selected == 'pi':
@@ -472,7 +490,7 @@ async def serve(container, cwd, preferences, state, ready=None, connection=None)
         write_json(state / 'browser-editor-runtime.json', {
             'pid': os.getpid(), 'token': token, 'url': url,
             'container': container, 'preferences': preferences,
-            'hub_url': hub_url,
+            'hub_url': hub_url, 'hermes': selected == 'hermes',
         })
         if ready:
             ready(url)
@@ -579,10 +597,14 @@ def open_browser_editor(config, state, archive=None, background=False, open_tab=
         if rootless != 'true':
             raise ValueError('The browser editor requires rootless Podman')
         arch = subprocess.check_output(['podman', 'exec', container, 'uname', '-m'], text=True).strip()
-        release(arch)
-        ensure_installation(container, state.parent / '.browser-editor-downloads', archive, arch)
         from . import primary_workspace, native_editor
-        if primary_workspace.agent(config) != 'pi':
+        if primary_workspace.agent(config) == 'hermes':
+            if preferences['address'] or preferences['password_hash']:
+                raise ValueError('Hermes Webapp uses a private local address. Choose automatic addressing without an editor password.')
+        else:
+            release(arch)
+            ensure_installation(container, state.parent / '.browser-editor-downloads', archive, arch)
+        if not primary_workspace.uses_inference(primary_workspace.agent(config)):
             native_editor.install(config, container, arch)
         if config.get('local_model_ports') or config.get('model_providers'):
             sandbox.initialize_models(config, state)
@@ -595,6 +617,21 @@ def open_browser_editor(config, state, archive=None, background=False, open_tab=
                 asyncio.run(serve(container, folders.container_cwd(config), preferences, state, connection=connection))
             except (KeyboardInterrupt, asyncio.CancelledError):
                 print('\nBrowser editor stopped.')
+
+
+def hermes_launch(editor):
+    """Request a single-use Webapp ticket from this generation's private gateway."""
+    if not editor.get('hermes') or not re.fullmatch('[a-f0-9]{64}', editor['container']):
+        raise ValueError('Open a running Hermes sandbox.')
+    query = ("from pathlib import Path; from hermes_cli.webapp_launcher import _control; "
+             "print(_control(Path.home()/'.hermes', 'webapp-launch')['result']['url'].split('#')[1])")
+    result = subprocess.run(['podman', 'exec', '-w', '/opt/hermes', editor['container'],
+                             '/opt/hermes/.venv/bin/python', '-I', '-c', query],
+                            stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+    fragment = result.stdout.strip()
+    if result.returncode or not re.fullmatch(rb'ticket=[A-Za-z0-9_-]{43}', fragment):
+        raise ValueError('Hermes could not start a browser session. Reopen the sandbox.')
+    return editor['url'] + '/webapp/launch#' + fragment.decode('ascii')
 
 
 def runtime(state):

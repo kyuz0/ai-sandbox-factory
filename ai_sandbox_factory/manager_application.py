@@ -192,7 +192,7 @@ class Application:
             categories = settings_catalog.categories(agent)
             sections = SECTION_CATEGORY
             sign_in = {}
-            if agent != 'pi':
+            if not primary_workspace.uses_inference(agent):
                 sections = {**sections, 'approvals': 'primary-approvals'}
                 sign_in = {'sign_in': {'label': primary_workspace.AGENTS[agent],
                                        'can_copy': primary_workspace.can_copy_sign_in(agent)}}

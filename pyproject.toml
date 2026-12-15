@@ -5,10 +5,10 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ai-sandbox-factory"
 version = "2026.12.14.232156"
-description = "Run Pi, Codex, Claude Code and Antigravity in isolated coding sandboxes"
+description = "Run Pi, Hermes, Codex, Claude Code and Antigravity in isolated coding sandboxes"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["textual[syntax]==8.2.8", "textual-fspicker==1.1.0", "pyfiglet>=1.0.2,<2", "packaging>=24", "argon2-cffi>=23.1,<26", "PyYAML>=6,<7", "keyring>=25.7,<26", "starlette>=1.10,<2", "uvicorn>=0.56,<1"]
+dependencies = ["textual[syntax]==8.2.8", "textual-fspicker==1.1.0", "pyfiglet>=1.0.2,<2", "packaging>=24", "argon2-cffi>=23.1,<26", "PyYAML>=6,<7", "keyring>=25.7,<26", "starlette>=1.10,<2", "uvicorn>=0.56,<1", "websockets>=15,<18"]
 
 [project.optional-dependencies]
 test = ["httpx>=0.29,<1"]

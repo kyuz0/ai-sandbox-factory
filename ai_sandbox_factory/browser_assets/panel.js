@@ -804,13 +804,25 @@
     applying = state.job?.status === 'running';
     // Track the ready editor's actual lifetime, independently of job feedback.
     // A request, CLI job or rollback can replace it while keeping the same URL.
-    const editorChanged = state.editor && ($('#editor').getAttribute('src') !== state.editor ||
+    const editorChanged = state.editor && ($('#editor').dataset.origin !== state.editor ||
       Boolean(editorRevision && state.editor_revision && editorRevision !== state.editor_revision));
     if (editorChanged) {
       // Delegate only to the authenticated editor's exact origin. The browser
       // still asks the user before granting microphone access.
       $('#editor').allow = `clipboard-read; clipboard-write; microphone ${new URL(state.editor).origin}`;
-      $('#editor').src = state.editor;
+      const frame = $('#editor');
+      frame.dataset.origin = state.editor;
+      if (state.hermes) {
+        const revision = state.editor_revision;
+        frame.title = 'Hermes Webapp';
+        request('/hermes-launch', {revision}).then(({url}) => {
+          if (state.editor_revision === revision && new URL(url).origin === state.editor) frame.src = url;
+        }).catch(error => {
+          if (state.editor_revision === revision) status(error.message, true);
+        });
+      } else {
+        frame.src = state.editor;
+      }
     }
     if (state.editor && state.editor_revision) editorRevision = state.editor_revision;
     $('#connection').textContent = state.editor || applying ? '' : 'The browser editor is not running. Open this sandbox from Factory to reconnect.';

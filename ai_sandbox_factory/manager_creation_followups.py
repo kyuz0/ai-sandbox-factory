@@ -27,7 +27,7 @@ def available(draft, config, state):
     if draft.get('_provider_credential_choices') or draft.get('_hosted_changes'):
         actions.append('models')
     if draft.get('open_editor'):
-        if (primary_workspace.agent(config) != 'pi' and primary_workspace.auth(config) == 'login'
+        if (not primary_workspace.uses_inference(primary_workspace.agent(config)) and primary_workspace.auth(config) == 'login'
                 and editor_settings.load(state)['mode'] != 'pi'):
             actions.append('primary-login')
         actions.append('open')

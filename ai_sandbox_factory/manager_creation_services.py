@@ -25,7 +25,7 @@ def _private(field_name, label, depends):
 def controls(draft, model_config, *, recipients=None):
     field = browser_features.field
     result = []
-    if draft.get('editor', {}).get('mode', 'browser') == 'browser':
+    if primary_workspace.agent(draft) != 'hermes' and draft.get('editor', {}).get('mode', 'browser') == 'browser':
         editor = draft.get('editor', {})
         result.append(_form('editor-connection', 'editor-settings', 'Browser connection', [
             field('address', 'Listen address', value=editor.get('address', ''),
@@ -63,6 +63,10 @@ def controls(draft, model_config, *, recipients=None):
     if ssh := next((child for child in children if child['id'] == 'connector:ssh'), None):
         ssh['children'] = ssh_controls
     result.append({**_form('connectors', 'connectors', 'Connectors', []), 'children': children, 'errors': list(errors)})
+    if primary_workspace.agent(draft) == 'hermes':
+        model_specs = settings_controls.groups(draft)['models'][1]
+        result.append(_form('voice-input', 'models', 'Voice input',
+                            [spec.describe(draft, None) for spec in model_specs if spec.key in voice_input.DEFAULTS]))
     if primary_workspace.agent(draft) != 'pi':
         return result
     selected = options(draft.get('options'))
@@ -175,11 +179,11 @@ def apply_sections(draft, rows, model_config, intents, *, for_cleanup=False):
                 for target in ('botToken', 'userToken'):
                     if values.get('set_' + target):
                         _token(intents, 'communication_keys', target, {'slack': True})
-        if 'voice-input' in by_section:
-            settings.update(voice_input.settings({**settings, **by_section['voice-input']}))
         if 'document-search' in by_section:
             prepared = document_search_controls.prepare({**model_config, 'options': settings}, by_section['document-search'])
             settings.update(prepared['changes'].get('options', {}))
+    if primary_workspace.uses_inference(primary_workspace.agent(draft)) and 'voice-input' in by_section:
+        settings.update(voice_input.settings({**settings, **by_section['voice-input']}))
     draft['options'] = options(settings)
 
 

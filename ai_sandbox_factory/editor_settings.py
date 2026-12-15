@@ -21,13 +21,15 @@ class EditorSaveUncertain(OSError):
 def modes(agent='pi'):
     if agent == 'pi':
         return MODES
+    if agent == 'hermes':
+        return {'browser': 'Hermes Webapp', 'pi': 'Hermes CLI'}
     from .primary_workspace import AGENTS
     terminal = {'pi': AGENTS[agent] + ' CLI'}
     return {'browser': MODES['browser'], **terminal} if agent in ('codex', 'claude', 'agy') else terminal
 
 
 def default_for_agent(agent, engine='podman'):
-    return default_mode(engine) if agent == 'pi' else (
+    return default_mode(engine) if agent in ('pi', 'hermes') else (
         'browser' if agent in ('codex', 'claude', 'agy') and default_mode(engine) == 'browser' else 'pi')
 
 

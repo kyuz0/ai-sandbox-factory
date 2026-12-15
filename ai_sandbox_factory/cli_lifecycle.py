@@ -182,7 +182,7 @@ def complete_draft(value, args, *, staged_inputs=None, defaults=None, workspace_
     profile = (staged_inputs['profile'] if staged_inputs and selected_profile == staged_inputs['profile']['path']
                else sandbox.load_profile(selected_profile))
     draft = operations.preset(value.get('profile') or baseline['profile'], baseline, profile.get('defaults'))
-    if primary_workspace.agent(value) != 'pi':
+    if not primary_workspace.uses_inference(primary_workspace.agent(value)):
         draft.update(model_providers={}, local_model_ports=None, subagents=False,
                      allowlist='', env_file='', pi_config='', advisors={},
                      editor={'mode': editor_settings.default_for_agent(primary_workspace.agent(value), draft['engine'])})
@@ -227,6 +227,19 @@ def complete_draft(value, args, *, staged_inputs=None, defaults=None, workspace_
     draft.setdefault('working_directory', '.')
     draft.setdefault('extra_folders', [])
     draft.setdefault('primary_agent', 'pi')
+    if draft['primary_agent'] == 'hermes':
+        draft['primary_auth'] = 'login'
+        draft['options']['browser'] = False
+        draft['options']['web_access'] = web_access.hermes_settings(draft['options']['web_access'])
+        if draft.get('network') == 'allowlist' and draft.get('local_model_ports'):
+            rules = sandbox.parse_rules(draft.get('allowlist') or '')
+            for port in sandbox.local_model_ports(draft['local_model_ports']):
+                if ('local-model.internal', port) not in rules:
+                    rules.append(('local-model.internal', port))
+            draft['allowlist'] = '\n'.join(f'{host}:{port}' for host, port in rules)
+        if draft.get('network') == 'allowlist':
+            from . import voice_input
+            draft['allowlist'] = voice_input.allowlist(draft, draft['allowlist'])
     draft.setdefault('primary_auth', primary_workspace.DEFAULT_AUTH)
     if 'model_providers' not in value and draft.get('local_model_ports'):
         draft['model_providers'] = {**draft.get('model_providers', {}), 'local': {}}
@@ -237,7 +250,7 @@ def complete_draft(value, args, *, staged_inputs=None, defaults=None, workspace_
     if any(provider not in ('codex', 'claude', 'agy') for provider in imports):
         raise ValueError('advisor_imports must list codex, claude or agy.')
     if imports:
-        if primary_workspace.agent(draft) != 'pi':
+        if not primary_workspace.uses_inference(primary_workspace.agent(draft)):
             raise ValueError('Advisor sign-in imports apply to Pi sandboxes.')
         if set(imports) - set(draft.get('advisors', {}).get('providers', [])):
             raise ValueError('Each advisor_imports entry must also be enabled in advisors.providers.')
@@ -304,7 +317,7 @@ def validate_draft(draft, state_root=None):
             raise ValueError('A new workspace starts in its root folder. Choose an existing workspace for another starting folder.')
     else:
         draft['workspace'] = str(sandbox.directory(draft['workspace']))
-    if primary_workspace.agent(draft) != 'pi' and any(draft.get(field) for field in
+    if not primary_workspace.uses_inference(primary_workspace.agent(draft)) and any(draft.get(field) for field in
             ('model_providers', 'local_model_ports', 'pi_config', 'advisors', 'subagents',
              '_hosted_changes', '_provider_credential_choices')):
         raise ValueError('Model providers, local models, Pi configuration, advisors and subagents apply only to Pi sandboxes.')
@@ -322,7 +335,7 @@ def validate_draft(draft, state_root=None):
     if not draft.get('_new_workspace'):
         folders.working_directory(workspace, draft.get('working_directory', '.'))
     folders.validate_config(draft, state_root, saved=bool(draft.get('_reviewed_folders')))
-    if primary_workspace.agent(draft) != 'pi':
+    if not primary_workspace.uses_inference(primary_workspace.agent(draft)):
         primary_workspace.validate_mounts(draft, state_root)
     sandbox.validate_env(draft.get('env_file'), state_root=state_root, canonical=bool(draft.get('_reviewed_folders')))
     from . import repositories
@@ -480,8 +493,10 @@ def start_creation(args, draft, secret_values=None):
     values = secret_values if secret_values is not None else getattr(args, '_creation_secrets', None)
     if values is None:
         values = secrets(args)
-    if primary_workspace.agent(draft) != 'pi' and any(value for field, value in values.items() if field not in ('editor', 'repository_tokens')):
+    if not primary_workspace.uses_inference(primary_workspace.agent(draft)) and any(value for field, value in values.items() if field not in ('editor', 'repository_tokens')):
         raise ValueError('Pi model, Web Search and Slack credentials apply only to Pi sandboxes. Use primary-login for this coding agent.')
+    if primary_workspace.agent(draft) == 'hermes' and values.get('web_keys'):
+        raise ValueError('Hermes uses Exa without a search API key.')
     keys = attach_secrets(draft, values)
     from . import repositories
     configured = repositories.public_connections(draft)
@@ -500,7 +515,7 @@ def start_creation(args, draft, secret_values=None):
     if getattr(args, 'use_defaults', False) and primary_workspace.agent(draft) == 'pi':
         defaults_keys = operations.default_search_keys(draft['options']['web_access'])
         keys = {**defaults_keys, **(keys or {})}
-    if primary_workspace.agent(draft) == 'pi':
+    if primary_workspace.uses_inference(primary_workspace.agent(draft)):
         for provider, row in draft['options']['web_access']['providers'].items():
             row['has_key'] = bool((keys or {}).get(provider))
     conflicts = manager.check_creation(draft)

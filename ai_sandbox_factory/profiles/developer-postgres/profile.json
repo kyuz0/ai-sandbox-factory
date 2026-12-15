@@ -3,7 +3,7 @@
   "name": "developer-postgres",
   "description": "Developer + PostgreSQL",
   "summary": "Development tools and a private PostgreSQL server with SSH access and persistent data.",
-  "agents": ["pi", "codex", "claude", "agy"],
+  "agents": ["pi", "hermes", "codex", "claude", "agy"],
   "services": {
     "database": {
       "description": "PostgreSQL for this project's application and development work",

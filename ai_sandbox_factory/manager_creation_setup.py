@@ -129,7 +129,7 @@ def _model_config(draft, records):
 def controls(draft, provider_records, *, form_values=None):
     form_values = form_values or {}
     recipient_draft = {**draft, **form_values.get('connector:ssh', {})}
-    if primary_workspace.agent(draft) != 'pi':
+    if not primary_workspace.uses_inference(primary_workspace.agent(draft)):
         return services.controls(draft, draft, recipients=recipient_draft)
     selected = _selected(draft)
     controls = []
@@ -238,7 +238,7 @@ def _intent(group, name, choice, binding, routing, submitted, *, required=False,
 
 
 def apply_sections(draft, sections, provider_records, *, for_cleanup=False):
-    if primary_workspace.agent(draft) != 'pi':
+    if not primary_workspace.uses_inference(primary_workspace.agent(draft)):
         intents = {}
         services.apply_sections(draft, sections, draft, intents, **({'for_cleanup':True} if for_cleanup else {}))
         if intents:

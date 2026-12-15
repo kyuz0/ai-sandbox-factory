@@ -51,7 +51,12 @@ class Maintenance(fixture.ManagerFixture, TestCase):
                 self.assertEqual(data['categories'], [{'id': key, 'label': item.label} for key, item in expected.items()])
                 areas = {row['id']: row['category'] for row in data['controls']}
                 populated = set(areas.values())
-                if agent != 'pi':
+                if agent == 'hermes':
+                    self.assertNotIn('sign_in', data)
+                    self.assertEqual(areas['models'], 'models')
+                    self.assertNotIn('approvals', areas)
+                    self.assertNotIn('skills', areas)
+                elif agent != 'pi':
                     self.assertEqual(data['sign_in']['label'], primary_workspace.AGENTS[agent])
                     self.assertEqual(areas['approvals'], 'primary-approvals')
                     self.assertEqual(areas['browser'], 'primary-browser')

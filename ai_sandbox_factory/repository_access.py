@@ -15,11 +15,11 @@ def names(config):
 
 
 def runtime_root(config, state):
-    return Path(state) / ('runtime-config' if config.get('primary_agent', 'pi') == 'pi' else 'primary-runtime')
+    return Path(state) / ('runtime-config' if config.get('primary_agent', 'pi') in ('pi', 'hermes') else 'primary-runtime')
 
 
 def client_socket(config):
-    root = '/opt/pi-security/config' if config.get('primary_agent', 'pi') == 'pi' else '/run/primary-runtime'
+    root = '/opt/pi-security/config' if config.get('primary_agent', 'pi') in ('pi', 'hermes') else '/run/primary-runtime'
     return root + '/repositories/api.sock'
 
 
