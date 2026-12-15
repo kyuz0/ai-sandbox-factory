@@ -113,6 +113,8 @@ class VerificationReuse(unittest.TestCase):
                 f'{prefix}/actions/workflows/55/runs?event=pull_request&head_sha={self.head}&per_page=100': [{'workflow_runs': [self.source]}],
                 f'{prefix}/actions/runs/101': self.source,
                 f'{prefix}/actions/runs/101/attempts/{self.source["run_attempt"]}/jobs?per_page=100': [{'jobs': self.jobs}],
+                **{f'{prefix}/actions/runs/101/attempts/{attempt}/jobs?per_page=100': [{'jobs': jobs}]
+                   for attempt, jobs in getattr(self, 'earlier_jobs', {}).items()},
                 f'{prefix}/actions/runs/101/artifacts?per_page=100': [{'artifacts': [self.artifact]}]}
 
     def decide(self):
@@ -445,6 +447,51 @@ class VerificationReuse(unittest.TestCase):
         for job in self.jobs:
             job['run_attempt'] = 2
         self.assertEqual(self.decide()[0]['attempt'], 2)
+
+    def partial_retry(self, count=2):
+        self.earlier_jobs = {}
+        for job in (self.preflight, self.job):
+            job.update(runner_id=71, started_at='2026-12-01T01:02:03Z', completed_at='2026-12-01T01:24:00Z')
+        for attempt in range(1, count):
+            self.earlier_jobs[attempt] = copy.deepcopy(self.jobs)
+            self.earlier_jobs[attempt][1]['conclusion'] = 'failure'
+            for job in self.jobs:
+                job.update(id=job['id'] + 100, run_attempt=attempt + 1)
+        self.source['run_attempt'] = count
+
+    def test_failed_only_retry_reports_the_original_successful_execution(self):
+        for key in reuse.JOBS:
+            with self.subTest(key=key):
+                self.select_job(key)
+                self.partial_retry(3)
+                proof, reason = self.decide()
+                self.assertEqual(proof, {'run_id': 101, 'attempt': 1, 'job_id': 13, 'pr': 7}, reason)
+
+    def test_retry_requires_continuous_success_and_identical_execution_records(self):
+        self.partial_retry(3)
+        for job in (self.preflight, self.job, self.earlier_jobs[2][2], self.earlier_jobs[1][0]):
+            for field, value in [('runner_id', 72), ('started_at', ''), ('completed_at', 'later'),
+                                 ('steps', []), ('conclusion', 'failure'), ('head_sha', self.base)]:
+                with self.subTest(job=job['id'], field=field), patch.dict(job, {field: value}):
+                    self.rejected()
+        with patch.dict(self.earlier_jobs, {2: []}):
+            self.rejected()
+        with patch.dict(self.aggregate, conclusion='failure'):
+            self.rejected()
+        with patch.dict(self.receipt, run_attempt=2):
+            self.rejected()
+        with patch.dict(self.artifact, expired=True):
+            self.rejected()
+
+    def test_retry_never_looks_past_a_newer_expired_or_duplicate_receipt(self):
+        self.partial_retry()
+        for extra in (dict(self.artifact, name='verification-fresh-sandbox-2', expired=True),
+                      dict(self.artifact, expired=True)):
+            replies = self.responses()
+            artifact_key = next(key for key in replies if '/artifacts?' in key)
+            replies[artifact_key][0]['artifacts'].append(extra)
+            with self.subTest(artifact=extra), patch.object(self, 'responses', return_value=replies):
+                self.rejected()
 
     def test_original_receipt_is_sealed_only_while_source_and_host_remain_unchanged(self):
         original = {**copy.deepcopy(self.receipt), 'sealed': False}

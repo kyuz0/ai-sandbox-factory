@@ -263,12 +263,32 @@ def download(artifact):
         return json.loads(archive.read('receipt.json'))
 
 
-def verify_receipt(receipt, current, source, pull, jobs, *, root):
+def original_execution(jobs, source, head, name, receipt_attempt):
+    """Trace a carried job through failed-only retries of this same workflow run."""
+    run_id, latest = source['id'], source['run_attempt']
+    original_job(jobs, 'test', run_id, latest, head)
+    preflight = 'Release dependency preflight'
+    pair = [original_job(jobs, key, run_id, latest, head) for key in (preflight, name)]
+    for attempt in range(latest - 1, receipt_attempt - 1, -1):
+        # GitHub assigns new job IDs even to carried successes. A re-execution
+        # or an incomplete history must never inherit an older receipt.
+        previous = pages(f'repos/{REPOSITORY}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100', 'jobs')
+        for index, carried in enumerate(pair):
+            job = original_job(previous, carried['name'], run_id, attempt, head)
+            integer(job.get('runner_id'), 'Original runner ID')
+            for field in ('runner_id', 'started_at', 'completed_at', 'steps'):
+                if not job.get(field) or job[field] != carried.get(field):
+                    raise ValueError(f'{job["name"]}: {field} differs across attempts {attempt} and {attempt + 1}')
+            pair[index] = job
+    return pair
+
+
+def verify_receipt(receipt, current, source, pull, jobs, *, root, receipt_attempt):
     if not isinstance(receipt, dict):
         raise ValueError('Verification receipt must be a JSON object')
-    run_id, attempt = integer(source['id'], 'Run ID'), integer(source['run_attempt'], 'Run attempt')
+    run_id = integer(source['id'], 'Run ID')
     for key, expected in (('format', 2), ('repository', REPOSITORY), ('job', current['job']),
-                          ('run_id', run_id), ('run_attempt', attempt), ('reused', False), ('sealed', True),
+                          ('run_id', run_id), ('run_attempt', receipt_attempt), ('reused', False), ('sealed', True),
                           ('mode', 'ordinary'), ('tree', current['tree']),
                           ('image_index', current['image_index']), ('host_probe', True)):
         if type(receipt.get(key)) is not type(expected) or receipt.get(key) != expected:
@@ -284,9 +304,7 @@ def verify_receipt(receipt, current, source, pull, jobs, *, root):
     if receipt.get('workflow_ref') != expected_ref:
         raise ValueError('Original verification did not check the ordinary PR merge reference')
     head = pull['head']['sha']
-    preflight = original_job(jobs, 'Release dependency preflight', run_id, attempt, head)
-    original_job(jobs, 'test', run_id, attempt, head)
-    job = original_job(jobs, JOBS[current['job']], run_id, attempt, head)
+    preflight, job = original_execution(jobs, source, head, JOBS[current['job']], receipt_attempt)
     markers = [SOURCE_STEP.fullmatch(step.get('name', '')) for step in preflight.get('steps', [])
                if step.get('status') == 'completed' and step.get('conclusion') == 'success']
     commits = [match[1] for match in markers if match]
@@ -363,14 +381,19 @@ def decide(current, environ, *, root=ROOT):
             attempt = integer(source.get('run_attempt'), 'Run attempt')
             jobs = pages(f'{prefix}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100', 'jobs')
             artifacts = pages(f'{prefix}/actions/runs/{run_id}/artifacts?per_page=100', 'artifacts')
-            name = f'verification-{current["job"]}-{attempt}'
-            matches = [artifact for artifact in artifacts if artifact.get('name') == name and artifact.get('expired') is False
-                       and artifact.get('workflow_run', {}).get('id') == run_id
-                       and artifact.get('workflow_run', {}).get('head_sha') == head]
-            if len(matches) != 1:
+            # Select the newest receipt name before checking validity. Never
+            # fall back past a broken, expired or ambiguous newer receipt.
+            names = {artifact.get('name') for artifact in artifacts}
+            prefix_name = f'verification-{current["job"]}-'
+            receipt_attempt = next((n for n in range(attempt, 0, -1) if f'{prefix_name}{n}' in names), attempt)
+            name = f'{prefix_name}{receipt_attempt}'
+            matches = [artifact for artifact in artifacts if artifact.get('name') == name]
+            if (len(matches) != 1 or matches[0].get('expired') is not False
+                    or matches[0].get('workflow_run', {}).get('id') != run_id
+                    or matches[0].get('workflow_run', {}).get('head_sha') != head):
                 raise ValueError(f'Run {run_id} attempt {attempt} has no unique retained {name!r} receipt')
             receipt = download(matches[0])
-            job = verify_receipt(receipt, current, source, pull, jobs, root=root)
+            job = verify_receipt(receipt, current, source, pull, jobs, root=root, receipt_attempt=receipt_attempt)
             latest = api(f'{prefix}/actions/runs/{run_id}')
             if (not same_source(latest, workflow_id, head) or latest.get('run_attempt') != attempt
                     or latest.get('id') != run_id or latest.get('run_number') != source.get('run_number')):
@@ -380,7 +403,7 @@ def decide(current, environ, *, root=ROOT):
             if (final_source.get('id') != run_id or final_source.get('run_attempt') != attempt
                     or not same_source(final_source, workflow_id, head)):
                 raise ValueError('A newer PR run appeared while original verification was being checked')
-            return {'run_id': run_id, 'attempt': attempt, 'job_id': job['id'], 'pr': pull['number']}, ''
+            return {'run_id': run_id, 'attempt': receipt_attempt, 'job_id': job['id'], 'pr': pull['number']}, ''
         except (KeyError, TypeError, ValueError, OSError, zipfile.BadZipFile) as error:
             reason = f'Original verification could not be reused: {error}'
     return None, reason
