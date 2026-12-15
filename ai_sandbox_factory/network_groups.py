@@ -15,6 +15,7 @@ from . import curlie_catalog
 CATALOG = Path(__file__).with_name('network-catalog') / 'groups.json'
 CATEGORY_SECTIONS = (
     ('dev', 'Developer services', ('dev-',)),
+    ('hermes', 'Hermes', ('hermes-',)),
     ('auth', 'Authentication', ('auth-',)),
     ('ut1', 'Topics', ('ut1-', 'curlie-')),
 )

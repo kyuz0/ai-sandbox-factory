@@ -48,6 +48,13 @@ Enable **Read pages through Exa** separately to send page URLs for extraction.
 Hermes runs commands through the workspace shell. It can request changes through
 `sandbox_request`. Review requests in Factory.
 
+#### Install skills and plugins
+
+In restricted mode, open **Network and Web Search → Allowed destinations →
+Website categories → Hermes**. Select **Hermes Marketplace** for GitHub downloads
+or **ClawHub** for ClawHub skills. You can select both. Apply the changes and
+install the item in Hermes. [Hosts each choice allows](web-access.md#website-categories)
+
 #### Connect a chat bot
 
 In the terminal manager, open the sandbox’s **Settings** and select **Connect

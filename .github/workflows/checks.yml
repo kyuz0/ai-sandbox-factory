@@ -227,7 +227,8 @@ jobs:
           python -m venv --system-site-packages "$installed"
           (umask 077 && "$installed/bin/python" -m pip install --no-build-isolation --ignore-installed --no-deps .)
           python tests/browser_manager_startup.py "$installed/bin/ai-sandbox-factory"
-      - name: Require supported host-loopback networking
+      - &host-loopback
+        name: Require supported host-loopback networking
         shell: bash
         run: |
           # Ubuntu 24.04 can ship pasta older than Factory's documented minimum.
@@ -350,18 +351,6 @@ jobs:
         if: ${{ !cancelled() && steps.fresh.outcome == 'success' }}
         shell: bash
         run: python tests/sandbox_jobs_integration.py 2>&1 | tee /tmp/factory-fresh-sandbox/jobs.log
-      - name: Require immediate recovery from a failed profile commit
-        if: ${{ !cancelled() && steps.fresh.outcome == 'success' }}
-        shell: bash
-        run: python tests/profile_commit_integration.py 2>&1 | tee /tmp/factory-fresh-sandbox/profile-commit.log
-      - name: Restore saved service data
-        if: ${{ !cancelled() && steps.fresh.outcome == 'success' }}
-        shell: bash
-        run: python tests/service_data_integration.py 2>&1 | tee /tmp/factory-fresh-sandbox/service-data.log
-      - name: Preserve the open browser editor across updates and rollback
-        if: ${{ !cancelled() && steps.fresh.outcome == 'success' }}
-        shell: bash
-        run: python tests/browser_editor_updates.py 2>&1 | tee /tmp/factory-fresh-sandbox/editor-updates.log
       - name: Apply reviewed container updates without interrupting unrelated work
         if: ${{ !cancelled() && steps.fresh.outcome == 'success' }}
         shell: bash
@@ -436,6 +425,7 @@ jobs:
           podman version
           python -c 'import subprocess,sys,tomllib; subprocess.run([sys.executable,"-m","pip","install","--upgrade",*tomllib.load(open("pyproject.toml","rb"))["build-system"]["requires"]],check=True)'
           python -m pip install --no-build-isolation -e .
+      - *host-loopback
       - *dockerhub-pulls
       - name: Check original PR verification
         id: verification
@@ -457,12 +447,27 @@ jobs:
           df -h "$factory_graphroot" /tmp
           df -i "$factory_graphroot" /tmp
       - name: Require prebuilt acquisition, pull cancellation, and profile recovery
+        id: images
         if: steps.verification.outputs.reused != 'true'
         shell: bash
         run: |
           args=(--recovery)
           if [[ -n "$CANDIDATE_INDEX_FILE" ]]; then args=(--candidate-index "$CANDIDATE_INDEX_FILE"); fi
           PYTHONPATH=tests:. python tests/prebuilt_images_integration.py --output /tmp/factory-prebuilt-check --profiles --interfaces --recipes "${args[@]}" 2>&1 | tee /tmp/factory-prebuilt-check.log
+      # Reuse Podman's local build layers on the profile runner while the
+      # fresh client runner exercises the browser and installed CLI.
+      - name: Require immediate recovery from a failed profile commit
+        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
+        shell: bash
+        run: python tests/profile_commit_integration.py 2>&1 | tee /tmp/factory-prebuilt-check/profile-commit.log
+      - name: Restore saved service data
+        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
+        shell: bash
+        run: python tests/service_data_integration.py 2>&1 | tee /tmp/factory-prebuilt-check/service-data.log
+      - name: Preserve the open browser editor across updates and rollback
+        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
+        shell: bash
+        run: python tests/browser_editor_updates.py 2>&1 | tee /tmp/factory-prebuilt-check/editor-updates.log
       - name: Record runner storage
         if: always()
         run: |
@@ -476,6 +481,7 @@ jobs:
           name: prebuilt-images
           path: |
             /tmp/factory-prebuilt-check.log
+            /tmp/factory-prebuilt-check/*.log
             /tmp/factory-prebuilt-check/results.json
             /tmp/factory-prebuilt-check/registry-requests.json
             /tmp/factory-prebuilt-check/pull-recovery-result.json

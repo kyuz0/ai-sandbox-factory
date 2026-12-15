@@ -110,6 +110,30 @@
         "www.facebook.com"
       ]
     },
+    "hermes-marketplace": {
+      "title": "Hermes Marketplace",
+      "description": "Browse the Hermes catalog and install skills and plugins from GitHub. Allows other repositories on the same GitHub hosts.",
+      "source": "Hermes Agent (curated)",
+      "url": "https://hermes-agent.nousresearch.com/marketplace/",
+      "refresh": "bundled",
+      "domains": [
+        "api.github.com",
+        "github.com",
+        "hermes-agent.nousresearch.com",
+        "nousresearch.github.io",
+        "raw.githubusercontent.com"
+      ]
+    },
+    "hermes-clawhub": {
+      "title": "ClawHub",
+      "description": "Search and download skills from ClawHub.",
+      "source": "ClawHub (curated)",
+      "url": "https://clawhub.ai/",
+      "refresh": "bundled",
+      "domains": [
+        "clawhub.ai"
+      ]
+    },
     "dev-vscode-extensions": {
       "title": "VS Code extensions",
       "description": "Find and install extensions from Open VSX or the Visual Studio Marketplace.",

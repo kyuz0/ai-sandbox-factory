@@ -678,6 +678,16 @@ raise SystemExit(reuse.main(['--job','fresh-sandbox','--receipt',str(reuse.ROOT/
         prebuilt = jobs['prebuilt-images']['steps']
         controlled = [step for step in prebuilt if 'verification.outputs.reused' in step.get('if', '') and 'run' in step]
         self.assertEqual([step['name'] for step in controlled], ['Require prebuilt acquisition, pull cancellation, and profile recovery'])
+        images = next(step for step in prebuilt if step.get('id') == 'images')
+        seal = next(step for step in prebuilt if step.get('name') == 'Seal original PR verification')
+        for fixture in ('profile_commit_integration.py', 'service_data_integration.py', 'browser_editor_updates.py'):
+            with self.subTest(fixture=fixture):
+                step, = [s for s in fresh + prebuilt if fixture in s.get('run', '')]
+                self.assertLess(prebuilt.index(images), prebuilt.index(step))
+                self.assertLess(prebuilt.index(step), prebuilt.index(seal))
+                self.assertIn("steps.images.outcome == 'success'", step['if'])
+                self.assertNotIn('continue-on-error', step)
+                self.assertEqual(step['shell'], 'bash')
         for key in ('python', 'package', 'released-upgrade', 'published-plan', 'published-native', 'published-helpers', 'release'):
             self.assertNotIn('verification.outputs', json.dumps(jobs[key]), key)
 

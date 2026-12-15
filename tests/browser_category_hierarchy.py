@@ -164,12 +164,22 @@ async def check(output):
                     await page.set_viewport_size({'width': width, 'height': height})
                     await page.reload(); await open_categories()
                     await page.locator('#website_groups').scroll_into_view_if_needed()
-                    assert await page.locator('.choice-group').count() == 3
+                    assert await page.locator('.choice-group').count() == 4
                     await page.screenshot(path=str(output / f'{width}-groups.png'))
                     for row in sections:
                         await category(row['id']).get_by_role('button', name=row['label'], exact=True).click()
                         await expect(category(row['id']).locator('.choice-group-members')).to_be_visible()
                         assert await members(row['id']).count() == len(names[row['id']])
+                    marketplace = category('hermes').get_by_role('checkbox', name='Hermes Marketplace', exact=True)
+                    clawhub = category('hermes').get_by_role('checkbox', name='ClawHub', exact=True)
+                    await marketplace.check()
+                    await expect(clawhub).not_to_be_checked()
+                    assert await bulk('hermes').evaluate('(node)=>node.indeterminate')
+                    assert set(await selected()) == {*baseline, 'hermes-marketplace'}
+                    await bulk('hermes').check()
+                    await expect(clawhub).to_be_checked()
+                    await bulk('hermes').uncheck()
+                    assert set(await selected()) == set(baseline)
                     await category('dev').locator('.choice-group-heading').scroll_into_view_if_needed()
                     await page.locator('.choice-groups').evaluate('(node)=>node.scrollTop=0')
                     parent = await visible_box_async(bulk('dev'))
