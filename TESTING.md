@@ -700,8 +700,12 @@ Unavailable diagnostic or receipt uploads do not suppress the functional tests;
 missing original receipts require fresh execution.
 Reused jobs identify the original run, attempt and job in their
 summary, and cannot become new sources of original verification.
-Only a complete latest attempt can supply proof; a partial rerun that carries
-earlier job attempts forward runs fresh checks on `main`.
+After a failed-only retry, the latest run and aggregate must pass. GitHub
+can assign new job IDs to successful checks it carried forward. To use an
+earlier receipt, Factory verifies that the preflight and container job kept
+the same runner ID, start and finish times and complete step records across
+every intervening attempt. A new execution, missing history or invalid receipt
+requires fresh checks. The summary links to the job that did the work.
 
 This carries forward a functional execution for the reviewed source and measured
 host. It does not claim that live apt, apk or npm repositories consulted inside

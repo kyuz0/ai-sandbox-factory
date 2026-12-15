@@ -118,11 +118,14 @@ class AdvisorCreationTests(unittest.TestCase):
                 for provider in providers: argv += ['--advisor', provider]
                 with patch('sys.argv', argv), patch.object(sandbox, 'choose_engine', return_value='podman'), \
                      patch.object(sandbox.operation_locks, 'private_runtime_dir', return_value=root), \
+                     patch.object(sandbox.host_platform, 'is_mac', return_value=False), \
+                     patch.object(sandbox.host_platform, 'check_local_engine', autospec=True) as probe, \
                      patch.object(sandbox.host_platform, 'check_engine', return_value=None), \
                      patch.object(sandbox, 'run', return_value=SimpleNamespace(stdout='true')), \
                      patch.object(sandbox, 'build') as build, patch.object(advisors, 'login') as login:
                     sandbox.main()
                 config = json.loads((root/'state/test/config.json').read_text())
+                probe.assert_called_once_with('podman')
                 self.assertEqual(config['advisors']['providers'], providers)
                 build.assert_not_called(); login.assert_not_called()
                 self.assertEqual((root/'state/test/allowlist.txt').read_text(), 'example.com:443\n')
