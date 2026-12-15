@@ -2656,7 +2656,7 @@ class WebAccessUITests(unittest.TestCase):
             self.assertEqual(label.plain, 'Allow all')
             self.assertEqual([heading.query_one(Label).render().plain
                               for heading in groups.query('.website-category-heading')],
-                             ['Developer services', 'Authentication', 'Topics'])
+                             ['Developer services', 'Hermes', 'Authentication', 'Topics'])
             self.assertEqual([item.label.plain for item in
                               groups.query('#website-category-auth .website-category-member')],
                              ['Microsoft Entra / Microsoft 365', 'Google sign-in', 'Gmail',
@@ -2680,7 +2680,7 @@ class WebAccessUITests(unittest.TestCase):
             await toggle(marketplace)
             self.assertTrue(developers.value)
 
-            for prefix, sources in [('auth', ('auth-',)), ('ut1', ('ut1-', 'curlie-'))]:
+            for prefix, sources in [('hermes', ('hermes-',)), ('auth', ('auth-',)), ('ut1', ('ut1-', 'curlie-'))]:
                 control = groups.query_one(f'#category-all-{prefix}', Checkbox)
                 names = [name for name in network_groups.catalog() if name.startswith(sources)]
                 await toggle(control)
@@ -2689,6 +2689,15 @@ class WebAccessUITests(unittest.TestCase):
                 self.assertEqual(groups.selected(), developer_names)
 
             await toggle(developers)
+            self.assertEqual(groups.selected(), [])
+            hermes = groups.query_one('#category-hermes-marketplace', Checkbox)
+            clawhub = groups.query_one('#category-hermes-clawhub', Checkbox)
+            await toggle(hermes)
+            self.assertEqual(groups.selected(), ['hermes-marketplace'])
+            self.assertFalse(clawhub.value)
+            await toggle(clawhub)
+            self.assertTrue(groups.query_one('#category-all-hermes', Checkbox).value)
+            await toggle(groups.query_one('#category-all-hermes', Checkbox))
             self.assertEqual(groups.selected(), [])
             await toggle(marketplace)
             await toggle(groups.query_one('#category-auth-google', Checkbox))

@@ -68,7 +68,7 @@ Settings shows the choices relevant to this sandbox:
 | Container profile | Create an editable copy, review file changes and apply them |
 | Connectors | SSH destinations and Git author, AWS access, and requests granted to installed connectors |
 
-Website categories keep the TUI's groups: **Developer services**, **Authentication**
+Website categories keep the TUI's groups: **Developer services**, **Hermes**, **Authentication**
 and **Topics**. Expand a group to choose individual categories, or use its checkbox
 to select or clear the entire group. Search keeps matching categories under their
 group headings; group checkboxes still affect the whole group.

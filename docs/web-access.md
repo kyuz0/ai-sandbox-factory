@@ -90,6 +90,13 @@ The other developer categories come from
 [V2Fly domain-list-community](https://github.com/v2fly/domain-list-community):
 Python, npm, Rust, GitHub, Hugging Face, Stack Exchange and Read the Docs.
 
+Under **Hermes**, select **Hermes Marketplace** to install skills and plugins
+from GitHub. Factory allows `hermes-agent.nousresearch.com`, `nousresearch.github.io`,
+`github.com`, `api.github.com` and `raw.githubusercontent.com`. This also allows
+other repositories on those hosts. Select **ClawHub** separately for skills
+hosted on `clawhub.ai`. Both are off by default. These choices grant network
+access only. A plugin may need other services or packages when you use it.
+
 Under **Authentication**, select **Microsoft Entra / Microsoft 365** for Microsoft
 public-cloud sign-in, MFA, password reset and authentication CDN hosts. This
 includes `login.microsoftonline.com`, `login.live.com` and the `aadcdn` hosts under

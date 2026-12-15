@@ -396,6 +396,25 @@ class WebAccessTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             options({'website_groups': ['dev-python', 'dev-python']})
 
+    def test_hermes_marketplaces_are_independent_bundled_host_lists(self):
+        marketplace = 'hermes-marketplace'
+        clawhub = 'hermes-clawhub'
+        hosts = {'hermes-agent.nousresearch.com', 'nousresearch.github.io', 'github.com',
+                 'api.github.com', 'raw.githubusercontent.com'}
+        self.assertTrue({marketplace, clawhub}.isdisjoint(options()['website_groups']))
+        with patch.object(groups, 'fetch', side_effect=AssertionError('Expected bundled rules')):
+            for names, expected in [([marketplace], hosts), ([clawhub], {'clawhub.ai'}),
+                                    ([marketplace, clawhub], hosts | {'clawhub.ai'})]:
+                with self.subTest(names=names):
+                    selected = options({'website_groups': names})['website_groups']
+                    rules = groups.snapshots(selected)
+                    self.assertEqual(set(rules), set(names))
+                    policy = sandbox.squid_config([], rules)
+                    allowed = [host for line in policy.splitlines() if line.startswith('acl category_hosts ')
+                               for host in line.split()[4:]]
+                    self.assertCountEqual(allowed, expected)
+                    self.assertIn('http_access deny category_hosts category_private', policy)
+
     def test_extension_marketplaces_are_an_opt_in_bundled_category(self):
         name = 'dev-vscode-extensions'
         self.assertNotIn(name, options()['website_groups'])
