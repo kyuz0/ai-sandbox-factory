@@ -58,8 +58,8 @@ RUN mkdir -p /opt/editor-extensions \
     && rm /tmp/frostpi.vsix
 COPY editor-startup/ /opt/editor-extensions/pi-sandbox-factory.editor-startup-1.1.0/
 # The package has no runtime dependencies. Both clients resolve its peers from Pi.
-RUN curl -fsSL --retry 3 https://registry.npmjs.org/@ethanthoma/pi-goal/-/pi-goal-0.2.1.tgz -o /tmp/pi-goal.tgz \
-    && printf '%s  %s\n' d648ae641f0af9ef8b3931f52866769016ded4a023261ee378637357002a4053 /tmp/pi-goal.tgz | sha256sum -c - \
+RUN curl -fsSL --retry 3 https://registry.npmjs.org/@ethanthoma/pi-goal/-/pi-goal-0.3.0.tgz -o /tmp/pi-goal.tgz \
+    && printf '%s  %s\n' 4e8e1232973b02a0e86c24bac226e83ea3b8b49c35251bea686b953ce3232af7 /tmp/pi-goal.tgz | sha256sum -c - \
     && mkdir -p /opt/pi-goal \
     && tar -xzf /tmp/pi-goal.tgz --strip-components=1 -C /opt/pi-goal \
     && rm /tmp/pi-goal.tgz
