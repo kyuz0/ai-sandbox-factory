@@ -84,6 +84,11 @@ def settings(value=None):
     return result
 
 
+def hermes_settings(value):
+    """Hermes uses keyless Exa. Never substitute it for another active provider."""
+    return settings({'enabled': 'exa' in active(value)})
+
+
 def ready(name, row):
     return name == 'exa' or (bool(row['endpoint']) if name == 'searxng' else row['has_key'])
 

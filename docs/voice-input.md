@@ -1,6 +1,6 @@
 # Voice input
 
-FrostPi can record from your browser's microphone, transcribe through a selected
+FrostPi and the Hermes Webapp can record from your browser's microphone, transcribe through a selected
 speech service, and insert the text into the current chat draft. You can edit the
 text before sending it. Choosing a speech model does not change your chat model.
 
@@ -19,7 +19,7 @@ In Factory, open **Settings → Model Providers**, expand **Voice input**, enabl
 
 The model ID remains editable. If discovery is unavailable, or a local server
 lists IDs without advertising speech capability, enter its speech model ID
-manually. Discovery does not send audio or start a Pi session.
+manually. Discovery does not send audio or start a chat session.
 
 Review and apply the settings. For local services, Factory uses its existing
 host gateway; the entered port refers to the machine running Factory. Manual
@@ -40,7 +40,15 @@ settings use the same discovery and configuration rules. CLI settings updates
 can supply `voice_input`, `voice_input_source`, `voice_input_port`,
 `voice_input_url`, `voice_input_model` and `voice_input_language` in `options`.
 
-## Recording and service limits
+## Dictate in Hermes
+
+Choose **Hermes Webapp** under **Editor**. In a chat, click **Dictate** and
+allow microphone access. Speak, then click **Turn off dictation**. Check the
+text in the draft before you send it. Factory routes the audio through the
+inference companion to your selected speech service. This setting controls
+dictation. Live voice conversations use separate Hermes settings.
+
+## Recording and service limits in FrostPi
 
 Click the microphone beside the prompt. The waveform and timer show that
 capture is active. Click the checkmark to finish and transcribe, or Cancel to

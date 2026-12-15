@@ -121,7 +121,7 @@ def names(config, root):
 
 
 def runtime(state, config):
-    return Path(state) / ('runtime-config' if config.get('primary_agent', 'pi') == 'pi' else 'primary-runtime')
+    return Path(state) / ('runtime-config' if config.get('primary_agent', 'pi') in ('pi', 'hermes') else 'primary-runtime')
 
 
 def enrollment(config, state):

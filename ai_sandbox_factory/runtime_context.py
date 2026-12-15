@@ -37,6 +37,23 @@ def pi_security(config, selected, network, state=None):
     return lines + ('\n' + '\n'.join(extra) if extra else '')
 
 
+def _profile_instructions(config, state):
+    from . import profile_runtime, profile_services
+    lines = []
+    lines.append(profile_runtime.guidance(state, config) + profile_services.guidance(config))
+    profile = config.get('profile') or {}
+    source = profile.get('path') if isinstance(profile, dict) else None
+    if source and (Path(source) / 'profile.md').is_file():
+        lines.extend(['## Profile instructions', '', (Path(source) / 'profile.md').read_text().rstrip()])
+    if source and Path(source).is_dir():
+        from . import registry
+        lines.append(registry.profile_system_prompt(source, profile.get('name', 'Profile')))
+    addon = prompt_library.selection(state)
+    if addon:
+        lines.extend(['## System prompt add-on', '', addon['text']])
+    return lines
+
+
 def snapshot(config, state):
     """Project only sandbox-visible choices. Never serialize config, environment or credentials."""
     from . import profile_edit, sandbox
@@ -102,10 +119,28 @@ def snapshot(config, state):
     else:
         values['AWS permissions'] = 'Off'
     custom = prompt_library.selection(state)
-    label = 'System prompt add-on' if agent == 'pi' else 'System prompt add-on for newly opened clients'
+    label = 'System prompt add-on' if primary_workspace.uses_inference(agent) else 'System prompt add-on for newly opened clients'
     values[label] = f'{custom["name"]} (revision {_digest(custom["text"])[:12]})' if custom else 'None'
     client_context = {}
-    if agent == 'pi':
+    if agent == 'hermes':
+        from . import request_access
+        from .sandbox_options import access_guidance
+        capabilities = request_access.capabilities(config, state)
+        instructions = access_guidance(mode, request_capabilities=capabilities)
+        instructions.append('Use workspace_shell for shell commands and file operations. Read the project instructions.')
+        instructions.extend(request_access.guidance(config, state, request_capabilities=capabilities))
+        instructions.append(folders.guidance(config))
+        instructions.extend(_profile_instructions(config, state))
+        client_context['securityGuidance'] = '\n\n'.join(part for part in instructions if part)
+        values['Inner command sandbox'] = _switch(selected['inner_sandbox'])
+        values['Protect workspace credentials'] = _switch(selected['protect_credentials'])
+        search = selected['web_access']
+        enabled = search['enabled'] and 'exa' in search['providers']
+        values['Web Search'] = 'Exa' if enabled else 'Off'
+        values['Read pages through Exa'] = _switch(enabled and selected['hermes_read_pages'])
+        values['Dictation'] = _switch(selected['voice_input'])
+        values.pop('Browser', None)
+    elif agent == 'pi':
         client_context['securityGuidance'] = pi_security(config, selected, mode, state)
         values['Shell approval'] = APPROVAL_MODES[selected['approval']][0]
         values['Saved approval model'] = selected['approval_model']
@@ -162,7 +197,7 @@ def publish_saved(state):
     if not config_file.is_file():
         return
     config = json.loads(config_file.read_text())
-    directory = 'runtime-config' if primary_workspace.agent(config) == 'pi' else 'primary-runtime'
+    directory = 'runtime-config' if primary_workspace.uses_inference(primary_workspace.agent(config)) else 'primary-runtime'
     current = snapshot(config, state)
     text = reference_text(config, state, current)
     current['guidanceRevision'] = _digest(text)
@@ -182,39 +217,31 @@ def publish_saved(state):
                              'Check the saved context before retrying.') from error
         raise
 
-    if primary_workspace.agent(config) == 'pi':
+    if primary_workspace.uses_inference(primary_workspace.agent(config)):
         from . import host_platform
         host_platform.wait_for_runtime_config(config, state)
 
 
 def reference_text(config, state, current):
     """Describe only agent-visible choices and instructions, never the private config object."""
-    from . import primary_agents, profile_runtime, profile_services, request_access
+    from . import primary_agents, request_access
     from .connectors import context
     from .containers.dev.shared import request_contract
     state = Path(state)
     selected = options(config.get('options'))
     available_requests = request_access.capabilities(config, state)
-    pi = primary_workspace.agent(config) == 'pi'
+    agent = primary_workspace.agent(config)
+    pi = agent == 'pi'
     values = {**current['values'], **current.get('details', {})}
     lines = ['# Current sandbox configuration', '',
              'Factory maintains this read-only reference after settings are successfully applied. '
              'It describes this sandbox, including changes made after a conversation started.', '',
              '## Settings', '', '```json', json.dumps(values, ensure_ascii=False, indent=2), '```', '',
              '## Guidance', '']
-    if pi:
+    if primary_workspace.uses_inference(agent):
         lines.append(current['securityGuidance'].rstrip())
-        lines.append(profile_runtime.guidance(state, config) + profile_services.guidance(config))
-        profile = config.get('profile') or {}
-        source = profile.get('path') if isinstance(profile, dict) else None
-        if source and (Path(source) / 'profile.md').is_file():
-            lines.extend(['## Profile instructions', '', (Path(source) / 'profile.md').read_text().rstrip()])
-        if source and Path(source).is_dir():
-            from . import registry
-            lines.append(registry.profile_system_prompt(source, profile.get('name', 'Profile')))
-        addon = prompt_library.selection(state)
-        if addon:
-            lines.extend(['## System prompt add-on', '', addon['text']])
+        if pi:
+            lines.extend(_profile_instructions(config, state))
     else:
         lines.append(primary_agents.guidance(config, state).rstrip())
     _, connector_reference = context.render(config, state)
@@ -248,7 +275,7 @@ def reference_text(config, state, current):
         lines.append('Pi Web Search requests use the sandbox’s configured provider; they cannot supply credentials '
                      'or configure a new provider. If setup is missing, ask the user to configure Web Search in Factory, '
                      'then review the request again. Existing chats keep their saved tool selection.')
-    if selected['browser']:
+    if agent != 'hermes' and selected['browser']:
         launch = shell if not (pi and selected['inner_sandbox'] and selected['approval'] == 'off') else 'the editor terminal'
         lines.extend(['', f'To preview a web page, start a server through {launch}, then open '
                       'http://localhost:8000 with the browser tool:', '', '```sh',

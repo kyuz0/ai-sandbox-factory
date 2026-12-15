@@ -27,10 +27,10 @@ def controls(draft, profile):
     gpu['groups'] = [{'id': 'gpu-access', 'label': 'GPU access', 'collapsed': True, 'state_field': 'gpus'}]
     result = [network, gpu]
     specs = settings_controls.groups(draft)
-    approval_id = 'approval-settings' if agent == 'pi' else 'primary-approvals'
+    approval_id = 'approval-settings' if primary_workspace.uses_inference(agent) else 'primary-approvals'
     approvals = [spec.describe(draft, None) for spec in specs['approvals'][1]]
-    if agent == 'pi':
-        if draft.get('reuse_from') and draft.get('_source_has_search_keys'):
+    if primary_workspace.uses_inference(agent):
+        if agent == 'pi' and draft.get('reuse_from') and draft.get('_source_has_search_keys'):
             result.append(control('copy-search', 'network-settings', 'Copy search credentials', [
                 field('include_source_search_keys', 'Include matching Web Search API keys from the source sandbox', 'checkbox', False)]))
         search = browser_features.web_search(draft)
@@ -50,7 +50,7 @@ def controls(draft, profile):
         result.append(control(agent + '-search', 'network-settings', settings_catalog.WEB_SEARCH_LABEL,
             [spec.describe(draft, None) for spec in specs['web-search'][1]]))
     result.append(control(approval_id, approval_id, specs['approvals'][0], approvals))
-    skill_config = {**draft, 'profile': profile if agent == 'pi' else {}}
+    skill_config = {**draft, 'profile': profile if primary_workspace.uses_inference(agent) else {}}
     if draft.get('_frozen_inputs'):
         # Extraction locations change on each verified open. The source ZIP binds their contents.
         skill_config['extra_skills'] = [{key: value for key, value in row.items() if key not in ('path', 'portable_files')}
@@ -70,6 +70,8 @@ def controls(draft, profile):
             selection['value'].append(value)
     skill_form['category'] = 'skills'
     result.append(skill_form)
+    if agent == 'hermes':
+        result = [row for row in result if row['category'] in settings_catalog.categories(agent)]
     return result
 
 
@@ -82,7 +84,7 @@ def public_sections(rows):
         'primary-approvals': {'native_approval': str},
         'features': {s.key: (bool if s.kind == 'checkbox' else str) for s in settings_controls.FEATURES if s.key != 'browser'},
         'skills': {'builtins': list, 'selected': list, 'settings_revision': str},
-        'web-search': {'enabled': bool, 'search_mode': str, 'settings_revision': str},
+        'web-search': {'enabled': bool, 'hermes_read_pages': bool, 'search_mode': str, 'settings_revision': str},
         'copy-search': {'include_source_search_keys': bool},
         **{agent + '-search': {key: bool} for agent, key in primary_workspace.WEB_SEARCH_OPTIONS.items()}}
     for name in web_access.SERVICES:
@@ -187,6 +189,8 @@ def apply_sections(draft, profile, sections, entered, *, require_private=True):
                 private_actions[name] = 'replace' if replace else 'remove'
         elif section == 'web-search':
             search['enabled'] = values.get('enabled', search['enabled'])
+            if 'hermes_read_pages' in values:
+                draft['options']['hermes_read_pages'] = values['hermes_read_pages']
             mode = values.get('search_mode')
         elif section == 'copy-search':
             draft['_include_source_search_keys'] = values.get('include_source_search_keys', False)

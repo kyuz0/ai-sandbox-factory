@@ -31,7 +31,7 @@ STATE_POLICY = {
 }
 OPTION_POLICY = {
     'choice': frozenset({'approval', 'approval_model', 'native_approval', 'inner_sandbox', 'goals',
-        'scheduling', 'question_forms', 'browser', 'codex_web_search', 'claude_web_search', 'agy_web_search',
+        'scheduling', 'question_forms', 'browser', 'codex_web_search', 'claude_web_search', 'agy_web_search', 'hermes_read_pages',
         'protect_credentials', 'protect_browser_credentials', 'compaction_recall', 'disabled_skills',
         'website_groups', 'communications', 'knowledge_embedding', 'knowledge_embedding_provider',
         'knowledge_embedding_url', 'knowledge_embedding_model', 'voice_input', 'voice_input_port',
@@ -202,7 +202,7 @@ def validate_portable(value, requirements, inputs=None):
                 or len(name) > folders.MAX_MOUNT_NAME_BYTES or name in seen or type(row['read_only']) is not bool):
             raise ValueError(f'Invalid exported folder requirement {row!r}. Use a unique Linux mount name and boolean read_only.')
         seen.add(name)
-    if primary_workspace.agent(value) != 'pi' and (value.get('advisors', {}).get('providers') or any(value.get(key) for key in
+    if not primary_workspace.uses_inference(primary_workspace.agent(value)) and (value.get('advisors', {}).get('providers') or any(value.get(key) for key in
             ('model_providers', 'local_model_ports', 'subagents', 'hosted_connections'))):
         raise ValueError('Exported model providers, local models, advisors and subagents apply only to Pi.')
     if inputs is not None:

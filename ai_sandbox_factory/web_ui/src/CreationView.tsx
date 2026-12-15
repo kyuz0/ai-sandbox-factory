@@ -222,7 +222,9 @@ export function CreationView({
 		setSectionEdits(edits.current);
 	}
 	function activeKeys() {
-		return snapshot.current.primary_agent === "pi" ? privateKeys.current : {};
+		return ["pi", "hermes"].includes(String(snapshot.current.primary_agent))
+			? privateKeys.current
+			: {};
 	}
 	function privateBody() {
 		const search = activeKeys();
@@ -897,7 +899,7 @@ export function CreationView({
 						},
 					],
 				},
-				...(values.primary_agent !== "pi"
+				...(values.primary_agent !== "pi" && values.primary_agent !== "hermes"
 					? [
 							{
 								id: "primary-sign-in",
@@ -1022,8 +1024,16 @@ export function CreationView({
 					label: "Editor",
 					fields: [
 						select("editor", "Open with", [
-							["Browser editor", "browser"],
-							["Terminal", "pi"],
+							[
+								values.primary_agent === "hermes"
+									? "Hermes Webapp"
+									: "Browser editor",
+								"browser",
+							],
+							[
+								values.primary_agent === "hermes" ? "Hermes CLI" : "Terminal",
+								"pi",
+							],
 						]),
 						{
 							key: "open_editor",
@@ -1031,28 +1041,39 @@ export function CreationView({
 							type: "checkbox",
 							value: values.open_editor ?? false,
 						},
-						{
-							key: "allow_uploads",
-							label: "Allow file uploads",
-							type: "checkbox",
-							value: values.allow_uploads ?? false,
-							visible_when: { editor: "browser" },
-						} as Field,
+						...(values.primary_agent === "hermes"
+							? []
+							: [
+									{
+										key: "allow_uploads",
+										label: "Allow file uploads",
+										type: "checkbox",
+										value: values.allow_uploads ?? false,
+										visible_when: { editor: "browser" },
+									} as Field,
+								]),
 					],
 				},
-				{
-					id: values.primary_agent === "pi" ? "agent-tools" : "primary-browser",
-					label: "Browser",
-					fields: [
-						{
-							key: "browser",
-							label: "Browser tools",
-							type: "checkbox",
-							value: values.browser ?? false,
-						} as Field,
-					],
-				},
-				...(values.primary_agent === "pi"
+				...(values.primary_agent === "hermes"
+					? []
+					: [
+							{
+								id:
+									values.primary_agent === "pi"
+										? "agent-tools"
+										: "primary-browser",
+								label: "Browser",
+								fields: [
+									{
+										key: "browser",
+										label: "Browser tools",
+										type: "checkbox",
+										value: values.browser ?? false,
+									} as Field,
+								],
+							},
+						]),
+				...(values.primary_agent === "pi" || values.primary_agent === "hermes"
 					? [
 							{
 								id: "models",
@@ -1144,7 +1165,10 @@ export function CreationView({
 					client,
 					values.editor === "browser" && connection?.set_password && "Password",
 					values.editor === "browser" && connection?.tls && "HTTPS",
-					values.editor === "browser" && values.allow_uploads && "Uploads",
+					values.primary_agent !== "hermes" &&
+						values.editor === "browser" &&
+						values.allow_uploads &&
+						"Uploads",
 					values.open_editor && "Offer to open",
 				]
 					.filter(Boolean)

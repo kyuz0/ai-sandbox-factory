@@ -58,7 +58,7 @@ def recording(config, state, *, cached=False):
             (target / 'authoring/validate.py').write_bytes(validation_source)
         validation_revision = hashlib.sha256(validation_source).hexdigest()
         agent = primary_workspace.agent(config)
-        if agent == 'pi':
+        if primary_workspace.uses_inference(agent):
             shutil.copytree(common, target / 'base')
         else:
             # Native workspaces consume CLI tools and optional browser inputs,
@@ -71,7 +71,7 @@ def recording(config, state, *, cached=False):
             for part in parts:
                 if (common / part).exists():
                     shutil.copytree(common / part, target / 'base' / part)
-        if agent != 'pi':
+        if not primary_workspace.uses_inference(agent):
             shutil.copytree(sandbox.ROOT / 'containers/primary-worker', target / 'workspace')
             native_recipe_digest = sandbox.tree_digest(target / 'workspace')
             client = target / 'workspace' / 'client'
@@ -87,7 +87,7 @@ def recording(config, state, *, cached=False):
                 raise ValueError(f'The {part} sources changed while building. Retry the build with unchanged sources.')
         if validator_digest() != validation_revision:
             raise ValueError('The profile validator changed while building. Retry with unchanged Factory sources.')
-        if agent != 'pi':
+        if not primary_workspace.uses_inference(agent):
             if (sandbox.tree_digest(sandbox.ROOT / 'containers/primary-worker') != native_recipe_digest
                     or any(file.read_bytes() != (sandbox.ROOT / 'containers/primary' / file.name).read_bytes()
                            for file in client.iterdir())):
@@ -111,12 +111,12 @@ def recording(config, state, *, cached=False):
             'description': config['profile'].get('description', config['profile']['name']),
             'profile_digest': config['profile']['digest'],
             'common_inputs_digest': config['common']['digest'],
-            'base_recipe_digest': (config['common']['digest'] if agent == 'pi'
+            'base_recipe_digest': (config['common']['digest'] if primary_workspace.uses_inference(agent)
                                    else native_recipe_digest),
             'agent': agent, 'image': image, 'image_id': image_id,
             'profile_layer_applied': True,
             'profile_validator_digest': validation_revision,
-            'base_recipe': 'base/Dockerfile' if agent == 'pi' else 'workspace/Dockerfile',
+            'base_recipe': 'base/Dockerfile' if primary_workspace.uses_inference(agent) else 'workspace/Dockerfile',
             'factory_profile': container_updates.builtin(config),
             'factory_profile_digest': (config['profile'].get('factory_profile_digest', config['profile']['digest'])
                                        if container_updates.builtin(config) else None),
@@ -135,7 +135,7 @@ def recording(config, state, *, cached=False):
         saved = state / 'config.json'
         previous = json.loads(saved.read_text()) if saved.exists() else None
         metadata['services'] = profile_services.resolved_images(config, previous)
-        if agent != 'pi':
+        if not primary_workspace.uses_inference(agent):
             metadata['workspace_recipe'] = 'workspace/Dockerfile'
         (target / 'build.json').write_text(json.dumps(metadata, indent=2) + '\n')
         prepared = {**config, 'workspace_layers': layers} if layers is not None else config

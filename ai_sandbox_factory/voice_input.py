@@ -72,7 +72,7 @@ def settings(value):
 
 def selected(config):
     value = settings(config.get('options', {}))
-    return value if config.get('primary_agent', 'pi') == 'pi' and value['voice_input'] else None
+    return value if config.get('primary_agent', 'pi') in ('pi', 'hermes') and value['voice_input'] else None
 
 
 def port(config):
@@ -133,12 +133,17 @@ def allowlist(config, text, previous=None):
     return text
 
 
-def editor_settings(config):
+def companion_endpoint(config):
     from .inference import PORT
     base, name = target(config)
+    return f'http://127.0.0.1:{PORT}/r/{name}{urlsplit(base).path}' if base else ''
+
+
+def editor_settings(config):
+    base, _ = target(config)
     value = settings(config.get('options', {}))
     return {'frostpi.voiceInput.provider': 'custom',
-            'frostpi.voiceInput.endpoint': f'http://127.0.0.1:{PORT}/r/{name}{urlsplit(base).path}' if base else '',
+            'frostpi.voiceInput.endpoint': companion_endpoint(config),
             'frostpi.voiceInput.model': value['voice_input_model'] if base else '',
             'frostpi.voiceInput.language': value['voice_input_language'] if base else ''}
 

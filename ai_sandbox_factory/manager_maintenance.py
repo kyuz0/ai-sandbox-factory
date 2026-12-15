@@ -57,8 +57,8 @@ def handoff(application, name, body):
         if body['action'] == 'primary-login':
             from . import manager_creation_followups
             agent = primary_workspace.agent(config)
-            if agent == 'pi':
-                raise ValueError('For Pi, open Model Providers.')
+            if primary_workspace.uses_inference(agent):
+                raise ValueError(f'For {primary_workspace.AGENTS[agent]}, open Model Providers.')
             title = 'Sign in to ' + primary_workspace.AGENTS[agent]
             explanation = f'Run this command in a host terminal to sign in for {name}. It starts the sandbox if needed.'
             argv = [manager_creation_followups.sign_in_command(application, name, generation, config, state)]

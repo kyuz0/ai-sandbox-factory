@@ -1,0 +1,5 @@
+name: factory
+version: "1.0.0"
+description: Factory workspace tools and permission requests
+provides_tools: [sandbox_request, workspace_shell, search_web, read_web_page]
+provides_hooks: [pre_llm_call]

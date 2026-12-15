@@ -1021,11 +1021,13 @@ export function App() {
 															? "Not configured"
 															: row.agent === "pi"
 																? "Pi"
-																: row.agent === "codex"
-																	? "Codex"
-																	: row.agent === "claude"
-																		? "Claude Code"
-																		: "Antigravity"}{" "}
+																: row.agent === "hermes"
+																	? "Hermes"
+																	: row.agent === "codex"
+																		? "Codex"
+																		: row.agent === "claude"
+																			? "Claude Code"
+																			: "Antigravity"}{" "}
 														· {row.profile || row.engine}
 													</td>
 													<td>
@@ -1206,7 +1208,8 @@ export function App() {
 																						},
 																					]
 																				: []),
-																			...(row.agent === "pi"
+																			...(row.agent === "pi" ||
+																			row.agent === "hermes"
 																				? [
 																						{
 																							label: "Models",

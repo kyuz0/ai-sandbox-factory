@@ -7,7 +7,7 @@ For a different Pi setup, pick **Custom profile…** or install a profile from
 
 ## Choose a coding agent
 
-Under **New sandbox → Coding agent**, select Pi, Codex, Claude Code or
+Under **New sandbox → Coding agent**, select Pi, Hermes, Codex, Claude Code or
 Antigravity. To work with another agent later, create a separate sandbox.
 
 For Pi, choose a profile and connect a model. Codex, Claude Code and Antigravity
@@ -32,15 +32,52 @@ To keep a copy with Podman, cancel and run
 `podman volume export VOLUME --output VOLUME.tar`. Replace `VOLUME` with the
 listed volume name.
 
+### Hermes
+
+Choose **Hermes** and the **base** profile. In **Model Providers**, enter a local
+chat server port or connect a provider. Factory routes chat requests through
+its inference companion. Choose the default model under **Models**. Stop and
+reopen the Webapp after changing the default to reload the connection.
+
+On supported rootless Podman hosts, **Open** launches the Hermes Webapp on this
+computer. Use **Editor → Hermes CLI** for a terminal session. Both use the
+sandbox’s private Hermes home. For microphone setup, see [Voice input](voice-input.md).
+
+Under **Network and Web Search**, turn on **Search with Exa** for web queries.
+Enable **Read pages through Exa** separately to send page URLs for extraction.
+Hermes runs commands through the workspace shell. It can request changes through
+`sandbox_request`. Review requests in Factory.
+
+#### Connect a chat bot
+
+In the terminal manager, open the sandbox’s **Settings** and select **Connect
+Telegram, Slack or Discord…**. Use a dedicated bot. The selected sender can
+give Hermes tasks with the same workspace access as a local conversation.
+
+- **Telegram** — Use the BotFather token, disconnect any webhook and enter your
+  numeric user ID. Send the bot a private text message.
+- **Slack** — Enable Socket Mode, subscribe to `app_mention`, grant the bot
+  `app_mentions:read` and `chat:write`, and invite it to the channel. Enter the
+  workspace, channel and user IDs, bot token and app token with `connections:write`.
+- **Discord** — Invite the bot with permission to view the channel, read message
+  history and send messages. Enter the server, channel and user IDs and bot token.
+
+Start a Slack or Discord message with a mention of the bot. Keep the terminal
+open while connected. Press Ctrl+C to disconnect. The listener runs on the
+host and prompts for tokens each time. It needs no inbound port or sandbox
+network rule. After an interruption, check the saved conversation before
+resending a message.
+
+
 ## Open a sandbox
 
-Choose **Open** on the dashboard. All four agents use the browser editor by default on supported hosts. Each opens its own chat panel beside your files.
+Choose **Open** on the dashboard. Hermes opens its Webapp by default on supported hosts. Pi, Codex, Claude Code and Antigravity open a browser editor with a chat panel beside your files.
 
 Use **Actions… → Open with…** to pick a different client for this launch. During creation,
 expand **Editor** to choose the browser editor or the selected agent's CLI.
 Clear the checkbox for opening your selected client if you want to open it yourself later.
-For an existing sandbox, **Settings → Editor** lets you change the default client,
-address, port, or password.
+For an existing sandbox, **Settings → Editor** lets you change the default client.
+The Hermes Webapp runs locally. Other browser editors also offer address, port and password settings.
 
 Pi CLI opens in your current terminal. Exit Pi to return to Factory. Pi CLI and
 FrostPi use the same files, model settings, and saved chats, so you can open

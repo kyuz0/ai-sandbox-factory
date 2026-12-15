@@ -340,8 +340,9 @@ def select(args):
     if args.json:
         return cli_support.emit(args, result)
     chosen = f'{result.get("provider", args.provider)}/{result.get("model", args.model)}'
-    cli_support.emit(args, f'Default chat model for {args.name}: {chosen}. '
-                           'An open Pi session keeps its current model until you choose this one with /model.')
+    hint = ('Reopen Hermes to load this default.' if service.config(args.name).get('primary_agent') == 'hermes'
+            else 'An open Pi session keeps its current model until you choose this one with /model.')
+    cli_support.emit(args, f'Default chat model for {args.name}: {chosen}. {hint}')
 
 
 def test(args):

@@ -46,6 +46,10 @@ def describe(config, state):
         {'key':'private_key', 'label':'HTTPS private key file on this computer', 'type':'text', 'value':previous['private_key'], 'browse':{'mode':'file'},
          'help':'Provide both files for HTTPS. Use an unencrypted key and a certificate trusted by the connecting browser.'},
     ]
+    if primary_workspace.agent(config) == 'hermes':
+        return {'id': 'editor', 'label': settings_catalog.CATEGORIES['editor-settings'].label,
+                'description': 'Open the Hermes Webapp on this computer or use the terminal.',
+                'settings_revision': revision(state, value=previous), 'fields': fields[:1], 'groups': []}
     for field in fields[2:]:
         field['group'] = 'browser-connection'
         field.setdefault('visible_when', {'mode':'browser'})
@@ -88,6 +92,11 @@ def prepare(config, state, values, credentials=None):
         raise ValueError('Editor settings accept only the displayed client and browser connection fields.')
     descriptor = describe(config, state)
     before = {field['key']:field['value'] for field in descriptor['fields'] if field['key'] in PUBLIC}
+    if primary_workspace.agent(config) == 'hermes':
+        before = {**{key: value for key, value in editor_settings.load(state).items() if key in PUBLIC},
+                  'password_action': 'keep'}
+        if any(key in PUBLIC and key != 'mode' and value != before.get(key) for key, value in values.items()):
+            raise ValueError('Hermes Webapp uses a private connection on this computer.')
     selected = {**before, **{key:value for key,value in values.items() if key in PUBLIC}}
     if selected['mode'] not in editor_settings.modes(primary_workspace.agent(config)):
         raise ValueError('Choose a client supported by this sandbox’s coding agent.')

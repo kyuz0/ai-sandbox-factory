@@ -97,7 +97,7 @@ def resource_conflicts(config):
     wanted['container'].add(repository_worker)
     wanted['volume'].add(repository_volume)
     wanted['container'].update(connectors.worker_name(config, i) for i in config.get('connector_ids', []))
-    if primary_workspace.agent(config) != 'pi':
+    if not primary_workspace.uses_inference(primary_workspace.agent(config)):
         from . import primary_agents
         for kind, names in primary_agents.resources(config).items():
             wanted[kind].update(names)

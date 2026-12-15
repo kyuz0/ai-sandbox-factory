@@ -96,6 +96,15 @@
     "document-search",
     "resources"
   ],
+  "hermes": [
+    "models",
+    "editor-settings",
+    "folders",
+    "network-settings",
+    "system-prompt",
+    "connectors",
+    "resources"
+  ],
   "native": [
     "primary-sign-in",
     "editor-settings",

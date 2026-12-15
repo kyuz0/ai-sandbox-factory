@@ -344,7 +344,7 @@ def network_policy(config, rules):
     from . import hosted_models
     selected = options(config.get('options'))
     destinations = [('aws-access.internal', 19432)] if config.get('aws_access') else []
-    if primary_workspace.agent(config) == 'pi':
+    if primary_workspace.uses_inference(primary_workspace.agent(config)):
         destinations += (web_access.destinations(selected['web_access'])
                          + communications.destinations(selected['communications'])
                          + hosted_models.destinations(config.get('hosted_connections', {})))
@@ -436,10 +436,12 @@ def image_names(config):
     proxy = image_sources.reference(config, 'gateway', 'localhost/pi-sandbox-factory-proxy:1')
     if config.get('image_refs', {}).get('workspace'):
         return config['image_refs']['workspace'], proxy
-    if primary_workspace.agent(config) != 'pi':
+    if not primary_workspace.uses_inference(primary_workspace.agent(config)):
         return primary_workspace.image(config), proxy
     profile = selected_profile(config)
     suffix = ('-' + hashlib.sha256(json.dumps([package_image_revision(s) for s in config['extra_skills']]).encode()).hexdigest()[:12]) if config.get('extra_skills') else ''
+    if primary_workspace.agent(config) == 'hermes':
+        suffix += '-hermes-' + tree_digest(ROOT / 'containers/hermes')
     if options(config.get('options'))['browser']:
         suffix += '-browser'
     if options(config.get('options'))['web_access']['enabled']:
@@ -494,7 +496,7 @@ def image_graph(config):
     agent = primary_workspace.agent(config)
     # Pi profiles inherit a shared base. Native workspace variants share the
     # agent's credential image across otherwise distinct workspace tags.
-    key = base_tag(config) if agent == 'pi' else f'{agent}:{config["uid"]}:{config["gid"]}'
+    key = base_tag(config) if primary_workspace.uses_inference(agent) else f'{agent}:{config["uid"]}:{config["gid"]}'
     return operation_locks.image_graph(config['engine'], key)
 
 
@@ -505,6 +507,10 @@ def build(config, state=None, *, keep_roles=()):
         retained = [item for item in config.get('image_artifacts', []) if item['role'] in keep_roles]
         with image_sources.recording() as artifacts, profile_runtime.recording(config, state):
             dev = _build(config)
+            if primary_workspace.agent(config) == 'hermes':
+                target = stage_image(dev, '-hermes')
+                _build_workspace_layer(config['engine'], target, dev, ROOT / 'containers/hermes', factory_owned=True)
+                dev = target
             if not isinstance(dev, str) or not dev:
                 raise ValueError('Image preparation returned no main agent image. Retry the build with the current Factory version.')
             info = image_sources._inspect(config, dev)
@@ -537,7 +543,7 @@ def _build(config):
     if connectors.enabled(config):
         connectors.build(config)
     dev, proxy = image_names(config)
-    native = primary_workspace.agent(config) != 'pi'
+    native = not primary_workspace.uses_inference(primary_workspace.agent(config))
     knowledge_mode = options(config.get('options'))['knowledge_embedding']
     # The old bundled embedding model can only be reused under its original image tag.
     if image_sources.mode(config) == 'prebuilt' and (native or knowledge_mode != 'local'):
@@ -669,7 +675,7 @@ def describe_containers(config, states, state=None):
         roles[profile_services.prefix(config) + '-gateway'] = ('Profile network gateway', 'Applies allowed external destinations for profile applications.')
         roles[profile_services.prefix(config) + '-proxy'] = ('Profile proxy', 'Connects profile applications to their external gateway.')
     selected = primary_workspace.agent(config)
-    if selected != 'pi':
+    if not primary_workspace.uses_inference(selected):
         from . import primary_agents
         roles.update(primary_agents.describe(config))
     ordered = [name for name in roles if name in states]
@@ -698,7 +704,7 @@ def list_sandboxes(state_root, structured=False, updates=False):
                     or not isinstance(profile.get('name'), str)):
                 raise ValueError('Invalid saved configuration')
             selected = primary_workspace.agent(config)
-            configs.append((config, profile['name'] if selected == 'pi' else primary_workspace.AGENTS[selected]))
+            configs.append((config, profile['name'] if primary_workspace.uses_inference(selected) else primary_workspace.AGENTS[selected]))
         except (OSError, ValueError, TypeError, AttributeError, KeyError):
             print(f'Warning: cannot read sandbox configuration for {path.parent.name}', file=sys.stderr)
             configs.append(({'name': path.parent.name}, '-'))
@@ -968,7 +974,7 @@ def _up(config, state, *, prepare_sign_in=True, workspace_only=False):
     engine = config['engine']
     dev, proxy, socket_volume, home_volume = names(config)
     restricted = network_mode(config) == 'allowlist'
-    native = primary_workspace.agent(config) != 'pi'
+    native = not primary_workspace.uses_inference(primary_workspace.agent(config))
     if native:
         primary_workspace.validate_mounts(config, state.parent)
         primary_agents.check_ownership(config)
@@ -1206,7 +1212,7 @@ def down(config, remove=False):
     sandbox_advisors.check_ownership(config)
     sandbox_ssh.check_ownership(config)
     inference.check_ownership(config)
-    if primary_workspace.agent(config) != 'pi':
+    if not primary_workspace.uses_inference(primary_workspace.agent(config)):
         from . import primary_agents
         primary_agents.check_ownership(config)
         primary_agents.down(config, remove=remove)
@@ -1259,7 +1265,7 @@ def _delete(config, state):
     sandbox_ssh.delete_volumes(config)
     inference.delete_volumes(config)
     repository_access.delete_volume(config)
-    if primary_workspace.agent(config) != 'pi':
+    if not primary_workspace.uses_inference(primary_workspace.agent(config)):
         from . import primary_agents
         primary_agents.delete_volumes(config)
     profile_services.delete(config)
@@ -1357,7 +1363,7 @@ def _create(args, state):
     expected_inputs = json.loads(Path(reviewed_file).read_text()) if reviewed_file else {}
     selected = primary_workspace.agent({'primary_agent': getattr(args, 'primary_agent', 'pi') or 'pi'})
     auth_method = primary_workspace.auth({'primary_auth': getattr(args, 'primary_auth', None) or primary_workspace.DEFAULT_AUTH})
-    native = selected != 'pi'
+    native = not primary_workspace.uses_inference(selected)
     frozen = None
     inputs_file = getattr(args, 'frozen_inputs', None)
     if inputs_file:
@@ -1483,6 +1489,10 @@ def _create(args, state):
         workspace, state.parent, private_paths=[shared], saved=getattr(args, 'reviewed_folders', False))
     if sharing:
         config[profile_edit.EDIT] = profile_edit.shared_source(reuse, config, state)
+    if selected == 'hermes':
+        primary_workspace.validate_mounts(config, state.parent)
+        if shared or getattr(args, 'advisor', []) or config['subagents']:
+            raise ValueError('Pi settings, advisors and Pi subagents are unavailable in Hermes.')
     if native:
         if shared or getattr(args, 'local_model_ports', None) or getattr(args, 'model_provider', None) or getattr(args, 'advisor', []):
             raise ValueError('Pi configuration, model providers, local models and advisors apply to Pi sandboxes.')
@@ -1608,7 +1618,7 @@ def _create(args, state):
     (state / 'squid.conf').write_text(network_policy(config, rules))
     editor_settings.save(state, {'mode': getattr(args, 'editor', None) or editor_settings.default_for_agent(selected, engine)}, record_edit=False)
     activity.record(state, 'created')
-    description = f'Coding agent: {primary_workspace.AGENTS[selected]}' if native else f'Profile: {profile["name"]}'
+    description = f'Coding agent: {primary_workspace.AGENTS[selected]}' if selected != 'pi' else f'Profile: {profile["name"]}'
     print(f'Created {state}\n{description}. Network: {mode}; {len(rules)} hostname/port rules. Run build, then up.')
 
 
@@ -1660,6 +1670,26 @@ def prepare_options(config, state):
         'title': profile.get('description') or profile['name'],
         'text': registry.profile_guide(profile['path']),
     })
+    if primary_workspace.agent(config) == 'hermes':
+        from . import voice_input
+        endpoints = {}
+        for name, route in inference.routes(config).items():
+            prefix = route.get('basePath', '')
+            paths = {op['path'] for op in route['operations'] if op['method'] == 'POST'}
+            endpoint = f'http://127.0.0.1:{inference.PORT}/r/{name}' + prefix
+            if prefix + '/chat/completions' in paths:
+                endpoints[endpoint] = 'chat_completions'
+            elif prefix + '/v1/messages' in paths:
+                endpoints[endpoint] = 'anthropic_messages'
+        write_json(target / 'hermes.json', {
+            'endpoints': endpoints,
+            'speech': {'enabled': True, 'provider': 'openai',
+                       'openai': {'base_url': voice_input.companion_endpoint(config),
+                                  'api_key': 'not-needed', 'model': selected['voice_input_model'],
+                                  'language': selected['voice_input_language']}} if selected['voice_input'] else {'enabled': False},
+            'read_pages': selected['hermes_read_pages'],
+            'working_directory': folders.container_cwd(config),
+        })
     write_json(target / 'web-providers.json', selected['web_access'])
     inference.write_connection_checks(config, state)
     write_json(target / 'web-search.json', web_access.extension_config(selected['web_access'], network_mode(config) == 'allowlist'))
@@ -1893,7 +1923,7 @@ def apply_settings(config, state, changes, *, apply_gate=None, revision=None):
                 activity.save_config(state, {**config, **changes})
                 print('Image setup saved. It applies to future builds; running containers were unchanged.')
             return
-    native = primary_workspace.agent(config) != 'pi'
+    native = not primary_workspace.uses_inference(primary_workspace.agent(config))
     preferences = settings_plan.native_preferences(config, changes)
     if preferences is not None:
         if not preferences or not updating.begin_apply(apply_gate):
@@ -2050,7 +2080,7 @@ def apply_settings(config, state, changes, *, apply_gate=None, revision=None):
 
 def prepare_settings(config, state, changes):
     """Prepare one final configuration without stopping or saving the live sandbox."""
-    native = primary_workspace.agent(config) != 'pi'
+    native = not primary_workspace.uses_inference(primary_workspace.agent(config))
     updated = dict(config)
     updated.update({k: v for k, v in changes.items() if k not in
                     ('allowlist', 'skill_source', 'skill_path', 'remove_skills', 'library_skills', 'expected_library_skills', 'expected_extra_folders', 'expected_model_providers', 'curlie_list')})
@@ -2227,15 +2257,15 @@ def open_selected(config, state, mode=None):
         if mode == 'browser':
             from . import browser_shell
             return browser_shell.open_editor(config, state, background=True)
-        if selected == 'pi' and (config.get('local_model_ports') or config.get('model_providers')):
+        if primary_workspace.uses_inference(selected) and (config.get('local_model_ports') or config.get('model_providers')):
             initialize_models(config, state)
     # The interactive terminal must not hold the lock for the whole session.
-    if selected != 'pi':
+    if not primary_workspace.uses_inference(selected):
         from . import primary_agents
         return primary_agents.open_terminal(config, state)
     tty = ['-it'] if sys.stdin.isatty() else ['-i']
     run([config['engine'], 'exec', '--workdir', folders.container_cwd(config),
-         *tty, names(config)[0], 'pi'])
+         *tty, names(config)[0], 'hermes' if selected == 'hermes' else 'pi'])
 
 
 def package_command(args):
@@ -2736,7 +2766,7 @@ def sandbox_command(args, state, parser):
         except updating.UpdateCancelled:
             print('Profile preparation cancelled. The previous sandbox is unchanged.', flush=True)
             return
-    native = primary_workspace.agent(config) != 'pi'
+    native = not primary_workspace.uses_inference(primary_workspace.agent(config))
     if native and args.command in ('configure', 'web-key', 'communication-key', 'advisor-login', 'advisor-import', 'advisor-check'):
         raise ValueError('This command applies to Pi sandboxes. Use open to launch the selected coding agent.')
     if native and args.command == 'pi':
@@ -3038,7 +3068,7 @@ def sandbox_command(args, state, parser):
                     up(config, state)
                     if config.get('local_model_ports') or config.get('model_providers'):
                         initialize_models(config, state)
-                command = ['pi'] + command
+                command = ['hermes' if primary_workspace.agent(config) == 'hermes' else 'pi'] + command
             if not command:
                 parser.error('exec requires a command after the sandbox name')
             tty = ['-it'] if sys.stdin.isatty() else ['-i']

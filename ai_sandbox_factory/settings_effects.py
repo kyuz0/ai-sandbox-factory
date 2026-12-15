@@ -12,7 +12,7 @@ def open_client(mode):
 
 
 def enables_pi_search(original, draft):
-    if original.get('primary_agent', 'pi') != 'pi':
+    if original.get('primary_agent', 'pi') not in ('pi', 'hermes'):
         return False
     before = options(original.get('options'))['web_access']
     after = options(draft.get('options'))['web_access']
@@ -44,6 +44,7 @@ def editor_migration(config):
 
 # Keep every options key explicit so new settings require an effect assessment.
 OPTION_GROUPS = {
+    'hermes_read_pages': WEB_SEARCH_LABEL,
     'codex_web_search': WEB_SEARCH_LABEL,
     'claude_web_search': WEB_SEARCH_LABEL,
     'agy_web_search': WEB_SEARCH_LABEL,
@@ -69,7 +70,7 @@ OPTION_GROUPS = {
 def configuration_changes(original, draft):
     """Describe changes to sandbox settings without credential values."""
     before, after = options(original.get('options')), options(draft.get('options'))
-    native = original.get('primary_agent', 'pi') != 'pi'
+    native = original.get('primary_agent', 'pi') not in ('pi', 'hermes')
     groups = {'Browser' if native and key == 'browser' else title
               for key, title in OPTION_GROUPS.items() if before[key] != after[key]}
     if image_sources.mode(original) != image_sources.mode(draft):

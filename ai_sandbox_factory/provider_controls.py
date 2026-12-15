@@ -47,7 +47,7 @@ def describe(config):
 
 
 def prepare(config, section, values):
-    if primary_workspace.agent(config) != 'pi':
+    if not primary_workspace.uses_inference(primary_workspace.agent(config)):
         raise ValueError('Provider plugins apply only to Pi sandboxes. Use this coding agent’s own model settings.')
     name = section.removeprefix('model-provider:')
     names = set(registry.choices('provider')) | model_providers.selected_settings(config).keys()

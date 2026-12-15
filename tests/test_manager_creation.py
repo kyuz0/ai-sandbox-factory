@@ -55,6 +55,35 @@ class Creation(unittest.TestCase):
                     for section, changes in fields.items()]
         return self.app.creation_draft({'id': secrets.token_hex(16), 'revision': 0, 'values': values, 'sections': sections})
 
+    def test_hermes_search_uses_only_keyless_exa_even_with_pi_defaults(self):
+        from ai_sandbox_factory import manager_creation_choices
+        for provider in ('openai', 'exa'):
+            with self.subTest(provider=provider):
+                search = {'enabled': True, 'mode': provider, 'providers': {provider: {'has_key': True}}}
+                operations.save_defaults_with_search(operations.load_defaults(), search, {provider: 'synthetic-key'})
+                self.refresh_baseline()
+                values = dict(self.values, primary_agent='hermes', local_model_ports='8000')
+                form = manager_creation_choices.flatten(self.app.creation_choices({'values': values})['controls'])['web-search']
+                self.assertEqual(form['fields'][0]['value'], provider == 'exa')
+                sections = [{'section': 'web-search', 'values': {
+                    'enabled': True, 'settings_revision': form['settings_revision']}}]
+                draft, _, keys = manager_creation.compile_draft(self.app, values, sections)
+                self.assertEqual(draft['options']['web_access'], web_access.settings({'enabled': True}))
+                self.assertEqual(keys, {})
+                self.assertEqual(manager_creation.search_keys(draft, self.app), {})
+                self.assertEqual(operations.default_search_keys(web_access.settings(search)), {provider: 'synthetic-key'})
+
+    def test_hermes_creation_review_with_local_model_and_web(self):
+        values = dict(self.values, primary_agent='hermes', local_model_ports='8000')
+        saved = self.choice_draft(values, {
+            'web-search': {'enabled': True, 'hermes_read_pages': True},
+            'voice-input': {'voice_input': True, 'voice_input_port': '8081',
+                            'voice_input_model': 'synthetic-asr', 'voice_input_language': 'en'}})
+        review = self.app.creation_review({'draft': saved['id'], 'revision': saved['revision']}, 'session')
+        self.assertIn('Hermes', json.dumps(review))
+        self.assertIn('8000', json.dumps(review))
+        self.assertIn('synthetic-asr', json.dumps(review))
+
     def test_creation_choice_sections_review_apply_and_cold_key_recovery(self):
         self.search_defaults()
         fields = {'destinations': {'allowlist': 'docs.fixture.test:443', 'website_groups': ['auth-microsoft']},

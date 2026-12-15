@@ -33,7 +33,7 @@ class EditorFields(Vertical):
     def __init__(self, value=None, *, connection_settings=True, agent='pi'):
         super().__init__(classes='spaced-form-fields')
         self.value = editor_settings.validate(value)
-        self.connection_settings = connection_settings
+        self.connection_settings = connection_settings and agent != 'hermes'
         self.agent = agent
         self.modes = editor_settings.modes(agent)
 
@@ -87,13 +87,14 @@ class EditorFields(Vertical):
         from .primary_workspace import AGENTS
         name = AGENTS[self.agent]
         self.query_one('#editor-description', Static).update({
-            'browser': ('Open VS Code and FrostPi in your browser.' if self.agent == 'pi' else
+            'browser': ('Open the Hermes Webapp in your browser on this computer.' if self.agent == 'hermes' else
+                        'Open VS Code and FrostPi in your browser.' if self.agent == 'pi' else
                         f'Open VS Code with {name} in your browser.'),
             'pi': f'Run {name} in this terminal. Exit {name} to return here.',
         }[mode])
         for section in self.screen.query('#editor-section'):
             section.title = CATEGORIES['editor-settings'].label + ' · ' + self.modes[mode]
-        self.query_one('#editor-upload-fields').display = mode == 'browser'
+        self.query_one('#editor-upload-fields').display = mode == 'browser' and self.agent != 'hermes'
         if not self.connection_settings:
             self.space_fields()
             return
@@ -136,6 +137,8 @@ class EditorFields(Vertical):
 
     def collect(self):
         mode = self.query_one('#editor-mode', Select).value
+        if self.agent == 'hermes':
+            return editor_settings.validate({'mode': mode})
         choices = dict(mode=mode, allow_uploads=self.query_one('#editor-uploads', Checkbox).value)
         if not self.connection_settings:
             return editor_settings.validate(choices)

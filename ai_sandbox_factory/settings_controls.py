@@ -96,15 +96,15 @@ def groups(config):
                   choice_groups=tuple({'id': category['id'], 'label': category['label'],
                                        'values': tuple(value for _, value in category['choices'])}
                                       for category in categories)),))
-    result['approvals'] = (settings_catalog.CATEGORIES['approval-settings'].label if selected == 'pi' else 'Approvals', PI_APPROVALS if selected == 'pi' else (
+    result['approvals'] = (settings_catalog.CATEGORIES['approval-settings'].label if primary_workspace.uses_inference(selected) else 'Approvals', PI_APPROVALS if primary_workspace.uses_inference(selected) else (
         Field('native_approval', settings_catalog.CONTROL_LABELS['native_approval'], 'select', True,
               ((NATIVE_APPROVAL_LABELS[selected], 'automatic'), ('Ask for approval', 'manual'))),))
-    if selected == 'pi':
+    if primary_workspace.uses_inference(selected):
         result['features'] = (settings_catalog.PI_FEATURES_LABEL, FEATURES)
         result['models'] = (settings_catalog.CATEGORIES['models'].label, (
             Field('local_model_ports', 'Local model ports', 'text',
                   help='Enter ports or ranges, for example 8000,8081 or 8000-8003. Leave empty to turn off local chat-model discovery. Factory adds the required model-gateway destinations; other network rules are kept.'),
-            Field('voice_input', 'Enable voice input in FrostPi', option=True),
+            Field('voice_input', 'Enable voice input in Hermes' if selected == 'hermes' else 'Enable voice input in FrostPi', option=True),
             Field('voice_input_source', 'Speech service', 'select', True, voice_input.SOURCES, depends='voice_input'),
             Field('voice_input_url', 'Transcription API base URL', 'text', True, depends='voice_input'),
             Field('voice_input_port', 'Speech-to-text server port', 'text', True, depends='voice_input'),
@@ -122,6 +122,8 @@ def groups(config):
               help='Folders are mounted separately under /mnt. New grants are read-only. Removing a grant keeps its files on the host. Separately mounted filesystems inside an added folder are not included.')))
     result['packages'] = ('Install system packages', (Field('packages', 'Debian package names', 'text',
         help='Separate names with spaces or commas, for example jq ripgrep.'),))
+    if selected == 'hermes':
+        del result['features']
     return result
 
 
@@ -129,7 +131,7 @@ def describe(config, state, *, discover_gpus=True):
     from . import browser_features, connector_controls
     controls = [{'id': key, 'label': label, 'fields': [field.describe(config,state,discover_gpus=discover_gpus) for field in fields]}
             for key,(label,fields) in groups(config).items()]
-    if primary_workspace.agent(config) == 'pi':
+    if primary_workspace.uses_inference(primary_workspace.agent(config)):
         from . import provider_controls
         models = next(row for row in controls if row['id'] == 'models')
         models['status'] = ''
@@ -163,6 +165,8 @@ def describe(config, state, *, discover_gpus=True):
     controls.append(connector_controls.describe(config, state))
     from . import prompt_controls, prompt_library
     controls.append(prompt_controls.describe(prompt_library.selection(state)))
+    if primary_workspace.agent(config) == 'hermes':
+        controls = [row for row in controls if row['id'] not in ('approvals', 'skills')]
     return controls
 
 
@@ -233,8 +237,8 @@ def prepare(config, state, section, values):
         return provider_controls.prepare(config, section, values)
     if section == 'skills':
         return browser_features.prepare_skills(config, values)
-    if section == 'web-search' and primary_workspace.agent(config) == 'pi' or section.startswith('search-provider:'):
-        if primary_workspace.agent(config) != 'pi':
+    if section == 'web-search' and primary_workspace.uses_inference(primary_workspace.agent(config)) or section.startswith('search-provider:'):
+        if not primary_workspace.uses_inference(primary_workspace.agent(config)):
             raise ValueError('Search providers apply to Pi sandboxes. Use this agent’s built-in Web Search setting.')
         return browser_features.prepare_search(config, section, values)
     if section.startswith('connector:'):
@@ -279,7 +283,7 @@ def prepare(config, state, section, values):
         from . import system_packages
         packages = system_packages.package_names(values.get('packages','').replace(',',' ').split())
         return {'operation':'install-system-packages', 'packages':packages, 'title':title}
-    if (section == 'approvals' and primary_workspace.agent(config) != 'pi') or section == 'web-search':
+    if (section == 'approvals' and not primary_workspace.uses_inference(primary_workspace.agent(config))) or section == 'web-search':
         changes = changed  # Existing native-client shortcuts, no replacement.
     else:
         changes = {key:value for key,value in changed.items() if not allowed[key].option}
@@ -314,5 +318,5 @@ DEDICATED_SETTINGS = {
 
 # These adapters expose compound settings through rendered, reviewed forms.
 # Tests require their controls and operations, rather than exempting them.
-FEATURE_OPTIONS = {'web_access':'web-search', 'disabled_skills':'skills'}
+FEATURE_OPTIONS = {'web_access':'web-search', 'hermes_read_pages':'web-search', 'disabled_skills':'skills'}
 FEATURE_SETTINGS = {key:'skills' for key in ('skill_source','skill_path','remove_skills','library_skills')}

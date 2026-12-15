@@ -24,6 +24,17 @@ class VoiceInput(unittest.TestCase):
             'frostpi.voiceInput.model': 'synthetic-asr', 'frostpi.voiceInput.language': ''})
         self.assertNotIn('local_model_ports', config)
 
+    def test_hermes_transcription_uses_only_the_selected_companion_route(self):
+        config = self.config(primary_agent='hermes', local_model_ports='8000')
+        self.assertEqual(voice_input.companion_endpoint(config), 'http://127.0.0.1:19431/r/local-8081/v1')
+        operation = {'method': 'POST', 'path': '/v1/audio/transcriptions', 'streamUpload': True}
+        routes = inference.routes(config)
+        self.assertEqual(routes['local-8081']['operations'], [operation])
+        self.assertNotIn(operation, routes['local-8000']['operations'])
+        config['options']['voice_input'] = False
+        self.assertEqual(voice_input.companion_endpoint(config), '')
+        self.assertNotIn('local-8081', inference.routes(config))
+
     def test_chat_and_voice_can_share_a_connection_without_broadening_other_connections(self):
         routes = inference.routes(self.config(local_model_ports='8000,8081'))
         self.assertIn({'method': 'POST', 'path': '/v1/chat/completions'}, routes['local-8081']['operations'])

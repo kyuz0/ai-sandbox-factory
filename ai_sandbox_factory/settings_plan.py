@@ -25,7 +25,7 @@ def native_preferences(config, changes):
     from . import primary_workspace
     from .sandbox_options import options
     agent = primary_workspace.agent(config)
-    if agent == 'pi' or not isinstance(changes, dict) or set(changes) != {'options'}:
+    if primary_workspace.uses_inference(agent) or not isinstance(changes, dict) or set(changes) != {'options'}:
         return None
     before, after = options(config.get('options')), options(changes['options'])
     changed = {key for key in after if after[key] != before[key]}

@@ -73,6 +73,67 @@ class PrimaryAgentsUI(unittest.TestCase):
                     self.assertEqual(login.region.height, 1)
                     self.assertTrue(app.screen.region.contains_region(login.region))
 
+    async def test_hermes_uses_workspace_models_and_exa_without_host_login(self):
+        app = Cockpit(self.state, FakeService([]))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            await app.workers.wait_for_complete()
+            app.action_new()
+            await pilot.pause()
+            screen = app.screen
+            screen.query_one('#primary-agent', Select).value = 'hermes'
+            screen.query_one('#workspace', Input).value = str(self.state)
+            screen.query_one('#name', Input).value = 'hermes-demo'
+            await pilot.pause()
+            await pilot.click('#continue')
+            await pilot.pause()
+            review = app.screen
+            self.assertIsInstance(review, SettingsForm)
+            self.assertFalse(review.query('#primary-auth'))
+            self.assertTrue(review.query_one('#hosted-section').display)
+            self.assertFalse(review.query_one('#agent-section').display)
+            self.assertFalse(review.query_one('#hermes-read-pages').display)
+            review.query_one('#web-enabled', Checkbox).value = True
+            await pilot.pause()
+            self.assertTrue(review.query_one('#hermes-read-pages').display)
+            review.query_one('#hermes-read-pages', Checkbox).value = True
+            voice = review.query_one('#voice-input-section', Collapsible)
+            voice.collapsed = False
+            form = review.query_one('.form', VerticalScroll)
+            await settle_scroll(pilot, voice, form)
+            enabled = voice.query_one('#voice-enabled', Checkbox)
+            enabled.focus()
+            await settle_scroll(pilot, voice, form)
+            self.assertTrue(form.region.contains_region(enabled.region))
+            await pilot.press('space')
+            self.assertTrue(enabled.value)
+            voice.query_one('#voice-port', Input).value = '8081'
+            discover = voice.query_one('#voice-discover', Button)
+            discover.focus()
+            await settle_scroll(pilot, voice, form)
+            self.assertTrue(form.region.contains_region(discover.region))
+            with patch('ai_sandbox_factory.voice_input.catalogue', return_value=['synthetic-asr']) as catalogue:
+                await pilot.press('enter')
+                picker = voice.query_one('#voice-catalogue', Select)
+                await wait_for(pilot, lambda: picker.display)
+                self.assertEqual(catalogue.call_args.kwargs['port'], '8081')
+                picker.value = 'synthetic-asr'
+                await wait_for(pilot, lambda: voice.query_one('#voice-model', Input).value == 'synthetic-asr')
+            voice.collapsed = True
+            await settle_scroll(pilot, voice, form)
+            review.query_one('#local-models', Checkbox).value = True
+            review.query_one('#model-ports', Input).value = '8000'
+            await pilot.pause()
+            draft, keys = review.collect()
+            self.assertEqual(draft['primary_agent'], 'hermes')
+            self.assertEqual(draft['local_model_ports'], '8000')
+            self.assertIn('local-model.internal:8000', draft['allowlist'])
+            self.assertTrue(draft['options']['web_access']['enabled'])
+            self.assertTrue(draft['options']['hermes_read_pages'])
+            self.assertEqual(draft['options']['voice_input_model'], 'synthetic-asr')
+            self.assertIn('local-model.internal:8081', draft['allowlist'])
+            self.assertFalse(keys)
+
     async def test_create_and_review_native_agent_at_each_size(self):
         for size, agent in zip(((80, 24), (120, 40), (220, 50)), ('codex', 'claude', 'agy')):
             with self.subTest(agent=agent, terminal=size):
