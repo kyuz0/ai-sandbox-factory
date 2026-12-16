@@ -115,10 +115,24 @@ class AntigravityProxyTests(unittest.IsolatedAsyncioTestCase):
             self.proxy.responseheaders(flow)
             self.proxy.response(flow)
             self.assertEqual(flow.response.status_code, 401)
+            if not oauth:
+                self.assertFalse(flow.response.stream)
+                self.assertTrue(json.loads(flow.response.content)['error']['message'].startswith('HTTP 401: '))
             self.assertIn('expired; sign in again', flow.response.get_text())
             self.assertNotIn('private-google-access', flow.response.get_text())
             self.assertEqual(flow.response.headers['x-request-id'], 'fixture-request')
             self.assertFalse(self.proxy.refresh_lock.locked())
+
+    async def test_error_annotation_preserves_unrecognised_and_already_labelled_errors(self):
+        for body in (b'not-json', b'[]', b'{"error":"bad"}', b'{"error":{"message":"HTTP 403 denied"}}'):
+            with self.subTest(body=body):
+                flow = self.flow('https://aicode.googleapis.com/v1alpha:fetchConfig')
+                await self.proxy.request(flow)
+                flow.response = http.Response.make(403, body, {'content-type': 'application/json; charset=utf-8'})
+                self.proxy.responseheaders(flow)
+                self.proxy.response(flow)
+                self.assertEqual(flow.response.content, body)
+                self.assertEqual(flow.response.status_code, 403)
 
     async def test_stream_boundary_and_compressed_body_cannot_leak_real_token(self):
         flow = self.flow('https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent',

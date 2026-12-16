@@ -78,6 +78,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - uses: ./.github/actions/setup-python
+      - uses: ./.github/actions/setup-ubuntu-apt
       - name: Install update inspection tools
         run: |
           sudo apt-get update
@@ -201,6 +202,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - uses: ./.github/actions/setup-python
+      - uses: ./.github/actions/setup-ubuntu-apt
       - name: Install lockfile and image inspection tools
         run: |
           sudo apt-get update

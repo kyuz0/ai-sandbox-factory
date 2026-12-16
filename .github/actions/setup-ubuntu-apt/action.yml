@@ -1,0 +1,18 @@
+name: Use Ubuntu package sources
+description: Keep unrelated vendor repositories out of hosted runner package installs.
+runs:
+  using: composite
+  steps:
+    - name: Keep the runner's Ubuntu mirrors and security updates
+      if: runner.environment == 'github-hosted' && runner.os == 'Linux'
+      shell: bash
+      run: |
+        sources=/etc/apt/sources.list.d/ubuntu.sources
+        if [[ ! -s "$sources" ]]; then sources=/etc/apt/sources.list; fi
+        if ! grep -q -- '-security' "$sources"; then
+          echo "Cannot find Ubuntu security updates in $sources" >&2
+          exit 1
+        fi
+        # Playwright runs apt-get again under sudo during --with-deps.
+        printf 'Dir::Etc::sourcelist "%s";\nDir::Etc::sourceparts "-";\nAPT::Update::Error-Mode "any";\n' "$sources" |
+          sudo tee /etc/apt/apt.conf.d/99factory-ubuntu >/dev/null

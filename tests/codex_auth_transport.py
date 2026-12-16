@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Synthetic TLS HTTP/2 checks for the native credential broker's transport.
 
-Requires mitmproxy 12.3.1 (including h2 and cryptography). No account, external
+Uses the credential image’s mitmproxy, h2 and cryptography. No account, external
 network, or real credential is used. CONNECT exercises the generic relay behind the standard proxy diversion hook;
 gRPC verifies data and trailing metadata through the standard proxy directly.
 """
