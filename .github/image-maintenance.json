@@ -1,6 +1,6 @@
 {
   "checked_at": "2026-12-16T14:23:59.385824+00:00",
-  "candidate_run": "49818008611",
+  "candidate_run": "49833015616",
   "components": {
     "pi": {
       "current": "1.10.0",
@@ -161,5 +161,5 @@
   },
   "base_commit": "0f894c5f2ab203f74092a2d0ba03ce8b975a94bc",
   "review_head": "c050679ee5c190a93edfb3c465b470f91ccbc11f",
-  "image_index_sha256": "c5b2296eddcccec4e62e1566b61a5dffe55338093318630dc93546b222faa401"
+  "image_index_sha256": "0fd6dbd71b989d1f6fedc682869433ddfc4c3fb4598067e6f8b1cce9141a0653"
 }
