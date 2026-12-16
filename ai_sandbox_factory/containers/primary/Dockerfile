@@ -1,6 +1,6 @@
 FROM docker.io/library/node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7
 # Refresh OS packages when applying a tested maintenance update, including local builds.
-ARG FACTORY_APT_REFRESH=2026-12-10T14:26:42.267193+00:00
+ARG FACTORY_APT_REFRESH=49818008611-1
 ARG AGENT
 ARG USER_UID=1000
 ARG USER_GID=1000
@@ -17,7 +17,7 @@ COPY agent-versions.json install-agent.py /opt/primary/
 RUN npm install --global --engine-strict "npm@${NPM_VERSION}" && npm cache clean --force \
     && python3 -m venv /opt/${AGENT}-proxy \
     && /opt/${AGENT}-proxy/bin/python -m pip install --no-cache-dir "pip==${PIP_VERSION}" \
-    && /opt/${AGENT}-proxy/bin/pip install --no-cache-dir 'mitmproxy==12.3.1' \
+    && /opt/${AGENT}-proxy/bin/pip install --no-cache-dir 'mitmproxy==12.3.2' \
     && /opt/${AGENT}-proxy/bin/python -m pip uninstall --yes pip \
     && python3 /opt/primary/install-agent.py "$AGENT" /usr/local/bin/factory-agent \
     && rm -rf /root/.npm /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
