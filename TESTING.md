@@ -1238,7 +1238,7 @@ PYTHONPATH=tests:. .venv/bin/python -m unittest \
 | History transfer | Selective chat transfer, SQLite WAL data, conflict preservation, rollback and retry without copying credentials; Claude API diagnostics are sanitized |
 | Editor transport | Host/Origin validation, authenticated workspace hub forwarding, streaming and cleanup |
 
-Proxy checks use `mitmproxy==12.3.1`, already installed in each credential image.
+Proxy checks use the mitmproxy version installed in each credential image.
 Run them inside that image with networking disabled; choose one agent and its
 current image tag:
 

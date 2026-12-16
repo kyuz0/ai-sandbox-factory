@@ -1,31 +1,31 @@
 {
   "codex": {
-    "version": "0.177.4"
+    "version": "0.178.0"
   },
   "claude": {
-    "version": "2.1.346",
+    "version": "2.1.348",
     "platforms": {
       "amd64": {
-        "url": "https://downloads.claude.ai/claude-code-releases/2.1.346/linux-x64/claude",
-        "sha256": "b76dfbed1b73751a5485bb8d44ea15325854909ac82010a77143b6210c220d06"
+        "url": "https://downloads.claude.ai/claude-code-releases/2.1.348/linux-x64/claude",
+        "sha256": "4b9d91c439fe61367d06c797a894a59838b82b8b381425660361cf04cfcc5257"
       },
       "arm64": {
-        "url": "https://downloads.claude.ai/claude-code-releases/2.1.346/linux-arm64/claude",
-        "sha256": "da5e5a2b886c5d1322ceaeb7f187007f7fb43bed5420e570d8de7f136d2f9efb"
+        "url": "https://downloads.claude.ai/claude-code-releases/2.1.348/linux-arm64/claude",
+        "sha256": "e39ac5dcb574a0bb2055c2e1b192f9ec81e4a2b9d42fd07e7fa119d04f06f8ee"
       }
     }
   },
   "agy": {
     "platforms": {
       "amd64": {
-        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.30-6546581994995712/linux-x64/cli_linux_x64.tar.gz",
-        "sha512": "de52a594377781005cf96e28736e15f9e198abec6c473a366ada3c96072798d37a6327c8af4e6297e9bada5f3a1419c686588d85d09ac59a38335525d99dc868"
+        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.32-6473668667244544/linux-x64/cli_linux_x64.tar.gz",
+        "sha512": "f6ad9a71eaedf44327e9923336b5997566d2c42a960871b7dc900b38fd6a8087b37f5d2a69d155ef885292c76de655cd70d0c4c29c9e0f5592bb7f6895125545"
       },
       "arm64": {
-        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.30-6546581994995712/linux-arm/cli_linux_arm64.tar.gz",
-        "sha512": "9d8cd240217558b6bfd78d1128f61972266e2da8461f1c0a099e211042847863c50bc9873232f3927b123901585faa8513375b614cd4318817452b41562f0e83"
+        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.32-6473668667244544/linux-arm/cli_linux_arm64.tar.gz",
+        "sha512": "b70c88fcc428517080a2b3978b517a85bcbded6ce90d72feb7b377ee3561536fcb58a18e4a250cc853ca2ee06a338a592541c940ae51c905bf6beec41232ee16"
       }
     },
-    "version": "1.5.30"
+    "version": "1.5.32"
   }
 }

@@ -339,6 +339,24 @@ class FactoryImagePublication(unittest.TestCase):
         publisher.main(['--output', str(self.output), *map(str, args)])
         return json.loads(self.output.read_text())
 
+    def test_hosted_package_installs_use_ubuntu_sources_including_playwright(self):
+        paths = [CHECKOUT / f'.github/workflows/{name}.yml' for name in ('checks', 'images', 'maintenance')]
+        paths.append(CHECKOUT / '.github/actions/setup-release-inspection/action.yml')
+        for path in paths:
+            workflow = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
+            jobs = workflow.get('jobs', {'composite': workflow.get('runs')})
+            installs = 0
+            for name, job in jobs.items():
+                isolated = False
+                for step in job.get('steps', []):
+                    if step.get('uses') == './.github/actions/setup-ubuntu-apt':
+                        isolated = True
+                    command = step.get('run', '')
+                    if 'apt-get update' in command or 'playwright install --with-deps' in command:
+                        self.assertTrue(isolated, (path, name))
+                        installs += 1
+            self.assertGreater(installs, 0, path)
+
     def test_local_build_emits_only_tested_local_ids(self):
         config = publisher.public_config()
         self.assertEqual(config['common']['path'], str(publisher.sandbox.ROOT / 'containers/dev'))

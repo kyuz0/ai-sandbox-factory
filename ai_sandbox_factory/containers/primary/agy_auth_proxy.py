@@ -94,6 +94,16 @@ class AntigravityProxy(SubscriptionProxy):
             self.release(flow)
             self.fail(flow, error)
 
+    def responseheaders(self, flow):
+        super().responseheaders(flow)
+        # Recent native clients display only error.message. Buffer just Google
+        # API JSON errors so the caller still sees the upstream status.
+        if ('factory_redactions' in flow.metadata and not flow.metadata.get('factory_oauth')
+                and flow.response.status_code >= 400
+                and flow.response.headers.get('content-type', '').split(';')[0].strip().lower() == 'application/json'):
+            flow.response.stream = False
+            flow.metadata['factory_agy_error'] = True
+
     def response(self, flow):
         if flow.metadata.get('factory_oauth'):
             try:
@@ -118,7 +128,19 @@ class AntigravityProxy(SubscriptionProxy):
                 self.release(flow)
         elif flow.response.content is not None:
             redact = Redactor(flow.metadata.get('factory_redactions', {}))
-            flow.response.content = redact(flow.response.content) + redact(b'')
+            content = flow.response.content
+            if flow.metadata.get('factory_agy_error'):
+                try:
+                    payload = json.loads(content)
+                except (ValueError, RecursionError):
+                    payload = None
+                error = payload.get('error') if isinstance(payload, dict) else None
+                message = error.get('message') if isinstance(error, dict) else None
+                status = f'HTTP {flow.response.status_code}'
+                if isinstance(message, str) and status not in message:
+                    error['message'] = f'{status}: {message}'
+                    content = json.dumps(payload).encode()
+            flow.response.content = redact(content) + redact(b'')
         if flow.response.status_code >= 400:
             logging.warning('Antigravity upstream HTTP %s: %s %s%s; request %s', flow.response.status_code,
                 flow.request.method, flow.request.host, flow.request.path.split('?', 1)[0], flow.id)

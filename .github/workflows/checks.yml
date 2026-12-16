@@ -213,6 +213,7 @@ jobs:
           name: ${{ inputs.candidate_index }}
           path: /tmp/factory-published-candidate
       - uses: ./.github/actions/setup-python
+      - uses: ./.github/actions/setup-ubuntu-apt
       - name: Install browser test prerequisites
         run: |
           sudo apt-get update
@@ -418,6 +419,7 @@ jobs:
           name: ${{ inputs.candidate_index }}
           path: /tmp/factory-published-candidate
       - uses: ./.github/actions/setup-python
+      - uses: ./.github/actions/setup-ubuntu-apt
       - name: Install image test prerequisites
         run: |
           sudo apt-get update
@@ -515,6 +517,7 @@ jobs:
           name: ${{ inputs.candidate_index }}
           path: /tmp/factory-published-candidate
       - uses: ./.github/actions/setup-python
+      - uses: ./.github/actions/setup-ubuntu-apt
       - name: Install upgrade test prerequisites
         run: |
           sudo apt-get update
@@ -587,6 +590,7 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup-python
+      - uses: ./.github/actions/setup-ubuntu-apt
       - name: Install native-client test prerequisites
         run: |
           if ! command -v podman >/dev/null; then
@@ -629,6 +633,7 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup-python
+      - uses: ./.github/actions/setup-ubuntu-apt
       - name: Install candidate verification tools
         run: |
           sudo apt-get update
