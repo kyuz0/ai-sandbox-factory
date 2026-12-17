@@ -1,90 +1,24 @@
 {
-  "checked_at": "2026-12-16T14:23:59.385824+00:00",
-  "candidate_run": "49833015616",
+  "checked_at": "2026-12-17T10:38:19.889568+00:00",
+  "candidate_run": "50030926339",
   "components": {
-    "pi": {
-      "current": "1.10.0",
-      "available": "1.10.0",
-      "changed": false,
-      "status": "current"
-    },
-    "codex": {
-      "current": "0.177.4",
-      "available": "0.178.0",
-      "changed": true,
-      "status": "updated"
-    },
-    "claude": {
-      "current": "2.1.346",
-      "available": "2.1.348",
-      "changed": true,
-      "status": "updated"
-    },
-    "agy": {
-      "current": "1.5.30",
-      "available": "1.5.32",
-      "changed": true,
-      "status": "updated"
-    },
-    "editor": {
-      "current": "4.150.0",
-      "available": "4.150.0",
-      "changed": false,
-      "status": "current"
-    },
-    "tools": {
-      "current": "explicit tool versions",
-      "available": [
-        "mitmproxy: 12.3.1 \u2192 12.3.2",
-        "AWS CLI: 2.43.7 \u2192 2.44.1"
-      ],
-      "changed": true,
-      "release_advisory": true,
-      "status": "updated"
-    },
-    "npm": {
-      "current": "locked packages",
-      "available": [
-        "ws: 8.23.2 \u2192 8.23.3",
-        "pi-compaction-recall: 0.3.0 \u2192 0.3.1",
-        "ai_sandbox_factory/containers/dev/web-access/package.json: compatible dependency lock refreshed",
-        "@aws-crypto/sha256-js: 6.0.0 \u2192 6.0.1",
-        "lucide-react: 1.91.0 \u2192 1.93.0",
-        "@types/react: 19.3.3 \u2192 19.3.4",
-        "vite: 8.4.2 \u2192 8.4.4"
-      ],
-      "changed": true,
-      "release_advisory": true,
-      "status": "updated"
-    },
-    "python": {
-      "current": "resolved document and AWS SDK packages",
-      "available": [
-        "ai_sandbox_factory/containers/dev/document-requirements",
-        "ai_sandbox_factory/containers/aws-access/client/requirements"
-      ],
-      "changed": true,
-      "release_advisory": true,
-      "status": "updated"
-    },
     "bases": {
       "current": "declared base tags",
       "available": [
-        "docker.io/nousresearch/hermes-agent: sha256:26b503759c276c8cfee55026e47d3153226f9c82ee6d5eec9c6be4ec4e79588a",
-        "docker.io/library/postgres:17-alpine: sha256:af0fdbc877fc571fd90e131fc083cd84b6ab35e2123a34192592c016cffb8428"
+        "docker.io/nousresearch/hermes-agent: sha256:31757ca295c4f050a47c2712bf9f2dcb5bc5d0ce3478c9709aa730d81388638b"
       ],
       "changed": true,
       "status": "updated"
     },
     "security": {
-      "current": "db6b1f5a3691a2f5bb5feab5364ab8c4573f7277",
-      "available": "2a0ebf81ba4f596fdd43dddd7ed3cef4399846a8",
+      "current": "2a0ebf81ba4f596fdd43dddd7ed3cef4399846a8",
+      "available": "9b83acc7b717886fa77c171556058fb41dceba3c",
       "changed": true,
       "checked_dependencies": {
         "@anthropic-ai/sandbox-runtime": "0.0.83",
         "@earendil-works/pi-ai": "1.10.0",
         "@earendil-works/pi-coding-agent": "1.10.0",
-        "@gotgenes/pi-permission-system": "52.1.0",
+        "@gotgenes/pi-permission-system": "53.0.0",
         "@earendil-works/pi-tui": "1.10.0",
         "jiti": "2.7.0",
         "pi-goal": "0.1.7",
@@ -105,61 +39,8 @@
         }
       },
       "status": "updated"
-    },
-    "extensions": {
-      "current": "reviewed extension sources",
-      "available": "unchanged",
-      "changed": false,
-      "checked_paths": {
-        "pi-session-naming": {
-          "main": "1f42d647b66f096f3b7b4033bd2b1323b94c98e9",
-          "paths": [
-            "LICENSE",
-            "pi-packages/session-naming/config.ts",
-            "pi-packages/session-naming/extensions/index.ts",
-            "pi-packages/session-naming/generator.ts"
-          ],
-          "content_changed": false
-        }
-      },
-      "status": "current"
-    },
-    "host": {
-      "current": "Factory host dependencies",
-      "available": "unchanged",
-      "changed": false,
-      "release_advisory": false,
-      "checked_dependencies": {
-        "textual": "8.2.8",
-        "textual-fspicker": "1.1.0",
-        "pyfiglet": "1.0.4",
-        "packaging": "26.4",
-        "argon2-cffi": "25.1.0",
-        "PyYAML": "6.0.5",
-        "keyring": "25.7.0",
-        "starlette": "1.10.0",
-        "uvicorn": "0.58.0",
-        "websockets": "17.4"
-      },
-      "status": "current"
-    },
-    "ci-tools": {
-      "current": "CI scanner, setup action and workflow linter",
-      "available": "Trivy 0.77.0, setup-trivy v0.3.1, actionlint 1.7.12",
-      "changed": false,
-      "status": "current"
-    },
-    "installers": {
-      "current": "recipe installer versions and verified npm archives",
-      "available": [
-        "@ethanthoma/pi-goal: 0.2.1 \u2192 0.3.0"
-      ],
-      "changed": true,
-      "release_advisory": true,
-      "status": "updated"
     }
   },
-  "base_commit": "0f894c5f2ab203f74092a2d0ba03ce8b975a94bc",
-  "review_head": "c050679ee5c190a93edfb3c465b470f91ccbc11f",
-  "image_index_sha256": "0fd6dbd71b989d1f6fedc682869433ddfc4c3fb4598067e6f8b1cce9141a0653"
+  "base_commit": "0c126a8f9495d9bcdf3f10cd7889ab47996cef01",
+  "image_index_sha256": "60600fa311bfb58ad3e140d40d2c4b78a66dd419c5e98067887ed0b83eae9549"
 }
