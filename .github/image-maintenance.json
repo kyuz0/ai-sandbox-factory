@@ -1,6 +1,6 @@
 {
-  "checked_at": "2026-12-16T14:23:59.385824+00:00",
-  "candidate_run": "49833015616",
+  "checked_at": "2026-12-17T09:48:53.327925+00:00",
+  "candidate_run": "50023749332",
   "components": {
     "pi": {
       "current": "1.10.0",
@@ -9,34 +9,33 @@
       "status": "current"
     },
     "codex": {
-      "current": "0.177.4",
+      "current": "0.178.0",
       "available": "0.178.0",
-      "changed": true,
-      "status": "updated"
+      "changed": false,
+      "status": "current"
     },
     "claude": {
-      "current": "2.1.346",
-      "available": "2.1.348",
+      "current": "2.1.348",
+      "available": "2.1.351",
       "changed": true,
       "status": "updated"
     },
     "agy": {
-      "current": "1.5.30",
+      "current": "1.5.32",
       "available": "1.5.32",
-      "changed": true,
-      "status": "updated"
+      "changed": false,
+      "status": "current"
     },
     "editor": {
       "current": "4.150.0",
-      "available": "4.150.0",
-      "changed": false,
-      "status": "current"
+      "available": "4.151.0",
+      "changed": true,
+      "status": "updated"
     },
     "tools": {
       "current": "explicit tool versions",
       "available": [
-        "mitmproxy: 12.3.1 \u2192 12.3.2",
-        "AWS CLI: 2.43.7 \u2192 2.44.1"
+        "AWS CLI: 2.44.1 \u2192 2.44.2"
       ],
       "changed": true,
       "release_advisory": true,
@@ -45,13 +44,10 @@
     "npm": {
       "current": "locked packages",
       "available": [
-        "ws: 8.23.2 \u2192 8.23.3",
-        "pi-compaction-recall: 0.3.0 \u2192 0.3.1",
-        "ai_sandbox_factory/containers/dev/web-access/package.json: compatible dependency lock refreshed",
-        "@aws-crypto/sha256-js: 6.0.0 \u2192 6.0.1",
-        "lucide-react: 1.91.0 \u2192 1.93.0",
-        "@types/react: 19.3.3 \u2192 19.3.4",
-        "vite: 8.4.2 \u2192 8.4.4"
+        "ai_sandbox_factory/containers/dev/compaction-recall/package.json: compatible dependency lock refreshed",
+        "pi-web-access: 0.48.0 \u2192 0.49.0",
+        "ai_sandbox_factory/containers/inference/package.json: compatible dependency lock refreshed",
+        "lucide-react: 1.93.0 \u2192 1.94.0"
       ],
       "changed": true,
       "release_advisory": true,
@@ -60,7 +56,6 @@
     "python": {
       "current": "resolved document and AWS SDK packages",
       "available": [
-        "ai_sandbox_factory/containers/dev/document-requirements",
         "ai_sandbox_factory/containers/aws-access/client/requirements"
       ],
       "changed": true,
@@ -70,21 +65,20 @@
     "bases": {
       "current": "declared base tags",
       "available": [
-        "docker.io/nousresearch/hermes-agent: sha256:26b503759c276c8cfee55026e47d3153226f9c82ee6d5eec9c6be4ec4e79588a",
-        "docker.io/library/postgres:17-alpine: sha256:af0fdbc877fc571fd90e131fc083cd84b6ab35e2123a34192592c016cffb8428"
+        "docker.io/nousresearch/hermes-agent: sha256:31757ca295c4f050a47c2712bf9f2dcb5bc5d0ce3478c9709aa730d81388638b"
       ],
       "changed": true,
       "status": "updated"
     },
     "security": {
-      "current": "db6b1f5a3691a2f5bb5feab5364ab8c4573f7277",
-      "available": "2a0ebf81ba4f596fdd43dddd7ed3cef4399846a8",
+      "current": "2a0ebf81ba4f596fdd43dddd7ed3cef4399846a8",
+      "available": "9b83acc7b717886fa77c171556058fb41dceba3c",
       "changed": true,
       "checked_dependencies": {
         "@anthropic-ai/sandbox-runtime": "0.0.83",
         "@earendil-works/pi-ai": "1.10.0",
         "@earendil-works/pi-coding-agent": "1.10.0",
-        "@gotgenes/pi-permission-system": "52.1.0",
+        "@gotgenes/pi-permission-system": "53.0.0",
         "@earendil-works/pi-tui": "1.10.0",
         "jiti": "2.7.0",
         "pi-goal": "0.1.7",
@@ -112,7 +106,7 @@
       "changed": false,
       "checked_paths": {
         "pi-session-naming": {
-          "main": "1f42d647b66f096f3b7b4033bd2b1323b94c98e9",
+          "main": "87766bf647c5dbcdde1f8a347261a930079876da",
           "paths": [
             "LICENSE",
             "pi-packages/session-naming/config.ts",
@@ -151,15 +145,12 @@
     },
     "installers": {
       "current": "recipe installer versions and verified npm archives",
-      "available": [
-        "@ethanthoma/pi-goal: 0.2.1 \u2192 0.3.0"
-      ],
-      "changed": true,
-      "release_advisory": true,
-      "status": "updated"
+      "available": "unchanged",
+      "changed": false,
+      "release_advisory": false,
+      "status": "current"
     }
   },
-  "base_commit": "0f894c5f2ab203f74092a2d0ba03ce8b975a94bc",
-  "review_head": "c050679ee5c190a93edfb3c465b470f91ccbc11f",
-  "image_index_sha256": "0fd6dbd71b989d1f6fedc682869433ddfc4c3fb4598067e6f8b1cce9141a0653"
+  "base_commit": "0c126a8f9495d9bcdf3f10cd7889ab47996cef01",
+  "review_head": "29444ea5511e1cb832883da561f74bb5bdbe23aa"
 }
