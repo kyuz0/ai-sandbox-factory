@@ -61,6 +61,19 @@ class ChangedImageRoles(unittest.TestCase):
             fragment = json.loads((self.directory / (role + '.json')).read_text())
             self.assertEqual(fragment['images'], {recipe: {publisher.PLATFORM: self.refs[role]}})
 
+    def test_single_reuse_artifact_is_extracted_directly_into_the_download_directory(self):
+        plan = self.plan()
+        with patch.object(planner, 'validate_candidate_evidence') as validate, \
+                patch.object(publisher, 'public_config', return_value=self.config):
+            index = planner.candidate_index(self.directory, plan['matrix'], plan['recipes'])
+            self.assertEqual(index, self.index)
+            self.assertEqual(validate.call_count, len(self.recipes))
+            for role, recipe in self.recipes.items():
+                validate.assert_any_call(self.directory, {role: (recipe, self.refs[role])})
+            (self.directory / 'gateway.json').unlink()
+            with self.assertRaisesRegex(OSError, 'gateway.json'):
+                planner.candidate_index(self.directory, plan['matrix'], plan['recipes'])
+
     def test_frostpi_pin_selects_only_common_and_stock_in_one_build_group(self):
         lock = self.common / 'extensions.lock.json'
         pins = json.loads(lock.read_text())
