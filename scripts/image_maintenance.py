@@ -390,6 +390,22 @@ def scan_summary(directory):
         print('The pending verified update addresses the current image findings; waiting for review rather than rebuilding it.')
 
 
+def maintenance_jobs(run_id):
+    # Large matrix runs can time out when GitHub returns every step in a single response.
+    page_size = 20
+    path = f'repos/{REPOSITORY}/actions/runs/{run_id}/jobs?per_page={page_size}'
+    page = 1
+    while True:
+        result = api('GET', f'{path}&page={page}')
+        remaining = result['total_count'] - (page - 1) * page_size
+        if len(result['jobs']) != min(remaining, page_size):
+            raise ValueError(f'Incomplete job history for maintenance run {run_id}, page {page}')
+        yield from result['jobs']
+        if remaining <= page_size:
+            return
+        page += 1
+
+
 def overdue():
     repo()
     pending = api('GET', f'repos/{REPOSITORY}/pulls?state=open&head=kyuz0:{BRANCH}&base=main')
@@ -401,7 +417,7 @@ def overdue():
     for run in runs:
         if run['status'] != 'completed' or run.get('head_branch') != 'main' or run.get('event') not in ('schedule', 'workflow_dispatch'):
             continue
-        jobs = api('GET', f'repos/{REPOSITORY}/actions/runs/{run["id"]}/jobs?per_page=100')['jobs']
+        jobs = maintenance_jobs(run['id'])
         if any(job['name'] == 'Prepare verified weekly update' and job['conclusion'] == 'success' for job in jobs):
             latest = datetime.fromisoformat(run['updated_at'].replace('Z', '+00:00'))
             break
