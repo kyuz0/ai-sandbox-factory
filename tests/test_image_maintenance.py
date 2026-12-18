@@ -616,7 +616,7 @@ class CadenceAndRetention(unittest.TestCase):
             if '/pulls?' in path: return []
             if '/jobs?' in path:
                 self.assertIn('/runs/2/', path)
-                return {'jobs': [{'name': 'Prepare verified weekly update', 'conclusion': 'success'}]}
+                return {'total_count': 1, 'jobs': [{'name': 'Prepare verified weekly update', 'conclusion': 'success'}]}
             return {'workflow_runs': [test, manual]}
         with patch.object(maintenance, 'api', side_effect=api):
             maintenance.overdue()
@@ -648,17 +648,38 @@ class CadenceAndRetention(unittest.TestCase):
                     {'name':'Prepare verified dependency update','conclusion':'success'}):
             def api(method,path,*args):
                 if '/pulls?' in path:return []
-                if path.endswith('/jobs?per_page=100'):return {'jobs':[job]}
+                if '/jobs?' in path:return {'jobs':[job], 'total_count':1}
                 return {'workflow_runs':[run]}
             with self.subTest(job=job),patch.object(maintenance,'api',side_effect=api),self.assertRaisesRegex(ValueError,'No successful weekly'):
                 maintenance.overdue()
+
+    def test_weekly_cadence_reads_small_pages_and_rejects_incomplete_history(self):
+        now = datetime.now(timezone.utc)
+        run = {'event': 'schedule', 'head_branch': 'main', 'id': 123, 'status': 'completed',
+               'created_at': (now - timedelta(days=10)).isoformat(), 'updated_at': now.isoformat()}
+        first = {'total_count': 21, 'jobs': [{'name': 'scan', 'conclusion': 'success'}] * 20}
+        weekly = {'name': 'Prepare verified weekly update', 'conclusion': 'success'}
+        for last, error in [([weekly], None), ([], ValueError),
+                            (subprocess.CalledProcessError(1, ['gh'], stderr='HTTP 502'), subprocess.CalledProcessError)]:
+            with self.subTest(error=error):
+                replies = [[], {'workflow_runs': [run]}, first,
+                           last if error is subprocess.CalledProcessError else {'total_count': 21, 'jobs': last}]
+                with patch.object(maintenance, 'api', side_effect=replies) as api:
+                    if error:
+                        with self.assertRaises(error):
+                            maintenance.overdue()
+                    else:
+                        maintenance.overdue()
+                    self.assertEqual([call.args for call in api.call_args_list[2:]], [
+                        ('GET', f'repos/{maintenance.REPOSITORY}/actions/runs/123/jobs?per_page=20&page={page}')
+                        for page in (1, 2)])
 
     def test_completed_weekly_review_satisfies_the_weekly_cadence(self):
         now=datetime.now(timezone.utc)
         run={'event':'schedule','head_branch':'main','id':123,'status':'completed','created_at':now.isoformat(),'updated_at':now.isoformat()}
         def api(method,path,*args):
             if '/pulls?' in path:return []
-            if '/jobs?' in path:return {'jobs':[{'name':'Prepare verified weekly update','conclusion':'success'}]}
+            if '/jobs?' in path:return {'total_count':1,'jobs':[{'name':'Prepare verified weekly update','conclusion':'success'}]}
             return {'workflow_runs':[run]}
         with patch.object(maintenance,'api',side_effect=api):
             maintenance.overdue()
@@ -668,7 +689,7 @@ class CadenceAndRetention(unittest.TestCase):
         run={'event':'schedule','head_branch':'main','id':123,'status':'completed','conclusion':'success','created_at':now.isoformat(),'updated_at':now.isoformat()}
         def api(method,path,*args):
             if '/pulls?' in path:return []
-            if '/jobs?' in path:return {'jobs':[]}
+            if '/jobs?' in path:return {'total_count':0,'jobs':[]}
             return {'workflow_runs':[run]}
         with patch.object(maintenance,'api',side_effect=api):maintenance.overdue()
 

@@ -1,6 +1,6 @@
 FROM docker.io/library/node:22-trixie-slim@sha256:8aab0e10f343ab58893adc2250a47ec2bd1d3bf0d255e2d971a3045abbaea4e1
 # Refresh OS packages when applying a tested maintenance update, including local builds.
-ARG FACTORY_APT_REFRESH=49818008611-1
+ARG FACTORY_APT_REFRESH=50266914229-1
 ARG USER_UID=1000
 ARG USER_GID=1000
 ARG NPM_VERSION=12.2.3
