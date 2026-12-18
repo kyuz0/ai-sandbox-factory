@@ -152,10 +152,12 @@ def candidate_index(directory, matrix, recipes):
     for group in matrix['include']:
         for role in group['roles'].split():
             jobs[role] = group['name']
+    # download-artifact extracts a single match directly into the requested path.
+    single_artifact = len(set(jobs.values())) == 1
     images = {}
     for role in SMOKE:
         require_planned_recipe(role, recipes)
-        source = directory / ('image-candidate-' + jobs[role])
+        source = directory if single_artifact else directory / ('image-candidate-' + jobs[role])
         fragment = merge_fragments(source, [role])
         recipe, entry = next(iter(fragment['images'].items()))
         validate_candidate_evidence(source, {role: (recipe, entry[PLATFORM])})
