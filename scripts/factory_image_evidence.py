@@ -166,7 +166,7 @@ def verify_candidate_index(run_id, expected, *, run=subprocess.run):
                          f'Select a published Factory image or maintenance run from {REPOSITORY}.')
     # A later host test may fail after the reusable image workflow has passed.
     job_name = index_jobs[workflow]
-    pages = api(endpoint + '/jobs?per_page=100', '--paginate', '--slurp')
+    pages = api(endpoint + '/jobs?per_page=20', '--paginate', '--slurp')
     if not any(job['name'] == job_name and job['conclusion'] == 'success' for page in pages for job in page['jobs']):
         raise ValueError(f'Image verification job {job_name!r} did not succeed in run {run_id}. '
                          'Select the run that completed the candidate image index.')

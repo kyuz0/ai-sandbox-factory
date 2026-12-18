@@ -174,7 +174,7 @@ class ReleaseImageRetention(unittest.TestCase):
                     value = {'path': workflow, 'event': event, 'head_repository': {'full_name': repository},
                              'conclusion': 'failure'}  # The later host UI job failed.
                 else:
-                    self.assertEqual(path, endpoint + '/jobs?per_page=100')
+                    self.assertEqual(path, endpoint + '/jobs?per_page=20')
                     self.assertIn('--paginate', args)
                     self.assertIn('--slurp', args)
                     value = [{'jobs': [{'name': 'prepare', 'conclusion': 'success'}]},
