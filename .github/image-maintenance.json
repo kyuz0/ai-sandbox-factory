@@ -1,6 +1,6 @@
 {
-  "checked_at": "2026-12-19T09:13:32.618648+00:00",
-  "candidate_run": "50469017919",
+  "checked_at": "2026-12-19T15:46:12.860628+00:00",
+  "candidate_run": "50506425875",
   "components": {
     "pi": {
       "current": "1.10.0",
@@ -15,16 +15,16 @@
       "status": "current"
     },
     "claude": {
-      "current": "2.1.352",
+      "current": "2.1.353",
       "available": "2.1.353",
-      "changed": true,
-      "status": "updated"
+      "changed": false,
+      "status": "current"
     },
     "agy": {
-      "current": "1.6.0",
+      "current": "1.6.1",
       "available": "1.6.1",
-      "changed": true,
-      "status": "updated"
+      "changed": false,
+      "status": "current"
     },
     "editor": {
       "current": "4.151.0",
@@ -34,51 +34,39 @@
     },
     "tools": {
       "current": "explicit tool versions",
-      "available": [
-        "AWS CLI: 2.44.3 \u2192 2.44.5"
-      ],
-      "changed": true,
-      "release_advisory": true,
-      "status": "updated"
+      "available": "unchanged",
+      "changed": false,
+      "release_advisory": false,
+      "status": "current"
     },
     "npm": {
       "current": "locked packages",
-      "available": [
-        "bun: 1.4.5 \u2192 1.5.0",
-        "ws: 8.23.3 \u2192 8.23.4",
-        "ai_sandbox_factory/containers/dev/compaction-recall/package.json: compatible dependency lock refreshed",
-        "ai_sandbox_factory/containers/dev/local-knowledge/package.json: compatible dependency lock refreshed",
-        "ai_sandbox_factory/containers/inference/package.json: compatible dependency lock refreshed"
-      ],
-      "changed": true,
-      "release_advisory": true,
-      "status": "updated"
+      "available": "unchanged",
+      "changed": false,
+      "release_advisory": false,
+      "status": "current"
     },
     "python": {
       "current": "resolved document and AWS SDK packages",
       "available": [
-        "ai_sandbox_factory/containers/dev/document-requirements",
-        "ai_sandbox_factory/containers/aws-access/client/requirements"
+        "ai_sandbox_factory/containers/dev/document-requirements"
       ],
       "changed": true,
-      "release_advisory": true,
+      "release_advisory": false,
       "status": "updated"
     },
     "bases": {
       "current": "declared base tags",
       "available": [
-        "docker.io/library/python:3.13-slim-trixie: sha256:cf20bb3fefbf62d66eeab943c46dedc1f9258a34420d874a52e6316667b50d2d",
-        "docker.io/library/node:22-trixie-slim: sha256:45721e27b64d8e502e2f73c1662ecc4ec1e21da6c750402cbff7b508b4e42298",
-        "docker.io/library/debian:trixie-slim: sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747",
-        "docker.io/library/node:24-trixie-slim: sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6"
+        "docker.io/library/python:3.13-slim-trixie: sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534"
       ],
       "changed": true,
       "status": "updated"
     },
     "security": {
-      "current": "beef8f44eede638aa1188534300ed92e3a801a4e",
+      "current": "a6fa9b1a0ffc380dbef1719d1d55194182807be5",
       "available": "a6fa9b1a0ffc380dbef1719d1d55194182807be5",
-      "changed": true,
+      "changed": false,
       "checked_dependencies": {
         "@anthropic-ai/sandbox-runtime": "0.0.84",
         "@earendil-works/pi-ai": "1.10.0",
@@ -103,7 +91,7 @@
           "sha256": "b14d917140deeee7c0696feb49a93699f1a4c745125d28e9dc8d8775ac7a5a45"
         }
       },
-      "status": "updated"
+      "status": "current"
     },
     "extensions": {
       "current": "reviewed extension sources",
@@ -111,7 +99,7 @@
       "changed": false,
       "checked_paths": {
         "pi-session-naming": {
-          "main": "a033953cf9ed238a5a01e44288429fb707eb2c71",
+          "main": "33cc607dcfda2f820837e522bef2e936b522d0ff",
           "paths": [
             "LICENSE",
             "pi-packages/session-naming/config.ts",
@@ -136,7 +124,7 @@
         "argon2-cffi": "25.1.0",
         "PyYAML": "6.0.5",
         "keyring": "25.7.0",
-        "starlette": "1.11.1",
+        "starlette": "1.11.2",
         "uvicorn": "0.58.0",
         "websockets": "17.4"
       },
@@ -156,7 +144,6 @@
       "status": "current"
     }
   },
-  "base_commit": "b554afb8cfd1088d6c78a80fae8529fff7ffa28c",
-  "review_head": "a3935592f3cae2999d3adc2be161dfd94678de68",
-  "image_index_sha256": "2a7022f37184b801006082947d9dc81e23a17a2733372381a860d5572fa93402"
+  "base_commit": "61782e17b6dbb663278ba4b98c3b3095230d84c8",
+  "review_head": "0989be3e431add05b5d6e7af0f84510db45a8ec7"
 }
