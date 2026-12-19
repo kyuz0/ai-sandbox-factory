@@ -1,6 +1,6 @@
 # Resolved build dependencies; direct requirements: document-requirements.in
 beautifulsoup4==4.15.0
-camelot-py==2.2.0
+camelot-py==2.3.0
 cffi==2.1.1
 charset-normalizer==3.5.3
 click==8.5.1
@@ -14,7 +14,7 @@ docxtpl==0.20.2
 easygui==0.98.3
 ebcdic==2.0.1
 et-xmlfile==2.0.0
-extract-msg==0.58.3
+extract-msg==0.59.0
 flatbuffers==26.12.11
 jinja2==3.1.6
 lark==1.3.1
@@ -50,7 +50,7 @@ pymupdf-layout==2.3
 pymupdf4llm==2.3
 pypandoc==1.17
 pyparsing==3.3.4
-pypdf==7.4.1
+pypdf==7.4.2
 pypdf2==3.0.1
 pypdfium2==5.15.2
 pytesseract==0.3.13
@@ -67,9 +67,11 @@ rtfde==0.1.2.2
 soupsieve==4.1.5
 striprtf==0.0.35
 tabulate==0.10.0
+tinycss2==1.5.1
 typing-extensions==4.16.0
 tzdata==2026.6
 tzlocal==5.4.5
+webencodings==0.6.1
 xlrd==2.0.2
 xlsxwriter==3.3.7
 xlwt==1.3.0
