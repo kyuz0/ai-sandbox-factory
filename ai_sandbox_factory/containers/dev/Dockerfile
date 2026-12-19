@@ -1,4 +1,4 @@
-FROM docker.io/library/node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 AS cli-tools
+FROM docker.io/library/node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS cli-tools
 # Refresh OS packages when applying a tested maintenance update, including local builds.
 ARG FACTORY_APT_REFRESH=50266914229-1
 ARG NPM_VERSION=12.2.3
@@ -10,7 +10,7 @@ USER node
 RUN python3 /opt/cli-tools/check.py
 USER root
 
-FROM docker.io/library/node:24-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 AS frostpi-build
+FROM docker.io/library/node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS frostpi-build
 WORKDIR /src
 COPY --from=frostpi / ./
 RUN set -eu; \
