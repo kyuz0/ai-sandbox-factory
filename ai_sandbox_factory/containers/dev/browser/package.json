@@ -8,8 +8,8 @@
   "dependencies": {
     "@novnc/novnc": "1.7.0",
     "betterwright": "2.9.1",
-    "bun": "1.4.5",
-    "ws": "8.23.3"
+    "bun": "1.5.0",
+    "ws": "8.23.4"
   },
   "devDependencies": {
     "esbuild": "0.28.2"
