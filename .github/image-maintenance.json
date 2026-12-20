@@ -1,6 +1,6 @@
 {
-  "checked_at": "2026-12-19T15:46:12.860628+00:00",
-  "candidate_run": "50506425875",
+  "checked_at": "2026-12-20T10:15:29.804783+00:00",
+  "candidate_run": "50606694528",
   "components": {
     "pi": {
       "current": "1.10.0",
@@ -41,10 +41,13 @@
     },
     "npm": {
       "current": "locked packages",
-      "available": "unchanged",
-      "changed": false,
-      "release_advisory": false,
-      "status": "current"
+      "available": [
+        "ai_sandbox_factory/containers/dev/browser/package.json: compatible dependency lock refreshed",
+        "ai_sandbox_factory/web_ui/package.json: compatible dependency lock refreshed"
+      ],
+      "changed": true,
+      "release_advisory": true,
+      "status": "updated"
     },
     "python": {
       "current": "resolved document and AWS SDK packages",
@@ -52,26 +55,26 @@
         "ai_sandbox_factory/containers/dev/document-requirements"
       ],
       "changed": true,
-      "release_advisory": false,
+      "release_advisory": true,
       "status": "updated"
     },
     "bases": {
       "current": "declared base tags",
       "available": [
-        "docker.io/library/python:3.13-slim-trixie: sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534"
+        "docker.io/nousresearch/hermes-agent: sha256:9e2becbb852d515be0261ae813bffbfc5bd0389446e90e7518f93b4d58be90a0"
       ],
       "changed": true,
       "status": "updated"
     },
     "security": {
       "current": "a6fa9b1a0ffc380dbef1719d1d55194182807be5",
-      "available": "a6fa9b1a0ffc380dbef1719d1d55194182807be5",
-      "changed": false,
+      "available": "91bb8e603ad46b8c7dd37cade391d849ccd46ba7",
+      "changed": true,
       "checked_dependencies": {
         "@anthropic-ai/sandbox-runtime": "0.0.84",
         "@earendil-works/pi-ai": "1.10.0",
         "@earendil-works/pi-coding-agent": "1.10.0",
-        "@gotgenes/pi-permission-system": "53.0.0",
+        "@gotgenes/pi-permission-system": "54.1.0",
         "@earendil-works/pi-tui": "1.10.0",
         "jiti": "2.7.0",
         "pi-goal": "0.1.7",
@@ -91,7 +94,7 @@
           "sha256": "b14d917140deeee7c0696feb49a93699f1a4c745125d28e9dc8d8775ac7a5a45"
         }
       },
-      "status": "current"
+      "status": "updated"
     },
     "extensions": {
       "current": "reviewed extension sources",
@@ -99,7 +102,7 @@
       "changed": false,
       "checked_paths": {
         "pi-session-naming": {
-          "main": "33cc607dcfda2f820837e522bef2e936b522d0ff",
+          "main": "da9c5273f7fecb67fa33b58f620160f4965be952",
           "paths": [
             "LICENSE",
             "pi-packages/session-naming/config.ts",
@@ -144,7 +147,6 @@
       "status": "current"
     }
   },
-  "base_commit": "61782e17b6dbb663278ba4b98c3b3095230d84c8",
-  "review_head": "0989be3e431add05b5d6e7af0f84510db45a8ec7",
-  "image_index_sha256": "a800fc70f5864ae605717e95d99ca02e69bf6e8544788d236a8ea0a7069c5b0f"
+  "base_commit": "fa8aa74c64b1259d1b1c95d02722016c460da979",
+  "review_head": "c10776fe71029af9d412cd0e83b34b84532e5509"
 }

@@ -1,5 +1,5 @@
 ARG BASE_IMAGE
-FROM docker.io/nousresearch/hermes-agent@sha256:23c880e74ba785f7a6a39455a712bf2a1d4c798d63aa29034919a1464383c68f AS upstream
+FROM docker.io/nousresearch/hermes-agent@sha256:9e2becbb852d515be0261ae813bffbfc5bd0389446e90e7518f93b4d58be90a0 AS upstream
 FROM ${BASE_IMAGE}
 USER root
 COPY --from=upstream /opt/hermes /opt/hermes
