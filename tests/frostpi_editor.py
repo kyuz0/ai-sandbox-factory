@@ -1752,7 +1752,7 @@ p.write_text(json.dumps(v))
                     return
                 if nonblocking_questions:
                     send('Factory deferred question fixture')
-                    question = frame.get_by_role('region', name='Which fruit should I use later?')
+                    question = frame.locator('section.extension-ui-card').and_(frame.get_by_role('region', name='Which fruit should I use later?'))
                     question.get_by_text('Answer when ready.', exact=True).wait_for()
                     continued = frame.get_by_text('FACTORY WORK CONTINUED', exact=True)
                     continued.first.wait_for()
@@ -1764,9 +1764,22 @@ p.write_text(json.dumps(v))
                     frame.get_by_text('FACTORY DEFERRED ANSWER RECEIVED', exact=True).wait_for()
                     assert not question.count()
 
-                    send('Factory deferred question fixture again')
+                    # Answer only after the original inference has finished.
+                    stop_turn.wait_for(state='hidden')
+                    send('Factory deferred question fixture after idle')
                     question.wait_for()
                     continued.nth(1).wait_for()
+                    stop_turn.wait_for(state='hidden')
+                    question.get_by_role('button', name='Pear', exact=True).click()
+                    received = frame.get_by_text('FACTORY DEFERRED ANSWER RECEIVED', exact=True)
+                    expect(received).to_have_count(2, timeout=15000)
+                    stop_turn.wait_for(state='hidden')
+                    expect(question).to_have_count(0)
+                    expect(frame.get_by_role('button', name='Send to Pi', exact=True)).to_be_visible()
+
+                    send('Factory deferred question fixture again')
+                    question.wait_for()
+                    continued.nth(2).wait_for()
                     stop_turn.click()
                     stop_turn.wait_for(state='hidden')
                     assert question.is_visible(), 'Stopping the turn discarded the pending question'

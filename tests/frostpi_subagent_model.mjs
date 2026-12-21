@@ -25,6 +25,10 @@ function reviewReply(messages) {
   } catch {
     return;
   }
+  if (action.request?.toolName === 'subagent_status') {
+    return { content: JSON.stringify({ outcome: 'allow', risk_level: 'low', user_authorization: 'high',
+      rationale: 'Read the status of the fixture worker after interrupting the parent.' }) };
+  }
   const nativePath = action.request?.path ?? action.request?.resolvedPath ?? '';
   const tag = nativePath.includes('FACTORY_NATIVE_REVIEW')
     ? 'NATIVE'
@@ -166,6 +170,18 @@ let waiting;
 
 export async function subagentReply({ messages, tools, choice }) {
   if (!tools.length) return reviewReply(messages);
+  // The goal extension checks the worker's evidence in a separate read-only session.
+  const system = messages.find(message => ['system', 'developer'].includes(message.role));
+  if (content(system).includes('You are an independent completion reviewer')) {
+    const request = JSON.parse(content(messages.find(message => message.role === 'user')));
+    if (!/^Factory (parent|child) worker goal$/.test(request.objective)) return;
+    const last = messages.at(-1);
+    if (last.role === 'user') return choice('read', { path: '/workspace/HOLD_WORKER.done' });
+    const verified = last.role === 'tool' && content(last).includes('Worker finished after release');
+    return { content: JSON.stringify(verified
+      ? { status: 'complete', reason: 'The interrupted parent’s worker finished after release.' }
+      : { status: 'blocked', reason: 'Worker completion evidence is missing.' }) };
+  }
   let role, child, start;
   for (let index = messages.length - 1; index >= 0; index--) {
     if (messages[index].role !== 'user') continue;
@@ -179,6 +195,9 @@ export async function subagentReply({ messages, tools, choice }) {
       start = index;
       break;
     }
+    // Pi can append the worker notification between the status result and our reply.
+    if (prompt.includes('FACTORY CHILD HOLD OK') &&
+        messages[index - 1]?.tool_call_id === 'factory-sub-parent-continue_worker-0') continue;
     // A later user prompt in a reused chat belongs to a different request.
     if (index === messages.length - 1) return;
   }
@@ -198,7 +217,10 @@ export async function subagentReply({ messages, tools, choice }) {
       : [['goal_update', { token, status: 'complete', reason: 'Verified the fixture objective.' }, /Goal complete/i]];
   } else if (role === 'INSPECT_WORKER' || role === 'CONTINUE_WORKER') {
     if (!receipt) return { content: 'FACTORY SUBAGENT FIXTURE FAILED missing original worker receipt' };
-    steps = [['subagent', { action: 'status', id: receipt[1] }, role === 'INSPECT_WORKER' ? /^State: running$/m : /^State: complete$/m]];
+    const status = tools.includes('subagent_status')
+      ? ['subagent_status', { id: receipt[1] }]
+      : ['subagent', { action: 'status', id: receipt[1] }];
+    steps = [[...status, role === 'INSPECT_WORKER' ? /^State: running$/m : /^State: complete$/m]];
   } else {
     steps = child ? scriptForChild(role) : scriptForParent(role);
   }
