@@ -26,7 +26,8 @@ The editor supervisor continuously collects exited helper processes.
 In **Restricted** mode, programs inside the main agent sandbox have no
 direct external network connection. They send HTTP and HTTPS requests through the proxy
 Factory puts in their environment. The proxy relays those requests to a separate
-gateway container, where Squid checks the destination hostname and port.
+gateway container, where Squid checks the requested hostname or literal IP and
+port. Exact IP rules match the request address without looking up DNS names.
 
 Without profile services, the main agent sandbox runs with `--network=none`.
 With profile services, it joins a private network shared with those profile

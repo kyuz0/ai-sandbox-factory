@@ -18,7 +18,7 @@ def controls(draft, profile):
     parts = network_groups.category_sections()
     network = control('destinations', 'network-settings', 'Allowed destinations', [
         field('allowlist', 'Additional allowed destinations', 'textarea', draft.get('allowlist', ''),
-              help='One hostname:port per line. Required model destinations are added automatically.'),
+              help='One hostname or IP address with a port per line. Required model destinations are added automatically.'),
         field('website_groups', 'Website categories', 'multi', selected['website_groups'],
               choices=[row for part in parts for row in part['choices']],
               groups=[dict(id=p['id'], label=p['label'], values=[v for _, v in p['choices']]) for p in parts])])

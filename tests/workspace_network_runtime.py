@@ -12,6 +12,72 @@ from uuid import uuid4
 from ai_sandbox_factory import operation_locks, primary_agents, sandbox
 
 
+def literal_routes(root, proxy_image):
+    """Keep HTTP and CONNECT grants exact even when a name resolves to the same IP."""
+    network = 'factory-ip-check-' + uuid4().hex[:12]
+
+    def engine(*args):
+        result = subprocess.run(['podman', *args], capture_output=True, text=True)
+        if result.returncode:
+            raise RuntimeError(f'Podman {args[0]} failed: {result.stderr}')
+        return result.stdout.strip()
+
+    engine('network', 'create', '--internal', '--ipv6', network)
+    containers = []
+    try:
+        def start(*args):
+            container = engine('run', '--pull=never', '--http-proxy=false', '-d', '--network', network, *args)
+            containers.append(container)
+            return container
+
+        server = start('--entrypoint', 'python3', proxy_image, '-m', 'http.server', '4280', '--bind', '::',
+                       '--directory', '/tmp')
+        addresses = json.loads(engine('inspect', server))[0]['NetworkSettings']['Networks'][network]
+        engine('exec', server, 'python3', '-c', '''
+import socket, time
+for _ in range(100):
+    try:
+        socket.create_connection(('::1', 4280), 1).close()
+        break
+    except OSError:
+        time.sleep(.1)
+else:
+    raise RuntimeError('Test origin did not start')
+''')
+        ipv4, ipv6 = addresses['IPAddress'], addresses['GlobalIPv6Address']
+        policy = root / 'ip.conf'
+        rules = sandbox.parse_rules(f'{ipv4}:4280\n[{ipv6}]:4280\napproved.example:4280')
+        policy.write_text(sandbox.squid_config(rules))
+        gateway = start('--security-opt=label=disable', '--tmpfs', '/run/egress:rw',
+                        '--add-host', 'approved.example:' + ipv4, '--add-host', 'other.example:' + ipv4,
+                        '-v', f'{policy}:/etc/squid/sandbox.conf:ro', proxy_image)
+        engine('exec', gateway, 'python3', '-c', r"""
+import socket, sys, time
+for _ in range(100):
+    try:
+        socket.create_connection(('127.0.0.1', 3128), 1).close()
+        break
+    except OSError:
+        time.sleep(.1)
+for method in ('GET', 'CONNECT'):
+    for host in (*sys.argv[1:], 'approved.example', 'other.example'):
+        for port in (4280, 4281):
+            target = f'{host}:{port}'
+            url = target if method == 'CONNECT' else f'http://{target}/'
+            with socket.create_connection(('127.0.0.1', 3128), 5) as stream:
+                stream.sendall(f'{method} {url} HTTP/1.1\r\nHost: {target}\r\nConnection: close\r\n\r\n'.encode())
+                status = stream.makefile('rb').readline().split()[1]
+            expected = b'200' if port == 4280 and host != 'other.example' else b'403'
+            assert status == expected, (method, target, status, expected)
+""", ipv4, f'[{ipv6}]')
+        print('PASS exact IPv4, IPv6 and DNS destinations for HTTP and CONNECT', flush=True)
+    finally:
+        for container in reversed(containers):
+            engine('rm', '-f', container)
+        engine('network', 'rm', network)
+
+
+
 def provider_route(root, agent, url, image, proxy_image):
     """A successful CONNECT is separate from whether an unauthenticated vendor request succeeds."""
     name = 'factory-provider-network-' + uuid4().hex[:12]
@@ -158,5 +224,6 @@ if __name__ == '__main__':
                                ('agy', 'https://accounts.google.com/.well-known/openid-configuration')]:
                 provider_route(Path(directory), agent, url, args.image, args.proxy_image)
         else:
+            literal_routes(Path(directory), args.proxy_image)
             for mode in ('allowlist', 'unrestricted'):
                 exercise(Path(directory), mode, args.image, args.proxy_image)

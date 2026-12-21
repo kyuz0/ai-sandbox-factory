@@ -759,7 +759,7 @@ class NetworkRulesFields(Vertical):
     def compose(self):
         yield WebsiteGroups(self.groups, assigned=self.assigned)
         with Vertical(classes='setting'):
-            yield Label('Additional allowed destinations · hostname:port')
+            yield Label('Additional allowed destinations · host:port')
             yield TextArea(self.rules, id='allowlist', soft_wrap=False)
             yield Feedback('', id='network-error', markup=False)
         with Collapsible(title='Import or export rules', collapsed=True):
@@ -1857,7 +1857,7 @@ class AdvisorsScreen(Screen):
                     yield Label('Total advisor calls per Pi chat · blank for no limit')
                     yield Input(str(settings.get('max_calls') or ''), id='advisor-calls', type='integer')
                 with Vertical(classes='setting'):
-                    yield Label('Additional allowed destinations · hostname:port')
+                    yield Label('Additional allowed destinations · host:port')
                     yield TextArea(settings.get('extra_hosts', ''), id='advisor-hosts')
                     yield Static('All enabled advisors can connect to these destinations.', classes='setting-help')
         with Horizontal(classes='wizard-actions'):

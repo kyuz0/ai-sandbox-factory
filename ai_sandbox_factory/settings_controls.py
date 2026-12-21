@@ -90,7 +90,7 @@ def groups(config):
         categories = network_groups.category_sections()
         result['destinations'] = ('Allowed destinations', (
             Field('allowlist', 'Additional allowed destinations', 'textarea',
-                  help='One hostname:port per line, for example example.com:443.'),
+                  help='One host and port per line, such as example.com:443 or 10.89.0.1:4280.'),
             Field('website_groups','Website categories','multi',True,
                   tuple(choice for category in categories for choice in category['choices']),
                   choice_groups=tuple({'id': category['id'], 'label': category['label'],

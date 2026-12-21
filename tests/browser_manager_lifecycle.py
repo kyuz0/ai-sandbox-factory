@@ -14,7 +14,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
-from manager_geometry import assert_confirmation_spacing
+from manager_geometry import assert_confirmation_spacing, assert_review_actions
 from ai_sandbox_factory import editor_settings, manager, manager_store, sandbox
 from ai_sandbox_factory.sandbox_options import write_json
 
@@ -116,10 +116,15 @@ def check(image, output, open_editor=False):
                     expect(page.get_by_role('heading', name=label, exact=True)).to_be_visible()
                     expect(page.get_by_role('heading', name='What is kept', exact=True)).to_be_visible()
                     button = page.get_by_role('button', name=label, exact=True)
+                    assert_review_actions(page, action, output)
+                    if action != 'delete':
+                        page.get_by_role('button', name='Back', exact=True).focus()
+                        page.keyboard.press('Tab')
+                        expect(button).to_be_focused()
                     if action == 'delete':
                         expect(button).to_be_disabled()
                         page.set_viewport_size({'width': 390, 'height': 844})
-                        page.wait_for_function('''() => { const view = document.querySelector('.lifecycle-detail'); const footer = view.querySelector('footer'); return parseFloat(getComputedStyle(view).paddingBottom) >= footer.getBoundingClientRect().height + 24; }''')
+
                         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'Deletion review overflows the narrow viewport'
                         page.screenshot(path=str(output / 'delete-review-narrow.png'))
                         confirmation = page.get_by_label(f'Type {name} to confirm', exact=True)
@@ -127,6 +132,13 @@ def check(image, output, open_editor=False):
                         expect(button).to_be_disabled()
                         assert_confirmation_spacing(page, confirmation, output)
                         confirmation.fill(name)
+                        confirmation.scroll_into_view_if_needed()
+                        assert confirmation.evaluate('''field => {
+                            const rect = field.getBoundingClientRect();
+                            const bar = document.querySelector('.review-actions').getBoundingClientRect();
+                            return rect.top >= bar.bottom + 24 && rect.bottom <= innerHeight &&
+                                field.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+                        }'''), 'Action bar or viewport obscures the deletion confirmation'
                     with page.expect_response(lambda response: response.url.endswith('/lifecycle-apply')) as admitted:
                         button.click()
                     assert admitted.value.status == 200, admitted.value.text()

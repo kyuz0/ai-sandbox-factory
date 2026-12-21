@@ -2,7 +2,6 @@ import { ArrowLeft, LoaderCircle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { APIError, api, newID } from "./api";
 import type { Job } from "./types";
-import { useFooterSpace } from "./useFooterSpace";
 
 export type LifecycleAction =
 	| "start"
@@ -48,7 +47,6 @@ export function LifecycleView({
 	const [refused, setRefused] = useState(false);
 	const invocation = useRef(newID());
 	const live = useRef(true);
-	const footer = useFooterSpace();
 	useEffect(() => {
 		let active = true;
 		live.current = true;
@@ -106,12 +104,27 @@ export function LifecycleView({
 		}
 	}
 	return (
-		<div className="settings-page lifecycle-detail">
-			<button type="button" className="breadcrumb" onClick={onBack}>
-				<ArrowLeft size={20} /> Sandboxes
-			</button>
+		<div className="lifecycle-detail">
 			<h1>{review?.title || "Review sandbox action"}</h1>
 			<p className="subtitle">{name}</p>
+			<div className="review-actions">
+				<button type="button" onClick={onBack}>
+					<ArrowLeft size={18} /> Back
+				</button>
+				<button
+					type="button"
+					className={action === "delete" ? "danger" : "primary"}
+					onClick={() => void apply()}
+					disabled={
+						busy || refused || !review || confirmation !== review.confirmation
+					}
+				>
+					{busy ? <LoaderCircle className="spin" size={18} /> : null}
+					{unconfirmed && !busy
+						? "Retry same submission"
+						: review?.title || "Apply"}
+				</button>
+			</div>
 			{error ? (
 				<div role="alert" className="error">
 					{error}
@@ -138,6 +151,9 @@ export function LifecycleView({
 						{review.summary.map((line) => (
 							<p key={line}>{line}</p>
 						))}
+						<p className="subtitle">
+							Accepted jobs continue if you close this page.
+						</p>
 					</section>
 					<section className="form-section">
 						<h2>What is kept</h2>
@@ -183,25 +199,6 @@ export function LifecycleView({
 					) : null}
 				</>
 			) : null}
-			<footer ref={footer} className="draft-footer lifecycle-actions">
-				<span>Accepted jobs continue if you close this page.</span>
-				<button type="button" onClick={onBack}>
-					Back
-				</button>
-				<button
-					type="button"
-					className={action === "delete" ? "danger" : "primary"}
-					onClick={() => void apply()}
-					disabled={
-						busy || refused || !review || confirmation !== review.confirmation
-					}
-				>
-					{busy ? <LoaderCircle className="spin" size={18} /> : null}
-					{unconfirmed && !busy
-						? "Retry same submission"
-						: review?.title || "Apply"}
-				</button>
-			</footer>
 		</div>
 	);
 }

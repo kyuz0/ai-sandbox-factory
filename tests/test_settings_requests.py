@@ -435,6 +435,16 @@ class HostRequests(unittest.TestCase):
             self.requests.approve('example', review['review_id'])
         return review, launch.call_args.args[1]['changes']
 
+    def test_host_service_request_only_adds_the_reviewed_host_and_port(self):
+        request = {'version': 2, 'reason': 'Check the development server on the host.', 'changes': [
+            {'type': contract.DESTINATIONS, 'destinations': [{'host': 'host.docker.internal', 'port': 4280}]}]}
+        identifier = self.submit(request)
+        review = self.requests.review('example', identifier)
+        with patch.object(settings_jobs, 'start_job', autospec=True, return_value={'status': 'running'}) as launch:
+            self.requests.approve('example', review['review_id'])
+        self.assertEqual(launch.call_args.args[1]['changes'], {
+            'allowlist': '# Keep this comment\nexisting.example:443\nhost.docker.internal:4280\n'})
+
     def test_first_loopback_request_binds_mapping_and_exact_rule_to_review(self):
         review, changes = self.reviewed_route(5003, 5003)
         self.assertEqual(review['runtime_effect'], 'replace')

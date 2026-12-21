@@ -112,7 +112,7 @@ pick a workspace and review the setup. In the browser editor, open **Settings �
 - **Network:** In **Restricted** mode, the sandbox has no direct external network
   connection. Profile services can communicate on their private network. HTTP
   and HTTPS go through a gateway that checks the destination
-  hostname and port. Approved shell commands still follow those network rules.
+  hostname or IP address and port. Approved shell commands still follow those network rules.
   **Unrestricted** gives the container ordinary network access. [Isolation and approvals](docs/architecture.md#restricted-networking)
 - **Allowed destinations:** Open **Settings → Network and Web Search → Network**. Then
   select **Website categories** such as **Python**, **npm**, or **GitHub**, or

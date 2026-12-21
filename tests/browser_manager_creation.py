@@ -205,7 +205,8 @@ def check(output):
                     expect(network).to_have_value('unrestricted')
                     network.select_option('allowlist')
                     expect(destinations).to_have_value('unfinished:')
-                    destinations.fill('')
+                    host_rules = ['host.docker.internal:4280', '192.0.2.10:8080', '[2001:db8::5]:8443']
+                    destinations.fill('\n'.join(host_rules))
                     page.set_viewport_size({'width': 1536, 'height': 1024})
                     page.get_by_role('button', name='Review sandbox', exact=True).click()
                     page.get_by_role('button', name='Back to editing', exact=True).click()
@@ -234,6 +235,11 @@ def check(output):
                         return job
                     jobs = [submit()]
                     config = json.loads((state_root / names[0] / 'config.json').read_text())
+                    saved_rules = (state_root / names[0] / 'allowlist.txt').read_text().splitlines()
+                    assert set(host_rules) <= set(saved_rules), saved_rules
+                    assert not config.get('local_model_ports')
+                    context = json.loads((state_root / names[0] / 'runtime-config/sandbox-state.json').read_text())
+                    assert 'host.docker.internal:PORT' in context['securityGuidance']
                     assert config['options']['scheduling'] is False, 'New omitted the saved workstation choice'
                     service = operations.Service(state_root)
                     try:

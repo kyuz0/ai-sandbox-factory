@@ -75,6 +75,9 @@ class SandboxContextTests(unittest.TestCase):
                                      '"' + header + '"', 'in place of older Factory settings',
                                      'project instructions still apply', runtime_context.REFERENCE):
                         self.assertIn(expected, context)
+                    self.assertIn('host.docker.internal:PORT', context)
+                    self.assertIn('service’s listening address', context)
+                    self.assertEqual('host.docker.internal:4280' in context, network == 'allowlist')
                     self.assertEqual(context.count('"' + header + '"'), 1)
                     reference = (self.state / directory / 'sandbox-context.md').read_text()
                     document = json.loads((self.state / directory / 'sandbox-state.json').read_text())
@@ -129,7 +132,7 @@ class SandboxContextTests(unittest.TestCase):
                     self.assertIn(initial.strip(), reference)
                     self.assertFalse(self.request_token in reference or self.request_token in json.dumps(current))
                     for text in (initial, reference):
-                        self.assertEqual('exact hostname and port with sandbox_request' in text, contract.DESTINATIONS in caps)
+                        self.assertEqual('exact hostname or IP address and port with sandbox_request' in text, contract.DESTINATIONS in caps)
                         self.assertEqual('ask the user to allow the specific hostname' in text, contract.DESTINATIONS not in caps)
                         self.assertEqual('request Web Search with sandbox_request' in text, contract.SEARCH in caps)
                         manual_search = ('Web Search is off. Ask the user' if agent == 'pi' else
@@ -144,7 +147,7 @@ class SandboxContextTests(unittest.TestCase):
                                      agent == 'pi' and contract.SEARCH in caps)
                     if agent == 'pi':
                         self.assertEqual('Use ask_user_question for a settings request' in initial, not caps)
-                    self.assertEqual('ask the user to allow its hostname and port' in reference, contract.DESTINATIONS not in caps)
+                    self.assertEqual('ask the user to allow its hostname or IP address and port' in reference, contract.DESTINATIONS not in caps)
                     for intent in contract.INTENTS:
                         self.assertEqual(f'"type": "{intent}"' in reference, intent in caps)
                     self.assertEqual(gpu in reference, contract.GPU in caps)

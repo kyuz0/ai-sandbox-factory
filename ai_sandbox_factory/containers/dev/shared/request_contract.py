@@ -139,17 +139,16 @@ def validate(value):
         for entry in entries:
             exact(entry, ('host', 'port'), label='Each destination')
             host, port = entry['host'], entry['port']
-            if not isinstance(host, str) or any(c.isspace() or c in '#:' for c in host):
-                raise ValueError('Destination host must be an exact DNS name without whitespace, comments or a port.')
+            if not isinstance(host, str) or any(c.isspace() or c == '#' for c in host):
+                raise ValueError('Destination host must be a DNS name or IP address without whitespace, comments or a port.')
             if type(port) is not int or not 1 <= port <= 65535:
                 raise ValueError(f'Destination port {port!r} must be an integer from 1 to 65535.')
+            if ':' in host and not host.startswith('['):
+                host = f'[{host}]'
             try:
                 rule, = parse_rules(f'{host}:{port}')
             except ValueError as error:
-                raise ValueError(f'Cannot request destination {host!r}:{port}: {error}. '
-                                 'Use an exact DNS name such as docs.example.com and its port.') from None
-            if rule != (host.lower(), port):
-                raise ValueError('Destination must contain exactly one DNS name and port.')
+                raise ValueError(f'Cannot request destination {host!r}:{port}: {error}') from None
             normalized.add(rule)
         intent = {'type': DESTINATIONS, 'destinations': [{'host': host, 'port': port} for host, port in sorted(normalized)]}
     elif intent['type'] == GPU:

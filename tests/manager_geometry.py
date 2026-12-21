@@ -84,6 +84,33 @@ def assert_field_spacing(page):
     return rows
 
 
+def assert_review_actions(page, action, output):
+    """The review must work even when the desktop clips the bottom of a tall window."""
+    original = page.viewport_size
+    bar = page.locator('.review-actions')
+    try:
+        for width, height in ((1876, 771), (1920, 1080), (820, 700), (390, 700), (667, 320)):
+            page.set_viewport_size({'width': width, 'height': height})
+            for fraction in (0, .5, 1):
+                page.evaluate("""fraction => window.scrollTo({top: fraction *
+                    (document.documentElement.scrollHeight - innerHeight), behavior: 'instant'})""", fraction)
+                assert_action_groups(page, selector='.review-actions')
+                buttons = bar.locator('button').evaluate_all("""buttons => buttons.map(button => {
+                    const r = button.getBoundingClientRect();
+                    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+                    return {visible: r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= innerWidth &&
+                        r.top >= 0 && r.bottom <= Math.min(innerHeight, 771) && button.contains(hit),
+                        label: button.innerText, top: r.top, bottom: r.bottom};
+                })""")
+                assert len(buttons) == 2 and all(item['visible'] for item in buttons), (action, width, fraction, buttons)
+                if fraction == 0 and action == 'stop':
+                    page.screenshot(path=str(output / f'stop-{width}.png'))
+            assert_page_width(page)
+    finally:
+        page.set_viewport_size(original)
+        page.evaluate("window.scrollTo({top: 0, behavior: 'instant'})")
+
+
 def assert_confirmation_spacing(page, field, output=None):
     previous = page.viewport_size
     try:
