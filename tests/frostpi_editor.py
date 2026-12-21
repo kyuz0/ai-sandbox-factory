@@ -1792,6 +1792,7 @@ p.write_text(json.dumps(v))
                 frame.get_by_role('button', name='Cancel', exact=True).click()
                 editor_preferences = json.loads(inside('cat', '/home/node/.local/share/pi-browser-editor/data/User/settings.json'))
                 assert editor_preferences['frostpi.composer.sendOnEnter'] is True
+                assert editor_preferences['frostpi.composer.editableQueue'] is True
                 composer.fill('Factory tools fixture')
                 composer.press('Shift+Enter')
                 assert composer.inner_text().rstrip('\n') == 'Factory tools fixture'
@@ -1937,7 +1938,7 @@ if __name__ == '__main__':
     scope.add_argument('--chat-workflows', action='store_true', help='Check steering, branching, forking and continuing the original chat.')
     scope.add_argument('--scheduled-tasks', action='store_true', help='Check schedule visibility, delivery and persistence across restarts.')
     scope.add_argument('--session-naming', action='store_true', help='Check generated and fallback names shared with Pi.')
-    scope.add_argument('--session-controls', action='store_true', help='Check model selection in new chats and native Queue and Steer delivery.')
+    scope.add_argument('--session-controls', action='store_true', help='Check model selection in new chats and editable Queue and Steer delivery.')
     scope.add_argument('--tool-images', action='store_true', help='Check model-visible image results from Pi read and Betterwright.')
     scope.add_argument('--local-knowledge', nargs='?', const='endpoint', choices=('off', 'endpoint'),
                        help='Check keyword search or an embedding endpoint on a read-only mount in both clients.')

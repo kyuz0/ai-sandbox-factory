@@ -91,6 +91,15 @@ FrostPi use the same files, model settings, and saved chats, so you can open
 either client. They start in the folder you chose under **Settings → Folders**.
 [Editor setup and access](browser-editor.md)
 
+While Pi is working in FrostPi, choose **Queue** to save a follow-up. In
+**Pending**, edit, move or remove it, or choose **Steer** to guide the current
+run. After you stop a run, choose **Send now** to send one interrupted message.
+Check the chat first if delivery was uncertain.
+
+FrostPi sends queued messages one at a time. To use Pi’s native batching or an
+extension that reads Pi’s queue, turn off `frostpi.composer.editableQueue` in
+the editor settings.
+
 Pi uses your first prompt to name a new chat. It asks the current model for a
 short title and falls back to the first few words if the request fails. The
 title appears in both clients. Use `/name` in Pi or **Rename** in FrostPi to set

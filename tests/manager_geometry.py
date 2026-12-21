@@ -9,9 +9,9 @@ def settle_disclosures(page):
     }''')
 
 
-def assert_action_groups(page):
+def assert_action_groups(page, *, selector=None):
     """Actions must fit their semantic surface and remain separate hit targets."""
-    groups = page.locator('.library-package .group-actions, .creation-detail .group-actions, .model-catalogue-actions, .collection-row-actions, .draft-footer, .cleanup-actions, .action-menu, .opening-status')
+    groups = page.locator(selector or '.library-package .group-actions, .creation-detail .group-actions, .model-catalogue-actions, .collection-row-actions, .draft-footer, .cleanup-actions, .action-menu, .opening-status')
     # A notice arriving between separate locator calls can move the whole page.
     # Measure each boundary and its targets in the same browser layout frame.
     snapshots = groups.evaluate_all("""groups => {
