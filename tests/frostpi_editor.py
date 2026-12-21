@@ -907,13 +907,16 @@ print(matches[0])
                 assert 'Sandbox prompt DEFAULT' in model_log
                 frame.get_by_role('button', name='Session actions', exact=True).click()
                 frame.get_by_role('button', name='View system prompt', exact=True).click()
-                viewer = frame.get_by_role('region', name='System prompt', exact=True)
-                details = viewer.get_by_role('region', name='Prompt details', exact=True)
+                details = frame.get_by_role('region', name='Prompt details', exact=True)
+                prompt_view = details.get_by_role('region').filter(has_text=re.compile(r'^System prompt\b'))
+                prompt_view.hover()
+                details.get_by_role('button', name='Expand text', exact=True).click()
+                expect(details.get_by_role('button', name='Collapse text', exact=True)).to_be_visible()
                 for text in ('/workspace/AGENTS.md', 'FACTORY PROJECT CONTEXT MARKER', 'Use HTTP_PROXY/HTTPS_PROXY when present.'):
-                    expect(details).to_contain_text(text)
+                    expect(prompt_view).to_contain_text(text)
                 page.screenshot(path=str(output / 'system-prompt-viewer.png'))
-                viewer.get_by_role('button', name='Close', exact=True).click()
-                expect(viewer).not_to_be_visible()
+                frame.get_by_role('group', name='Choices', exact=True).get_by_role('button', name='Close', exact=True).click()
+                expect(details).not_to_be_visible()
                 expect(frame.get_by_label('Message Pi', exact=True)).to_be_editable()
                 assert inside('sha256sum', session_file) == saved_history, 'Viewing the system prompt changed the saved chat'
                 assert inside('cat', '/tmp/fixture.log') == model_log, 'Viewing the system prompt produced another provider receipt'
@@ -1752,7 +1755,7 @@ p.write_text(json.dumps(v))
                     return
                 if nonblocking_questions:
                     send('Factory deferred question fixture')
-                    question = frame.get_by_role('region', name='Which fruit should I use later?')
+                    question = frame.locator('section.extension-ui-card').and_(frame.get_by_role('region', name='Which fruit should I use later?'))
                     question.get_by_text('Answer when ready.', exact=True).wait_for()
                     continued = frame.get_by_text('FACTORY WORK CONTINUED', exact=True)
                     continued.first.wait_for()
@@ -1764,9 +1767,22 @@ p.write_text(json.dumps(v))
                     frame.get_by_text('FACTORY DEFERRED ANSWER RECEIVED', exact=True).wait_for()
                     assert not question.count()
 
-                    send('Factory deferred question fixture again')
+                    # Answer only after the original inference has finished.
+                    stop_turn.wait_for(state='hidden')
+                    send('Factory deferred question fixture after idle')
                     question.wait_for()
                     continued.nth(1).wait_for()
+                    stop_turn.wait_for(state='hidden')
+                    question.get_by_role('button', name='Pear', exact=True).click()
+                    received = frame.get_by_text('FACTORY DEFERRED ANSWER RECEIVED', exact=True)
+                    expect(received).to_have_count(2, timeout=15000)
+                    stop_turn.wait_for(state='hidden')
+                    expect(question).to_have_count(0)
+                    expect(frame.get_by_role('button', name='Send to Pi', exact=True)).to_be_visible()
+
+                    send('Factory deferred question fixture again')
+                    question.wait_for()
+                    continued.nth(2).wait_for()
                     stop_turn.click()
                     stop_turn.wait_for(state='hidden')
                     assert question.is_visible(), 'Stopping the turn discarded the pending question'
@@ -1792,6 +1808,7 @@ p.write_text(json.dumps(v))
                 frame.get_by_role('button', name='Cancel', exact=True).click()
                 editor_preferences = json.loads(inside('cat', '/home/node/.local/share/pi-browser-editor/data/User/settings.json'))
                 assert editor_preferences['frostpi.composer.sendOnEnter'] is True
+                assert editor_preferences['frostpi.composer.editableQueue'] is True
                 composer.fill('Factory tools fixture')
                 composer.press('Shift+Enter')
                 assert composer.inner_text().rstrip('\n') == 'Factory tools fixture'
@@ -1937,7 +1954,7 @@ if __name__ == '__main__':
     scope.add_argument('--chat-workflows', action='store_true', help='Check steering, branching, forking and continuing the original chat.')
     scope.add_argument('--scheduled-tasks', action='store_true', help='Check schedule visibility, delivery and persistence across restarts.')
     scope.add_argument('--session-naming', action='store_true', help='Check generated and fallback names shared with Pi.')
-    scope.add_argument('--session-controls', action='store_true', help='Check model selection in new chats and native Queue and Steer delivery.')
+    scope.add_argument('--session-controls', action='store_true', help='Check model selection in new chats and editable Queue and Steer delivery.')
     scope.add_argument('--tool-images', action='store_true', help='Check model-visible image results from Pi read and Betterwright.')
     scope.add_argument('--local-knowledge', nargs='?', const='endpoint', choices=('off', 'endpoint'),
                        help='Check keyword search or an embedding endpoint on a read-only mount in both clients.')

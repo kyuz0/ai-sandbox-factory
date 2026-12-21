@@ -74,6 +74,7 @@ export default function(pi: ExtensionAPI) {
       if (['HOLD_WORKER', 'HOLD_PARENT', 'HOLD_ONE', 'HOLD_TWO', 'HOLD_OTHER', 'HOLD_KEEP'].includes(text)) {
         writeFileSync('/workspace/' + text + '.ready', '');
         while (!existsSync('/workspace/' + text + '.release')) await delay(100, undefined, { signal });
+        if (text === 'HOLD_WORKER') writeFileSync('/workspace/HOLD_WORKER.done', 'Worker finished after release');
       } else {
         await delay(2500, undefined, { signal });
       }
@@ -319,7 +320,7 @@ def rpc_case(container, case, mode, workspace, inside, output):
 
 
 def prepare_interrupt(workspace):
-    for marker in ('HOLD_PARENT.ready', 'HOLD_WORKER.ready', 'HOLD_WORKER.release'):
+    for marker in ('HOLD_PARENT.ready', 'HOLD_WORKER.ready', 'HOLD_WORKER.release', 'HOLD_WORKER.done'):
         (workspace / marker).unlink(missing_ok=True)
 
 

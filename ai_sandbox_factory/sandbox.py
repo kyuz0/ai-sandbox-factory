@@ -3,7 +3,7 @@
 import argparse
 from . import activity, runtime_context
 from .cli import COMMAND
-from .containers.dev.shared.network_rules import parse_rules
+from .containers.dev.shared.network_rules import literal_address, parse_rules
 from . import frozen_inputs, sandbox_skills
 from . import sandbox_extensions
 from . import sandbox_advisors
@@ -310,16 +310,26 @@ def squid_config(rules, groups=None):
     declarations = [line for line in category if line.startswith('acl ')]
     category_access = [line for line in category if not line.startswith('acl ')]
     lines += declarations
-    if rules:
-        lines += ['acl sandbox_hosts dstdomain -n ' + ' '.join(sorted({r[0] for r in rules})),
+    # Match literal addresses without resolving a different hostname to the
+    # same IP. Keep the hostname guard ahead of any DNS-based forwarding.
+    names, allowed = [], []
+    for i, (host, port) in enumerate(rules):
+        address = literal_address(host)
+        if address is None:
+            names.append(host)
+            allowed.append(i)
+            continue
+        lines += [f'acl ip_{i} dst -n {address}/{address.max_prefixlen}', f'acl port_{i} port {port}',
+                  f'http_access allow ip_{i} port_{i}']
+    if names:
+        lines += ['acl sandbox_hosts dstdomain -n ' + ' '.join(sorted(set(names))),
                   'http_access deny !sandbox_hosts' + (' !category_hosts' if category else '')]
     elif category:
         lines += ['http_access deny !category_hosts']
-    else:
-        return '\n'.join(lines + ['http_access deny all', ''])
-    for i, (host, port) in enumerate(rules):
+    for i in allowed:
+        host, port = rules[i]
         lines += [f'acl host_{i} dstdomain -n {host}', f'acl port_{i} port {port}']
-    for i, _ in enumerate(rules):
+    for i in allowed:
         lines.append(f'http_access allow host_{i} port_{i}')
     return '\n'.join(lines + category_access + ['http_access deny all', ''])
 
@@ -2378,7 +2388,7 @@ def main(*, startup_notice=''):
     policy = new.add_mutually_exclusive_group()
     policy.add_argument('--allowlist')
     policy.add_argument('--allow-domain', action='append', default=[], metavar='HOST:PORT',
-                        help='Allow an exact hostname and port, whether it resolves publicly or privately; repeat as needed')
+                        help='Allow an exact hostname or IP address and port; repeat as needed')
     new.add_argument('--env-file')
     new.add_argument('--engine', choices=['auto', 'podman', 'docker'], default='auto')
     new.add_argument('--image-source', choices=['prebuilt', 'local'], help='Use tested prebuilt Factory images or build locally with the normal cache')

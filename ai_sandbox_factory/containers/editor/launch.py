@@ -111,6 +111,7 @@ if settings.get('agent', 'pi') == 'pi':
     # Factory's default is independent of FrostPi's upstream default. Keep a
     # user's explicit choice when reopening or replacing the sandbox.
     existing.setdefault('frostpi.composer.sendOnEnter', True)
+    existing.setdefault('frostpi.composer.editableQueue', True)
 if settings.get('agent') in ('codex', 'claude', 'agy'):
     # Extension hosts retain their protected sign-in transport. Project terminals
     # use the workspace network, including shells other than Bash.

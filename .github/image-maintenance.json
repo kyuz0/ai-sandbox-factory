@@ -1,85 +1,49 @@
 {
-  "checked_at": "2026-12-20T10:15:29.804783+00:00",
-  "candidate_run": "50606694528",
+  "checked_at": "2026-12-21T14:29:49.942509+00:00",
+  "candidate_run": "50819815340",
   "components": {
-    "pi": {
-      "current": "1.10.0",
-      "available": "1.10.0",
-      "changed": false,
-      "status": "current"
-    },
-    "codex": {
-      "current": "0.179.0",
-      "available": "0.179.0",
-      "changed": false,
-      "status": "current"
-    },
-    "claude": {
-      "current": "2.1.353",
-      "available": "2.1.353",
-      "changed": false,
-      "status": "current"
-    },
-    "agy": {
-      "current": "1.6.1",
-      "available": "1.6.1",
-      "changed": false,
-      "status": "current"
-    },
-    "editor": {
-      "current": "4.151.0",
-      "available": "4.151.0",
-      "changed": false,
-      "status": "current"
-    },
-    "tools": {
-      "current": "explicit tool versions",
-      "available": "unchanged",
-      "changed": false,
-      "release_advisory": false,
-      "status": "current"
-    },
-    "npm": {
-      "current": "locked packages",
-      "available": [
-        "ai_sandbox_factory/containers/dev/browser/package.json: compatible dependency lock refreshed",
-        "ai_sandbox_factory/web_ui/package.json: compatible dependency lock refreshed"
-      ],
-      "changed": true,
-      "release_advisory": true,
-      "status": "updated"
-    },
-    "python": {
-      "current": "resolved document and AWS SDK packages",
-      "available": [
-        "ai_sandbox_factory/containers/dev/document-requirements"
-      ],
-      "changed": true,
-      "release_advisory": true,
-      "status": "updated"
-    },
     "bases": {
       "current": "declared base tags",
       "available": [
-        "docker.io/nousresearch/hermes-agent: sha256:9e2becbb852d515be0261ae813bffbfc5bd0389446e90e7518f93b4d58be90a0"
+        "docker.io/library/debian:trixie-slim: sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979"
       ],
       "changed": true,
       "status": "updated"
     },
+    "extensions": {
+      "current": "reviewed extension sources",
+      "available": [
+        "frostpi: 62fd6d45eb3d8f59949d5edbd77562b7c9893a13 \u2192 b2b8ba146f74c13500bd01991a6e75b0b2d2fb52"
+      ],
+      "changed": true,
+      "checked_paths": {
+        "pi-session-naming": {
+          "main": "2bdff0d7de271e80ee233024cee9bca7ff9bc69a",
+          "paths": [
+            "LICENSE",
+            "pi-packages/session-naming/config.ts",
+            "pi-packages/session-naming/extensions/index.ts",
+            "pi-packages/session-naming/generator.ts"
+          ],
+          "content_changed": false
+        }
+      },
+      "status": "updated"
+    },
     "security": {
-      "current": "a6fa9b1a0ffc380dbef1719d1d55194182807be5",
-      "available": "91bb8e603ad46b8c7dd37cade391d849ccd46ba7",
+      "current": "91bb8e603ad46b8c7dd37cade391d849ccd46ba7",
+      "available": "04448f9c0b7bc0984205272d131aa2bb57ae5d54",
       "changed": true,
       "checked_dependencies": {
         "@anthropic-ai/sandbox-runtime": "0.0.84",
         "@earendil-works/pi-ai": "1.10.0",
         "@earendil-works/pi-coding-agent": "1.10.0",
-        "@gotgenes/pi-permission-system": "54.1.0",
+        "@gotgenes/pi-permission-system": "55.0.0",
         "@earendil-works/pi-tui": "1.10.0",
         "jiti": "2.7.0",
         "pi-goal": "0.1.7",
         "pi-schedule-prompt": "0.5.1",
-        "pi-subagents": "0.90.0",
+        "pi-subagents": "0.91.0",
         "typebox": "1.4.10",
         "@types/node": "26.6.12",
         "typescript": "7.1.2"
@@ -95,59 +59,9 @@
         }
       },
       "status": "updated"
-    },
-    "extensions": {
-      "current": "reviewed extension sources",
-      "available": "unchanged",
-      "changed": false,
-      "checked_paths": {
-        "pi-session-naming": {
-          "main": "da9c5273f7fecb67fa33b58f620160f4965be952",
-          "paths": [
-            "LICENSE",
-            "pi-packages/session-naming/config.ts",
-            "pi-packages/session-naming/extensions/index.ts",
-            "pi-packages/session-naming/generator.ts"
-          ],
-          "content_changed": false
-        }
-      },
-      "status": "current"
-    },
-    "host": {
-      "current": "Factory host dependencies",
-      "available": "unchanged",
-      "changed": false,
-      "release_advisory": false,
-      "checked_dependencies": {
-        "textual": "8.2.8",
-        "textual-fspicker": "1.1.0",
-        "pyfiglet": "1.0.4",
-        "packaging": "26.4",
-        "argon2-cffi": "25.1.0",
-        "PyYAML": "6.0.5",
-        "keyring": "25.7.0",
-        "starlette": "1.11.2",
-        "uvicorn": "0.58.0",
-        "websockets": "17.4"
-      },
-      "status": "current"
-    },
-    "ci-tools": {
-      "current": "CI scanner, setup action and workflow linter",
-      "available": "Trivy 0.77.0, setup-trivy v0.3.1, actionlint 1.7.12",
-      "changed": false,
-      "status": "current"
-    },
-    "installers": {
-      "current": "recipe installer versions and verified npm archives",
-      "available": "unchanged",
-      "changed": false,
-      "release_advisory": false,
-      "status": "current"
     }
   },
-  "base_commit": "fa8aa74c64b1259d1b1c95d02722016c460da979",
-  "review_head": "c10776fe71029af9d412cd0e83b34b84532e5509",
-  "image_index_sha256": "a9983cc03c7baa9fa52b084ae2e80af05ac2f13d4519b09aed4282b2a39bd46d"
+  "base_commit": "b4bc3f82176490551c01472d4d432d3790b9cb58",
+  "review_head": "",
+  "image_index_sha256": "d0c48a33fc207f037fc61c9eb69ca598b005f9467ee5db4ba1d314b297be906e"
 }

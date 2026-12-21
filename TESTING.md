@@ -1497,9 +1497,10 @@ forking into a separate session. The check continues the original after the fork
 and verifies that the new messages stay in their respective session files.
 
 Use `--session-controls` to check that saved and temporary editor tabs inherit the
-source tab’s model in a two-folder workspace while the sidebar keeps its selection. The same check sends a steer and two follow-ups during a held response,
-then collapses and reopens Pending. It verifies
-the delivered order and the original queued image bytes at the synthetic provider.
+source tab’s model in a two-folder workspace while the sidebar keeps its selection. During a held response it edits and steers a queued image, reorders two
+follow-ups, removes a fourth message and reopens Pending. It verifies delivery
+order, exact image bytes and request counts at the synthetic provider. It also
+stops another run and sends the interrupted follow-up explicitly.
 The workspace check gates the real renderer's cached and live configuration reads
 so the live folder list arrives before the first workspace assignment. The test
 requires both named folders in Explorer and records that ordering in

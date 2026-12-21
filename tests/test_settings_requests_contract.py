@@ -29,10 +29,21 @@ class RequestContract(unittest.TestCase):
         for row in result['intent']['destinations']:
             self.assertEqual(sandbox.parse_rules(f'{row["host"]}:{row["port"]}'), [(row['host'], row['port'])])
 
+    def test_exact_ip_rules_round_trip_and_deduplicate(self):
+        self.request['intent']['destinations'] = [
+            {'host': host, 'port': 4280}
+            for host in ('10.89.0.1', '2001:0DB8::5', '[2001:db8::5]')]
+        normalized = contract.validate(self.request)
+        self.assertEqual(normalized['intent']['destinations'], [
+            {'host': '10.89.0.1', 'port': 4280}, {'host': '[2001:db8::5]', 'port': 4280}])
+        self.assertEqual(contract.validate(normalized), normalized)
+
     def test_parser_shortcuts_cannot_smuggle_extra_destinations(self):
         for host in ('docs.example.com\nevil.example.com', 'docs.example.com #',
                      'docs.example.com:80', 'docs.example.com private', '127.0.0.1',
-                     '*.example.com', 'https://example.com', 'example.com.', '', 'localhost'):
+                     '10.89.0.1:4280', '10.89.0.1/24', '10.89.0.256', '010.89.0.1',
+                     '::', '::1', '::ffff:127.0.0.1', '0.0.0.0', '[2001:db8::5]:80',
+                     'fe80::5%eth0', '[2001:db8::5]/64', '*.example.com', 'https://example.com', 'example.com.', '', 'localhost'):
             with self.subTest(host=host):
                 value = copy.deepcopy(self.request)
                 value['intent']['destinations'][0]['host'] = host

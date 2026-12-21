@@ -355,7 +355,8 @@ class PrimaryAgentIsolation(unittest.TestCase):
             self.assertIn('native tools', text)
             self.assertNotIn('workspace_shell', text)
             self.assertIn('configured allowlist', text)
-            self.assertIn('allow the specific hostname and port', text)
+            self.assertIn('allow the specific hostname or IP address and port', text)
+            self.assertIn('host.docker.internal:PORT', text)
             self.assertIn('without sudo', text)
             self.assertIn('wait for confirmation', text)
             self.assertIn('Settings → Browser', text)
@@ -368,7 +369,8 @@ class PrimaryAgentIsolation(unittest.TestCase):
             self.assertIn('browser tool', enabled)
             self.assertIn('AWS CLI', enabled)
             self.assertIn('Network is Unrestricted', enabled)
-            self.assertNotIn('allow the specific hostname and port', enabled)
+            self.assertIn('host.docker.internal:PORT', enabled)
+            self.assertNotIn('allow the specific hostname', enabled)
 
 
 if __name__ == '__main__':

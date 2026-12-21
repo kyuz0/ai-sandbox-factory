@@ -49,7 +49,8 @@ function checkSandboxPrompt(messages, label) {
     currentSettings: sections.length === 2 && current.includes('replace older Factory settings'),
     network: effective('Network') === (unrestricted ? 'Unrestricted' : 'Restricted'),
     securityGuidance: matches(system, /^Network is (Restricted|Unrestricted)\b/gm) === 'Restricted',
-    guidance: current.includes('allow the specific hostname and port') && system.includes('/opt/sandbox/context.md'),
+    guidance: current.includes('allow the specific hostname or IP address and port') &&
+      current.includes('host.docker.internal:PORT') && system.includes('/opt/sandbox/context.md'),
     updateGuidance: current.includes('The user can change this sandbox’s settings in Factory') &&
       current.includes('on a subsequent turn beginning "Sandbox update: current Factory settings."') &&
       current.includes('Use the changed settings in place of older Factory settings; project instructions still apply.'),

@@ -57,6 +57,8 @@ def check_resource_conflicts(service, workspace, image):
                        '--entrypoint', '/bin/sh', image, '-c', 'exit 0')
                 created = True
                 engine('start', '--attach', resource)
+                # Wait for Podman to finish recording the exit before comparing the full state.
+                assert engine('wait', '--condition=exited', resource).strip() == '0'
                 before = json.loads(engine('inspect', resource))[0]
                 assert before and not before['State']['Running'], before
             else:
@@ -108,6 +110,7 @@ def check_approved_cleanup(service, workspace, image):
                    '-c', 'printf preserved-cleanup-data > /fixture/keep.txt')
             containers.append(current_container)
             engine('start', '--attach', current_container)
+            assert engine('wait', '--condition=exited', current_container).strip() == '0'
         neighbor_before = json.loads(engine('inspect', neighbor))[0]
         neighbor_volume_before = json.loads(engine('volume', 'inspect', neighbor_volume))
         approved = creation.check_draft(service.state, draft)

@@ -136,6 +136,15 @@ class PolicyTests(unittest.TestCase):
                             config.index(f'http_access allow host_{i} port_{i}'))
         self.assertTrue(config.endswith('http_access deny all\n'))
 
+    def test_ip_rules_match_only_explicit_addresses_and_ports(self):
+        rules = sandbox.parse_rules('10.89.0.1:4280\n[2001:0db8::5]:8080\napi.example.org:443')
+        self.assertEqual(rules, [('10.89.0.1', 4280), ('[2001:db8::5]', 8080), ('api.example.org', 443)])
+        policy = sandbox.squid_config(rules)
+        self.assertIn('acl ip_0 dst -n 10.89.0.1/32\nacl port_0 port 4280\nhttp_access allow ip_0 port_0', policy)
+        self.assertIn('acl ip_1 dst -n 2001:db8::5/128\nacl port_1 port 8080\nhttp_access allow ip_1 port_1', policy)
+        self.assertIn('acl sandbox_hosts dstdomain -n api.example.org\n', policy)
+        self.assertTrue(policy.endswith('http_access deny all\n'))
+
     def test_old_private_suffix_is_compatible_and_has_no_special_semantics(self):
         self.assertEqual(sandbox.parse_rules('llm.lan:8000 private\nllm.lan:8000'),
                          sandbox.parse_rules('llm.lan:8000'))

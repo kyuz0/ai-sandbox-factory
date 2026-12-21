@@ -56,10 +56,13 @@ review instead of automatically repeating the change.
 
 ## Available changes
 
-- **Allowed destinations:** adds exact DNS names and ports, preserving existing
+- **Allowed destinations:** adds exact hostnames or IP addresses and ports, preserving existing
   destinations and website categories. Unrestricted networking needs no rule
   for ordinary internet destinations.
-- **Services on this computer** use `local-model.internal:<port>` in a destination
+- **Host web services** can use `host.docker.internal` with the service’s port
+  when the container engine provides that name. To reach a specific IP, request
+  the address and port directly. Neither choice sets up a model provider.
+- **Local model servers** use `local-model.internal:<port>` in a destination
   request. This address uses the Restricted workspace gateway. Review the port
   carefully because it can reach a local service on your computer. Adding a new
   port replaces the gateway and main agent sandbox and stops running tasks.

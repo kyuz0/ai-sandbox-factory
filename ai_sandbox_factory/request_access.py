@@ -65,7 +65,7 @@ def examples(request_capabilities):
              'Submitting a request does not enable access. Check {"action":"status"} and wait until the requested '
              'change is applied before using it. Do not edit managed settings or use another proxy to bypass a block.']
     samples = (
-        (contract.DESTINATIONS, 'Request the exact hostname and port needed for the task:',
+        (contract.DESTINATIONS, 'Request the exact hostname or IP address and port needed for the task:',
          {'type': contract.DESTINATIONS, 'destinations': [{'host': 'docs.python.org', 'port': 443}]},
          'Read the Python API documentation needed for this task.'),
         (contract.SEARCH, 'Request Web Search for the task:',

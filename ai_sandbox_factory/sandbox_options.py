@@ -216,14 +216,21 @@ def access_guidance(network, *, request_capabilities=()):
         f'run in the {MAIN_AGENT_SANDBOX}, with access to your project files. '
         'The agent and workspace terminal run without sudo. ' + packages,
     ]
+    lines.append('For a web service on the user’s computer, suggest host.docker.internal:PORT '
+                 'with the service’s actual port. localhost refers to the sandbox. '
+                 'Do not assume a gateway IP is the host or replace an explicit IP without confirming the target.')
     if network == 'allowlist':
         lines.append('Network is Restricted. Workspace requests use the inherited proxy and configured allowlist. '
-                     + ('If a destination needed for the task is blocked, request its exact hostname and port with sandbox_request.'
+                     + ('If a destination needed for the task is blocked, request its exact hostname or IP address and port with sandbox_request.'
                         if request_contract.DESTINATIONS in request_capabilities else
-                        f'If access is denied, ask the user to allow the specific hostname and port under {NETWORK_PATH}.'))
+                        f'If access is denied, ask the user to allow the specific hostname or IP address and port under {NETWORK_PATH}.'))
+        lines.append('For example, request host.docker.internal:4280 for a host service or 192.0.2.10:4280 for a '
+                     'specific address. Wait for access to take effect before testing through the proxy.')
     else:
         lines.append('Network is Unrestricted at the container boundary. Use ordinary network connections; '
                      'do not configure the Restricted gateway. Keep the native client’s managed sign-in transport unchanged.')
+    lines.append('Verify host access with a read-only request to the service. If it fails, check the host alias '
+                 'and the service’s listening address and port with the user. Host loopback may be unreachable.')
     lines.append('The user can change this sandbox’s settings in Factory. '
                  + ('Use sandbox_request for changes supported by its advertised schema. For other settings, '
                     if request_capabilities else '')

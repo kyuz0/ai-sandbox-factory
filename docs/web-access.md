@@ -11,9 +11,19 @@ Open **Network and Web Search → Network** during creation or under **Settings*
 for an existing sandbox. Pick **Website categories** such as **Python** for PyPI,
 **npm** for JavaScript packages, **GitHub** for repositories and release downloads,
 or **Hugging Face** for models and datasets. For private registries, redirects or
-binaries hosted elsewhere, add the relevant DNS name and port under
+binaries hosted elsewhere, add the exact hostname or IP address and port under
 **Additional allowed destinations**, one per line, for example
-`packages.example.com:443`.
+`packages.example.com:443`, `10.89.0.1:4280` or `[2001:db8::5]:4280`. An IP
+rule allows requests to that address on that port. A hostname that resolves
+to the same address needs its own rule. Loopback and unspecified addresses
+point back to the gateway and cannot be used to reach the host.
+
+For a web service on the host computer, try `host.docker.internal` with the
+service’s port. For example, in **Restricted** mode, allow
+`host.docker.internal:4280` and open `http://host.docker.internal:4280` from
+the sandbox. Use the service’s actual protocol and port. The sandbox has its
+own `localhost`. If the request fails, check whether the container engine
+provides the host name and whether the service listens on a reachable address.
 
 Use `curl` against the service’s HTTP or HTTPS URL to test access. **Restricted**
 mode blocks external `ping` and direct DNS queries. Configure Git over SSH

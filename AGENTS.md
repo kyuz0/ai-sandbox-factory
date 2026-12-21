@@ -6,6 +6,29 @@ Read `README.md` and `TESTING.md`. For package work, use `docs/profiles.md`,
 
 ## Task completion
 
+HARD GATE — verify every changed workflow from the user's seat. For first
+use, start with a fresh installation and create a disposable sandbox through
+the shipped interface. Follow the instructions the user sees, with the same
+account, permissions and defaults. Exercise each affected entry point, the
+reported failure and recovery. Verify the actual result and reopen to check
+that saved choices persist.
+
+Use `podman exec`, direct API calls, mocks and prepared configuration for
+debugging and component tests only. They cannot stand in for a user action
+or establish end-to-end success. After debugging, repeat the full workflow
+from a clean starting state without privileged preparation or intervention.
+
+For example, test a profile's first model selection in FrostPi with no prior
+profile selection. Verify the offered default against Pi's active model, try
+both accepting it and choosing an alternative, and confirm which model
+actually receives the request. A container self-check and a separate sandbox
+permissions test cannot establish that the two work together.
+
+Record the starting state, interface, permissions, user actions and observed
+results. If a required step fails, is skipped or needs an undocumented
+workaround, report the workflow as unverified. Do not mark it complete,
+commit, push, merge or release until it passes.
+
 HARD GATE — before release, run `tests/browser_manager_startup.py` against
 the installed package. Open the desktop and printed links independently in
 fresh browser contexts, load inventory, reload and open New sandbox. Verify
@@ -103,6 +126,13 @@ protocol and keyring identifiers unchanged; they preserve live environments.
 
 ## Design
 
+Do not impose restrictions without a functional or security requirement.
+Support legitimate use cases through the existing review and enforcement
+path. For example, an exact IP address and port can identify a development
+server just as precisely as a hostname and port. Preserve that scope through
+validation, approval and gateway enforcement. Explain any necessary limitation
+and test both the supported case and the boundary it protects.
+
 HARD GATE — preserve user work and follow explicit user intent. Cancellation,
 failures, retries, navigation, updates and restarts must not silently discard
 user-authored prompts, queued or steering input, unsaved edits, attachments,
@@ -143,6 +173,13 @@ between semantic groups and padding within each group. Keep help text with the
 control it explains; the next setting must not appear attached to that help text.
 Preserve these boundaries in collapsed and expanded views, and check rendered
 layouts at the supported terminal sizes.
+
+HARD GATE — users must see the primary action and a way back as soon as a
+review opens. Keep both visible and reachable while scrolling and using the
+keyboard. Never make users hunt for buttons below the fold or rely solely on
+a bar fixed to the bottom of a window that may extend below the desktop.
+Check real button bounds and hit targets on short, narrow and desktop layouts,
+including an oversized browser window with only its upper portion visible.
 
 HARD GATE — apply established accessible interaction patterns to every browser
 component and consult the relevant primary design-system guidance before editing

@@ -265,9 +265,9 @@ def reference_text(config, state, current):
                       'curl --head --fail-with-body https://example.com', '```'])
     else:
         lines.extend(['', 'Use the inherited proxy settings for HTTP and HTTPS. If a required destination is blocked, '
-                      + ('request its exact hostname and port with sandbox_request.'
+                      + ('request its exact hostname or IP address and port with sandbox_request.'
                          if request_contract.DESTINATIONS in available_requests else
-                         'ask the user to allow its hostname and port in Settings → Network and Web Search → Network.')])
+                         'ask the user to allow its hostname or IP address and port in Settings → Network and Web Search → Network.')])
     examples_for = tuple(name for name in available_requests
                          if name != request_contract.DESTINATIONS or current['network'] == 'allowlist')
     lines.extend(request_access.examples(examples_for))

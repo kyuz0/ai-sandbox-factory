@@ -148,7 +148,7 @@ def extension_config(value, restricted=True):
 def guidance(value, restricted=True, *, request_capabilities=()):
     if not settings(value)['enabled']:
         return ''
-    blocked = ('If a page needed for the task is blocked, request its exact hostname and port with sandbox_request; '
+    blocked = ('If a page needed for the task is blocked, request its exact hostname or IP address and port with sandbox_request; '
                if request_contract.DESTINATIONS in request_capabilities else
                f'If a page is blocked, report the hostname and ask the user to change {NETWORK_PATH}; ')
     network = ('Reading a page directly requires that destination to be allowed by the sandbox network policy. '

@@ -8,6 +8,7 @@ import unittest
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'ai_sandbox_factory/containers/editor/launch.py'
+EDITABLE_QUEUE = 'frostpi.composer.editableQueue'
 SEND_ON_ENTER = 'frostpi.composer.sendOnEnter'
 
 
@@ -43,6 +44,7 @@ class FrostPiEditorDefaultsTests(unittest.TestCase):
                 (root / 'machine-defaults.json').write_text('{}')
                 first = self.launch_settings(root, agent)
                 self.assertIs(first[SEND_ON_ENTER], True)
+                self.assertIs(first[EDITABLE_QUEUE], True)
                 self.assertEqual(self.launch_settings(root, agent), first)
 
     def test_existing_user_choice_survives_reopen_and_settings_refresh(self):
@@ -53,11 +55,12 @@ class FrostPiEditorDefaultsTests(unittest.TestCase):
                 machine.write_text('{"http.proxySupport": "override"}')
                 user = root / 'data/User/settings.json'
                 user.parent.mkdir(parents=True)
-                user.write_text(json.dumps({SEND_ON_ENTER: enabled, 'editor.fontSize': 17}))
+                user.write_text(json.dumps({EDITABLE_QUEUE: enabled, SEND_ON_ENTER: enabled, 'editor.fontSize': 17}))
                 for proxy in ('override', 'off'):
                     machine.write_text(json.dumps({'http.proxySupport': proxy}))
                     actual = self.launch_settings(root)
                     self.assertIs(actual[SEND_ON_ENTER], enabled)
+                    self.assertIs(actual[EDITABLE_QUEUE], enabled)
                     self.assertEqual(actual['editor.fontSize'], 17)
                     self.assertEqual(actual['http.proxySupport'], proxy)
 
@@ -66,7 +69,9 @@ class FrostPiEditorDefaultsTests(unittest.TestCase):
             with self.subTest(agent=agent), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 (root / 'machine-defaults.json').write_text('{}')
-                self.assertNotIn(SEND_ON_ENTER, self.launch_settings(root, agent))
+                actual = self.launch_settings(root, agent)
+                self.assertNotIn(SEND_ON_ENTER, actual)
+                self.assertNotIn(EDITABLE_QUEUE, actual)
 
 
 if __name__ == '__main__':

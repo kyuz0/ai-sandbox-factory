@@ -1,8 +1,10 @@
-"""Exercise FrostPi session models and native Queue and Steer through the installed webview."""
+"""Exercise FrostPi session models and editable Queue and Steer through the installed webview."""
 import json
 import time
 
 from playwright.sync_api import expect
+
+from manager_geometry import assert_action_groups, assert_page_width
 
 
 PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
@@ -100,32 +102,90 @@ def check_session_controls(page, frame, inside, output):
         editor.dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true}));
     }''', PNG)
     expect(temporary.locator('.attachment-item')).to_have_count(1)
-    send(temporary, 'image saved', 'Send as Queue')
-    expect(row('image saved')).to_contain_text('1 image')
-    expect(queue.get_by_role('button', name='Restore all')).to_be_disabled()
-    composer.fill('Factory controls steered')
-    temporary.get_by_role('button', name='Choose streaming delivery').click()
-    temporary.get_by_role('option', name='Steer').click()
-    temporary.get_by_role('button', name='Send as Steer', exact=True).click()
-    expect(row('steered')).to_contain_text('Steer')
-    composer.fill('Factory controls last')
-    temporary.get_by_role('button', name='Choose streaming delivery').click()
+    send(temporary, 'image draft', 'Send as Queue')
+    expect(row('image draft')).to_contain_text('1 image')
+    restore = queue.get_by_role('button', name='Restore all')
+    expect(restore).to_be_enabled()
+    send(temporary, 'last', 'Send as Queue')
+    send(temporary, 'next', 'Send as Queue')
+    discard = 'discard ' + 'very-long-message-' * 30
+    send(temporary, discard, 'Send as Queue')
+    composer.fill('Factory controls unsent')
+    picker = temporary.get_by_role('button', name='Choose streaming delivery')
+    picker.press('Enter')
+    option = temporary.get_by_role('option', name='Queue')
+    expect(option).to_be_focused()
+    option.press('ArrowUp')
+    temporary.get_by_role('option', name='Steer').press('Enter')
+    expect(temporary.get_by_role('button', name='Send as Steer')).to_be_visible()
+    picker.click()
     temporary.get_by_role('option', name='Queue').click()
-    temporary.get_by_role('button', name='Send as Queue', exact=True).click()
-    expect(rows).to_have_text(['Factory controls steered', 'Factory controls image saved', 'Factory controls last'])
+    original = page.viewport_size
+    for width in (1440, 1000, 760):
+        page.set_viewport_size({'width': width, 'height': 900})
+        expect(row(discard)).to_be_visible()
+        row(discard).scroll_into_view_if_needed()
+        temporary.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))')
+        assert_page_width(temporary)
+        assert_action_groups(temporary, selector='.pending-row, .streaming-send-group')
+        assert queue.evaluate('(node) => node.getBoundingClientRect().bottom <= document.querySelector(".streaming-send-group").getBoundingClientRect().top')
+        picker.click()
+        option = temporary.get_by_role('option', name='Queue')
+        expect(option).to_be_focused()
+        option.press('Escape')
+        expect(picker).to_be_focused()
+        expect(temporary.get_by_role('listbox', name='Streaming delivery')).to_have_count(0)
+        page.screenshot(path=str(output / f'queue-{width}.png'))
+    page.set_viewport_size(original)
+    composer.fill('')
+    row(discard).get_by_role('button', name='Remove queued message').click()
+    row('next').get_by_role('button', name='Move up').click()
+    expect(rows).to_have_text(['Factory controls image draft', 'Factory controls next', 'Factory controls last'])
+    row('image draft').get_by_role('button', name='Edit queued message').press('Enter')
+    field = queue.get_by_role('textbox', name='Edit queued message')
+    expect(field).to_be_focused()
+    field.fill('Factory controls image saved')
+    queue.get_by_role('button', name='Save', exact=True).click()
+    expect(row('image saved')).to_contain_text('1 image')
+    page.screenshot(path=str(output / 'editable-follow-ups.png'))
+    row('image saved').get_by_role('button', name='Steer', exact=True).press('Enter')
+    expect(row('image saved').locator('.queued-badge')).to_have_text('Steer')
+    expect(row('image saved').get_by_role('button', name='Steer', exact=True)).to_have_count(0)
+    # Pi now owns the image. Its native clear_queue returns only text.
+    expect(restore).to_be_disabled()
+    expect(rows).to_have_text(['Factory controls image saved', 'Factory controls next', 'Factory controls last'])
     queue.get_by_title('Collapse queued messages').click()
     expect(rows).to_have_count(0)
     queue.get_by_title('Expand queued messages').click()
     expect(row('image saved')).to_contain_text('1 image')
-    expect(queue.get_by_role('button', name='Edit queued message')).to_have_count(0)
+    expect(queue.get_by_role('button', name='Edit queued message')).to_have_count(2)
     assert receipts() == expected, receipts()
     page.screenshot(path=str(output / 'pending-messages.png'))
 
     inside('touch', '/tmp/factory-controls-release')
-    for label in ('steered', 'image saved', 'last'):
+    for label in ('image saved', 'next', 'last'):
         expect_reply(temporary, label)
         expected.append(['Factory controls ' + label, 'fixture-alt'])
     expect(queue).to_have_count(0)
     assert receipts() == expected, receipts()
     page.screenshot(path=str(output / 'delivered-messages.png'))
+    inside('rm', '/tmp/factory-controls-release')
+    send(temporary, 'hold')
+    expected.append(['Factory controls hold', 'fixture-alt'])
+    deadline = time.monotonic() + 30
+    while receipts() != expected and time.monotonic() < deadline:
+        page.wait_for_timeout(100)
+    assert receipts() == expected, receipts()
+    send(temporary, 'resume', 'Send as Queue')
+    expect(row('resume')).to_be_visible()
+    temporary.get_by_role('button', name='Stop response', exact=True).click()
+    resume = row('resume').get_by_role('button', name='Send now', exact=True)
+    expect(resume).to_be_enabled()
+    expect(row('resume')).to_contain_text('Interrupted')
+    assert receipts() == expected, receipts()
+    page.screenshot(path=str(output / 'interrupted-follow-up.png'))
+    resume.click()
+    expect_reply(temporary, 'resume')
+    expect(queue).to_have_count(0)
+    assert receipts() == expected + [['Factory controls resume', 'fixture-alt']], receipts()
     print('PASS FrostPi saved and temporary tabs inherited the source model in a two-folder workspace. Pi received the steer before both follow-ups, each exactly once, with the original image.')
