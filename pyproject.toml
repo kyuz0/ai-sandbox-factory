@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ai-sandbox-factory"
-version = "2026.12.21.185056"
+version = "2026.12.21.211010"
 description = "Run Pi, Hermes, Codex, Claude Code and Antigravity in isolated coding sandboxes"
 readme = "README.md"
 requires-python = ">=3.11"
