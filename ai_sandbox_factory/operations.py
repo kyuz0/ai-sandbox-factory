@@ -1203,6 +1203,9 @@ def sandbox_alerts(record):
             'Another Factory process is still creating this sandbox. Refresh to check it again.',
             'Refresh sandbox list', 'refresh-creation', True)]
     alerts = []
+    if record.get('library_updates'):
+        alerts.append(SandboxAlert('Library updates', 'Review changes to profiles, provider plugins and skills.',
+                                   'View updates…', 'library-updates'))
     if gateway_down(record):
         alerts.append(SandboxAlert('Network gateway offline',
             'Check your sandbox connections and restore the gateway.', 'Diagnose', 'diagnose'))

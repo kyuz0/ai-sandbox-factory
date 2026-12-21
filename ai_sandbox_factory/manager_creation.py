@@ -389,7 +389,10 @@ def compile_draft(application, values, sections=(), entered=None, *, for_cleanup
             if rule not in rules:
                 rules.append(rule)
         draft['allowlist'] = '\n'.join(f'{host}:{port}' for host, port in rules)
-    draft['profile'] = profile['path']
+    # Preserve the chosen registration for later source reviews. The worker still
+    # checks the reviewed content and layout before publishing its snapshot.
+    if draft['profile'] not in registry.installed('profile'):
+        draft['profile'] = profile['path']
     draft['_profile_digest'] = profile['digest']
     draft['_common_digest'] = sandbox.common_profile()['digest']
     cli_lifecycle.validate_draft(draft, application.store.root)

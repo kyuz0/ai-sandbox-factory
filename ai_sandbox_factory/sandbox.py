@@ -2344,6 +2344,11 @@ def main(*, startup_notice=''):
             item = operations.add_parser('validate', help='Check a profile folder or installed profile without building')
             item.add_argument('package_name')
             item.add_argument('--agent', choices=profile_spec.AGENTS)
+    library = sub.add_parser('library-updates', help='Show saved Library source checks and sandbox differences')
+    library.add_argument('--hours', type=int, help='Save automatic check interval in hours (default 8, 0 for manual only)')
+    library.add_argument('--check', action='store_true', help='Check registered sources now')
+    library.add_argument('--sandbox', help='Show packages used by one sandbox')
+    library.add_argument('--json', action='store_true', help='Print structured results')
     listing = sub.add_parser('list', help='List saved sandboxes, container states, and workspace paths')
     listing.add_argument('--json', action='store_true', help='Structured saved inventory')
     listing.add_argument('--updates', action='store_true', help='Show container update eligibility for the installed Factory version')
@@ -2679,6 +2684,13 @@ def main(*, startup_notice=''):
         from .sandbox_tui import launch
         state_root = host_platform.resolve_path(args.state_dir)
         launch(state_root, startup_notice=startup_notice) if startup_notice else launch(state_root)
+        return
+    if args.command == 'library-updates':
+        from . import library_updates
+        try:
+            library_updates.cli(host_platform.resolve_path(args.state_dir), args)
+        except (ValueError, OSError) as error:
+            raise SystemExit(f'Error: {error}') from None
         return
     if args.command == 'list':
         listing_options = {}

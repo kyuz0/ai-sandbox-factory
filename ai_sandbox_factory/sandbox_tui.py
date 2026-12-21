@@ -2239,9 +2239,12 @@ class PackagesScreen(Screen):
                      'and makes its models available in Pi.'),
     }
 
-    def __init__(self, initial='profile'):
+    def __init__(self, initial='profile', *, sandbox_name=''):
         super().__init__()
         self.initial_tab = initial
+        self.updates_filter = sandbox_name
+        self.source_rows = []
+        self.source_page = 0
 
     def compose(self):
         yield Header()
@@ -2264,6 +2267,18 @@ class PackagesScreen(Screen):
                 with TabPane(SYSTEM_PROMPT_LIBRARY_LABEL, id='system-prompts'):
                     with VerticalScroll(classes='package-pane'):
                         yield PromptLibrary()
+                with TabPane('Updates', id='library-updates'):
+                    with Horizontal(id='source-schedule'):
+                        yield Label('Check every (hours, 0 = manual)')
+                        yield Input(type='integer', id='source-hours')
+                        yield Button('Save interval', id='source-save')
+                    yield Input(value=self.updates_filter, placeholder='Filter by package, sandbox or status', id='source-filter')
+                    yield Static('Reading Library…', id='source-count', markup=False)
+                    with VerticalScroll(id='source-scroll'):
+                        yield Static('', id='source-results', markup=False)
+                    with Horizontal(id='source-pages'):
+                        yield Button('Previous', id='source-prev')
+                        yield Button('Next', id='source-next')
         with Horizontal(classes='wizard-actions'):
             yield Button('Back', id='packages-back')
             yield Button('Install profile…', id='package-install', variant='primary')
@@ -2274,6 +2289,7 @@ class PackagesScreen(Screen):
         return self.query_one('#package-kind', TabbedContent).active
 
     async def on_mount(self):
+        self.set_interval(60, self.poll_sources)
         await self.show_packages()
         if live_ui_owner(self) and self.is_active:
             self.query_one(Tabs).focus()
@@ -2295,6 +2311,11 @@ class PackagesScreen(Screen):
             return
         install = self.query_one('#package-install', Button)
         install.display = kind != 'aws-profiles'
+        if kind == 'library-updates':
+            install.label = 'Check now'
+            self.read_source_updates()
+            return
+        install.disabled = False
         if kind == 'aws-profiles':
             return
         if kind == 'skills':
@@ -2315,6 +2336,56 @@ class PackagesScreen(Screen):
         await listing.mount(*(PackageRow(kind, name, description, installed.get(name), summaries.get(name, ''))
                               for name, description in registry.choices(kind).items()))
 
+    @work(thread=True, exclusive=True, group='source-check', exit_on_error=False)
+    def read_source_updates(self, force=False):
+        from . import library_updates
+        worker = get_current_worker()
+        try:
+            result = library_updates.report(library_updates.saved(self.app.state_root), auto=True, force=force)
+        except (OSError, TypeError, AttributeError, KeyError, ValueError):
+            result = {'error': 'Cannot read Library registrations.', 'checking': False, 'items': []}
+        if not worker.is_cancelled:
+            self.app.call_from_thread(self.show_source_updates, result)
+
+    def show_source_updates(self, result):
+        from . import library_updates
+        if not live_ui_owner(self) or self.kind != 'library-updates':
+            return
+        self.source_rows = [safe_text(row['kind'].capitalize() + ' · ' + row['name'] + ' — ' + library_updates.describe(row))
+                            for row in result['items']]
+        if 'hours' in result and not hasattr(self, 'source_note'):
+            self.query_one('#source-hours', Input).value = str(result['hours'])
+        self.source_note = result['error'] or ('Checking sources…' if result['checking'] else library_updates.schedule(result['hours']))
+        button = self.query_one('#package-install', Button)
+        button.disabled = result['checking']
+        self.render_sources()
+        if result['checking']:
+            self.set_timer(1, self.poll_sources)
+
+    def poll_sources(self):
+        if live_ui_owner(self) and self.kind == 'library-updates':
+            self.read_source_updates()
+
+    @on(Input.Changed, '#source-filter')
+    def filter_sources(self):
+        self.source_page = 0
+        if hasattr(self, 'source_note') and self.kind == 'library-updates':
+            self.render_sources()
+
+    def render_sources(self):
+        query = self.query_one('#source-filter', Input).value.strip().casefold()
+        rows = [row for row in self.source_rows if query in row.casefold()]
+        self.source_page = max(0, min(self.source_page, (len(rows) - 1) // 10))
+        start = self.source_page * 10
+        count = '1 result' if len(rows) == 1 else f'{len(rows)} results'
+        self.query_one('#source-count', Static).update(f'{count} · {self.source_note}')
+        self.query_one('#source-results', Static).update('\n\n'.join(rows[start:start+10]) +
+            '\n\nFetch changes in Profiles, Providers or Skills. For each sandbox, review Update sources and recreate or Settings → Skills.')
+        self.query_one('#source-pages').display = len(rows) > 10
+        self.query_one('#source-prev', Button).disabled = not start
+        self.query_one('#source-next', Button).disabled = start + 10 >= len(rows)
+        self.query_one('#source-scroll', VerticalScroll).scroll_home(animate=False)
+
     def run_package_action(self, kind, action, name):
         service = self.app.service
         self.app.start_task(None, action.capitalize() + ' ' + kind + ' · ' + name,
@@ -2326,8 +2397,28 @@ class PackagesScreen(Screen):
         if event.button.id == 'packages-back':
             self.action_back()
             return
+        if event.button.id == 'source-save':
+            from . import library_updates
+            try:
+                hours = int(self.query_one('#source-hours', Input).value)
+                library_updates.set_interval(hours)
+            except ValueError:
+                self.notify('Enter whole hours or 0 for manual checks only.', severity='error')
+            except OSError:
+                self.notify('Cannot save interval. Check Library permissions.', severity='error')
+            else:
+                self.notify('Library interval saved. ' + library_updates.schedule(hours))
+                self.read_source_updates()
+            return
+        if event.button.id in ('source-prev', 'source-next'):
+            self.source_page += 1 if event.button.id == 'source-next' else -1
+            self.render_sources()
+            return
         if event.button.id == 'package-install':
-            if self.kind == 'skills':
+            if self.kind == 'library-updates':
+                event.button.disabled = True
+                self.read_source_updates(True)
+            elif self.kind == 'skills':
                 self.query_one(SkillLibrary).add_skills()
             elif self.kind == 'system-prompts':
                 self.query_one(PromptLibrary).edit()
@@ -4476,6 +4567,12 @@ class Cockpit(App):
     Screen:nocolor #package-kind Tab.-active { color: black; background: #d6d6d6; text-style: bold; }
     Screen:nocolor #package-kind Tabs:focus Tab.-active { color: black; background: white; text-style: bold underline; }
     #package-install { min-width: 22; }
+    #source-schedule { height: auto; align-vertical: middle; }
+    #source-schedule Label { margin-right: 1; }
+    #source-hours { width: 10; margin-right: 1; }
+    #source-pages, #source-count, #source-results { height: auto; }
+    #source-count { margin: 0 0 1 0; }
+    #source-scroll { height: 1fr; }
     Screen:nocolor PackagesScreen .title, Screen:nocolor InstallPackage .title,
     Screen:nocolor ImportSkills .title, Screen:nocolor ProfileDetails #confirm-box > Label {
         color: white; text-style: bold;
@@ -5009,6 +5106,7 @@ class Cockpit(App):
             self.query_one('#sandboxes', DataTable).add_column(label, key=key)
         self.action_refresh_inventory()
         self.set_interval(15, self.poll_ssh_status)
+        self.set_interval(60, self.poll_library)
         self.set_interval(0.15, self.poll_jobs)
         self.check_update()
         self.resize_banner()
@@ -5080,6 +5178,21 @@ class Cockpit(App):
     def upgrade_pending(self):
         return self.upgrade_job is not None and self.upgrade_job.result != 'Failed'
 
+    def poll_library(self):
+        if self.dashboard_live() and self.screen is self.screen_stack[0] and self.records:
+            self.update_library_alerts(self.records)
+
+    @work(thread=True, exclusive=True, group='library-alerts', exit_on_error=False)
+    def update_library_alerts(self, previous):
+        from . import library_updates
+        records = [row.copy() for row in previous]
+        library_updates.inventory(records)
+
+        def finish():
+            if self.dashboard_live() and self.records is previous and self.screen is self.screen_stack[0]:
+                self.receive_inventory(records, only_if_changed=True)
+        self.call_from_thread(finish)
+
     def poll_ssh_status(self):
         if not self.dashboard_live():
             return
@@ -5091,7 +5204,9 @@ class Cockpit(App):
     def refresh_inventory(self, only_if_changed=False):
         worker = get_current_worker()
         try:
+            from . import library_updates
             records = self.service.inventory()
+            library_updates.inventory(records)
         except Exception as error:
             self.call_from_thread(self.finish_inventory, worker, only_if_changed, error=safe_text(error))
         else:
@@ -5825,6 +5940,8 @@ class Cockpit(App):
         elif action == 'profile-guide':
             profile = sandbox.selected_profile(config)
             self.push_screen(ProfileGuide(profile.get('description') or profile['name'], registry.profile_guide(profile['path'])))
+        elif action == 'library-updates':
+            self.push_screen(PackagesScreen('library-updates', sandbox_name=name))
         elif action == 'alerts' and sandbox_alerts(record):
             self.push_screen(SandboxAlerts(record, on_choice=lambda choice: self.perform(choice, record=record)))
         elif action == 'settings-request':
@@ -5937,7 +6054,7 @@ class Cockpit(App):
             self.push_screen(EditProfile(record))
         elif action == 'rebuild':
             profile = config.get('profile', {})
-            source = profile.get('registry_name', profile.get('name', 'base'))
+            source = registry.profile_alias(profile)
             args = ['recreate', name]
             migration = [] if native else settings_effects.editor_migration(config)
             use_saved_profile = saved_profile_only(config)

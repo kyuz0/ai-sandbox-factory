@@ -1679,6 +1679,29 @@
 	gap: 12px;
 	margin-block: 20px;
 }
+.library-schedule {
+	align-items: end;
+}
+#library-hours {
+	width: 7em;
+}
+.library-schedule [role="status"] {
+	padding-block: 8px;
+	color: var(--brand-text-soft);
+}
+.collection-table:has(table[aria-label="Library updates"]) {
+	.collection-row-actions > * {
+		max-width: 100%;
+	}
+	@media (max-width: 900px) {
+		:is(td, th):last-child {
+			width: 6.5rem;
+		}
+		.collection-row-actions > * {
+			padding-inline: 6px;
+		}
+	}
+}
 :where(.library-toolbar h2) {
 	margin-right: auto;
 }

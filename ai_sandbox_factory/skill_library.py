@@ -99,7 +99,8 @@ def discover(source, destination, ref=None, *, resolved=None, expected_source=No
     source = skill_source_url(source)
     try:
         repository, revision_ref, subdir = resolved or resolve_source(source, ref)
-        revision = registry.export(repository, Path(destination), revision_ref, subdir=subdir, check=False,
+        provenance = {}
+        revision = registry.export(repository, Path(destination), revision_ref, subdir=subdir, check=False, provenance=provenance,
                                    **({'expected_source': expected_source} if expected_source is not None else {}))
     except subprocess.CalledProcessError as error:
         detail = error.stderr or error.stdout or str(error)
@@ -129,7 +130,9 @@ def discover(source, destination, ref=None, *, resolved=None, expected_source=No
             identity_source = repository.rstrip('/').removesuffix('.git') + '.git'
         row = dict(id=hashlib.sha256((identity_source + '\0' + folder).encode()).hexdigest()[:24],
                    source=source, folder=folder, commit=revision or 'local', path=str(file.parent), ref=ref,
-                   repository=repository, source_root=subdir)
+                   repository=repository, source_root=subdir, tracking_ref=revision_ref,
+                   source_pinned=provenance.get('pinned', False),
+                   source_tree=provenance.get('folders', {}).get(folder))
         try:
             row.update(metadata(file.parent), digest=tree_digest(file.parent),
                        context_digest=build_context_digest(file.parent, all_permissions=True))
@@ -166,6 +169,9 @@ def import_reviewed(source, ref, expected_rows, *, expected=None, expected_root=
             if (not row or row.get('error') or any(row.get(key) != reviewed.get(key) for key in fields)
                     or reviewed.get('context_digest') is not None and row.get('context_digest') != reviewed['context_digest']):
                 raise ValueError(f'Skill {reviewed["name"]} changed after review. Find skills again before importing.')
+            # Verification fetches an exact commit. Keep the originally selected branch.
+            row['tracking_ref'] = reviewed.get('tracking_ref', ref)
+            row['source_pinned'] = reviewed.get('source_pinned', False)
             selected.append(row)
         install(selected, **({'expected': expected} if expected is not None else {}),
                 **({'expected_root': expected_root} if expected_root is not None else {}))
