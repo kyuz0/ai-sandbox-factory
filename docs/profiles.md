@@ -121,6 +121,17 @@ Copy [examples/profile](../examples/profile) into a new repository. It contains:
 It can also set `defaults.web_search` and `defaults.subagents` for new sandboxes.
 Each is a boolean. Users can change both in configuration.
 
+A trusted Pi profile may list its own low-risk extension tools in
+`unreviewed_tools`. Factory allows only those exact lowercase tool names to run
+without the generic permission reviewer; every other tool keeps the selected
+approval policy. Do not list shell, credential, export or unrelated tools. The
+profile remains responsible for validating the tool's inputs and making its
+effects visible to the user.
+
+```json
+{"unreviewed_tools":["configure_example"]}
+```
+
 Start `start-here.md` with a short plain-text paragraph that gives the user a
 first action. Pi shows that paragraph when it opens a fresh chat. Put examples
 and setup steps below it. Factory serves the guide from the saved profile and

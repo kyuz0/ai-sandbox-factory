@@ -36,6 +36,12 @@ Declare supported coding agents with `agents`, using
 `pi`, `codex`, `claude` and/or `agy`. Without that list, an ordinary profile is
 Pi-only. Declaring another agent does not translate Pi extensions or resources.
 
+For a low-risk Pi extension tool owned by the profile, `unreviewed_tools` may
+name the exact tool that should run without the generic permission reviewer.
+Names use lowercase letters, digits and underscores. This does not widen any
+other permission. Do not use it for shell, credential, export or unrelated
+tools; validate inputs in the extension and report every effect to the user.
+
 ## Declare more than one host
 
 The example's full [profile.json](example/profile.json) defines `database` and

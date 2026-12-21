@@ -312,6 +312,32 @@ class RegistryTests(unittest.TestCase):
         sandbox.prepare_options(config, state)
         self.assertEqual(json.loads(runtime.read_text())['text'], '')
 
+    def test_profile_can_allow_named_tools_without_widening_other_permissions(self):
+        manifest = json.loads((self.source / 'profile.json').read_text())
+        manifest['unreviewed_tools'] = ['configure_strix_model']
+        (self.source / 'profile.json').write_text(json.dumps(manifest))
+        registry.manifest('profile', self.source)
+        profile = sandbox.load_profile(str(self.source))
+        self.assertEqual(profile['unreviewed_tools'], ['configure_strix_model'])
+
+        state = self.root / 'unreviewed-state'
+        sandbox.prepare_options({
+            'profile': profile,
+            'common': sandbox.common_profile(),
+            'options': {'approval': 'automatic'},
+        }, state)
+        permissions = json.loads((state / 'runtime-config/permissions.json').read_text())['permission']
+        self.assertEqual(permissions['configure_strix_model'], 'allow')
+        self.assertEqual(permissions['*'], 'ask')
+        self.assertEqual(permissions['browser_session_export'], 'ask')
+
+        for invalid in (['*'], ['ConfigureStrix'], ['configure_strix_model', 'configure_strix_model'], 'configure_strix_model'):
+            with self.subTest(invalid=invalid):
+                manifest['unreviewed_tools'] = invalid
+                (self.source / 'profile.json').write_text(json.dumps(manifest))
+                with self.assertRaisesRegex(ValueError, 'unique list of lowercase tool names'):
+                    registry.manifest('profile', self.source)
+
     def test_profile_guide_comes_from_snapshot_and_leaves_workspace_files_alone(self):
         guide = self.source / 'start-here.md'
         guide.write_text('Ask about this project.\n\nUse the included tools.')

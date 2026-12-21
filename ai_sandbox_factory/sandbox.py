@@ -83,6 +83,9 @@ def _profile_from_directory(candidate, value):
         profile['services'] = services
     if 'agents' in metadata:
         profile['agents'] = metadata['agents']
+    unreviewed_tools = profile_spec.unreviewed_tools(metadata)
+    if unreviewed_tools:
+        profile['unreviewed_tools'] = unreviewed_tools
     if metadata.get('defaults'):
         profile['defaults'] = metadata['defaults']
     if 'git_source' in metadata:
@@ -1713,6 +1716,8 @@ def prepare_options(config, state):
                 value['trustedModelEndpoints'] = inference.trusted_model_endpoints(config)
         if path.name == 'permissions.json':
             value = folders.permissions(permissions(value, selected), config)
+            for tool in profile_spec.unreviewed_tools(profile):
+                value['permission'][tool] = 'allow'
             for surface, action in (('external_directory_read', 'allow'), ('external_directory_write', 'deny')):
                 rules = value['permission'].setdefault(surface, {})
                 for reference in (runtime_context.REFERENCE, '/opt/pi-security/config/sandbox-context.md'):
