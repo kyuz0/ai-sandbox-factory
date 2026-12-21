@@ -81,6 +81,7 @@ export interface RequestSummary {
 	status_label?: string;
 }
 export interface Sandbox {
+	library_updates?: number;
 	gateway_down?: boolean;
 	creation_instance?: string;
 	name: string;
@@ -138,7 +139,29 @@ export interface Job {
 	request_state?: string;
 	steps?: { id: string; label: string; status: string; error?: string }[];
 }
+export interface LibraryItem {
+	kind: "profile" | "provider" | "skill";
+	key: string;
+	name: string;
+	sources: {
+		state: string;
+		label: string;
+		checked: number | null;
+		success: number | null;
+		stale: boolean;
+	}[];
+	installed: string[];
+	different: string[];
+	protected: string[];
+	available: boolean;
+}
 export interface Inventory {
+	library?: {
+		hours?: number;
+		items: LibraryItem[];
+		checking: boolean;
+		error: string;
+	};
 	setup_issues?: string[];
 	setup_platform?: "macos" | "windows" | "linux";
 	sandboxes: Sandbox[];

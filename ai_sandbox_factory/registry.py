@@ -315,7 +315,7 @@ def _copy_reviewed_local(root, destination, subdir, *, preserve_symlinks=False):
         os.close(descriptor)
 
 
-def export(source, dest, ref=None, *, subdir=".", check=True, expected_source=None):
+def export(source, dest, ref=None, *, subdir=".", check=True, expected_source=None, provenance=None):
     source = source_url(source)
     if expected_source is not None and source != expected_source:
         raise ValueError(f'The reviewed local package source {expected_source!r} changed directory targets. Review its current resolved folder before importing any files.')
@@ -332,6 +332,9 @@ def export(source, dest, ref=None, *, subdir=".", check=True, expected_source=No
             shutil.copytree(
                 selected, dest, symlinks=not check, ignore=shutil.ignore_patterns("__pycache__", ".env", ".env.*", ".venv")
             )
+        if provenance is not None and check:
+            from .sandbox import build_context_digest
+            provenance['folder_digest'] = build_context_digest(dest)
         return None
     if ref and (ref.startswith("-") or any(c.isspace() for c in ref)):
         raise ValueError("Invalid Git revision")
@@ -364,6 +367,20 @@ def export(source, dest, ref=None, *, subdir=".", check=True, expected_source=No
         if check:
             safe_tree(selected)
         shutil.copytree(selected, dest, symlinks=not check, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+        if provenance is not None:
+            # Keep the original tree before manifest rewriting and dependency expansion.
+            folder = Path(subdir).as_posix()
+            tree = git('-C', checkout, 'rev-parse', 'HEAD:' + ('' if folder == '.' else folder),
+                       capture=True).stdout.strip()
+            provenance['tree'] = tree
+            if ref and ref != 'HEAD' and not revision_ref.startswith(('refs/heads/', 'refs/remotes/')):
+                provenance['pinned'] = True
+            if not check:
+                directories = git('-C', checkout, 'ls-tree', '-rdz', tree, capture=True).stdout
+                provenance['folders'] = {folder: tree}
+                for item in directories.rstrip('\0').split('\0') if directories else ():
+                    meta, name = item.split('\t', 1)
+                    provenance['folders'][(Path(folder) / name).as_posix()] = meta.split()[-1]
         return revision
 
 
@@ -492,7 +509,8 @@ def _install(base, data, kind, name, source, ref, subdir, *, reviewed=False, exp
     subdir = str(relative)
     with tempfile.TemporaryDirectory(prefix=".install-", dir=base) as temp:
         path = Path(temp) / "package"
-        revision = export(source, path, ref, subdir=subdir, **({'expected_source': expected_source} if expected_source is not None else {}))
+        provenance = {}
+        revision = export(source, path, ref, subdir=subdir, provenance=provenance, **({'expected_source': expected_source} if expected_source is not None else {}))
         info = manifest(kind, path)
         dependencies = {}
         if info.get("git_source"):
@@ -504,8 +522,10 @@ def _install(base, data, kind, name, source, ref, subdir, *, reviewed=False, exp
                 if reviewed and Path(source_url(info['git_source'])).is_dir():
                     raise ValueError('This package declares a local dependency folder that was not selected in the Library review. '
                                      'Use a remote Git source for git_source or include the dependency inside the selected package before retrying. No registration was changed.')
+                dependency = {'ref': info.get('git_ref')}
+                provenance['dependency'] = dependency
                 dependencies[info["git_source"]] = export(
-                    info["git_source"], path / "source", info.get("git_ref")
+                    info["git_source"], path / "source", info.get("git_ref"), provenance=dependency
                 )
             info.pop("git_source")
             info.pop("git_ref", None)
@@ -540,10 +560,19 @@ def _install(base, data, kind, name, source, ref, subdir, *, reviewed=False, exp
             "ref": ref,
             "commit": revision,
             "dependencies": dependencies,
+            "provenance": provenance,
             "digest": digest,
             "context_digest": context,
             "path": str(target),
         }
+        if kind == 'profile' and (prior := data.get(kind, {}).get(name)):
+            # Old web-created sandboxes recorded a content path instead of the alias.
+            # Retain that association across an explicit Library refresh.
+            paths = set(prior.get('previous_paths', []))
+            paths.add(prior['path'])
+            paths.discard(record['path'])
+            if paths:
+                record['previous_paths'] = sorted(paths)
         data.setdefault(kind, {})[name] = record
         write_registry(base, data)
         return record
@@ -590,6 +619,17 @@ def resolve(kind, name):
                          f'Run `{COMMAND} {kind} update {name}` to fetch its registered source into a verified snapshot; existing snapshot data is kept.')
     manifest(kind, path)
     return path
+
+
+def profile_alias(profile, registered=None):
+    """Recover a legacy web snapshot only when its exact path identifies one registration."""
+    value = profile.get('registry_name', profile.get('name', 'base'))
+    if not isinstance(value, str) or not Path(value).is_absolute():
+        return value
+    entries = installed('profile') if registered is None else registered
+    matches = [key for key, row in entries.items()
+               if value == row.get('path') or value in row.get('previous_paths', ())]
+    return matches[0] if len(matches) == 1 else value
 
 
 def choices(kind, *, registered=None):

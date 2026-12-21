@@ -234,6 +234,18 @@ class HTTP:
                         value = await asyncio.to_thread(self.application.defaults_review, body, session)
                     elif request.method == 'POST' and path == '/api/defaults/apply':
                         value = await asyncio.to_thread(self.application.defaults_apply, body, session)
+                    elif request.method == 'POST' and path == '/api/library/schedule':
+                        from . import library_updates
+                        if not isinstance(body, dict) or set(body) != {'hours'}:
+                            raise ValueError('Provide only the Library check interval in hours.')
+                        await asyncio.to_thread(library_updates.set_interval, body['hours'])
+                        value = {'hours': body['hours']}
+                    elif request.method == 'POST' and path == '/api/library/check':
+                        from . import library_updates, registry
+                        if body:
+                            raise ValueError('Check registered Library sources without additional options.')
+                        library_updates.start(registry.root().resolve(), True)
+                        value = {'checking': True}
                     elif request.method == 'GET' and path == '/api/library':
                         value = await asyncio.to_thread(self.application.library)
                     elif request.method == 'GET' and path == '/api/library/aws':

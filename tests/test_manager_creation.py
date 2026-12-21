@@ -55,6 +55,17 @@ class Creation(unittest.TestCase):
                     for section, changes in fields.items()]
         return self.app.creation_draft({'id': secrets.token_hex(16), 'revision': 0, 'values': values, 'sections': sections})
 
+    def test_review_keeps_registered_alias_and_pins_its_content(self):
+        self.enterContext(patch.dict(os.environ, SANDBOX_REGISTRY_DIR=str(self.root / 'private-library')))
+        package = Path(__file__).resolve().parents[1] / 'examples' / 'profile'
+        row = registry.add('profile', 'shared-tools', str(package))
+        saved = self.choice_draft({**self.values, 'profile': 'shared-tools'}, {})
+        review = self.app.creation_review({'draft': saved['id'], 'revision': 1}, 'session')
+        draft = self.app.store.get('reviews', review['id'])['plan']['draft']
+        self.assertEqual(draft['profile'], 'shared-tools')
+        self.assertEqual(draft['_profile_digest'], row['digest'])
+        self.assertTrue(draft['_reviewed_inputs']['profile']['context'])
+
     def test_hermes_search_uses_only_keyless_exa_even_with_pi_defaults(self):
         from ai_sandbox_factory import manager_creation_choices
         for provider in ('openai', 'exa'):

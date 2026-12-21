@@ -81,8 +81,8 @@ available versions and `pipx upgrade ai-sandbox-factory`. Run the update in your
 terminal, then run `ai-sandbox-factory --web-ui` again. Installations managed another
 way should use their original installation method.
 
-Library uses tabs for Profiles, Provider plugins, Skills, AWS access and System
-prompt add-ons. Package and skill lists support search by name, description or
+Library uses tabs for Profiles, Provider plugins, Skills, AWS access, System
+prompt add-ons and Updates. Package and skill lists support search by name, description or
 source and show 25 items per page. Choose an item's name to read its complete
 description, source, folder and revision in a details dialog. Updating Library
 keeps already applied sandbox snapshots.
@@ -484,6 +484,26 @@ adapters can be configured from Models as described below, or with
 Package installation and source updates are available in Library.
 
 ## Library packages
+
+**Library → Updates** shows registered profiles, provider plugins and skills.
+Choose a package name to see its check times and the sandboxes that use it.
+The manager checks sources every eight hours while open. Save a different
+interval in whole hours, enter 0 for manual checks only or choose **Check now**
+to refresh the results. The web manager, TUI and CLI share this preference.
+
+Factory checks Git refs together for packages from the same repository. It
+compares the selected folders when a branch moves. Tags and commit pins stay
+fixed. A separate dependency status covers a package's declared Git source.
+Older registrations may lack the revision needed for comparison. Fetch the
+package again to record it. If Git sign-in fails, restore access on the host
+and choose **Check now**.
+
+**Source update available** means the source differs from the Library. Use
+**Fetch…** to review the package update or open **Skills** to import a changed
+skill. **Library differs** means the saved sandbox copy differs from the Library.
+Review **Update sources and recreate** for profiles and providers, or use
+**Settings → Skills** to change a sandbox's skills. Checks never change running
+sandboxes or overwrite independent copies.
 
 Open **Library → Profiles** or **Provider plugins** to install a trusted package
 from a Git HTTPS/SSH URL or a local folder. Give it a Library name, optionally

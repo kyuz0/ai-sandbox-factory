@@ -151,7 +151,8 @@ def reviewed(action, config, state):
     source_label = 'its saved profile'
     if not frozen_inputs.saved_profile_only(config):
         saved = sandbox.selected_profile(config)
-        source = saved.get('registry_name', saved['name'])
+        from . import registry
+        source = registry.profile_alias(saved)
         if source in operations.profile_titles():
             source_label = f'the current Library profile {source}'
         else:

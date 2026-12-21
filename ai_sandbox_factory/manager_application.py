@@ -139,7 +139,10 @@ class Application:
     def inventory(self, *, polling=False):
         from . import editor_settings
         result = []
-        for row in self.service.inventory(recover_requests=False):
+        from . import library_updates
+        records = self.service.inventory(recover_requests=False)
+        packages = library_updates.inventory(records)
+        for row in records:
             config = row.get('config', {})
             name = row['name']
             request = row.get('settings_request') or {}
@@ -169,7 +172,7 @@ class Application:
                     client = {'client_busy': True}
                 except (ValueError, OSError) as error:
                     client = {'client_error': str(error)}
-            result.append({'name': name, **client, 'workspace': row.get('workspace', ''),
+            result.append({'name': name, **client, 'library_updates': row.get('library_updates', 0), 'workspace': row.get('workspace', ''),
                            'engine': row.get('engine', config.get('engine', 'Unknown')),
                            'agent': primary_workspace.agent(config) if config.get('engine') in ('podman', 'docker') else '', 'profile': row.get('profile', ''),
                            'status': row.get('dev', 'unknown'), 'creation': row.get('creation'),
@@ -182,7 +185,7 @@ class Application:
         if self._setup is None or not polling:
             self._setup = {'setup_issues': host_platform.setup_issues(),
                            'setup_platform': host_platform.setup_platform()}
-        return {'sandboxes': result, 'root': self.store.identity, 'jobs': self.jobs(), **self._setup,
+        return {'sandboxes': result, 'library': packages, 'root': self.store.identity, 'jobs': self.jobs(), **self._setup,
                 'capabilities': {'settings': True, 'apply': True, 'lifecycle': True, 'creation': True}}
 
     def settings(self, name):

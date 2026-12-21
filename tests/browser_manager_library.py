@@ -200,7 +200,33 @@ def check(output):
                 (tools / 'profile.md').write_text('Second profile guidance.')
                 second = commit()
                 library('profile')
-                page.get_by_role('button', name='Fetch update for browser-profile', exact=True).click()
+                schedule = page.get_by_label('Check every (hours)', exact=True)
+                updates = areas.get_by_role('tab', name='Updates', exact=True)
+                updates.focus()
+                updates.press('Enter')
+                expect(schedule).to_have_value('8', timeout=15000)
+                schedule.fill('6')
+                schedule.press('Enter')
+                expect(page.locator('#library-frequency')).to_contain_text('Every 6 hours', timeout=15000)
+                check_now = page.get_by_role('button', name='Check now', exact=True)
+                check_now.click(timeout=20000)
+                expect(check_now).to_be_enabled(timeout=20000)
+                table = page.get_by_role('table', name='Library updates')
+                expect(table).to_contain_text('Source update available', timeout=20000)
+                for width in (1440, 820, 390):
+                    page.set_viewport_size({'width': width, 'height': 620})
+                    assert_page_width(page)
+                    buttons = [check_now, page.get_by_role('button', name='Save interval', exact=True),
+                               page.get_by_role('button', name='Fetch…', exact=True)]
+                    for button in buttons:
+                        expect(button).to_be_visible()
+                        button.scroll_into_view_if_needed()
+                        rect = button.bounding_box()
+                        assert rect and rect['width'] > 0 and rect['height'] > 0 and rect['x'] >= 0
+                        assert rect['x'] + rect['width'] <= width, rect
+                    page.screenshot(path=str(output / f'library-updates-{width}.png'))
+                page.set_viewport_size({'width': 1536, 'height': 1024})
+                table.get_by_role('button', name='Fetch…', exact=True).click()
                 page.get_by_role('button', name='Review package action', exact=True).click()
                 submit('Fetch update')
                 assert registry.installed('profile')['browser-profile']['commit'] == second

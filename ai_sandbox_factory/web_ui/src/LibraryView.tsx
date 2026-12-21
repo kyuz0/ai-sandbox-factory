@@ -17,10 +17,11 @@ import { APIError, api, type LibrarySubmission, newID } from "./api";
 import { CollectionTable } from "./CollectionTable";
 import { DirectoryPicker } from "./DirectoryPicker";
 import { DraftQueue } from "./draftQueue";
+import { LibraryUpdates } from "./LibraryUpdates";
 import { DiscardDialog } from "./SettingsView";
 import { SkillsLibraryView } from "./SkillsLibraryView";
 import { Tabs } from "./Tabs";
-import type { Draft, Job } from "./types";
+import type { Draft, Inventory, Job } from "./types";
 import { useActionError } from "./useActionError";
 import { useFooterSpace } from "./useFooterSpace";
 
@@ -76,6 +77,10 @@ const actionLabels: Record<string, string> = {
 };
 
 export function LibraryView({
+	inventory,
+	updatesFor,
+	refresh: refreshInventory,
+	reviewPackage,
 	guard,
 	onJob,
 	onJobs,
@@ -83,6 +88,10 @@ export function LibraryView({
 	submitLibrary,
 	pendingSubmission,
 }: {
+	inventory: Inventory | null;
+	updatesFor?: string;
+	refresh: () => Promise<void>;
+	reviewPackage: (name: string, skill: boolean) => void;
 	guard: RefObject<(() => Promise<void>) | null>;
 	onJob: (job: Job) => void;
 	onJobs: () => void;
@@ -96,7 +105,7 @@ export function LibraryView({
 	const [data, setData] = useState<Metadata | null>(null);
 	const [kind, setKind] = useState<Kind>("profile");
 	const [area, setArea] = useState(
-		initialSkillDiscovery ? "Skills" : "packages",
+		updatesFor ? "updates" : initialSkillDiscovery ? "Skills" : "packages",
 	);
 	const areaRequest = useRef(0);
 	const [skillDiscovery, setSkillDiscovery] = useState(initialSkillDiscovery);
@@ -697,6 +706,7 @@ export function LibraryView({
 						{ id: "Skills", label: "Skills" },
 						{ id: "AWS access", label: "AWS access" },
 						{ id: "prompt", label: "System prompt add-ons" },
+						{ id: "updates", label: "Updates" },
 					]}
 					selected={area === "packages" ? kind : area}
 					onSelect={(id) => {
@@ -705,7 +715,29 @@ export function LibraryView({
 							: chooseArea(id));
 					}}
 				>
-					{area === "packages" ? (
+					{area === "updates" ? (
+						<LibraryUpdates
+							inventory={inventory}
+							sandbox={updatesFor}
+							refresh={refreshInventory}
+							busy={busy || loading}
+							review={reviewPackage}
+							fetchSource={(item) => {
+								if (item.kind === "skill") {
+									void chooseArea("Skills");
+									return;
+								}
+								const entry = data?.packages.find(
+									(row) => row.name === item.name && row.kind === item.kind,
+								);
+								if (entry?.values) void open(entry.values);
+								else
+									setError(
+										"Refresh the Library to review the current registration.",
+									);
+							}}
+						/>
+					) : area === "packages" ? (
 						<>
 							<div className="library-toolbar">
 								<h2>{kindLabels[kind]}</h2>

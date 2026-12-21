@@ -54,7 +54,7 @@ import { useSandboxOpen } from "./useSandboxOpen";
 
 type Page = "sandboxes" | "library" | "defaults" | "jobs" | "requests";
 type View =
-	| { kind: "page"; page: Page; skillDiscovery?: string }
+	| { kind: "page"; page: Page; skillDiscovery?: string; updatesFor?: string }
 	| { kind: "request"; name: string; id: string }
 	| { kind: "settings"; data: SettingsData }
 	| { kind: "service-setup"; data: SettingsData; tab: ServiceTab }
@@ -1010,6 +1010,23 @@ export function App() {
 																</button>
 															</small>
 														)}
+														{row.library_updates ? (
+															<small>
+																<button
+																	type="button"
+																	className="text-button"
+																	onClick={() =>
+																		void transition({
+																			kind: "page",
+																			page: "library",
+																			updatesFor: row.name,
+																		})
+																	}
+																>
+																	Library updates ({row.library_updates})
+																</button>
+															</small>
+														) : null}
 														{row.error || row.client_error ? (
 															<small className="row-error">
 																{row.error || row.client_error}
@@ -1330,6 +1347,20 @@ export function App() {
 							/>
 						) : page === "library" ? (
 							<LibraryView
+								inventory={inventory}
+								updatesFor={view.kind === "page" ? view.updatesFor : undefined}
+								refresh={() => refresh(false, true)}
+								reviewPackage={(name, skill) => {
+									const row = inventory?.sandboxes.find((r) => r.name === name);
+									if (!row?.instance) return;
+									if (skill) void openSettings(row);
+									else
+										void openLifecycle({
+											name,
+											action: "rebuild",
+											instance: row.instance,
+										});
+								}}
 								key={
 									view.kind === "page"
 										? view.skillDiscovery || "library"

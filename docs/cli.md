@@ -386,9 +386,21 @@ destination. The first copy builds the converter image.
 | Profiles and provider plugins | `profile list/add/update/remove`, `provider list/add/update/remove` |
 | Profile validation | `profile validate PROFILE --agent AGENT` |
 | Skills | `skill list/discover/install/remove` |
+| Library updates | `library-updates [--check] [--hours HOURS] [--sandbox NAME] [--json]` |
 | System prompt add-ons | `prompt list/save/remove/show/assign` |
 | Workstation defaults | `defaults show`, `defaults set` |
 | Factory updates | `self-update --check`, `self-update` |
+
+`ai-sandbox-factory library-updates` reads cached source checks and compares
+Library packages with saved sandbox copies. Add `--check` to refresh registered
+sources now. `--sandbox NAME` filters the report, and `--json` returns the check
+times, source status and affected sandbox names.
+
+The web and terminal managers check sources while open, every eight hours by
+default. In **Library → Updates**, save an interval in whole hours or choose
+**Check now**. The same preference applies across the Library. For example,
+`ai-sandbox-factory library-updates --hours 6` sets six hours. Use `--hours 0`
+for manual checks only. Changing the interval keeps the previous results.
 
 `skill discover SOURCE` lists the skills in a repository. To install one, run
 `skill install SOURCE --folder FOLDER`. Repeat `--folder` to install more than
