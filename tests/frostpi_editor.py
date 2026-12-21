@@ -907,13 +907,16 @@ print(matches[0])
                 assert 'Sandbox prompt DEFAULT' in model_log
                 frame.get_by_role('button', name='Session actions', exact=True).click()
                 frame.get_by_role('button', name='View system prompt', exact=True).click()
-                viewer = frame.get_by_role('region', name='System prompt', exact=True)
-                details = viewer.get_by_role('region', name='Prompt details', exact=True)
+                details = frame.get_by_role('region', name='Prompt details', exact=True)
+                prompt_view = details.get_by_role('region').filter(has_text=re.compile(r'^System prompt\b'))
+                prompt_view.hover()
+                details.get_by_role('button', name='Expand text', exact=True).click()
+                expect(details.get_by_role('button', name='Collapse text', exact=True)).to_be_visible()
                 for text in ('/workspace/AGENTS.md', 'FACTORY PROJECT CONTEXT MARKER', 'Use HTTP_PROXY/HTTPS_PROXY when present.'):
-                    expect(details).to_contain_text(text)
+                    expect(prompt_view).to_contain_text(text)
                 page.screenshot(path=str(output / 'system-prompt-viewer.png'))
-                viewer.get_by_role('button', name='Close', exact=True).click()
-                expect(viewer).not_to_be_visible()
+                frame.get_by_role('group', name='Choices', exact=True).get_by_role('button', name='Close', exact=True).click()
+                expect(details).not_to_be_visible()
                 expect(frame.get_by_label('Message Pi', exact=True)).to_be_editable()
                 assert inside('sha256sum', session_file) == saved_history, 'Viewing the system prompt changed the saved chat'
                 assert inside('cat', '/tmp/fixture.log') == model_log, 'Viewing the system prompt produced another provider receipt'
