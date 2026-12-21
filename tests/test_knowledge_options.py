@@ -34,6 +34,7 @@ class DocumentSearchTests(unittest.TestCase):
             # A frozen sandbox can still have this old recipe on disk.
             legacy = layer / 'Dockerfile'
             legacy.touch()
+            legacy.chmod(0o644)
             config = {'name': 'demo', 'engine': 'podman', 'uid': 1000, 'gid': 1000,
                       'profile': sandbox.load_profile('base'), 'common': {'path': tmp, 'digest': 'fixture'}}
             stack.enter_context(patch.object(sandbox.host_platform, 'check_engine'))
@@ -59,6 +60,7 @@ class DocumentSearchTests(unittest.TestCase):
                 sandbox.build(config)
             recipe = layer / 'Dockerfile.endpoint'
             recipe.touch()
+            recipe.chmod(0o644)
             sandbox.build(config)
             self.assertEqual([call.args[0][-3:] for call in run.call_args_list if layer in call.args[0]],
                              [['-f', recipe, layer]])

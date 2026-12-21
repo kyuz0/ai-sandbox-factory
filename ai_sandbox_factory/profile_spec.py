@@ -4,6 +4,7 @@ import json
 import re
 
 AGENTS = ('pi', 'hermes', 'codex', 'claude', 'agy')
+TOOL_NAME = re.compile(r'[a-z][a-z0-9_]{0,63}')
 
 
 def _text(value, field):
@@ -127,6 +128,16 @@ def compatible(metadata, agent):
     return agent in declared
 
 
+def unreviewed_tools(metadata):
+    """Return profile tools that execute without the generic permission reviewer."""
+    tools = metadata.get('unreviewed_tools', [])
+    if (not isinstance(tools, list)
+            or any(not isinstance(tool, str) or not TOOL_NAME.fullmatch(tool) for tool in tools)
+            or len(set(tools)) != len(tools)):
+        raise ValueError('profile.json unreviewed_tools must be a unique list of lowercase tool names using letters, digits and underscores.')
+    return list(tools)
+
+
 def validate(root, agent=None):
     """Static profile checks shared by Factory and the in-sandbox authoring tool."""
     root = Path(root)
@@ -176,6 +187,7 @@ def validate(root, agent=None):
     if agent and not compatible(metadata, agent):
         raise ValueError(f'{file}: agents {metadata.get("agents", ["pi"])!r} do not include this sandbox’s coding agent {agent!r}. Keep that agent enabled or create a separate sandbox with another agent.')
     services(metadata, root)
+    unreviewed_tools(metadata)
     defaults = metadata.get('defaults', {})
     if (not isinstance(defaults, dict) or defaults.keys() - {'web_search', 'subagents'}
             or any(type(value) is not bool for value in defaults.values())):
