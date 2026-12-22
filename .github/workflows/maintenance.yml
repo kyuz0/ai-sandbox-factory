@@ -99,7 +99,9 @@ jobs:
         id: versions
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/update_image_dependencies.py --output /tmp/factory-version-check.json
+        run: >-
+          python3 scripts/update_image_dependencies.py --output /tmp/factory-version-check.json
+          ${{ github.event_name == 'schedule' && '--scheduled' || '' }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:

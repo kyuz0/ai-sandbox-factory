@@ -361,6 +361,34 @@ class Promotion(unittest.TestCase):
         self.assertLess(setup, install)
         self.assertLess(install, promote)
 
+    def test_scheduled_discovery_defers_only_verified_advisories(self):
+        import update_image_dependencies as dependencies
+
+        jobs = yaml.safe_load((ROOT / '.github/workflows/maintenance.yml').read_text())['jobs']
+        step, = [s for s in jobs['daily-check']['steps'] if s.get('id') == 'versions']
+        self.assertIn("github.event_name == 'schedule' && '--scheduled' || ''", step['run'])
+        report, output = self.root / 'daily.json', self.root / 'outputs'
+        bump = {'status': 'available', 'changed': True, 'current': '1.2.3', 'available': '1.2.4'}
+        routine = {'pi': bump, 'npm': {**bump, 'release_advisory': True}}
+        for extra, flags, expected, status in (
+            ({}, ['--scheduled'], False, 0),
+            ({}, [], True, 0),
+            ({'npm': {**bump, 'release_advisory': False}}, ['--scheduled'], True, 0),
+            ({'bases': bump}, ['--scheduled'], True, 0),
+            ({'security': {'status': 'failed', 'changed': False}}, ['--scheduled'], True, 1),
+        ):
+            output.write_text('')
+            rows = {**routine, **extra}
+            with self.subTest(extra=extra, flags=flags), \
+                    patch.object(dependencies, 'update', autospec=True, return_value=rows) as resolve, \
+                    patch.object(sys, 'argv', ['update_image_dependencies.py', '--output', str(report), *flags]), \
+                    patch.dict(os.environ, {'GITHUB_OUTPUT': str(output)}):
+                self.assertEqual(dependencies.main(), status)
+                self.assertEqual(resolve.call_args.kwargs['release_check'], bool(flags))
+                self.assertTrue(resolve.call_args.kwargs['check_lock'])
+                self.assertEqual(json.loads(report.read_text()), rows)
+                self.assertEqual(output.read_text().strip(), 'available=' + str(expected).lower())
+
     def test_failed_daily_discovery_cannot_start_another_resolver(self):
         import re
         import update_image_dependencies as dependencies

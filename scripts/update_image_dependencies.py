@@ -33,20 +33,39 @@ AGY = 'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/man
 
 def request(url, *, json_result=True, binary=False):
     headers = {'User-Agent': 'ai-sandbox-factory-maintenance', 'Accept': 'application/json'}
-    if url.startswith('https://api.github.com/') and os.environ.get('GITHUB_TOKEN'):
-        headers['Authorization'] = 'Bearer ' + os.environ['GITHUB_TOKEN']
+    if url.startswith('https://api.github.com/'):
+        headers['Accept-Encoding'] = 'gzip'
+        if os.environ.get('GITHUB_TOKEN'):
+            headers['Authorization'] = 'Bearer ' + os.environ['GITHUB_TOKEN']
+
+    def read(response):
+        data = response.read()
+        if 'Accept-Encoding' in headers and response.headers.get('Content-Encoding') == 'gzip':
+            return gzip.decompress(data)
+        return data
+
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as response:
-            data = response.read()
+        # Retry a truncated GET once, discarding every byte of the first reply.
+        for attempt in range(2):
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as response:
+                    data = read(response)
+                break
+            except (http.client.IncompleteRead, EOFError):
+                if attempt:
+                    raise
         return data if binary else json.loads(data) if json_result else data.decode().strip()
     except urllib.error.HTTPError as error:
-        detail = error.read().decode(errors='replace').strip()
+        try:
+            detail = read(error).decode(errors='replace').strip()
+        except (http.client.HTTPException, EOFError, OSError, zlib.error):
+            detail = 'incomplete diagnostic body'
         secret = os.environ.get('GITHUB_TOKEN', '')
         if secret:
             detail = detail.replace(secret, '[redacted]')
         raise ValueError(f'Cannot read update metadata from {url}: HTTP {error.code} {error.reason}; '
                          f'{detail or "the upstream returned no diagnostic body"}. Retry the maintenance check.') from error
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, http.client.HTTPException, EOFError, zlib.error) as error:
         raise ValueError(f'Cannot read update metadata from {url}: {error}. Retry the maintenance check.') from error
 
 
@@ -67,6 +86,20 @@ def newer(candidate, current):
     if tuple(map(int, candidate.split('.'))) < tuple(map(int, current.split('.'))):
         raise ValueError(f'Selected version {current} exceeds upstream stable {candidate}; review a withdrawn or superseded release before promotion.')
     return candidate != current
+
+
+def routine_update(name, row):
+    if row.get('status') != 'available' or not row.get('changed'):
+        return False
+    if name in ('npm', 'python', 'security', 'tools', 'host', 'installers'):
+        return row.get('release_advisory') is True
+    if name not in ('pi', 'codex', 'claude', 'agy', 'editor'):
+        return False
+    old, candidate = row.get('current'), row.get('available')
+    try:
+        return newer(candidate, old)
+    except ValueError:
+        return False
 
 
 class Edits:
@@ -954,6 +987,8 @@ def update(root=ROOT, *, apply=False, components=None, refresh_os=False, check_l
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--scheduled', action='store_true',
+                        help='Report verified release advisories without requesting a daily image build')
     parser.add_argument('--refresh-os', action='store_true', help='Invalidate the weekly OS package layers as well as updating declared dependencies')
     parser.add_argument('--require-current', action='store_true', help='Reject a release when any selected dependency is stale, unchecked or unresolved')
     parser.add_argument('--python-version', action='store_true', help='Print the selected container Python minor for dependency lock compilation')
@@ -967,13 +1002,21 @@ def main():
         return 0
     if args.output is None:
         parser.error('--output is required unless --python-version is selected')
-    result = update(args.root, apply=args.apply, components=args.components, refresh_os=args.refresh_os, check_lock=True)
+    if args.scheduled and (args.apply or args.refresh_os or args.require_current or args.components):
+        parser.error('--scheduled requires a complete read-only check')
+    result = update(args.root, apply=args.apply, components=args.components, refresh_os=args.refresh_os,
+                    check_lock=True, release_check=args.scheduled)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps(result, indent=2))
+    changes = {name for name, row in result.items() if row.get('changed')}
+    if args.scheduled and changes and all(row['status'] == 'current' or routine_update(name, row)
+                                          for name, row in result.items()):
+        print('Routine updates for weekly maintenance: ' + ', '.join(sorted(changes)))
+        changes.clear()
     if os.environ.get('GITHUB_OUTPUT'):
         with open(os.environ['GITHUB_OUTPUT'], 'a') as target:
-            target.write('available=' + str(any(row.get('changed') for row in result.values())).lower() + '\n')
+            target.write('available=' + str(bool(changes)).lower() + '\n')
     return int(any(row['status'] == 'failed' or (args.require_current and row['status'] != 'current') for row in result.values()))
 
 

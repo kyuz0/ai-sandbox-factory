@@ -682,6 +682,40 @@ raise SystemExit(reuse.main(['--job','fresh-sandbox','--receipt',str(reuse.ROOT/
         self.assertIn('cache restoration denied', result.stdout)
         self.assertFalse(receipt.exists())
 
+    def test_integration_resolver_uses_the_same_recent_merge_parents(self):
+        script = SCRIPTS / 'integration_pip.sh'
+        jobs = yaml.safe_load((ROOT / reuse.WORKFLOW).read_text())['jobs']
+        self.assertEqual({key for key, job in jobs.items() for step in job.get('steps', [])
+                          if 'source scripts/integration_pip.sh' in step.get('run', '')}, set(reuse.JOBS))
+
+        def cutoff(commit, event, candidate=''):
+            self.git('checkout', '-q', '--detach', commit)
+            env = dict(os.environ, GITHUB_EVENT_NAME=event, CANDIDATE_INDEX_FILE=candidate)
+            env.pop('PIP_UPLOADED_PRIOR_TO', None)
+            return subprocess.check_output(
+                ['bash', '-eu', '-c', 'source "$1"; printf %s "${PIP_UPLOADED_PRIOR_TO:-}"', 'test', str(script)],
+                cwd=self.root, env=env, text=True)
+
+        original = cutoff(self.tested, 'pull_request')
+        self.assertEqual(original, self.git('show', '-s', '--format=%cI', self.head).strip())
+        self.assertEqual(original, cutoff(self.merged, 'push'))
+        self.assertEqual(cutoff(self.merged, 'workflow_dispatch'), '')
+        self.assertEqual(cutoff(self.merged, 'push', '/candidate'), '')
+        self.assertEqual(cutoff(self.head, 'push'), '')
+
+        def dated_commit(date, *parents):
+            cmd = ['git', 'commit-tree', 'HEAD^{tree}', '-m', 'timestamp fixture']
+            for parent in parents:
+                cmd.extend(['-p', parent])
+            return subprocess.check_output(cmd, cwd=self.root, text=True,
+                                           env=dict(os.environ, GIT_COMMITTER_DATE=date)).strip()
+
+        old = dated_commit('2020-01-01T00:00:00Z')
+        stale = dated_commit('2020-01-02T00:00:00Z')
+        future = dated_commit('2099-01-01T00:00:00Z')
+        for left, right in ((old, stale), (self.head, future)):
+            self.assertEqual(cutoff(dated_commit('2020-02-01T00:00:00Z', left, right), 'push'), '')
+
     def test_workflow_keeps_live_gates_and_only_gates_original_entry_steps(self):
         workflow = yaml.safe_load((ROOT / reuse.WORKFLOW).read_text())
         jobs = workflow['jobs']
