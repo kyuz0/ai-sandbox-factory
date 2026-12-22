@@ -52,7 +52,7 @@ pypandoc==1.17
 pyparsing==3.3.4
 pypdf==7.4.2
 pypdf2==3.0.1
-pypdfium2==5.15.2
+pypdfium2==5.16.0
 pytesseract==0.3.13
 python-calamine==0.11.0
 python-dateutil==4.0.0
