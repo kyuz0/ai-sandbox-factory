@@ -636,18 +636,20 @@ class FactoryImagePublication(unittest.TestCase):
     def test_request_runtime_checks_gate_release_from_the_installed_package(self):
         workflow = yaml.load((CHECKOUT / '.github/workflows/checks.yml').read_text(), Loader=yaml.BaseLoader)
         jobs = workflow['jobs']
-        steps = jobs['fresh-sandbox']['steps']
-        for fixture in ('browser_settings_requests.py', 'settings_requests_lifecycle.py'):
-            step = next(step for step in steps if fixture in step.get('run', ''))
+        for fixture, key, condition in (
+            ('browser_settings_requests.py', 'fresh-sandbox', "steps.fresh.outcome == 'success'"),
+            ('settings_requests_lifecycle.py', 'released-upgrade', "steps.verification.outputs.reused != 'true'"),
+        ):
+            step = next(step for step in jobs[key]['steps'] if fixture in step.get('run', ''))
             self.assertNotEqual(step.get('continue-on-error'), 'true')
-            self.assertIn("steps.fresh.outcome == 'success'", step['if'])
+            self.assertIn(condition, step['if'])
+            self.assertIn(key, jobs['test']['needs'])
+            self.assertIn(f'needs.{key}.result', jobs['test']['steps'][0]['run'])
             if fixture == 'settings_requests_lifecycle.py':
                 self.assertIn('cd /tmp', step['run'])
                 self.assertIn('/tmp/factory-cli-installed/bin/python', step['run'])
                 self.assertIn('pip install --no-deps /tmp/factory-cli-wheel/*.whl', step['run'])
                 self.assertNotIn('PYTHONPATH="$GITHUB_WORKSPACE:', step['run'])
-        self.assertIn('fresh-sandbox', jobs['test']['needs'])
-        self.assertIn('needs.fresh-sandbox.result', jobs['test']['steps'][0]['run'])
 
     def test_production_receiver_hosted_clients_and_both_upgrade_paths_gate_release(self):
         workflow=yaml.load((CHECKOUT/'.github/workflows/checks.yml').read_text(),Loader=yaml.BaseLoader)

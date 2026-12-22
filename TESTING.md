@@ -660,13 +660,15 @@ preferences before writing and restores immutable snapshots without re-exporting
 
 ### Reusing merged PR verification
 
-The prebuilt image job runs profile rollback, service data recovery and
-editor replacement after image acquisition. This lets the editor build reuse
-local image layers while the fresh sandbox job tests the browser and installed
-CLI. Find the three recovery logs in the `prebuilt-images` artifact.
+Three existing runners share the container checks. The fresh sandbox runner
+exercises the browser. The prebuilt runner keeps profile rollback and editor
+replacement together to reuse local layers. The released upgrade runner also
+runs the installed CLI, settings requests, TUI jobs and service data recovery.
+Find their logs in the `installed-lifecycle` artifact.
 
-The two long container jobs can carry their original PR result onto an ordinary
-`main` merge. Their setup and Docker Hub sign-in still run. Reuse requires the
+All three runners can carry original PR results onto an ordinary `main` merge.
+Setup, Docker Hub sign-in and the upgrade from the previous release always run.
+Reuse requires the
 complete Git tree, declared image index and supported runner contract to match:
 runner image, Python packages and build backend, requested host/browser package
 versions, Podman/OCI/network/storage runtime facts, ID mappings, cgroup and

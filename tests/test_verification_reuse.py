@@ -532,7 +532,7 @@ class VerificationReuse(unittest.TestCase):
                     patch.object(reuse, 'browser_packages', return_value=['libbrowser']) as browser_query, \
                     patch.object(reuse, 'runtime_identity', return_value={'rootless': True}):
                 result = reuse.environment(env, policy_root=self.root / 'policy')
-                if env.get('GITHUB_JOB') == 'fresh-sandbox':
+                if env.get('GITHUB_JOB') in ('fresh-sandbox', 'released-upgrade'):
                     browser_query.assert_called_once_with()
                 else:
                     browser_query.assert_not_called()
@@ -542,6 +542,8 @@ class VerificationReuse(unittest.TestCase):
         self.assertEqual(first['browsers'], ['chromium-1', 'firefox-1'])
         self.assertEqual(first['observations']['system_packages'], ['a=1', 'z=2'])
         self.assertNotIn('synthetic-secret', json.dumps(first))
+        env['GITHUB_JOB'] = 'released-upgrade'
+        self.assertEqual(measured('80.0')['browsers'], first['browsers'])
         env['GITHUB_JOB'] = 'prebuilt-images'
         self.assertEqual(measured('80.0')['browsers'], [])
         env['GITHUB_JOB'] = 'fresh-sandbox'
@@ -727,7 +729,7 @@ raise SystemExit(reuse.main(['--job','fresh-sandbox','--receipt',str(reuse.ROOT/
         self.assertEqual([step['name'] for step in controlled], ['Require prebuilt acquisition, pull cancellation, and profile recovery'])
         images = next(step for step in prebuilt if step.get('id') == 'images')
         seal = next(step for step in prebuilt if step.get('name') == 'Seal original PR verification')
-        for fixture in ('profile_commit_integration.py', 'service_data_integration.py', 'browser_editor_updates.py'):
+        for fixture in ('profile_commit_integration.py', 'browser_editor_updates.py'):
             with self.subTest(fixture=fixture):
                 step, = [s for s in fresh + prebuilt if fixture in s.get('run', '')]
                 self.assertLess(prebuilt.index(images), prebuilt.index(step))
@@ -735,8 +737,42 @@ raise SystemExit(reuse.main(['--job','fresh-sandbox','--receipt',str(reuse.ROOT/
                 self.assertIn("steps.images.outcome == 'success'", step['if'])
                 self.assertNotIn('continue-on-error', step)
                 self.assertEqual(step['shell'], 'bash')
-        for key in ('python', 'package', 'released-upgrade', 'published-plan', 'published-native', 'published-helpers', 'release'):
+        for key in ('python', 'package', 'published-plan', 'published-native', 'published-helpers', 'release'):
             self.assertNotIn('verification.outputs', json.dumps(jobs[key]), key)
+
+    def test_upgrade_always_runs_and_only_verified_independent_checks_can_move_off_the_main_path(self):
+        jobs = yaml.safe_load((ROOT / reuse.WORKFLOW).read_text())['jobs']
+        steps = jobs['released-upgrade']['steps']
+        upgrade, = [s for s in steps if '--previous-image' in s.get('run', '')]
+        self.assertNotIn('if', upgrade)
+        self.assertNotIn('continue-on-error', upgrade)
+        verify = next(s for s in steps if s.get('id') == 'verification')
+        seal = next(s for s in steps if s.get('name') == 'Seal original PR verification')
+        self.assertIn('--job released-upgrade', verify['run'])
+        self.assertIn('--job released-upgrade', seal['run'])
+        self.assertTrue(any('playwright install --with-deps chromium firefox' in s.get('run', '')
+                            for s in steps[:steps.index(verify)]))
+        self.assertTrue(any('check_model_gateway' in s.get('run', '') for s in steps[:steps.index(verify)]))
+        self.select_job('released-upgrade')
+        for fixture in ('cli_lifecycle_integration.py', 'settings_requests_lifecycle.py',
+                        'sandbox_jobs_integration.py', 'service_data_integration.py'):
+            with self.subTest(fixture=fixture):
+                owner, = [key for key, job in jobs.items() for s in job.get('steps', [])
+                          if fixture in s.get('run', '')]
+                self.assertEqual(owner, 'released-upgrade')
+                step = next(s for s in steps if fixture in s.get('run', ''))
+                self.assertLess(steps.index(verify), steps.index(step))
+                self.assertLess(steps.index(step), steps.index(seal))
+                self.assertEqual(step['if'], "steps.verification.outputs.reused != 'true'")
+                self.assertNotIn('continue-on-error', step)
+                self.assertEqual(step['shell'], 'bash')
+                subprocess.run(['bash', '-n'], input=step['run'], text=True, check=True)
+                original = next(s for s in self.job['steps'] if s['name'] == step['name'])
+                for outcome in ('skipped', 'failure'):
+                    original['conclusion'] = outcome
+                    self.rejected()
+                original['conclusion'] = 'success'
+                self.assertIsNotNone(self.decide()[0])
 
     def test_reusable_checks_permissions_do_not_exceed_maintenance_caller(self):
         checks = yaml.safe_load((ROOT / reuse.WORKFLOW).read_text())
