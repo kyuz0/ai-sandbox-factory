@@ -19,7 +19,8 @@ from factory_image_evidence import INDEX, REPOSITORY
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = '.github/workflows/checks.yml'
 JOBS = {'fresh-sandbox': 'Fresh Pi and FrostPi sandbox and lifecycle',
-        'prebuilt-images': 'Prebuilt images and profile lifecycle'}
+        'prebuilt-images': 'Prebuilt images and profile lifecycle',
+        'released-upgrade': 'Released image upgrade and request recovery'}
 OPTIONAL_STEP = 'Sign in to Docker Hub for image pulls'
 SOURCE_STEP = re.compile(r'Verification source ([0-9a-f]{40})\Z')
 
@@ -170,9 +171,9 @@ def environment(environ, *, policy_root=Path('/proc/sys')):
     packages = command([sys.executable, '-m', 'pip', 'freeze', '--all', '--exclude-editable'])
     browsers = sorted(path.name for path in browser_path.iterdir()
                       if path.is_dir() and not path.name.startswith('.')) if browser_path.is_dir() else []
-    browser_job = environ.get('GITHUB_JOB') == 'fresh-sandbox'
+    browser_job = environ.get('GITHUB_JOB') in ('fresh-sandbox', 'released-upgrade')
     if browser_job and not all(any(name.startswith(prefix) for name in browsers) for prefix in ('chromium-', 'firefox-')):
-        raise ValueError('Fresh-sandbox verification requires installed Chromium and Firefox revisions')
+        raise ValueError('Browser verification requires installed Chromium and Firefox revisions')
     requested = ['podman', 'socat', 'passt'] + (browser_packages() if browser_job else [])
     selected = command(['dpkg-query', '-W', '-f=${binary:Package}=${Version} ${db:Status-Status}\n', *sorted(set(requested))])
     if any(not line.endswith(' installed') for line in selected.splitlines()) or not selected.strip():

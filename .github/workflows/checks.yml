@@ -214,7 +214,8 @@ jobs:
           path: /tmp/factory-published-candidate
       - uses: ./.github/actions/setup-python
       - uses: ./.github/actions/setup-ubuntu-apt
-      - name: Install browser test prerequisites
+      - &browser-prerequisites
+        name: Install browser test prerequisites
         run: |
           sudo apt-get update
           sudo apt-get install -y podman socat
@@ -338,20 +339,6 @@ jobs:
         run: |
           image=$(cat /tmp/factory-fresh-sandbox/image-reference.txt)
           python tests/creation_provider.py --image "$image" 2>&1 | tee /tmp/factory-fresh-sandbox/provider-creation.log
-      - name: Exercise the installed CLI with pipes and cancellation
-        if: ${{ !cancelled() && steps.fresh.outcome == 'success' }}
-        shell: bash
-        run: |
-          python -m pip wheel --no-deps --no-build-isolation . -w /tmp/factory-cli-wheel
-          python -m venv --system-site-packages /tmp/factory-cli-installed
-          /tmp/factory-cli-installed/bin/pip install --no-deps /tmp/factory-cli-wheel/*.whl
-          cd /tmp
-          PYTHONPATH="$GITHUB_WORKSPACE/tests" /tmp/factory-cli-installed/bin/python "$GITHUB_WORKSPACE/tests/cli_lifecycle_integration.py" --installed 2>&1 | tee /tmp/factory-fresh-sandbox/cli-lifecycle.log
-          PYTHONPATH="$GITHUB_WORKSPACE/tests" /tmp/factory-cli-installed/bin/python "$GITHUB_WORKSPACE/tests/settings_requests_lifecycle.py" --output /tmp/factory-fresh-sandbox/installed-settings-requests 2>&1 | tee /tmp/factory-fresh-sandbox/settings-requests.log
-      - name: Exercise background creation, rebuild and cancellation in the TUI
-        if: ${{ !cancelled() && steps.fresh.outcome == 'success' }}
-        shell: bash
-        run: python tests/sandbox_jobs_integration.py 2>&1 | tee /tmp/factory-fresh-sandbox/jobs.log
       - name: Apply reviewed container updates without interrupting unrelated work
         if: ${{ !cancelled() && steps.fresh.outcome == 'success' }}
         shell: bash
@@ -456,16 +443,11 @@ jobs:
           args=(--recovery)
           if [[ -n "$CANDIDATE_INDEX_FILE" ]]; then args=(--candidate-index "$CANDIDATE_INDEX_FILE"); fi
           PYTHONPATH=tests:. python tests/prebuilt_images_integration.py --output /tmp/factory-prebuilt-check --profiles --interfaces --recipes "${args[@]}" 2>&1 | tee /tmp/factory-prebuilt-check.log
-      # Reuse Podman's local build layers on the profile runner while the
-      # fresh client runner exercises the browser and installed CLI.
+      # Keep the editor build on the runner with the profile layers.
       - name: Require immediate recovery from a failed profile commit
         if: ${{ !cancelled() && steps.images.outcome == 'success' }}
         shell: bash
         run: python tests/profile_commit_integration.py 2>&1 | tee /tmp/factory-prebuilt-check/profile-commit.log
-      - name: Restore saved service data
-        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
-        shell: bash
-        run: python tests/service_data_integration.py 2>&1 | tee /tmp/factory-prebuilt-check/service-data.log
       - name: Preserve the open browser editor across updates and rollback
         if: ${{ !cancelled() && steps.images.outcome == 'success' }}
         shell: bash
@@ -503,6 +485,10 @@ jobs:
     # Old and new stock images also need ID-mapped copies. Keep them separate
     # from the accumulated images used by the full fresh-client lifecycle job.
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     env:
       CANDIDATE_INDEX_FILE: ${{ inputs.candidate_index != '' && '/tmp/factory-published-candidate/images.lock.json' || inputs.published_candidates && 'ai_sandbox_factory/images.lock.json' || '' }}
     steps:
@@ -518,12 +504,23 @@ jobs:
           path: /tmp/factory-published-candidate
       - uses: ./.github/actions/setup-python
       - uses: ./.github/actions/setup-ubuntu-apt
-      - name: Install upgrade test prerequisites
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y podman socat
-          python -m pip install -e .
+      - *browser-prerequisites
+      - *host-loopback
       - *dockerhub-pulls
+      - name: Check original PR verification
+        id: verification
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          VERIFICATION_SOURCE_REF: ${{ inputs.ref }}
+        run: python scripts/verification_reuse.py --job released-upgrade --receipt /tmp/factory-verification-released-upgrade/receipt.json
+      - name: Retain verification input diagnostics
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: verification-inputs-released-upgrade-${{ github.run_attempt }}
+          path: /tmp/factory-verification-released-upgrade/inputs.json
+          if-no-files-found: warn
       - name: Record initial runner storage
         run: |
           factory_graphroot=$(podman info --format '{{.Store.GraphRoot}}')
@@ -540,6 +537,27 @@ jobs:
           mkdir -p /tmp/factory-previous-source
           git archive "$previous_release" ai_sandbox_factory/containers/dev | tar -x -C /tmp/factory-previous-source
           python tests/container_updates_lifecycle.py --image "$image" --candidate-index "$index" --previous-image "$previous_image" --previous-common /tmp/factory-previous-source/ai_sandbox_factory/containers/dev 2>&1 | tee /tmp/factory-released-container-updates.log
+      # The released image above is always checked against the current tag.
+      # Only these independent lifecycle fixtures can reuse the PR result.
+      - name: Exercise the installed CLI with pipes and cancellation
+        if: steps.verification.outputs.reused != 'true'
+        shell: bash
+        run: |
+          mkdir -p /tmp/factory-lifecycle
+          python -m pip wheel --no-deps --no-build-isolation . -w /tmp/factory-cli-wheel
+          python -m venv --system-site-packages /tmp/factory-cli-installed
+          /tmp/factory-cli-installed/bin/pip install --no-deps /tmp/factory-cli-wheel/*.whl
+          cd /tmp
+          PYTHONPATH="$GITHUB_WORKSPACE/tests" /tmp/factory-cli-installed/bin/python "$GITHUB_WORKSPACE/tests/cli_lifecycle_integration.py" --installed 2>&1 | tee /tmp/factory-lifecycle/cli-lifecycle.log
+          PYTHONPATH="$GITHUB_WORKSPACE/tests" /tmp/factory-cli-installed/bin/python "$GITHUB_WORKSPACE/tests/settings_requests_lifecycle.py" --output /tmp/factory-lifecycle/installed-settings-requests 2>&1 | tee /tmp/factory-lifecycle/settings-requests.log
+      - name: Exercise background creation, rebuild and cancellation in the TUI
+        if: steps.verification.outputs.reused != 'true'
+        shell: bash
+        run: python tests/sandbox_jobs_integration.py 2>&1 | tee /tmp/factory-lifecycle/jobs.log
+      - name: Restore saved service data
+        if: steps.verification.outputs.reused != 'true'
+        shell: bash
+        run: python tests/service_data_integration.py 2>&1 | tee /tmp/factory-lifecycle/service-data.log
       - name: Record runner storage
         if: always()
         run: |
@@ -552,6 +570,21 @@ jobs:
         with:
           name: released-image-upgrade
           path: /tmp/factory-released-container-updates.log
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.verification.outputs.reused != 'true'
+        with:
+          name: installed-lifecycle
+          path: /tmp/factory-lifecycle
+      - name: Seal original PR verification
+        if: success() && github.event_name == 'pull_request' && inputs.ref == '' && inputs.candidate_index == '' && !inputs.published_candidates
+        run: python scripts/verification_reuse.py --job released-upgrade --receipt /tmp/factory-verification-released-upgrade/receipt.json --seal
+      - uses: actions/upload-artifact@v7
+        continue-on-error: true
+        if: success() && github.event_name == 'pull_request' && inputs.ref == '' && inputs.candidate_index == '' && !inputs.published_candidates
+        with:
+          name: verification-released-upgrade-${{ github.run_attempt }}
+          path: /tmp/factory-verification-released-upgrade/receipt.json
+          if-no-files-found: warn
   published-plan:
     needs: release-preflight
     runs-on: ubuntu-24.04
