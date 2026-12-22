@@ -23,30 +23,26 @@ jobs:
           import time
 
           roles = "advisor aws connector controller-agy controller-claude controller-codex gateway inference native-common pi-common pi-stock ssh".split()
-          keep = {"release-v2026.12.22.135412", "release-v2026.12.21.211010", "release-v2026.12.21.185056"}
-          pending = {
-              "pi-stock": "candidate-3230d1c53768faf46e6e3563ca4b2481951fd180417b9142a677fc9409e383ae",
-              "pi-common": "candidate-10473fe51df99a50b638672d140c14e7fe2ec204de85f6afc10e7def27333be2",
-          }
+          keep = {"release-v2026.12.22.135412", "release-v2026.12.21.211010", "release-v2026.12.22.210603"}
 
           def fingerprint(data):
               return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
           def plan(inventory):
-              if fingerprint(inventory) != "65a5915915efd3fca088eb09bd39f1be6ffece141bf994373c41c85953d7409d":
+              if fingerprint(inventory) != "15d4d3d637df8727f304f329ff1fbab4cbabe5bdce48e7ef229af8c6b420d1d4":
                   raise ValueError("Docker Hub inventory changed")
               protected, targets = {}, []
               for role in roles:
                   repo = "ai-sandbox-factory-" + role
                   protected[repo] = {}
                   for tag, digest in inventory[repo].items():
-                      if tag in keep or tag == pending.get(role):
+                      if tag in keep:
                           protected[repo][tag] = digest
                       elif re.fullmatch(r"release-v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+|candidate-[a-f0-9]{64}", tag):
                           targets.append((repo,tag,digest))
                       else:
                           raise ValueError("Unexpected tag")
-              if len(targets) != 321 or fingerprint(protected) != "3b85d4e2893bcf9ecfeb4aed76b593f278a84bf49fbd68be4a97ffb2426d1350":
+              if len(targets) != 14 or fingerprint(protected) != "433b88aa3643c44b2f803657025cb06ae8f50bf1b2baee73795d2322717f9b72":
                   raise ValueError("Preserved image set mismatch")
               return protected,sorted(targets,key=lambda entry: (entry[1].startswith("release-"),entry[1]))
 
@@ -96,7 +92,7 @@ jobs:
           token = None
           if __name__ == "__main__":
               protected, targets = plan(inventory())
-              print("Verified the three stable releases and pending images",flush=True)
+              print("Verified the three stable releases",flush=True)
               credentials = json.dumps({
                   "identifier":os.environ.pop("DOCKERHUB_USERNAME"),
                   "secret":os.environ.pop("DOCKERHUB_TOKEN")
@@ -116,5 +112,5 @@ jobs:
                   time.sleep(0.5)
               if inventory() != protected:
                   raise ValueError("Recheck Docker Hub inventory")
-              print("Verified 36 release tags and two pending tags")
+              print("Verified 36 release tags")
           PY
