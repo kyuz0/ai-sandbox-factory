@@ -130,6 +130,19 @@ class DependencyUpdates(unittest.TestCase):
                 self.assertTrue(result['codex']['error'])
                 self.assertEqual(path.read_bytes(), original)
 
+        # A partial GET must never be parsed as a successful version check.
+        for recover in (True, False):
+            partial = updates.http.client.IncompleteRead(b'{"version":"99.0.0"}', 17)
+            complete = io.BytesIO(json.dumps({'version': self.pins['codex']['version']}).encode())
+            with self.subTest(recover=recover), patch.object(
+                    updates.urllib.request, 'urlopen', side_effect=[partial, complete if recover else partial]) as get:
+                result = updates.update(self.root, apply=True, components=['codex'])
+                self.assertEqual(get.call_count, 2)
+                self.assertEqual(result['codex']['status'], 'current' if recover else 'failed')
+                if not recover:
+                    self.assertIn('IncompleteRead', result['codex']['error'])
+                self.assertEqual(path.read_bytes(), original)
+
     def test_claude_update_includes_both_publisher_checksums(self):
         manifest = {'platforms': {'linux-x64': {'checksum': 'a' * 64}, 'linux-arm64': {'checksum': 'b' * 64}}}
         with patch.object(updates, 'request', side_effect=['99.1.0', manifest]):

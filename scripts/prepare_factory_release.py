@@ -24,7 +24,7 @@ def freshness_source(root):
 
 
 def check_freshness(root, report, *, preflight=False):
-    from update_image_dependencies import newer, update
+    from update_image_dependencies import routine_update, update
     components = ('pi', 'codex', 'claude', 'agy', 'editor', 'tools', 'npm', 'python',
                   'bases', 'security', 'extensions', 'host', 'installers')
     if Path(report).resolve().is_relative_to(Path(root).resolve()):
@@ -36,19 +36,6 @@ def check_freshness(root, report, *, preflight=False):
     result = update(root, components=components, check_lock=True, release_check=True)
     if freshness_source(root) != source:
         raise ValueError('The candidate changed during dependency resolution. Check the committed candidate again.')
-    def routine_update(name, row):
-        if row.get('status') != 'available' or not row.get('changed'):
-            return False
-        if name in ('npm', 'python', 'security', 'tools', 'host', 'installers'):
-            return row.get('release_advisory') is True
-        if name not in ('pi', 'codex', 'claude', 'agy', 'editor'):
-            return False
-        old, candidate = row.get('current'), row.get('available')
-        try:
-            return newer(candidate, old)
-        except ValueError:
-            return False
-
     advisories = [name for name, row in result.items() if routine_update(name, row)]
     receipt = {'checked_at': datetime.now(timezone.utc).isoformat(),
                'source_commit': source[0],

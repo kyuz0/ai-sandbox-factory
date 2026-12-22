@@ -102,6 +102,10 @@ check blocks the next publication step; only the owner can grant an exception.
    keep the verified pin; they do not need a fresh dependency update first.
    Ordinary dependency updates do not request `--refresh-os`; weekly and
    security maintenance select that option explicitly.
+   Daily scheduled checks still resolve all components and scan the images.
+   When every change is a verified release advisory, the report lists the
+   updates for Monday. An urgent image finding, a non-routine change or a
+   manual update can start maintenance sooner. An incomplete check fails.
 4. Exercise the basic browser and fresh-worker workflows required by `AGENTS.md`,
    plus the affected real client and failure/retry paths. Run the complete local
    Python suite through `tests/check_button_heights.py` on both runtimes before
@@ -716,6 +720,12 @@ fixture builds would resolve identically later. Declared build/cache generations
 and published image digests are compared; current advisory scans, released-image
 upgrades and release dependency freshness checks still run. Existing local-build
 and package-installation cases execute on the PR and on every fresh run.
+
+The three integration jobs resolve Python packages independently on the PR
+and merge. For recent two-parent merges they use the later parent timestamp
+as pip's upload cutoff. A package released during review cannot shift that
+window. After a day, or without a matching merge shape, installs use the live
+index. The measured environment must still match before any reuse.
 
 Python tests, packaging and published-image checks remain live on `main`.
 Candidate, maintenance, manual and fork runs do not reuse these receipts. Select
