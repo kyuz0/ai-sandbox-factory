@@ -45,6 +45,24 @@ class LibraryChecks(unittest.TestCase):
     def states(self):
         return {r['name']: [s['state'] for s in r['sources']] for r in updates.report([])['items']}
 
+    def test_reviewed_updates_reject_replaced_registrations(self):
+        registry.add('provider', 'models', self.url, subdir='provider')
+        skills = skill_library.discover(self.url, self.root / 'preview', 'main')
+        skill_library.install([item for item in skills if item['name'] == 'one'])
+        self.skill.write_text(self.skill.read_text() + 'Updated instructions')
+        (self.repo / 'provider' / 'revision').write_text('updated')
+        self.commit()
+        updates.refresh(self.base)
+        rows = updates.report([], actions=True)['items']
+        self.assertEqual({item['kind'] for item in rows}, {'provider', 'skill'})
+        for item in rows:
+            self.assertTrue(item['available'])
+            updates.update_entry(item, self.base)
+            with self.assertRaises(registry.RegistryChanged):
+                updates.update_entry(item, self.base)
+        updates.refresh(self.base)
+        self.assertEqual(self.states(), {'one': ['current'], 'models': ['current']})
+
     def test_shared_remote_subtrees_and_saved_copies(self):
         original = registry.add('profile', 'tools', self.url, 'main', subdir='profile')
         registry.add('provider', 'models', self.url, subdir='provider')
@@ -227,7 +245,7 @@ class LibraryScreen(unittest.IsolatedAsyncioTestCase):
                 if control == 'source-save':
                     self.assertEqual(updates.interval(registry.root()), 6)
                 elif control == 'source-next':
-                    self.assertIn('package-10', str(screen.query_one('#source-results', Static).content))
+                    self.assertIn('package-10', ' '.join(str(item.content) for item in screen.query('.source-description')))
             async with asyncio.timeout(10):
                 while screen.query_one('#package-install', Button).disabled:
                     await pilot.pause(0.1)
@@ -235,4 +253,56 @@ class LibraryScreen(unittest.IsolatedAsyncioTestCase):
             screen.query_one('#source-filter', Input).value = 'package-05'
             await pilot.pause()
             self.assertIn('1 result', str(screen.query_one('#source-count', Static).content))
-            self.assertIn('Up to date', str(screen.query_one('#source-results', Static).content))
+            self.assertIn('Up to date', ' '.join(str(item.content) for item in screen.query('.source-description')))
+
+    async def test_update_actions_from_notice(self):
+        from ai_sandbox_factory.sandbox_tui import Cockpit, PackagesScreen, LibraryAction
+        from textual.widgets import Button, Input
+        from test_tui import FakeService
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, {'SANDBOX_REGISTRY_DIR': str(root / 'library')}))
+        self.enterContext(patch('ai_sandbox_factory.updates.available_update', return_value=None))
+        updates.set_interval(0)
+        source = root / 'profile'
+        shutil.copytree(Path(__file__).resolve().parents[1] / 'examples' / 'profile', source)
+        for name in ('alpha', 'beta', 'gamma'):
+            registry.add('profile', name, str(source))
+        (source / 'revision').write_text('new')
+        updates.refresh(registry.root(), force=True)
+        app = Cockpit(root / 'state', FakeService([]))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            await app.push_screen(PackagesScreen(initial='library-updates'))
+            screen = app.screen
+
+            async def ready():
+                await pilot.pause()
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
+            async def finish():
+                await pilot.click('#yes')
+                await ready()
+                self.assertEqual(app.jobs[-1].result, 'Complete', app.jobs[-1].error)
+                await pilot.click('#job-hide')
+                await ready()
+                self.assertIs(app.screen, screen)
+                updates.refresh(registry.root(), force=True)
+                return {r['name'] for r in updates.report([])['items'] if r['available']}
+
+            await ready()
+            button = screen.query_one(LibraryAction)
+            self.assertEqual(button.target['name'], 'alpha')
+            self.assertTrue(await pilot.click(button))
+            await pilot.press('escape')
+            self.assertFalse(app.jobs)
+            await ready()
+            screen.query_one('#source-filter', Input).value = 'beta'
+            await ready()
+            self.assertTrue(await pilot.click('#source-all'))
+            self.assertEqual(await finish(), {'alpha', 'gamma'})
+            screen.query_one('#source-filter', Input).value = ''
+            await ready()
+            self.assertTrue(await pilot.click('#source-all'))
+            self.assertEqual(await finish(), set())
+            self.assertTrue(screen.query_one('#source-all', Button).disabled)

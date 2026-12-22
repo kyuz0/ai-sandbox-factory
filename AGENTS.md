@@ -126,6 +126,14 @@ protocol and keyring identifiers unchanged; they preserve live environments.
 
 ## Design
 
+HARD GATE — put the next action where the user discovers the need for it.
+An Updates screen must let users update an item or review a batch there,
+then review application to affected sandboxes without hunting through other
+tabs. Distinguish checking, installing in the Library and changing a sandbox.
+Explain unavailable actions and how to recover. Test from the visible notice
+through the actual action and verified result, including cancellation and
+failure. Seeing a status or testing a separate command is insufficient.
+
 Do not impose restrictions without a functional or security requirement.
 Support legitimate use cases through the existing review and enforcement
 path. For example, an exact IP address and port can identify a development

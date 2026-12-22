@@ -2230,6 +2230,37 @@ class ProfileDetails(ModalScreen[None]):
         self.dismiss()
 
 
+class LibraryAction(Button):
+    def __init__(self, label, action, target):
+        super().__init__(label, name=action)
+        self.target = target
+
+
+class UpdateResults(Vertical):
+    rows = ()
+
+    def compose(self):
+        from . import library_updates
+        if not self.rows:
+            yield Static('No matching packages.')
+            return
+        affected = {}
+        for row in self.rows:
+            for name in row['different']:
+                action = 'skills' if row['kind'] == 'skill' else 'rebuild'
+                affected.setdefault((name, action), []).append(row['name'])
+        for (name, action), packages in affected.items():
+            with Horizontal(classes='source-row'):
+                yield Static(safe_text(name + ' · Library differs: ' + ', '.join(packages)), markup=False)
+                yield LibraryAction('Review skills…' if action == 'skills' else 'Apply updates…', action, name)
+        for row in self.rows:
+            with Horizontal(classes='source-row'):
+                yield Static(safe_text(row['kind'].capitalize() + ' · ' + row['name'] + ' — ' +
+                                       library_updates.describe(row)), markup=False, classes='source-description')
+                if row['available'] or any(status['state'] == 'unknown' for status in row['sources']):
+                    yield LibraryAction('Update' if row['available'] else 'Track source…', 'update', row)
+
+
 class PackagesScreen(Screen):
     BINDINGS = [('escape', 'back', 'Back')]
     INTRO = {
@@ -2275,12 +2306,13 @@ class PackagesScreen(Screen):
                     yield Input(value=self.updates_filter, placeholder='Filter by package, sandbox or status', id='source-filter')
                     yield Static('Reading Library…', id='source-count', markup=False)
                     with VerticalScroll(id='source-scroll'):
-                        yield Static('', id='source-results', markup=False)
+                        yield UpdateResults(id='source-results')
                     with Horizontal(id='source-pages'):
                         yield Button('Previous', id='source-prev')
                         yield Button('Next', id='source-next')
         with Horizontal(classes='wizard-actions'):
             yield Button('Back', id='packages-back')
+            yield Button('Update all…', id='source-all', disabled=True)
             yield Button('Install profile…', id='package-install', variant='primary')
         yield Footer()
 
@@ -2311,6 +2343,7 @@ class PackagesScreen(Screen):
             return
         install = self.query_one('#package-install', Button)
         install.display = kind != 'aws-profiles'
+        self.query_one('#source-all').display = kind == 'library-updates'
         if kind == 'library-updates':
             install.label = 'Check now'
             self.read_source_updates()
@@ -2341,7 +2374,7 @@ class PackagesScreen(Screen):
         from . import library_updates
         worker = get_current_worker()
         try:
-            result = library_updates.report(library_updates.saved(self.app.state_root), auto=True, force=force)
+            result = library_updates.report(library_updates.saved(self.app.state_root), auto=True, force=force, actions=True)
         except (OSError, TypeError, AttributeError, KeyError, ValueError):
             result = {'error': 'Cannot read Library registrations.', 'checking': False, 'items': []}
         if not worker.is_cancelled:
@@ -2351,8 +2384,7 @@ class PackagesScreen(Screen):
         from . import library_updates
         if not live_ui_owner(self) or self.kind != 'library-updates':
             return
-        self.source_rows = [safe_text(row['kind'].capitalize() + ' · ' + row['name'] + ' — ' + library_updates.describe(row))
-                            for row in result['items']]
+        self.source_rows = result['items']
         if 'hours' in result and not hasattr(self, 'source_note'):
             self.query_one('#source-hours', Input).value = str(result['hours'])
         self.source_note = result['error'] or ('Checking sources…' if result['checking'] else library_updates.schedule(result['hours']))
@@ -2374,17 +2406,49 @@ class PackagesScreen(Screen):
 
     def render_sources(self):
         query = self.query_one('#source-filter', Input).value.strip().casefold()
-        rows = [row for row in self.source_rows if query in row.casefold()]
+        from . import library_updates
+        rows = [row for row in self.source_rows
+                if query in (row['kind'] + ' · ' + row['name'] + ' — ' + library_updates.describe(row)).casefold()]
+        self.batch = [row for row in rows if row['available']]
+        bulk = self.query_one('#source-all', Button)
+        bulk.label = 'Update filtered…' if query else 'Update all…'
+        bulk.disabled = not self.batch
         self.source_page = max(0, min(self.source_page, (len(rows) - 1) // 10))
         start = self.source_page * 10
         count = '1 result' if len(rows) == 1 else f'{len(rows)} results'
         self.query_one('#source-count', Static).update(f'{count} · {self.source_note}')
-        self.query_one('#source-results', Static).update('\n\n'.join(rows[start:start+10]) +
-            '\n\nFetch changes in Profiles, Providers or Skills. For each sandbox, review Update sources and recreate or Settings → Skills.')
+        results = self.query_one('#source-results', UpdateResults)
+        if results.rows != rows[start:start+10]:
+            results.rows = rows[start:start+10]
+            results.refresh(recompose=True)
+            self.query_one('#source-scroll', VerticalScroll).scroll_home(animate=False)
         self.query_one('#source-pages').display = len(rows) > 10
         self.query_one('#source-prev', Button).disabled = not start
         self.query_one('#source-next', Button).disabled = start + 10 >= len(rows)
-        self.query_one('#source-scroll', VerticalScroll).scroll_home(animate=False)
+
+    def review_updates(self, rows):
+        from . import library_updates
+        if not rows:
+            return
+        labels = [row['kind'].capitalize() + ' · ' + row['name'] for row in rows]
+
+        def install(log):
+            for row, label in zip(rows, labels):
+                log('Updating ' + label)
+                library_updates.update_entry(row, row['base'])
+                log('Updated ' + label)
+
+        def confirmed(yes):
+            if yes:
+                self.app.start_task(None, 'Update Library', install,
+                                    targets=tuple(row['kind'] + ':' + row['key'] for row in rows),
+                                    success_message='Library updated. Review affected sandboxes in Updates.')
+
+        self.app.push_screen(Confirm('Fetch from the registered sources? Sandbox copies stay unchanged. '
+                                     'If an update fails, earlier updates are kept.',
+                                     'Update Library', confirm_by_default=False,
+                                     title='Update Library', notes=[safe_text(label) for label in labels],
+                                     on_choice=confirmed))
 
     def run_package_action(self, kind, action, name):
         service = self.app.service
@@ -2394,6 +2458,15 @@ class PackagesScreen(Screen):
     @on(Button.Pressed)
     def pressed(self, event):
         event.stop()
+        if event.button.id == 'source-all':
+            self.review_updates(self.batch)
+            return
+        if isinstance(event.button, LibraryAction):
+            if event.button.name == 'update':
+                self.review_updates([event.button.target])
+            else:
+                self.app.choose_sandbox_action(event.button.target, event.button.name)
+            return
         if event.button.id == 'packages-back':
             self.action_back()
             return
@@ -4573,6 +4646,10 @@ class Cockpit(App):
     #source-pages, #source-count, #source-results { height: auto; }
     #source-count { margin: 0 0 1 0; }
     #source-scroll { height: 1fr; }
+    .source-row { height: auto; margin-bottom: 1; align-vertical: middle; }
+    .source-row Static { width: 1fr; margin-right: 1; }
+    .source-row Button { width: 18; }
+    #source-all { min-width: 19; margin-right: 1; }
     Screen:nocolor PackagesScreen .title, Screen:nocolor InstallPackage .title,
     Screen:nocolor ImportSkills .title, Screen:nocolor ProfileDetails #confirm-box > Label {
         color: white; text-style: bold;

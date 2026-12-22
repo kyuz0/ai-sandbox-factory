@@ -402,6 +402,14 @@ default. In **Library → Updates**, save an interval in whole hours or choose
 `ai-sandbox-factory library-updates --hours 6` sets six hours. Use `--hours 0`
 for manual checks only. Changing the interval keeps the previous results.
 
+In the terminal, open **Library → Updates**. Choose **Update** beside a package
+or **Update all** to review all available updates. Filtering limits the batch
+to matching packages across all pages. **Track source** refreshes an older
+registration whose source revision is missing. These actions change the
+Library only. For a sandbox listed with a different copy, choose **Apply
+updates** to review a rebuild or **Review skills** to choose skill versions.
+Rebuilding interrupts active tasks in that sandbox.
+
 `skill discover SOURCE` lists the skills in a repository. To install one, run
 `skill install SOURCE --folder FOLDER`. Repeat `--folder` to install more than
 one. Sandboxes keep their own copy when a library entry changes.
