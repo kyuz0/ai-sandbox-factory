@@ -660,16 +660,17 @@ preferences before writing and restores immutable snapshots without re-exporting
 
 ### Reusing merged PR verification
 
-Three existing runners share the container checks. The fresh sandbox runner
-exercises the browser. The prebuilt runner keeps profile rollback and editor
-replacement together to reuse local layers. The released upgrade runner also
-runs the installed CLI, settings requests, TUI jobs and service data recovery.
-Find their logs in the `installed-lifecycle` artifact.
+Three runners share the container checks. The fresh sandbox runner exercises
+the browser. The prebuilt runner tests image acquisition and the editable Pi
+profile. The upgrade runner tests the previous release, installed CLI, settings
+requests, TUI jobs, service data, profile commit recovery and editor replacement.
+Its two Codex recovery tests share the PostgreSQL and workspace image layers.
+The `installed-lifecycle` artifact contains their logs. The previous-release
+upgrade has a separate `released-image-upgrade` artifact.
 
 All three runners can carry original PR results onto an ordinary `main` merge.
 Setup, Docker Hub sign-in and the upgrade from the previous release always run.
-Reuse requires the
-complete Git tree, declared image index and supported runner contract to match:
+Reuse requires a matching Git tree, declared image index and runner contract:
 runner image, Python packages and build backend, requested host/browser package
 versions, Podman/OCI/network/storage runtime facts, ID mappings, cgroup and
 security settings, pasta and installed browser revisions. The backend is installed from
@@ -3002,7 +3003,7 @@ the review scrolls and Back and Apply stay visible.
 `render_service_data.py` also captures the full menu with an open
 browser editor, a profile guide and alerts.
 
-The prebuilt-images CI job runs the Pi profile lifecycle below. The fresh-sandbox
+The prebuilt-images CI job runs the Pi profile lifecycle below. The released-upgrade
 job runs Codex commit recovery and saved-service-data checks. Both must pass before release.
 The fast service transaction test and Codex integration share the same disk-full
 fault at journal publication. Both verify that it fires before the committed

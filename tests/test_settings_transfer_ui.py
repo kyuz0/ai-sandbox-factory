@@ -274,10 +274,7 @@ class SettingsTransferUI(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
             page.query_one('#workspace', Input).value = str(workspace)
             page.query_one('#name', Input).value = 'imported'
-            page.query_one('#continue', Button).press()
-            await pilot.pause()
-            self.assertIsInstance(app.screen, SettingsForm)
-            review = app.screen
+            review = await self.continue_to_review(app, page)
             software_summary = str(review.query_one('#review-project').render())
             self.assertIn('(saved profile)', software_summary)
             review.query_one('#memory', Input).value = '12g'

@@ -227,7 +227,7 @@ class RepositoryBroker(unittest.TestCase):
     def test_cancellation_interrupts_a_stalled_response_body_after_close_headers(self):
         self.companion.token(self.repo)
         entered, release, cancelled = threading.Event(), threading.Event(), threading.Event()
-        received, finished = threading.Event(), threading.Event()
+        reading, finished = threading.Event(), threading.Event()
         def streaming(handler, request):
             handler.send_response(200)
             handler.send_header('Content-Length','4096')
@@ -247,7 +247,15 @@ class RepositoryBroker(unittest.TestCase):
         def response(connection):
             value = original_response(connection)
             self.assertIsNone(connection.sock)
-            received.set()
+            # Closing on headers alone can break the downstream header write
+            # before the broker has a stalled upstream read to cancel.
+            read = value.read1
+
+            def read_body(size):
+                reading.set()
+                return read(size)
+
+            value.read1 = read_body
             return value
         def closed(tracker):
             original_close(tracker)
@@ -259,7 +267,7 @@ class RepositoryBroker(unittest.TestCase):
                 peer.connect(str(self.companion.socket))
                 peer.sendall(('GET /api/'+self.id+'/ HTTP/1.1\r\nHost: localhost\r\n\r\n').encode())
                 self.assertTrue(entered.wait(10),'The Git host did not start its response')
-                self.assertTrue(received.wait(10),'The broker did not begin its detached response body')
+                self.assertTrue(reading.wait(10),'The broker did not begin its detached response body')
                 peer.close()
                 self.assertTrue(cancelled.wait(10),'A response body continued after its caller left')
                 self.assertTrue(finished.wait(10),'Cancellation did not finish the active broker request')

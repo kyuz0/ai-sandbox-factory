@@ -727,16 +727,10 @@ raise SystemExit(reuse.main(['--job','fresh-sandbox','--receipt',str(reuse.ROOT/
         prebuilt = jobs['prebuilt-images']['steps']
         controlled = [step for step in prebuilt if 'verification.outputs.reused' in step.get('if', '') and 'run' in step]
         self.assertEqual([step['name'] for step in controlled], ['Require prebuilt acquisition, pull cancellation, and profile recovery'])
-        images = next(step for step in prebuilt if step.get('id') == 'images')
-        seal = next(step for step in prebuilt if step.get('name') == 'Seal original PR verification')
-        for fixture in ('profile_commit_integration.py', 'browser_editor_updates.py'):
-            with self.subTest(fixture=fixture):
-                step, = [s for s in fresh + prebuilt if fixture in s.get('run', '')]
-                self.assertLess(prebuilt.index(images), prebuilt.index(step))
-                self.assertLess(prebuilt.index(step), prebuilt.index(seal))
-                self.assertIn("steps.images.outcome == 'success'", step['if'])
-                self.assertNotIn('continue-on-error', step)
-                self.assertEqual(step['shell'], 'bash')
+        images, = controlled
+        self.assertIn('tests/prebuilt_images_integration.py', images['run'])
+        self.assertIn('--profiles', images['run'])
+        self.assertNotIn('continue-on-error', images)
         for key in ('python', 'package', 'published-plan', 'published-native', 'published-helpers', 'release'):
             self.assertNotIn('verification.outputs', json.dumps(jobs[key]), key)
 
@@ -755,12 +749,14 @@ raise SystemExit(reuse.main(['--job','fresh-sandbox','--receipt',str(reuse.ROOT/
         self.assertTrue(any('check_model_gateway' in s.get('run', '') for s in steps[:steps.index(verify)]))
         self.select_job('released-upgrade')
         for fixture in ('cli_lifecycle_integration.py', 'settings_requests_lifecycle.py',
-                        'sandbox_jobs_integration.py', 'service_data_integration.py'):
+                        'sandbox_jobs_integration.py', 'service_data_integration.py',
+                        'profile_commit_integration.py', 'browser_editor_updates.py'):
             with self.subTest(fixture=fixture):
                 owner, = [key for key, job in jobs.items() for s in job.get('steps', [])
                           if fixture in s.get('run', '')]
                 self.assertEqual(owner, 'released-upgrade')
                 step = next(s for s in steps if fixture in s.get('run', ''))
+                self.assertIn(' | tee /tmp/factory-lifecycle/', step['run'])
                 self.assertLess(steps.index(verify), steps.index(step))
                 self.assertLess(steps.index(step), steps.index(seal))
                 self.assertEqual(step['if'], "steps.verification.outputs.reused != 'true'")
