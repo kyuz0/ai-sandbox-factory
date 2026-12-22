@@ -1,6 +1,6 @@
 FROM docker.io/library/node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS cli-tools
 # Refresh OS packages when applying a tested maintenance update, including local builds.
-ARG FACTORY_APT_REFRESH=50266914229-1
+ARG FACTORY_APT_REFRESH=51043880354-1
 ARG NPM_VERSION=12.2.3
 COPY cli-tools/ /opt/cli-tools/
 COPY shared/ /opt/cli-tools/
@@ -23,7 +23,7 @@ RUN set -eu; \
     && /bin/sh -c 'set -- artifacts/FrostPi-*.vsix; test "$#" = 1 && cp "$1" /frostpi.vsix'
 
 FROM cli-tools
-ARG PI_VERSION=1.10.0
+ARG PI_VERSION=1.11.0
 ARG USER_UID=1000
 ARG USER_GID=1000
 RUN if [ "$USER_GID" != 1000 ]; then groupmod -g "$USER_GID" node; fi \

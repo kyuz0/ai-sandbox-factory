@@ -1,6 +1,6 @@
 FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 # Refresh OS packages when applying a tested maintenance update, including local builds.
-ARG FACTORY_APT_REFRESH=50266914229-1
+ARG FACTORY_APT_REFRESH=51043880354-1
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends squid socat tini ca-certificates python3 \
     && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' squid)" ge 6.13 \
