@@ -33,7 +33,7 @@ jobs:
               return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
           def plan(inventory):
-              if fingerprint(inventory) != "3545291675e69ce70a22f43825efafbddd668a2c2e337bc614f1076e4688d7de":
+              if fingerprint(inventory) != "65a5915915efd3fca088eb09bd39f1be6ffece141bf994373c41c85953d7409d":
                   raise ValueError("Docker Hub inventory changed")
               protected, targets = {}, []
               for role in roles:
@@ -46,7 +46,7 @@ jobs:
                           targets.append((repo,tag,digest))
                       else:
                           raise ValueError("Unexpected tag")
-              if len(targets) != 863 or fingerprint(protected) != "3b85d4e2893bcf9ecfeb4aed76b593f278a84bf49fbd68be4a97ffb2426d1350":
+              if len(targets) != 321 or fingerprint(protected) != "3b85d4e2893bcf9ecfeb4aed76b593f278a84bf49fbd68be4a97ffb2426d1350":
                   raise ValueError("Preserved image set mismatch")
               return protected,sorted(targets,key=lambda entry: (entry[1].startswith("release-"),entry[1]))
 
@@ -60,13 +60,16 @@ jobs:
                   reply = connection.getresponse()
                   data = reply.read()
                   connection.close()
+                  if method == "GET" and reply.status in (500,502,503,504):
+                      time.sleep(5)
+                      continue
                   if reply.status == 429:
                       time.sleep(min(120,max(10,int(reply.getheader("Retry-After","60")))))
                       continue
                   if reply.status not in (200,202,204):
                       raise RuntimeError(f"{method} {path} returned HTTP {reply.status}")
                   return json.loads(data) if data and method != "DELETE" else None
-              raise RuntimeError("Docker Hub rate limit")
+              raise RuntimeError("Docker Hub retry limit")
 
           def path(repo):
               if repo not in {"ai-sandbox-factory-"+role for role in roles}:
@@ -84,7 +87,7 @@ jobs:
                           if row["name"] in result[repo]:
                               raise ValueError("Duplicate tag")
                           result[repo][row["name"]] = row["digest"]
-                      if not response["next"]:
+                      if len(response["results"]) < 100 or not response["next"]:
                           break
                   else:
                       raise ValueError("Too many tags")
@@ -94,11 +97,16 @@ jobs:
           if __name__ == "__main__":
               protected, targets = plan(inventory())
               print("Verified the three stable releases and pending images",flush=True)
-              token = request("POST","auth/token",json.dumps({
+              credentials = json.dumps({
                   "identifier":os.environ.pop("DOCKERHUB_USERNAME"),
                   "secret":os.environ.pop("DOCKERHUB_TOKEN")
-              }))["access_token"]
+              })
+              refresh_at = 0
               for i,(repo,tag,digest) in enumerate(targets,1):
+                  if token is None or time.monotonic() >= refresh_at:
+                      token = None
+                      token = request("POST","auth/token",credentials)["access_token"]
+                      refresh_at = time.monotonic() + 300
                   endpoint = path(repo)+tag+"/"
                   if request("GET",endpoint)["digest"] != digest:
                       raise ValueError("Target changed")
