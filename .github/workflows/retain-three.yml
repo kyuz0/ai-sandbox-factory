@@ -1,0 +1,112 @@
+name: Retain the three latest Factory releases on Docker Hub
+on:
+  push:
+    branches: [codex/hub-retention-1222]
+permissions: {}
+jobs:
+  retain:
+    if: github.repository == 'kyuz0/ai-sandbox-factory' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - name: Check the exact published inventory and remove superseded tags
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import http.client
+          import json
+          import os
+          import re
+          import time
+
+          roles = "advisor aws connector controller-agy controller-claude controller-codex gateway inference native-common pi-common pi-stock ssh".split()
+          keep = {"release-v2026.12.22.135412", "release-v2026.12.21.211010", "release-v2026.12.21.185056"}
+          pending = {
+              "pi-stock": "candidate-3230d1c53768faf46e6e3563ca4b2481951fd180417b9142a677fc9409e383ae",
+              "pi-common": "candidate-10473fe51df99a50b638672d140c14e7fe2ec204de85f6afc10e7def27333be2",
+          }
+
+          def fingerprint(data):
+              return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+          def plan(inventory):
+              if fingerprint(inventory) != "3545291675e69ce70a22f43825efafbddd668a2c2e337bc614f1076e4688d7de":
+                  raise ValueError("Docker Hub inventory changed")
+              protected, targets = {}, []
+              for role in roles:
+                  repo = "ai-sandbox-factory-" + role
+                  protected[repo] = {}
+                  for tag, digest in inventory[repo].items():
+                      if tag in keep or tag == pending.get(role):
+                          protected[repo][tag] = digest
+                      elif re.fullmatch(r"release-v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+|candidate-[a-f0-9]{64}", tag):
+                          targets.append((repo,tag,digest))
+                      else:
+                          raise ValueError("Unexpected tag")
+              if len(targets) != 863 or fingerprint(protected) != "3b85d4e2893bcf9ecfeb4aed76b593f278a84bf49fbd68be4a97ffb2426d1350":
+                  raise ValueError("Preserved image set mismatch")
+              return protected,sorted(targets,key=lambda entry: (entry[1].startswith("release-"),entry[1]))
+
+          def request(method,path,body=None):
+              for _ in range(4):
+                  connection = http.client.HTTPSConnection("hub.docker.com",timeout=60)
+                  headers = {"Content-Type": "application/json"}
+                  if token:
+                      headers["Authorization"] = "Bearer " + token
+                  connection.request(method,"/v2/"+path,body=body,headers=headers)
+                  reply = connection.getresponse()
+                  data = reply.read()
+                  connection.close()
+                  if reply.status == 429:
+                      time.sleep(min(120,max(10,int(reply.getheader("Retry-After","60")))))
+                      continue
+                  if reply.status not in (200,202,204):
+                      raise RuntimeError(f"{method} {path} returned HTTP {reply.status}")
+                  return json.loads(data) if data and method != "DELETE" else None
+              raise RuntimeError("Docker Hub rate limit")
+
+          def path(repo):
+              if repo not in {"ai-sandbox-factory-"+role for role in roles}:
+                  raise ValueError("Unexpected repository")
+              return "repositories/kyuz0/"+repo+"/tags/"
+
+          def inventory():
+              result = {}
+              for role in roles:
+                  repo = "ai-sandbox-factory-" + role
+                  result[repo] = {}
+                  for page in range(1,5):
+                      response = request("GET",path(repo)+f"?page_size=100&page={page}")
+                      for row in response["results"]:
+                          if row["name"] in result[repo]:
+                              raise ValueError("Duplicate tag")
+                          result[repo][row["name"]] = row["digest"]
+                      if not response["next"]:
+                          break
+                  else:
+                      raise ValueError("Too many tags")
+              return result
+
+          token = None
+          if __name__ == "__main__":
+              protected, targets = plan(inventory())
+              print("Verified the three stable releases and pending images",flush=True)
+              token = request("POST","auth/token",json.dumps({
+                  "identifier":os.environ.pop("DOCKERHUB_USERNAME"),
+                  "secret":os.environ.pop("DOCKERHUB_TOKEN")
+              }))["access_token"]
+              for i,(repo,tag,digest) in enumerate(targets,1):
+                  endpoint = path(repo)+tag+"/"
+                  if request("GET",endpoint)["digest"] != digest:
+                      raise ValueError("Target changed")
+                  request("DELETE",endpoint)
+                  if i == 1 or i % 50 == 0:
+                      print("Removed",i,"tags",flush=True)
+                  time.sleep(0.5)
+              if inventory() != protected:
+                  raise ValueError("Recheck Docker Hub inventory")
+              print("Verified 36 release tags and two pending tags")
+          PY
