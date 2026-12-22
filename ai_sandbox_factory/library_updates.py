@@ -3,6 +3,7 @@ from collections import defaultdict
 import fcntl
 import json
 from pathlib import Path
+import tempfile
 import threading
 import time
 
@@ -44,7 +45,7 @@ def schedule(hours):
 
 LABELS = {
     'current': 'Up to date', 'available': 'Source update available', 'pinned': 'Pinned',
-    'missing': 'Branch or folder missing', 'unknown': 'Cannot compare. Fetch again to track this source.',
+    'missing': 'Branch or folder missing', 'unknown': 'Missing tracking data. Update this package to record its source revision.',
     'unavailable': 'Source unavailable', 'timeout': 'Source timed out', 'auth': 'Check Git sign-in',
     'unchecked': 'Not checked yet',
 }
@@ -195,7 +196,26 @@ def consumers(configs):
     return users
 
 
-def report(configs, *, auto=False, force=False):
+def update_entry(row, base):
+    """Update only the registration shown in the review, never its sandbox copies."""
+    key, kind = row['key'], row['kind']
+    expected = row['revision']
+    if kind != 'skill':
+        registry.update(kind, key, expected=expected, expected_root=base, expected_source=row['source'])
+        return
+    item = skill_library.entries(base).get(key)
+    if not item or skill_library.record_revision(item) != expected:
+        raise registry.RegistryChanged('This skill changed. Check the Library again.')
+    with tempfile.TemporaryDirectory() as directory:
+        candidates = skill_library.discover(item['source'], Path(directory) / 'source', item.get('ref'),
+                                           expected_source=item.get('repository'))
+        match = next((entry for entry in candidates if entry['id'] == key), None)
+        if not match or match.get('error') or match['name'] != item['name']:
+            raise ValueError('The skill was renamed, removed or failed validation. Review its source in Skills.')
+        skill_library.install([match], expected={key: expected}, expected_root=base)
+
+
+def report(configs, *, auto=False, force=False, actions=False):
     base = registry.root().resolve()
     cache = read_cache(base)
     hours = interval(base)
@@ -229,6 +249,10 @@ def report(configs, *, auto=False, force=False):
                 different.append(name)
         rows.append(dict(kind=kind, key=key, name=item['name'], sources=statuses, available=available,
                          installed=sorted(installed), different=sorted(different), protected=sorted(protected)))
+        if actions:
+            revision = (skill_library.record_revision(item) if kind == 'skill' else
+                        registry.registration_revision(kind, key, base=base, data={kind: {key: item}}))
+            rows[-1].update(revision=revision, source=item['source'], base=base)
     busy = checking(base)
     if not busy and (force or (auto and hours and expired)):
         busy = start(base, force)
