@@ -3,7 +3,7 @@
   "extensions": {
     "pi-local-model-manager": {
       "repository": "https://github.com/kyuz0/pi-local-model-manager.git",
-      "commit": "d9b0d1e62d9d7830c1e1e410c919c510b3eec347"
+      "commit": "0c1920fb77eeaecfb3bb09f1678b46e826040473"
     },
     "pi-advisor": {
       "repository": "https://github.com/kyuz0/pi-advisor.git",
