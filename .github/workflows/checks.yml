@@ -436,22 +436,12 @@ jobs:
           df -h "$factory_graphroot" /tmp
           df -i "$factory_graphroot" /tmp
       - name: Require prebuilt acquisition, pull cancellation, and profile recovery
-        id: images
         if: steps.verification.outputs.reused != 'true'
         shell: bash
         run: |
           args=(--recovery)
           if [[ -n "$CANDIDATE_INDEX_FILE" ]]; then args=(--candidate-index "$CANDIDATE_INDEX_FILE"); fi
           PYTHONPATH=tests:. python tests/prebuilt_images_integration.py --output /tmp/factory-prebuilt-check --profiles --interfaces --recipes "${args[@]}" 2>&1 | tee /tmp/factory-prebuilt-check.log
-      # Keep the editor build on the runner with the profile layers.
-      - name: Require immediate recovery from a failed profile commit
-        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
-        shell: bash
-        run: python tests/profile_commit_integration.py 2>&1 | tee /tmp/factory-prebuilt-check/profile-commit.log
-      - name: Preserve the open browser editor across updates and rollback
-        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
-        shell: bash
-        run: python tests/browser_editor_updates.py 2>&1 | tee /tmp/factory-prebuilt-check/editor-updates.log
       - name: Record runner storage
         if: always()
         run: |
@@ -554,10 +544,19 @@ jobs:
         if: steps.verification.outputs.reused != 'true'
         shell: bash
         run: python tests/sandbox_jobs_integration.py 2>&1 | tee /tmp/factory-lifecycle/jobs.log
+      # Both recovery tests use the same Codex and PostgreSQL images.
       - name: Restore saved service data
         if: steps.verification.outputs.reused != 'true'
         shell: bash
         run: python tests/service_data_integration.py 2>&1 | tee /tmp/factory-lifecycle/service-data.log
+      - name: Require immediate recovery from a failed profile commit
+        if: steps.verification.outputs.reused != 'true'
+        shell: bash
+        run: python tests/profile_commit_integration.py 2>&1 | tee /tmp/factory-lifecycle/profile-commit.log
+      - name: Preserve the open browser editor across updates and rollback
+        if: steps.verification.outputs.reused != 'true'
+        shell: bash
+        run: python tests/browser_editor_updates.py 2>&1 | tee /tmp/factory-lifecycle/editor-updates.log
       - name: Record runner storage
         if: always()
         run: |
