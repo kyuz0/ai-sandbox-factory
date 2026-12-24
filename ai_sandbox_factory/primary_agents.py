@@ -414,7 +414,7 @@ def login(config, state):
 def copy_host(config, state):
     from . import sandbox as core
     selected = agent(config)
-    if selected in ('pi', 'hermes'):
+    if selected in ('pi', 'hermes', 'opencode'):
         raise ValueError('Choose Codex, Claude or Antigravity to copy a host sign-in')
     if host_platform.is_mac() and selected == 'agy':
         raise ValueError('This host stores the Antigravity sign-in in its keychain. Choose Sign in instead.')

@@ -227,10 +227,13 @@ def complete_draft(value, args, *, staged_inputs=None, defaults=None, workspace_
     draft.setdefault('working_directory', '.')
     draft.setdefault('extra_folders', [])
     draft.setdefault('primary_agent', 'pi')
-    if draft['primary_agent'] == 'hermes':
+    if draft['primary_agent'] in ('hermes', 'opencode'):
         draft['primary_auth'] = 'login'
         draft['options']['browser'] = False
-        draft['options']['web_access'] = web_access.hermes_settings(draft['options']['web_access'])
+        if draft['primary_agent'] == 'hermes':
+            draft['options']['web_access'] = web_access.hermes_settings(draft['options']['web_access'])
+        else:
+            draft['options'].update(web_access=web_access.settings({'enabled': False}), voice_input=False)
         if draft.get('network') == 'allowlist' and draft.get('local_model_ports'):
             rules = sandbox.parse_rules(draft.get('allowlist') or '')
             for port in sandbox.local_model_ports(draft['local_model_ports']):

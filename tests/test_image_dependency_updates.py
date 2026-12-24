@@ -21,7 +21,7 @@ spec.loader.exec_module(updates)
 class DependencyUpdates(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        for name in (updates.AGENTS, 'ai_sandbox_factory/containers/dev/Dockerfile',
+        for name in (updates.AGENTS, 'ai_sandbox_factory/containers/opencode/Dockerfile', 'ai_sandbox_factory/containers/dev/Dockerfile',
                      'ai_sandbox_factory/sandbox.py', 'ai_sandbox_factory/browser_editor.py',
                      'ai_sandbox_factory/containers/primary/Dockerfile',
                      'ai_sandbox_factory/containers/aws-access/client/Dockerfile',
@@ -230,9 +230,33 @@ class DependencyUpdates(unittest.TestCase):
             return {'info': {'version': pinned('primary', r'mitmproxy==([0-9.]+)')}}
         if '/aws/aws-cli/' in url:
             return [{'name': self.next_aws_version()}]
+        if '/anomalyco/opencode/' in url:
+            return {'tag_name': 'v' + pinned('opencode', r'/download/v([^/]+)/'),
+                    'assets': [{'name': f'opencode-linux-{arch}.tar.gz',
+                                'digest': 'sha256:' + pinned('opencode', rf'arch={arch}; sha=([a-f0-9]+)')}
+                               for arch in ('x64', 'arm64')]}
         if '/sharkdp/fd/' in url:
             return {'tag_name': 'v' + pinned('dev', r'version=([0-9.]+); asset="fd-')}
         self.fail(f'Unexpected tool request: {url}')
+
+    def test_opencode_requires_both_archives_and_rejects_replaced_bytes(self):
+        edits = updates.Edits(self.root)
+        release = self.aws_release('/anomalyco/opencode/')
+        with patch.object(updates, 'request', return_value=release):
+            self.assertEqual(updates.opencode_release(edits), [])
+            release['assets'][0]['digest'] = 'sha256:' + 'b' * 64
+            with self.assertRaisesRegex(ValueError, 'digest changed'):
+                updates.opencode_release(edits)
+            release['tag_name'] = 'v999.1.0'
+            arm = release['assets'].pop()
+            with self.assertRaisesRegex(ValueError, 'arm64'):
+                updates.opencode_release(edits)
+            self.assertFalse(edits.files)
+            release['assets'].append(arm)
+            self.assertTrue(updates.opencode_release(edits))
+            recipe = edits.read('ai_sandbox_factory/containers/opencode/Dockerfile')
+            self.assertIn('arch=x64; sha=' + 'b' * 64, recipe)
+            self.assertIn('/download/v999.1.0/', recipe)
 
     def test_aws_tag_and_digest_advance_together_if_later_base_refresh_fails(self):
         name = 'ai_sandbox_factory/containers/aws-access/client/Dockerfile'

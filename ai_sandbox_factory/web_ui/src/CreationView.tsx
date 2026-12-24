@@ -222,7 +222,9 @@ export function CreationView({
 		setSectionEdits(edits.current);
 	}
 	function activeKeys() {
-		return ["pi", "hermes"].includes(String(snapshot.current.primary_agent))
+		return ["pi", "hermes", "opencode"].includes(
+			String(snapshot.current.primary_agent),
+		)
 			? privateKeys.current
 			: {};
 	}
@@ -899,7 +901,9 @@ export function CreationView({
 						},
 					],
 				},
-				...(values.primary_agent !== "pi" && values.primary_agent !== "hermes"
+				...(values.primary_agent !== "pi" &&
+				values.primary_agent !== "hermes" &&
+				values.primary_agent !== "opencode"
 					? [
 							{
 								id: "primary-sign-in",
@@ -1027,11 +1031,17 @@ export function CreationView({
 							[
 								values.primary_agent === "hermes"
 									? "Hermes Webapp"
-									: "Browser editor",
+									: values.primary_agent === "opencode"
+										? "OpenCode Web"
+										: "Browser editor",
 								"browser",
 							],
 							[
-								values.primary_agent === "hermes" ? "Hermes CLI" : "Terminal",
+								values.primary_agent === "hermes"
+									? "Hermes CLI"
+									: values.primary_agent === "opencode"
+										? "OpenCode CLI"
+										: "Terminal",
 								"pi",
 							],
 						]),
@@ -1041,7 +1051,8 @@ export function CreationView({
 							type: "checkbox",
 							value: values.open_editor ?? false,
 						},
-						...(values.primary_agent === "hermes"
+						...(values.primary_agent === "hermes" ||
+						values.primary_agent === "opencode"
 							? []
 							: [
 									{
@@ -1054,7 +1065,8 @@ export function CreationView({
 								]),
 					],
 				},
-				...(values.primary_agent === "hermes"
+				...(values.primary_agent === "hermes" ||
+				values.primary_agent === "opencode"
 					? []
 					: [
 							{
@@ -1073,7 +1085,9 @@ export function CreationView({
 								],
 							},
 						]),
-				...(values.primary_agent === "pi" || values.primary_agent === "hermes"
+				...(values.primary_agent === "pi" ||
+				values.primary_agent === "hermes" ||
+				values.primary_agent === "opencode"
 					? [
 							{
 								id: "models",
@@ -1082,7 +1096,9 @@ export function CreationView({
 									text(
 										"local_model_ports",
 										"Local model ports",
-										"Enter the ports your server uses, for example 8000 or 8000,8081. Leave blank to skip local models.",
+										values.primary_agent === "opencode"
+											? "Enter your local server ports (for example 8000) or add a provider. OpenCode needs a model to start a chat."
+											: "Enter the ports your server uses, for example 8000 or 8000,8081. Leave blank to skip local models.",
 									),
 								],
 							},
@@ -1166,6 +1182,7 @@ export function CreationView({
 					values.editor === "browser" && connection?.set_password && "Password",
 					values.editor === "browser" && connection?.tls && "HTTPS",
 					values.primary_agent !== "hermes" &&
+						values.primary_agent !== "opencode" &&
 						values.editor === "browser" &&
 						values.allow_uploads &&
 						"Uploads",

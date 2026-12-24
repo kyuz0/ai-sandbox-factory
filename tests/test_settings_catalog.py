@@ -35,7 +35,7 @@ class SharedCategories(unittest.TestCase):
             if agent == 'pi':
                 self.assertIs(actual, settings_catalog.CATEGORIES)
                 continue
-            if agent == 'hermes':
+            if agent in ('hermes', 'opencode'):
                 self.assertEqual(list(actual), ['models', 'editor-settings', 'folders', 'network-settings',
                                                 'system-prompt', 'connectors', 'resources'])
                 continue

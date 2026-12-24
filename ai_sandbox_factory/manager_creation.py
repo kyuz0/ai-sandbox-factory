@@ -252,7 +252,7 @@ def compile_draft(application, values, sections=(), entered=None, *, for_cleanup
     workspace, pending = creation_workspace.requested(values.get('workspace'), mkdir=values.get('mkdir', False))
     values['workspace'] = workspace
     source = values.get('source', '')
-    if primary_workspace.agent(values) == 'hermes':
+    if primary_workspace.agent(values) in ('hermes', 'opencode'):
         values['primary_auth'] = 'login'
     if values.get('primary_auth') == 'copy' and not primary_workspace.can_copy_sign_in(primary_workspace.agent(values)):
         raise ValueError('Choose a separate sign-in for this coding agent on this computer.')
@@ -327,9 +327,12 @@ def compile_draft(application, values, sections=(), entered=None, *, for_cleanup
         current = draft.get('system_prompt') if source else defaults.get('system_prompt')
         draft['system_prompt'] = prompt_controls.resolve({key: values[key] for key in prompt_controls.FIELDS if key in values}, current)
     draft['options'] = options(draft.get('options'))
-    if primary_workspace.agent(draft) == 'hermes':
+    if primary_workspace.agent(draft) in ('hermes', 'opencode'):
         draft['options']['browser'] = False
-        draft['options']['web_access'] = web_access.hermes_settings(draft['options']['web_access'])
+        if primary_workspace.agent(draft) == 'hermes':
+            draft['options']['web_access'] = web_access.hermes_settings(draft['options']['web_access'])
+        else:
+            draft['options'].update(web_access=web_access.settings({'enabled': False}), voice_input=False)
         draft['editor']['allow_uploads'] = False
         draft['primary_auth'] = 'login'
     else:
@@ -441,7 +444,7 @@ def review_groups(draft, profile):
         add(settings_catalog.categories(agent)['primary-sign-in'].label,
             [('Host sign-in', 'Copy the host sign-in into this sandbox’s private service' if draft.get('primary_auth') == 'copy' else 'Sign in separately')])
     add(settings_catalog.CATEGORIES['editor-settings'].label, [('Editor', editor_settings.modes(agent)[draft['editor']['mode']]),
-        *([] if agent == 'hermes' else [('Browser file uploads', 'On' if draft['editor']['allow_uploads'] else 'Off')])])
+        *([] if agent in ('hermes', 'opencode') else [('Browser file uploads', 'On' if draft['editor']['allow_uploads'] else 'Off')])])
     add(settings_catalog.CATEGORIES['folders'].label, [('Workspace', draft['workspace']),
         ('Starting folder', draft.get('working_directory', '.')),
         ('Additional folders', '\n'.join(f'{row["name"]}: {row["source"]} ({"read-only" if row.get("read_only", True) else "read and write"})' for row in draft.get('extra_folders', [])) or 'None')])
@@ -469,7 +472,8 @@ def review_groups(draft, profile):
     providers = draft.get('model_providers') or {}
     add(settings_catalog.CATEGORIES['models'].label, [('Local model ports', draft.get('local_model_ports') or 'None'),
         ('Provider plugins', ', '.join(providers if isinstance(providers, dict) else (row['name'] for row in providers)) or 'None'),
-        ('Voice input', 'On' if selected['voice_input'] else 'Off'), ('Speech model', selected['voice_input_model'] or 'Not selected')])
+        *([] if agent == 'opencode' else [('Voice input', 'On' if selected['voice_input'] else 'Off'),
+                                         ('Speech model', selected['voice_input_model'] or 'Not selected')])])
     add(settings_catalog.CATEGORIES['skills'].label, [('Additional skills', ', '.join(draft.get('library_skills', []) + [row['name'] for row in draft.get('extra_skills', []) if row['name'] not in draft.get('remove_skills', [])]) or 'None'),
         ('Skill source', draft.get('skill_repo') or 'None'), ('Skill subfolder', draft.get('skill_path') or 'Repository root'),
         ('Disabled skills', ', '.join(selected['disabled_skills']) or 'None')])
@@ -512,9 +516,12 @@ def review_groups(draft, profile):
         native_approvals['rows'] = [{'label':settings_catalog.CONTROL_LABELS['native_approval'], 'value':display(selected['native_approval'])}]
         available = {category.label for category in settings_catalog.categories(agent).values()}
         groups = [group for group in groups if group['label'] in available or group['label'] == 'Sandbox']
-    if agent == 'hermes':
+    if agent in ('hermes', 'opencode'):
         available = {category.label for category in settings_catalog.categories(agent).values()}
         groups = [group for group in groups if group['label'] in available or group['label'] == 'Sandbox']
+    if agent == 'opencode':
+        network_group['rows'] = [row for row in network_group['rows'] if row['label'] in ('Network', 'Additional destinations', 'Website categories')]
+    if agent == 'hermes':
         network_group['rows'].append({'label': 'Read pages through Exa', 'value': display(search['enabled'] and selected['hermes_read_pages'])})
     order = {category.label: index for index, category in enumerate(settings_catalog.categories(primary_workspace.agent(draft)).values())}
     return sorted(groups, key=lambda group: -1 if group['label'] == 'Sandbox' else order.get(group['label'], len(order)))

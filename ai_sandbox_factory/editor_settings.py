@@ -21,6 +21,8 @@ class EditorSaveUncertain(OSError):
 def modes(agent='pi'):
     if agent == 'pi':
         return MODES
+    if agent == 'opencode':
+        return {'browser': 'OpenCode Web', 'pi': 'OpenCode CLI'}
     if agent == 'hermes':
         return {'browser': 'Hermes Webapp', 'pi': 'Hermes CLI'}
     from .primary_workspace import AGENTS
@@ -29,7 +31,7 @@ def modes(agent='pi'):
 
 
 def default_for_agent(agent, engine='podman'):
-    return default_mode(engine) if agent in ('pi', 'hermes') else (
+    return default_mode(engine) if agent in ('pi', 'hermes', 'opencode') else (
         'browser' if agent in ('codex', 'claude', 'agy') and default_mode(engine) == 'browser' else 'pi')
 
 

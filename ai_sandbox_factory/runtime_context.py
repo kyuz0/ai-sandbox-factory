@@ -122,16 +122,35 @@ def snapshot(config, state):
     label = 'System prompt add-on' if primary_workspace.uses_inference(agent) else 'System prompt add-on for newly opened clients'
     values[label] = f'{custom["name"]} (revision {_digest(custom["text"])[:12]})' if custom else 'None'
     client_context = {}
-    if agent == 'hermes':
+    if agent in ('hermes', 'opencode'):
         from . import request_access
         from .sandbox_options import access_guidance
         capabilities = request_access.capabilities(config, state)
-        instructions = access_guidance(mode, request_capabilities=capabilities)
-        instructions.append('Use workspace_shell for shell commands and file operations. Read the project instructions.')
+        instructions = access_guidance(mode, request_capabilities=capabilities, update_notice=agent != 'opencode')
+        if agent == 'hermes':
+            instructions.append('Use workspace_shell for shell commands and file operations. Read the project instructions.')
         instructions.extend(request_access.guidance(config, state, request_capabilities=capabilities))
+        if agent == 'opencode':
+            instructions = [part.replace('sandbox_request', 'factory_sandbox_request') for part in instructions]
+            instructions.append(
+                'You are OpenCode inside a Factory sandbox. Use factory_sandbox_context to read the current '
+                '/opt/sandbox/context.md before diagnosing blocked access and after settings change. '
+                'An OpenCode permission, including Auto-accept, cannot grant Factory access. '
+                'A pending Factory request needs host approval in the Requests toolbar.')
+            if mode == 'allowlist':
+                instructions.append(
+                    'If websearch or webfetch fails, check the selected provider or page against the allowed '
+                    'destinations. Request only the missing host and port for this task. For Exa use mcp.exa.ai:443, '
+                    'Firecrawl mcp.firecrawl.dev:443, Parallel search.parallel.ai:443, Tavily api.tavily.com:443, '
+                    'TinyFish agent.tinyfish.ai:443 or Perplexity api.perplexity.ai:443. '
+                    'Fetching a result page needs that page’s own destination.')
         instructions.append(folders.guidance(config))
         instructions.extend(_profile_instructions(config, state))
         client_context['securityGuidance'] = '\n\n'.join(part for part in instructions if part)
+    if agent == 'opencode':
+        values['Tool permissions'] = 'OpenCode controls tool approvals. Factory reviews changes to sandbox access separately.'
+        values.pop('Browser', None)
+    elif agent == 'hermes':
         values['Inner command sandbox'] = _switch(selected['inner_sandbox'])
         values['Protect workspace credentials'] = _switch(selected['protect_credentials'])
         search = selected['web_access']
@@ -254,6 +273,7 @@ def reference_text(config, state, current):
                           json.dumps({name: categories.get(name, {}).get('domains', [])
                                       for name in selected['website_groups']}, indent=2), '```'])
     shell = 'bash_escalate' if pi and selected['inner_sandbox'] and selected['approval'] != 'off' else 'bash'
+    example_start = len(lines)
     lines.extend(['## Examples for this sandbox', '',
                   'Inspect the project with the shell or file tools:', '', '```sh', 'pwd', 'ls /workspace', '```', '',
                   ('If a Debian package is needed for the task, request its installation with sandbox_request.'
@@ -271,11 +291,14 @@ def reference_text(config, state, current):
     examples_for = tuple(name for name in available_requests
                          if name != request_contract.DESTINATIONS or current['network'] == 'allowlist')
     lines.extend(request_access.examples(examples_for))
+    if agent == 'opencode':
+        lines[example_start:] = [part.replace('sandbox_request', 'factory_sandbox_request')
+                                 for part in lines[example_start:]]
     if pi and request_contract.SEARCH in examples_for:
         lines.append('Pi Web Search requests use the sandbox’s configured provider; they cannot supply credentials '
                      'or configure a new provider. If setup is missing, ask the user to configure Web Search in Factory, '
                      'then review the request again. Existing chats keep their saved tool selection.')
-    if agent != 'hermes' and selected['browser']:
+    if agent not in ('opencode', 'hermes') and selected['browser']:
         launch = shell if not (pi and selected['inner_sandbox'] and selected['approval'] == 'off') else 'the editor terminal'
         lines.extend(['', f'To preview a web page, start a server through {launch}, then open '
                       'http://localhost:8000 with the browser tool:', '', '```sh',

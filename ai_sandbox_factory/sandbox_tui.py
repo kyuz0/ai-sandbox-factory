@@ -3067,7 +3067,7 @@ class NewSandbox(Screen):
                                  editor={'mode': editor_settings.default_for_agent(agent, draft['engine'])})
                     draft['options'] = options({'git_identity': draft['options']['git_identity'],
                                                 'website_groups': draft['options']['website_groups']})
-                if agent == 'hermes':
+                if agent in ('hermes', 'opencode'):
                     draft['primary_auth'] = 'login'
                     draft['options']['browser'] = False
                 draft.update({k: v for k, v in self.connector_draft.items() if k != 'git_identity'})
@@ -3524,7 +3524,8 @@ class SettingsForm(Screen):
             yield Static('Open Library… from the home screen to install provider plugins.',
                          id='provider-library-help', classes='setting-help')
             from .settings_catalog import VOICE_INPUT
-            yield from self.compose_voice_input(VOICE_INPUT, value, selected)
+            if self.primary != 'opencode':
+                yield from self.compose_voice_input(VOICE_INPUT, value, selected)
 
     def compose_voice_input(self, category, value, selected):
         from . import voice_input
@@ -3573,7 +3574,7 @@ class SettingsForm(Screen):
                     yield Checkbox('Search with Exa', value=selected['web_access']['enabled'], id='web-enabled')
                     yield Checkbox('Read pages through Exa', value=selected['hermes_read_pages'], id='hermes-read-pages')
                     yield Static('Exa receives your searches and any page URLs you ask it to read.', classes='setting-help')
-            else:
+            elif self.primary != 'opencode':
                 yield WebAccessForm(selected['web_access'], self.defaults_mode)
 
     def compose_network_fields(self, value, selected):
@@ -3770,7 +3771,7 @@ class SettingsForm(Screen):
             if self.setting in (None, 'network-settings'):
                 self.network_changed()
             return
-        if self.primary == 'hermes':
+        if self.primary in ('hermes', 'opencode'):
             for key, category in CATEGORIES.items():
                 if key not in agent_categories(self.primary):
                     for widget in self.query('#' + category.section):
@@ -3956,7 +3957,7 @@ class SettingsForm(Screen):
             self.query_one('#network-section', Collapsible).title = category.label + ' · ' + summary
             self.query_one('#network-rules-setting').display = mode == 'allowlist'
             return
-        search = self.query_one('#web-enabled', Checkbox).value
+        search = self.primary != 'opencode' and self.query_one('#web-enabled', Checkbox).value
         if self.primary == 'hermes':
             self.query_one('#hermes-read-pages').display = search
         category = CATEGORIES['network-settings']
@@ -4134,7 +4135,9 @@ class SettingsForm(Screen):
             from .repository_ui import GitIdentityFields
             selected['git_identity'] = self.query_one(GitIdentityFields).collect()
         key = {}
-        if self.primary == 'hermes':
+        if self.primary == 'opencode':
+            selected.update(web_access=web_access.settings({'enabled': False}), voice_input=False)
+        elif self.primary == 'hermes':
             selected['web_access'] = web_access.settings({'enabled': check('web-enabled')})
             selected['hermes_read_pages'] = check('hermes-read-pages')
         elif self.setting in (None, 'network-settings'):
@@ -4160,7 +4163,8 @@ class SettingsForm(Screen):
                         compaction_recall=self.query_one('#compaction-recall', Select).value,
                         **self.document_search)
         from .voice_input_ui import VoiceInputFields
-        selected.update(voice_input=check('voice-enabled'), **self.query_one(VoiceInputFields).collect())
+        if self.primary != 'opencode':
+            selected.update(voice_input=check('voice-enabled'), **self.query_one(VoiceInputFields).collect())
         selected['disabled_skills'] = [s for s in SKILLS if
             (s in PROFILE_SKILLS.get(self.profile_name, []) and not check('skill-' + s))
             or (s not in PROFILE_SKILLS.get(self.profile_name, []) and s in selected['disabled_skills'])]
@@ -4235,7 +4239,7 @@ class SettingsForm(Screen):
                 return ('reviewer', fields.selected) if fields.selected != previous['approval_model'] else ('none', {})
         if self.setting == 'network-settings':
             mode = self.query_one('#network', Select).value
-            if self.primary == 'hermes':
+            if self.primary in ('hermes', 'opencode'):
                 return None
             if mode == self.draft['network'] and (self.native or not self.query_one(WebAccessForm).has_changes(previous['web_access'])):
                 if mode == 'allowlist' and (self.primary not in WEB_SEARCH_OPTIONS or self.network_rules_changed()):

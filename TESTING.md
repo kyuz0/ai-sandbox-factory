@@ -76,6 +76,14 @@ requirements. Preserve an off-by-default check, reviewed enable/disable, retaine
 workspace/private-home data, unavailable-device rejection and failed-replacement
 recovery alongside successful hardware use.
 
+## OpenCode
+
+Run `python tests/browser_opencode.py --output /tmp/factory-opencode` with
+Playwright Chromium, tmux and the installed Factory command on PATH. Set
+`FACTORY_TEST_PRIVATE_INSTALL` to the wheel environment’s site-packages directory.
+The test creates a sandbox with a synthetic local model, approves a shell command
+and a Factory request in the browser, then verifies a CLI conversation after Stop.
+
 ## Release gates
 
 Use this order to catch setup and input failures before long builds. Keep receipts

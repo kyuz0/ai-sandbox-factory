@@ -115,6 +115,17 @@ class RequestAccess(unittest.TestCase):
         self.assertEqual(set(json.loads(manifest.read_text())), {'version', 'token'})
         self.assertNotIn(pending['token'], json.dumps(json.loads((request_access.directory(self.state) / 'availability.json').read_text())))
 
+    def test_opencode_registers_only_supported_requests_and_exports_the_same_schema(self):
+        config = {**self.config, 'primary_agent': 'opencode'}
+        with patch.object(sandbox, 'run', side_effect=self.engine), patch.object(request_access, 'ensure'), \
+             patch.object(request_access, 'control') as control:
+            request_access.prepare(config, self.state, self.mounted, None)
+        expected = [item for item in contract.INTENTS if item != contract.SEARCH]
+        self.assertEqual(control.call_args.args[2]['capabilities'], expected)
+        self.assertEqual(request_access.capabilities(config, self.state), tuple(expected))
+        schema = request_access.runtime(self.state, config) / 'request-schema.json'
+        self.assertEqual(json.loads(schema.read_text()), contract.tool_schema(expected))
+
     def test_existing_older_helper_keeps_its_capabilities_until_updated(self):
         older = [contract.DESTINATIONS, contract.SEARCH]
         for version, capabilities in ((contract.VERSION, older), (contract.REQUEST_VERSION, older),

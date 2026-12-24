@@ -49,7 +49,7 @@ def hint(config):
         destinations.append(f'{host["alias"]} connects to {host["hostname"]} as {host["user"]} on port {host["port"]}.')
     for row in config.get('ssh', {}).get('repositories', []):
         destinations.append(f'SSH repository reference: {row["url"]} through alias {row["alias"]}; the key’s server permissions apply.')
-    status_command = 'sandbox-ssh-status' if config.get('primary_agent', 'pi') in ('pi', 'hermes') else 'ssh-add -l'
+    status_command = 'sandbox-ssh-status' if config.get('primary_agent', 'pi') in ('pi', 'hermes', 'opencode') else 'ssh-add -l'
     ssh = Hint(
         'SSH & Git',
         f'Use ssh with a configured alias. The SSH companion holds the private key. Run {status_command} '

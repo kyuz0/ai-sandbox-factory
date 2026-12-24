@@ -51,7 +51,8 @@ class Maintenance(fixture.ManagerFixture, TestCase):
                 self.assertEqual(data['categories'], [{'id': key, 'label': item.label} for key, item in expected.items()])
                 areas = {row['id']: row['category'] for row in data['controls']}
                 populated = set(areas.values())
-                if agent == 'hermes':
+                if agent in ('hermes', 'opencode'):
+                    self.assertEqual(areas['editor'], 'editor-settings')
                     self.assertNotIn('sign_in', data)
                     self.assertEqual(areas['models'], 'models')
                     self.assertNotIn('approvals', areas)

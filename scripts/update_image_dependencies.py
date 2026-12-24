@@ -673,6 +673,30 @@ def bundled_installers(edits):
     return changes
 
 
+def opencode_release(edits):
+    name = 'ai_sandbox_factory/containers/opencode/Dockerfile'
+    recipe = edits.read(name)
+    old = stable(re.search(r'opencode/releases/download/v([^/]+)/', recipe)[1])
+    release = request('https://api.github.com/repos/anomalyco/opencode/releases/latest')
+    if release.get('draft') or release.get('prerelease'):
+        raise ValueError('Expected a stable OpenCode release.')
+    latest = stable(release['tag_name'].removeprefix('v'))
+    assets = {asset['name']: asset.get('digest') for asset in release['assets']}
+    for arch in ('x64', 'arm64'):
+        checksum = assets.get(f'opencode-linux-{arch}.tar.gz') or ''
+        if not re.fullmatch('sha256:[a-f0-9]{64}', checksum):
+            raise ValueError(f'OpenCode {latest}: missing publisher SHA-256 for {arch}')
+        recipe, count = re.subn(rf'(arch={arch}; sha=)[a-f0-9]{{64}}', r'\g<1>' + checksum[7:], recipe)
+        if count != 1:
+            raise ValueError(f'Expected one OpenCode checksum for {arch}')
+    if newer(latest, old):
+        edits.write(name, recipe.replace(f'/download/v{old}/', f'/download/v{latest}/'))
+        return [f'OpenCode: {old} → {latest}']
+    if latest == old and recipe != edits.read(name):
+        raise ValueError(f'OpenCode {old}: published archive digest changed')
+    return []
+
+
 def tools(edits):
     changes = []
     name = 'ai_sandbox_factory/containers/primary/Dockerfile'
@@ -714,6 +738,7 @@ def tools(edits):
             edits.replace(name, rf'({architecture}\) arch={binary}; sha=)[a-f0-9]+', r'\g<1>' + checksum.split(':')[1])
         edits.write(name, edits.read(name).replace(f'version={old}; asset="fd-', f'version={latest}; asset="fd-'))
         changes.append(f'fd: {old} → {latest}')
+    changes.extend(opencode_release(edits))
     changes.extend(bundled_installers(edits))
     return {'current': 'explicit tool versions', 'available': changes or 'unchanged',
             'changed': bool(changes), 'release_advisory': bool(changes)}

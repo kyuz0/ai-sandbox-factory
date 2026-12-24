@@ -33,7 +33,7 @@ making a new Git revision. The name used by `profile add team-dev ...` is its
 registration name in Factory and can differ from the manifest's `name`. Omit
 `services` for a profile with only the main agent sandbox.
 Declare supported coding agents with `agents`, using
-`pi`, `codex`, `claude` and/or `agy`. Without that list, an ordinary profile is
+`pi`, `hermes`, `opencode`, `codex`, `claude` and/or `agy`. Without that list, an ordinary profile is
 Pi-only. Declaring another agent does not translate Pi extensions or resources.
 
 For a low-risk Pi extension tool owned by the profile, `unreviewed_tools` may

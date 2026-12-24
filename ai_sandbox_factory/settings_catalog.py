@@ -65,7 +65,7 @@ def primary_categories(agent):
 
 
 def categories(agent='pi'):
-    if agent == 'hermes':
+    if agent in ('hermes', 'opencode'):
         return {key: CATEGORIES[key] for key in _CATALOG['hermes']}
     return CATEGORIES if agent == 'pi' else primary_categories(agent)
 

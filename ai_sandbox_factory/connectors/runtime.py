@@ -16,7 +16,7 @@ def worker_name(config, identifier):
 
 
 def client_socket(config, identifier):
-    directory = '/opt/pi-security/config' if config.get('primary_agent', 'pi') in ('pi', 'hermes') else '/run/primary-runtime'
+    directory = '/opt/pi-security/config' if config.get('primary_agent', 'pi') in ('pi', 'hermes', 'opencode') else '/run/primary-runtime'
     return f'{directory}/connectors/{identifier}/api.sock'
 
 
@@ -73,7 +73,7 @@ def _start(config, state, plugin, tag, old, token):
         return None
     if old:
         sandbox.run([engine, 'rm', old['Id']])
-    runtime = 'runtime-config' if config.get('primary_agent', 'pi') in ('pi', 'hermes') else 'primary-runtime'
+    runtime = 'runtime-config' if config.get('primary_agent', 'pi') in ('pi', 'hermes', 'opencode') else 'primary-runtime'
     sockets = Path(state) / runtime / 'connectors' / plugin.id
     sockets.mkdir(mode=0o755, parents=True, exist_ok=True)
     mount_mode = 'rw' if host_platform.is_mac() else 'rw,z'

@@ -121,7 +121,7 @@ def names(config, root):
 
 
 def runtime(state, config):
-    return Path(state) / ('runtime-config' if config.get('primary_agent', 'pi') in ('pi', 'hermes') else 'primary-runtime')
+    return Path(state) / ('runtime-config' if config.get('primary_agent', 'pi') in ('pi', 'hermes', 'opencode') else 'primary-runtime')
 
 
 def enrollment(config, state):
@@ -431,6 +431,9 @@ def _prepare(config, state, workspace, image):
             raise UnsupportedHelper('This container profile has no Factory request helper at /opt/cli-tools/request_client.py. '
                                     'For a built-in profile, review Container updates; for a custom profile, update its Factory base image.')
         raise UnsupportedHelper('The workspace request helper does not match a supported Factory schema. Review Container updates before enabling requests.')
+    if config.get('primary_agent') == 'opencode':
+        # The native websearch picker belongs to OpenCode, not Pi Web Search.
+        capabilities = [key for key in capabilities if key != contract.SEARCH]
     value = enrollment(config, state)
     if value is None:
         value = {'version': contract.VERSION, 'root': identity(config, state.parent), 'name': config['name'],
@@ -447,6 +450,8 @@ def _prepare(config, state, workspace, image):
                                      'capabilities': capabilities})
         value = {**value, 'capabilities': capabilities}
         manifest.parent.mkdir(mode=0o700, exist_ok=True)
+        if config.get('primary_agent') == 'opencode':
+            _write(manifest.with_name('request-schema.json'), contract.tool_schema(capabilities, request_version=version))
         _write(manifest, {'version': contract.VERSION, 'token': value['token']})
         _write(directory(state) / 'enrollment.json', {**value, 'committed': True})
     return ['-v', names(config, state.parent)[1] + ':' + MOUNT + ':ro']
