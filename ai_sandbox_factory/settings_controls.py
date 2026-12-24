@@ -6,7 +6,7 @@ shared settings, network and package operations, not in browser handlers.
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import voice_input, folders, image_sources, primary_workspace, profile_edit, profile_services, settings_catalog
+from . import voice_input, voice_output, folders, image_sources, primary_workspace, profile_edit, profile_services, settings_catalog
 from .sandbox_options import APPROVAL_MODES, options
 
 NATIVE_APPROVAL_LABELS = {'codex': 'Approve for me', 'claude': 'Auto', 'agy': 'Allow configured tools'}
@@ -42,6 +42,10 @@ class Field:
         elif self.key == 'extra_folders':
             value = folders.draft_rows([] if value is None else value)
         visibility = {'visible_when': {'voice_input_source': 'local' if self.key == 'voice_input_port' else 'custom'}} if self.key in ('voice_input_port', 'voice_input_url') else {}
+        if self.key == 'voice_input' and primary_workspace.agent(config) == 'hermes':
+            visibility = {'microphone_test': True}
+        if self.key == 'voice_output_port':
+            visibility = {'visible_when': {'voice_output_source': 'local'}}
         browsing = {'browse': {'within': config['workspace']}} if self.key == 'working_directory' and config.get('workspace') else {}
         rows = {'row_kind': 'folders', 'add_label': 'Add host folder', 'columns': [
             {'key': 'source', 'label': 'Folder on your computer', 'type': 'text', 'default': '', 'browse': {}},
@@ -110,6 +114,13 @@ def groups(config):
             Field('voice_input_port', 'Speech-to-text server port', 'text', True, depends='voice_input'),
             Field('voice_input_model', 'Speech-to-text model ID', 'text', True, depends='voice_input'),
             Field('voice_input_language', 'Language (optional)', 'text', True, depends='voice_input'),
+            *((
+                Field('voice_output', 'Enable voice output in Hermes', option=True),
+                Field('voice_output_source', 'Text-to-speech service', 'select', True, voice_output.SOURCES, depends='voice_output'),
+                Field('voice_output_port', 'Text-to-speech server port', 'text', True, depends='voice_output'),
+                Field('voice_output_model', 'Text-to-speech model ID', 'text', True, depends='voice_output'),
+                Field('voice_output_voice', 'Voice ID', 'text', True, depends='voice_output'),
+            ) if selected == 'hermes' else ()),
         ))
     else:
         result['web-search'] = (settings_catalog.WEB_SEARCH_LABEL, (
@@ -145,8 +156,12 @@ def describe(config, state, *, discover_gpus=True):
                              'state_field': 'voice_input', 'collapsed': True}]
         if primary_workspace.agent(config) == 'opencode':
             models['groups'] = models['groups'][:1]
+        if primary_workspace.agent(config) == 'hermes':
+            models['groups'].append({'id': 'voice-output', 'label': 'Voice output',
+                                     'state_field': 'voice_output', 'collapsed': True})
         for field in models['fields']:
-            field['group'] = 'local-models' if field['key'] == 'local_model_ports' else 'voice-input'
+            field['group'] = 'local-models' if field['key'] == 'local_model_ports' else (
+                'voice-output' if field['key'] in voice_output.DEFAULTS else 'voice-input')
         controls.insert(controls.index(models) + 1, provider_controls.describe(config))
         index = next(index for index,row in enumerate(controls) if row['id'] == 'approvals')
         if primary_workspace.agent(config) != 'opencode':

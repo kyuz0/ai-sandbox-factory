@@ -67,6 +67,17 @@ class CombinedSettings(unittest.TestCase):
                 self.assertEqual(plan['section_steps']['models'], ['configuration'])
         self.assertEqual((self.state / 'allowlist.txt').read_text(), 'old.example:443\n')
 
+    def test_hermes_voice_output_review_with_input_and_chat(self):
+        self.config.update(primary_agent='hermes', options={})
+        changes = {'voice_input':True, 'voice_input_model':'asr', 'voice_input_port':'8091',
+                   'voice_output':True, 'voice_output_model':'tts', 'voice_output_port':'8092',
+                   'voice_output_voice':'sample', 'local_model_ports':'8000'}
+        plan = settings_batch.compose(self.config, self.state, [self.prepare('models', changes)])
+        self.assertIn('Voice ID', str(settings_batch.grouped_review(plan['groups'])))
+        self.assertEqual(set(sandbox.parse_rules(plan['changes']['allowlist'])), {
+            ('old.example',443), ('local-model.internal',8000), ('local-model.internal',8091),
+            ('local-model.internal',8092)})
+
     def test_turning_off_ports_keeps_voice_and_existing_network_rules(self):
         self.config.update(local_model_ports='18080', model_providers=[{'name': 'local', 'settings': {}},
             {'name': 'fixture-plugin', 'settings': {'region': 'fixture-region'},

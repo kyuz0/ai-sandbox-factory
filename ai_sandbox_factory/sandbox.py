@@ -344,8 +344,7 @@ def needs_gateway(config):
 def local_gateway_rules(config):
     from . import voice_input
     ports = set(local_model_ports(config['local_model_ports'])) if config.get('local_model_ports') else set()
-    if speech := voice_input.port(config):
-        ports.add(speech)
+    ports.update(voice_input.ports(config))
     return [('local-model.internal', port) for port in sorted(ports)]
 
 
@@ -1702,7 +1701,7 @@ def prepare_options(config, state):
     })
     agent = primary_workspace.agent(config)
     if agent in ('hermes', 'opencode'):
-        from . import voice_input
+        from . import voice_input, voice_output
         endpoints = {}
         for name, route in inference.routes(config).items():
             prefix = route.get('basePath', '')
@@ -1719,6 +1718,9 @@ def prepare_options(config, state):
             'browser': selected['browser'],
         } if agent == 'opencode' else {
             'endpoints': endpoints,
+            'synthesis': voice_output.runtime(config),
+            'transcribe_wav': (selected['voice_input'] and selected['voice_input_source'] == 'local'
+                               and voice_input.qwen_asr(selected['voice_input_model'])),
             'speech': {'enabled': True, 'provider': 'openai',
                        'openai': {'base_url': voice_input.companion_endpoint(config),
                                   'api_key': 'not-needed', 'model': selected['voice_input_model'],

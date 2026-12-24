@@ -29,6 +29,7 @@ export interface RowColumn {
 	inferred_hosts?: Record<string, string>;
 }
 export interface Field {
+	microphone_test?: boolean;
 	key: string;
 	label: string;
 	type: string;

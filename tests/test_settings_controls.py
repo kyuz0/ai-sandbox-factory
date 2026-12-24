@@ -32,7 +32,7 @@ class Controls(unittest.TestCase):
 
     def test_every_setting_is_exposed_or_has_an_explicit_dedicated_flow(self):
         from ai_sandbox_factory.connectors.builtin import ADAPTERS
-        fields=[field for agent in ('pi','codex','claude','agy')
+        fields=[field for agent in ('pi','hermes','codex','claude','agy')
                 for _,group in controls.groups({**self.config,'primary_agent':agent}).values() for field in group]
         option_keys={field.key for field in fields if field.option}
         config_keys={field.key for field in fields if not field.option} - {'packages'}

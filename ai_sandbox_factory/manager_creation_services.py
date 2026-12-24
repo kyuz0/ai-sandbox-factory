@@ -1,7 +1,7 @@
 """Service choices compiled for a new sandbox before its private state exists."""
 from . import (advisor_credentials, browser_features, connector_controls, connectors, document_search_controls,
                host_platform, primary_workspace, repositories, sandbox_advisors, sandbox_ssh,
-               settings_controls, voice_input)
+               settings_controls, voice_input, voice_output)
 from .sandbox_options import options
 
 
@@ -67,6 +67,8 @@ def controls(draft, model_config, *, recipients=None):
         model_specs = settings_controls.groups(draft)['models'][1]
         result.append(_form('voice-input', 'models', 'Voice input',
                             [spec.describe(draft, None) for spec in model_specs if spec.key in voice_input.DEFAULTS]))
+        result.append(_form('voice-output', 'models', 'Voice output',
+                            [spec.describe(draft, None) for spec in model_specs if spec.key in voice_output.DEFAULTS]))
     if primary_workspace.agent(draft) != 'pi':
         return result
     selected = options(draft.get('options'))
@@ -92,7 +94,7 @@ def controls(draft, model_config, *, recipients=None):
 
 
 def owns(section):
-    return section in ('communications', 'advisors', 'voice-input', 'document-search', 'editor-connection', 'ssh-setup') or section.startswith(('connector:', 'repository-key:'))
+    return section in ('communications', 'advisors', 'voice-input', 'voice-output', 'document-search', 'editor-connection', 'ssh-setup') or section.startswith(('connector:', 'repository-key:'))
 
 
 def _token(intents, group, target, routing):
@@ -184,6 +186,10 @@ def apply_sections(draft, rows, model_config, intents, *, for_cleanup=False):
             settings.update(prepared['changes'].get('options', {}))
     if primary_workspace.uses_inference(primary_workspace.agent(draft)) and 'voice-input' in by_section:
         settings.update(voice_input.settings({**settings, **by_section['voice-input']}))
+    if primary_workspace.agent(draft) == 'hermes' and 'voice-output' in by_section:
+        settings.update(voice_output.settings({**settings, **by_section['voice-output']}))
+        if not for_cleanup:
+            voice_output.runtime({**draft, 'options': settings})
     draft['options'] = options(settings)
 
 

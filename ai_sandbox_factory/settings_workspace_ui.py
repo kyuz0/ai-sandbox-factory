@@ -10,6 +10,7 @@ from textual.screen import Screen
 from textual.widgets import Button, Footer, Header, Input, Label, OptionList, Select, Static, TextArea
 from rich.text import Text
 
+from .voice_input_ui import OutputDiscovery
 from . import browser_features, settings_batch, settings_controls, settings_draft, settings_jobs
 from .tui_widgets import (Bullet, Checkbox, Command, Details, Feedback, WrappingCollapsible,
                           active_ui_owner, live_event_control, live_ui_owner)
@@ -359,6 +360,10 @@ class SettingsWorkspace(Screen):
                     group['label'] + ' · ' + ('On' if values[group['state_field']] else 'Off'))
         for field in self.fields:
             field.conditional(values)
+        if 'voice_output' in values:
+            for discovery in self.query(OutputDiscovery):
+                discovery.display = bool(values['voice_output'])
+                discovery.refresh_target(values)
         if descriptor.get('action') not in ('discover-skills', 'profile-fork', 'profile-apply'):
             self.model.change(self.current, values)
             selected = self.model.values(self.current)
@@ -436,6 +441,15 @@ class SettingsWorkspace(Screen):
                 group.compose_add_child(field)
                 if group not in children:
                     children.append(group)
+        if 'voice-output' in containers:
+            def collect():
+                return {field.descriptor['key']:field.value() for field in self.fields}
+
+            def choose(key, value):
+                field = next(field for field in self.fields if field.descriptor['key'] == 'voice_output_' + key)
+                field.query_one('#field-value', Input).value = value
+
+            containers['voice-output'].compose_add_child(OutputDiscovery(collect, choose))
         if row.get('action') and row['action'] != 'import-skills':
             label = ('Find skills' if row['action'] == 'discover-skills' else
                      'Add profile changes to review' if identifier == 'profile' else 'Add to review')

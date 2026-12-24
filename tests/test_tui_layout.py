@@ -62,6 +62,41 @@ class TUILayoutTests(unittest.TestCase):
         await app.workers.wait_for_complete()
         await pilot.pause()
 
+    async def test_hermes_voice_output_settings(self):
+        from ai_sandbox_factory import voice_output
+        from textual.widgets import Checkbox, Select, Input
+        app = self.app()
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.ready(app, pilot)
+            draft = self.draft()
+            draft.update(primary_agent='hermes', subagents=False)
+            form = SettingsForm(draft)
+            await app.push_screen(form)
+            await pilot.pause()
+            form.query_one('#output-enabled', Checkbox).scroll_visible(animate=False)
+            form.query_one('#voice-output-section', Collapsible).collapsed = False
+            enabled = form.query_one('#output-enabled', Checkbox)
+            enabled.value = True
+            form.query_one('#output-port', Input).value = '8092'
+            await pilot.pause()
+            with patch.object(voice_output, 'discover', side_effect=[{'models':['synth']},{'models':['sample']}]):
+                for field, selected in [('model','synth'), ('voice','sample')]:
+                    button = form.query_one('#find-' + field)
+                    button.scroll_visible(animate=False)
+                    await pilot.pause()
+                    self.assertTrue(button.region.overlaps(form.region))
+                    button.focus()
+                    await pilot.press('enter')
+                    await self.ready(app, pilot)
+                    picker = form.query_one('#pick-' + field, Select)
+                    self.assertTrue(picker.display)
+                    picker.value = selected
+                    await pilot.pause()
+            saved = form.collect()[0]['options']
+            self.assertEqual((saved['voice_output_model'], saved['voice_output_voice']), ('synth','sample'))
+            self.assertTrue(saved['voice_output'])
+            self.assertFalse(saved['voice_input'])
+
     async def test_text_roles_distinguish_headings_labels_values_and_commands(self):
         from ai_sandbox_factory.sandbox_tui import AppliedProfile
         for mono in (False,True):

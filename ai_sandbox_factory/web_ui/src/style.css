@@ -813,6 +813,16 @@
 		grid-column: 1 / -1;
 	}
 }
+.voice-test {
+	display: grid;
+	gap: var(--space-control);
+	justify-items: start;
+	min-width: 0;
+}
+.voice-test audio,
+.voice-test meter {
+	max-width: 100%;
+}
 .voice-settings [data-field="voice_input_language"] > input {
 	max-width: 18ch;
 }

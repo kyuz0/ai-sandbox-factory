@@ -9,6 +9,8 @@ RUN set -eu; set -- /opt/hermes/tools/python-*/bin/python3; test "$#" = 1; test 
     ln -sfn "$1" /opt/hermes/.venv/bin/python; test -s /opt/hermes/apps/desktop/dist-webapp/index.html
 COPY --chmod=0644 factory/ /opt/hermes/plugins/factory/
 COPY --chmod=0644 terminal.mjs /opt/pi-security/hermes-terminal.mjs
+COPY --chmod=0755 transcribe.py /usr/local/bin/hermes-transcribe
+COPY --chmod=0755 wav.py /usr/local/bin/hermes-wav
 COPY --chmod=0755 launch.py /usr/local/bin/hermes
 ENV HERMES_MANAGED=1 HERMES_HOME=/home/node/.hermes HERMES_PYTHON=/opt/hermes/.venv/bin/python
 USER node

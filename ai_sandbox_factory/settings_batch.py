@@ -345,7 +345,7 @@ def grouped_review(groups, *, profile=None):
         elif identifier == 'skills':
             child['label'] = 'Selected skills'
         elif identifier == 'models':
-            child['label'] = 'Local models and voice input'
+            child['label'] = 'Local models and voice'
         categories[category]['children'].append(child)
     return result
 

@@ -7,7 +7,7 @@ import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {compileRoutes,createBroker} from '../ai_sandbox_factory/containers/inference/broker.mjs';
+import {compileRoutes,createBroker,isChatCandidate} from '../ai_sandbox_factory/containers/inference/broker.mjs';
 import {checkCredential,readCredentials,updateCredentials} from '../ai_sandbox_factory/containers/inference/credentials.mjs';
 
 const listen = server => new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
@@ -602,4 +602,45 @@ test('hosted transcription preserves the OpenRouter API prefix and rejects unsel
   assert.equal((await fetch(base+'/r/openrouter/api/v1/audio/transcriptions',{method:'POST',body:'synthetic audio'})).status,200);
   assert.equal(path,'/api/v1/audio/transcriptions');
   assert.equal((await fetch(base+'/r/unselected/api/v1/audio/transcriptions',{method:'POST',body:'synthetic audio'})).status,404);
+});
+
+test('speech output pins model, voice and formats, and forwards only the selected credential',async t=>{
+  const received=[];
+  const audio=Buffer.from([0,31,255,1,128]);
+  const upstream=http.createServer(async(req,res)=>{
+    const chunks=[];
+    for await(const part of req)chunks.push(part);
+    received.push([req.headers.authorization,JSON.parse(Buffer.concat(chunks))]);
+    res.writeHead(200,{'content-type':'audio/mpeg'});res.end(audio);
+  });
+  await listen(upstream);
+  const origin='http://127.0.0.1:'+upstream.address().port;
+  const speech={model:'example/voice',voice:'one'};
+  const routes=compileRoutes({openrouter:{origin,basePath:'/api/v1',auth:{type:'bearer'},
+    operations:[{method:'POST',path:'/api/v1/audio/speech',speech}]}},{allowHttpFixture:true});
+  const broker=createBroker(routes,()=>({key:secret,origin}));
+  await listen(broker);t.after(async()=>{await close(broker);await close(upstream);});
+  const url='http://127.0.0.1:'+broker.address().port+'/r/openrouter/api/v1/audio/speech';
+  const data={...speech,response_format:'mp3',input:'Example.'};
+  const post=body=>fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+  const ok=await post(data);
+  assert.equal(ok.status,200);assert.deepEqual(Buffer.from(await ok.arrayBuffer()),audio);
+  for(const change of [{model:'another'},{voice:'other'},{response_format:'wav'},{input:'a'.repeat(8193)},{extra:true}]){
+    const denied=await post({...data,...change});assert.equal(denied.status,400);
+  }
+  assert.equal((await post({...data,input:'a'.repeat(66000)})).status,413);
+  assert.deepEqual(received,[['Bearer '+secret,data]]);
+});
+
+test('local speech servers stay out of chat without hiding audio-capable chat',()=>{
+  const models=[
+    {id:'chat',architecture:{input_modalities:['text','audio'],output_modalities:['text']}},
+    {id:'chat-and-asr',capabilities:{chat:true,transcription:true}},
+    {id:'chat-mixed',architecture:{output_modalities:['text','audio']}},
+    {id:'legacy'},
+    {id:'qwen3-asr',architecture:{input_modalities:['text','audio'],output_modalities:['text']}},
+    {id:'speech',architecture:{output_modalities:['audio']}},
+    {id:'transcriber',capabilities:{transcription:true}}
+  ];
+  assert.deepEqual(models.filter(isChatCandidate).map(row=>row.id),['chat','chat-and-asr','chat-mixed','legacy']);
 });

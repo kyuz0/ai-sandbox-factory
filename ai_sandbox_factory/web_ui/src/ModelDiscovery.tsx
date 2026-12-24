@@ -12,7 +12,7 @@ export function ModelDiscovery({
 	onSelect,
 }: {
 	children: ReactNode;
-	kind: "speech" | "embedding";
+	kind: "speech" | "embedding" | "speech output" | "voice";
 	scopeKey: string;
 	selected: unknown;
 	disabled: boolean;
@@ -20,6 +20,8 @@ export function ModelDiscovery({
 	discover: () => Promise<{ models: string[] }>;
 	onSelect: (id: string) => void;
 }) {
+	const noun = kind === "voice" ? "voices" : "models";
+	const label = kind === "voice" ? "voices" : `${kind} models`;
 	const [error, setError, errorRef] = useActionError<HTMLParagraphElement>();
 	const [query, setQuery] = useState("");
 	const [page, setPage] = useState(0);
@@ -85,28 +87,32 @@ export function ModelDiscovery({
 					disabled={current?.busy || disabled}
 					onClick={() => void find()}
 				>
-					{current?.busy ? `Finding ${kind} models…` : `Find ${kind} models`}
+					{current?.busy ? `Finding ${label}…` : `Find ${label}`}
 				</button>
 			</div>
 			<p className="field-help">{help}</p>
 			{error ? (
-				<p role="alert" className="error" ref={errorRef} tabIndex={-1}>
-					{error} Your model ID is unchanged.
+				<p
+					role="alert"
+					className="error action-error"
+					ref={errorRef}
+					tabIndex={-1}
+				>
+					{error} Your {kind === "voice" ? "voice" : "model"} ID is unchanged.
 				</p>
 			) : null}
 			{current?.loaded && !current.models.length ? (
 				<p role="status">
-					No {kind} models found. Enter the model ID directly.
+					No {label} found. Enter the {kind === "voice" ? "voice" : "model"} ID
+					directly.
 				</p>
 			) : null}
 			{current?.models.length ? (
 				<fieldset className="model-choices">
-					<legend>
-						{kind === "speech" ? "Speech models" : "Embedding models"}
-					</legend>
+					<legend>{label[0].toUpperCase() + label.slice(1)}</legend>
 					{searchable ? (
 						<label className="field">
-							<span>Search {kind} models</span>
+							<span>Search {label}</span>
 							<input
 								type="search"
 								value={query}
@@ -131,15 +137,12 @@ export function ModelDiscovery({
 					{searchable ? (
 						<p className="field-help" role="status">
 							{matches.length
-								? `${start + 1}–${Math.min(start + pageSize, matches.length)} of ${matches.length} models`
-								: "No matching models. Try another search."}
+								? `${start + 1}–${Math.min(start + pageSize, matches.length)} of ${matches.length} ${noun}`
+								: `No matching ${noun}. Try another search.`}
 						</p>
 					) : null}
 					{pages > 1 ? (
-						<nav
-							className="collection-pages"
-							aria-label={`${kind} model pages`}
-						>
+						<nav className="collection-pages" aria-label={`${label} pages`}>
 							<button
 								type="button"
 								disabled={!index}

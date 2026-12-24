@@ -58,6 +58,23 @@ def main():
         'auxiliary': {'background_review': {'enabled': False}, 'title_generation': {'enabled': False}},
         'tools': {'tool_search': {'enabled': 'off'}},
     }
+    if runtime.get('transcribe_wav') and config['stt']['enabled']:
+        config['stt'] = {'enabled': True, 'provider': 'factoryasr', 'providers': {'factoryasr': {
+            'type': 'command', 'command': '/usr/local/bin/hermes-transcribe {input_path} {output_path}'}}}
+    if speech := runtime.get('synthesis'):
+        # Streaming and whole-message playback have separate provider selectors.
+        config['voice'] = {'client_direct': False}
+        config['tts'] = {
+            'provider': 'factorywav' if speech['local'] else 'openai',
+            'use_gateway': False,
+            'streaming': {'provider': 'openai'},
+            'openai': {'base_url': speech['base_url'], 'api_key': 'not-needed',
+                       'model': speech['model'], 'voice': speech['voice'], 'pcm_sample_rate': 24000},
+        }
+        if speech['local']:
+            config['tts']['providers'] = {'factorywav': {
+                'type': 'command', 'format': 'wav',
+                'command': '/usr/local/bin/hermes-wav {input_path} {output_path}'}}
     with tempfile.NamedTemporaryFile(mode='w', dir=managed, delete=False) as stream:
         json.dump(config, stream)
     os.replace(stream.name, managed / 'config.yaml')

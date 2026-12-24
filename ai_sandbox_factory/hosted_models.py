@@ -179,6 +179,9 @@ def remove(config, state, provider):
     from .sandbox_options import check_reviewer_provider
     check_reviewer_provider(config, provider)
     from . import voice_input
+    from . import voice_output
+    if provider == 'openrouter' and voice_output.hosted(config):
+        raise ValueError('Turn off Voice output or select a local speech server before removing OpenRouter.')
     if voice_input.provider(config) == provider:
         raise ValueError('Voice input uses this provider. Choose a different speech service or turn off Voice input before removing it.')
     if inference.embedding_provider(config) == provider:

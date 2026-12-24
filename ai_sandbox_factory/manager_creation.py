@@ -294,8 +294,8 @@ def compile_draft(application, values, sections=(), entered=None, *, for_cleanup
             from . import voice_input
             initial['local_model_ports'] = values.get('local_model_ports') or None
             ports = sandbox.local_model_ports(initial['local_model_ports']) if initial['local_model_ports'] else []
-            if speech_port := voice_input.port({'options': defaults['options']}):
-                ports = list(dict.fromkeys([*ports, speech_port]))
+            speech = voice_input.ports({**initial, 'options': defaults['options']})
+            ports = list(dict.fromkeys([*ports, *sorted(speech)]))
             initial['allowlist'] = '\n'.join(f'local-model.internal:{port}' for port in ports) if initial.get('network', defaults['network']) != 'unrestricted' else ''
         draft = cli_lifecycle.complete_draft(initial,
             SimpleNamespace(name=name, start=True, open=False, use_defaults=True, secrets_stdin=False), defaults=defaults,
@@ -474,7 +474,12 @@ def review_groups(draft, profile):
     add(settings_catalog.CATEGORIES['models'].label, [('Local model ports', draft.get('local_model_ports') or 'None'),
         ('Provider plugins', ', '.join(providers if isinstance(providers, dict) else (row['name'] for row in providers)) or 'None'),
         *([] if agent == 'opencode' else [('Voice input', 'On' if selected['voice_input'] else 'Off'),
-                                         ('Speech model', selected['voice_input_model'] or 'Not selected')])])
+                                         ('Speech model', selected['voice_input_model'] or 'Not selected')]),
+        *([('Voice output', 'On' if selected['voice_output'] else 'Off'),
+           *([('Text-to-speech service', 'OpenRouter' if selected['voice_output_source'] == 'openrouter'
+               else 'Local port ' + selected['voice_output_port']),
+              ('Text-to-speech model', selected['voice_output_model']), ('Voice', selected['voice_output_voice'])]
+             if selected['voice_output'] else [])] if agent == 'hermes' else [])])
     add(settings_catalog.CATEGORIES['skills'].label, [('Additional skills', ', '.join(draft.get('library_skills', []) + [row['name'] for row in draft.get('extra_skills', []) if row['name'] not in draft.get('remove_skills', [])]) or 'None'),
         ('Skill source', draft.get('skill_repo') or 'None'), ('Skill subfolder', draft.get('skill_path') or 'Repository root'),
         ('Disabled skills', ', '.join(selected['disabled_skills']) or 'None')])

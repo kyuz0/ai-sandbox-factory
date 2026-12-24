@@ -1,4 +1,4 @@
-"""Test microphone input in a new Hermes Webapp from an installed Factory wheel."""
+"""Test microphone input and reply playback in a new Hermes Webapp from an installed Factory wheel."""
 import argparse
 from contextlib import contextmanager, ExitStack
 from email.parser import BytesParser
@@ -10,18 +10,19 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
-from threading import Thread
+from threading import Event, Thread
 from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
 
 from local_model_keys import model_server
-from manager_geometry import assert_action_groups, assert_field_spacing, assert_page_width, settle_disclosures
+from manager_geometry import (assert_action_error_revealed, assert_action_groups, assert_field_spacing,
+                              assert_page_width, settle_disclosures)
 
 
 @contextmanager
 def speech_service():
-    uploads = []
+    uploads, replies, played = [], [], Event()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -36,18 +37,35 @@ def speech_service():
             self.wfile.write(data)
 
         def do_GET(self):
-            if self.path != '/v1/models' or self.headers.get('Authorization'):
+            if self.headers.get('Authorization'):
                 return self.send_error(400)
-            self.reply({'data': [{'id': 'fixture-asr', 'capabilities': {'transcription': True}}]})
+            if self.path == '/props':
+                return self.reply({'voices': [f'voice-{i}' for i in range(12)]})
+            if self.path != '/v1/models':
+                return self.send_error(404)
+            self.reply({'data': [{'id': 'qwen3-asr-fixture', 'capabilities': {'transcription': True}},
+                                 {'id': 'fixture-tts', 'architecture': {'output_modalities': ['audio']}}]})
 
         def do_POST(self):
             size = int(self.headers.get('Content-Length', 0))
+            if self.path == '/v1/audio/speech' and not self.headers.get('Authorization') and 0 < size < 65536:
+                replies.append(json.loads(self.rfile.read(size)))
+                data = bytes(4800)  # Silent PCM fixture
+                self.send_response(200)
+                self.send_header('Content-Type', 'audio/pcm')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                played.set()
+                return
             if self.path != '/v1/audio/transcriptions' or self.headers.get('Authorization') or not 0 < size < 10_000_000:
                 return self.send_error(400)
             header = f"Content-Type: {self.headers['Content-Type']}\r\n\r\n".encode()
             form = BytesParser(policy=default).parsebytes(header + self.rfile.read(size))
             fields = {part.get_param('name', header='content-disposition'): part.get_payload(decode=True)
                       for part in form.iter_parts()}
+            if fields.get('file', b'')[:4] != b'RIFF' or fields['file'][8:12] != b'WAVE':
+                return self.send_error(400)
             uploads.append((fields.get('model'), fields.get('language'), len(fields.get('file', b''))))
             self.reply({'text': 'Synthetic voice draft'})
 
@@ -55,7 +73,7 @@ def speech_service():
         thread = Thread(target=service.serve_forever)
         thread.start()
         try:
-            yield service.server_port, uploads
+            yield service.server_port, uploads, replies, played
         finally:
             service.shutdown()
             thread.join()
@@ -78,7 +96,7 @@ def check(cli, output):
 
     with ExitStack() as stack:
         chat = stack.enter_context(model_server('fixture-chat', None))
-        port, uploads = stack.enter_context(speech_service())
+        port, uploads, replies, played = stack.enter_context(speech_service())
         pw = stack.enter_context(sync_playwright())
         browser = pw.chromium.launch(args=['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'])
         stack.callback(browser.close)
@@ -96,8 +114,34 @@ def check(cli, output):
         page.get_by_role('switch', name='Enable voice input in Hermes').check()
         page.get_by_label('Speech-to-text server port', exact=True).fill(str(port))
         page.get_by_role('button', name='Find speech models').click()
-        page.get_by_role('radio', name='fixture-asr').check()
+        page.get_by_role('radio', name='qwen3-asr-fixture').check()
         page.get_by_label('Language (optional)', exact=True).fill('en')
+        page.get_by_role('button', name='Test microphone').press('Enter')
+        expect(page.get_by_role('meter', name='Microphone level')).to_be_visible()
+        page.get_by_role('button', name='Stop microphone test').click()
+        page.get_by_role('switch', name='Enable voice output in Hermes').check()
+        speech_port = page.get_by_label('Text-to-speech server port', exact=True)
+        speech_port.fill(str(port))
+        find = page.get_by_role('button', name='Find speech output models')
+        find.press('Enter')
+        page.get_by_role('radio', name='fixture-tts', exact=True).check()
+        page.get_by_role('button', name='Find voices').click()
+        search = page.get_by_role('searchbox', name='Search voices')
+        search.fill('voice-9')
+        page.get_by_role('radio', name='voice-9', exact=True).check()
+        search.fill('voice-1')
+        expect(page.get_by_label('Voice ID', exact=True)).to_have_value('voice-9')
+        speech_port.fill('65536')
+        for width in (390, 834, 1440):
+            page.set_viewport_size({'width': width, 'height': 900})
+            settle_disclosures(page)
+            for _ in range(2):
+                find.press('Enter')
+                assert_action_error_revealed(page, page.get_by_text(re.compile('Your model ID is unchanged')))
+        expect(page.get_by_label('Text-to-speech model ID', exact=True)).to_have_value('fixture-tts')
+        speech_port.fill(str(port))
+        page.get_by_role('button', name='Find voices').click()
+        expect(page.get_by_role('radio', name='voice-1', exact=True)).to_be_visible()
         page.locator('details[data-category-id="editor-settings"] > summary').press('Enter')
         expect(page.get_by_label('Open with', exact=True)).to_have_value('browser')
         expect(page.get_by_text('Hermes Webapp', exact=True).first).to_be_attached()
@@ -111,7 +155,7 @@ def check(cli, output):
             page.evaluate('() => { window.scrollTo(0, document.documentElement.scrollHeight); }')
             page.screenshot(path=output / f'hermes-setup-{width}.png', full_page=True)
         page.get_by_role('button', name='Review sandbox', exact=True).click()
-        expect(page.get_by_text('fixture-asr', exact=True).first).to_be_visible()
+        expect(page.get_by_text('qwen3-asr-fixture', exact=True).first).to_be_visible()
         with page.expect_response(lambda response: response.url.endswith('/api/creation/apply')) as response:
             page.get_by_role('button', name='Create and start sandbox').click()
         assert response.value.ok
@@ -134,7 +178,7 @@ def check(cli, output):
         editor.wait_for_timeout(2000)  # Record two seconds of Chromium's synthetic audio.
         stop.click()
         expect(app.locator('textarea').first).to_have_value('Synthetic voice draft', timeout=30000)
-        assert len(uploads) == 1 and uploads[0][:2] == (b'fixture-asr', b'en') and uploads[0][2] > 1000, uploads
+        assert len(uploads) == 1 and uploads[0][:2] == (b'qwen3-asr-fixture', b'en') and uploads[0][2] > 1000, uploads
         draft = app.locator('[contenteditable=true]:visible').first
         draft.press('End')
         draft.press_sequentially(' edited')
@@ -145,6 +189,13 @@ def check(cli, output):
         expect(app.get_by_text('LOCAL_MODEL_KEY_OK_fixture-chat', exact=True).first).to_be_visible(timeout=90000)
         assert [key for path, key in chat.requests if path == '/v1/chat/completions'] == [None]
         editor.screenshot(path=output / 'hermes-sent.png')
+        assert not replies
+        app.get_by_text('LOCAL_MODEL_KEY_OK_fixture-chat', exact=True).first.hover()
+        app.get_by_role('button', name='Read aloud', exact=True).first.click()
+        assert played.wait(30), 'Read aloud did not reach the selected service.'
+        assert len(replies) == 1
+        assert replies[0]['model'] == 'fixture-tts' and replies[0]['voice'] == 'voice-9'
+        assert replies[0]['response_format'] == 'pcm' and 'fixture-chat' in replies[0]['input']
         editor.close()
         saved = json.loads((state / name / 'config.json').read_text())
         assert saved['name'] == name and Path(saved['workspace']).resolve() == workspace.resolve()

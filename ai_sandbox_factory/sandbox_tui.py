@@ -3538,6 +3538,18 @@ class SettingsForm(Screen):
             yield Checkbox('Enable voice input in Hermes' if self.primary == 'hermes' else 'Enable voice input in FrostPi', value=selected['voice_input'], id='voice-enabled')
             from .voice_input_ui import VoiceInputFields
             yield VoiceInputFields(selected)
+        if self.primary == 'hermes':
+            from .voice_input_ui import VoiceOutputFields
+            with Collapsible(title='Voice output · ' + ('On' if selected['voice_output'] else 'Off'),
+                             collapsed=True, id='voice-output-section', classes='spaced-form-fields'):
+                yield Checkbox('Enable voice output in Hermes', value=selected['voice_output'], id='output-enabled')
+                yield VoiceOutputFields(selected)
+
+    @on(Checkbox.Changed, '#output-enabled')
+    def voice_output_changed(self, event):
+        if live_event_control(self, event.checkbox) and event.value == event.checkbox.value:
+            self.query_one('#voice-output-section', Collapsible).title = 'Voice output · ' + ('On' if event.value else 'Off')
+            self.query_one('#output-fields').display = event.value
 
     @on(Checkbox.Changed, '#voice-enabled')
     def voice_input_changed(self, event):
@@ -4173,6 +4185,9 @@ class SettingsForm(Screen):
         from .voice_input_ui import VoiceInputFields
         if self.primary != 'opencode':
             selected.update(voice_input=check('voice-enabled'), **self.query_one(VoiceInputFields).collect())
+        if self.primary == 'hermes':
+            from .voice_input_ui import VoiceOutputFields
+            selected.update(voice_output=check('output-enabled'), **self.query_one(VoiceOutputFields).collect())
         selected['disabled_skills'] = [s for s in SKILLS if
             (s in PROFILE_SKILLS.get(self.profile_name, []) and not check('skill-' + s))
             or (s not in PROFILE_SKILLS.get(self.profile_name, []) and s in selected['disabled_skills'])]
@@ -4198,7 +4213,7 @@ class SettingsForm(Screen):
         # Local model ports are controlled by their labelled field; other rules stay intact.
         rules = [r for r in self.network_rules(draft['allowlist']) if r[0] != 'local-model.internal']
         from . import voice_input
-        if port := voice_input.port({'options': selected}):
+        for port in sorted(voice_input.ports({'options': selected, 'primary_agent': self.primary})):
             rules.append(('local-model.internal', port))
         if draft['local_model_ports']:
             rules += [('local-model.internal', p) for p in sandbox.local_model_ports(draft['local_model_ports'])]
