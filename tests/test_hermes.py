@@ -45,6 +45,50 @@ class HermesClient(unittest.TestCase):
                 model['thinkingLevelMap'] = levels
                 self.assertEqual(voice_chat(selected, providers), {})
 
+    def test_mobile_review_and_copy(self):
+        from ai_sandbox_factory import editor_settings
+        config = {'primary_agent': 'hermes', 'engine': 'podman'}
+        with tempfile.TemporaryDirectory() as root:
+            state = Path(root)
+            values = {'hermes_mobile': True, 'hermes_mobile_port': '9121', 'mode': 'pi'}
+            plan = editor_controls.prepare(config, state, values)
+            target = editor_controls.candidate(state, plan['editor'])
+            self.assertEqual(target, {**editor_settings.DEFAULTS, **values})
+            editor_settings.save(state, target, record_edit=False)
+            self.assertFalse(editor_settings.copy_choice(target)['hermes_mobile'])
+            self.assertIsNone(editor_controls.prepare(config, state, values)['editor'])
+            for bad in (False, 1, '0', '-1', '1023', '65536', '1e4', '9120/'):
+                with self.assertRaises(ValueError):
+                    editor_settings.validate({**target, 'hermes_mobile_port': bad})
+            for other in ({'engine': 'docker'}, {'primary_agent': 'pi'}, {'primary_agent': 'opencode'}):
+                with self.assertRaises(ValueError):
+                    editor_controls.prepare({**config, **other}, state, values)
+
+    def test_mobile_accepts_only_registered_https_origin(self):
+        relay = browser_editor.HermesMobileRelay('b' * 64, 50001, 'host.example.test')
+        head = (b'GET /api/sessions HTTP/1.1\r\nHost: host.example.test\r\nOrigin: https://host.example.test\r\n'
+                b'X-Forwarded-Host: forged.test\r\nX-Forwarded-Proto: http\r\nX-Forwarded-For: 127.0.0.1\r\n'
+                b'Tailscale-User-Login: private\r\nAuthorization: Bearer synthetic\r\n\r\n')
+        self.assertEqual(relay.validate(head)['host'], 'host.example.test')
+        clean = relay.request_head(head)
+        self.assertIn(b'X-Forwarded-Proto: https\r\n', clean)
+        self.assertIn(b'Authorization: Bearer synthetic', clean)
+        for missing in (b'private', b'forged', b'127.0.0.1'):
+            self.assertNotIn(missing, clean)
+        for bad in (head.replace(b'Host: host', b'Host: other'), head.replace(b'https:', b'http:'),
+                    head.replace(b'Origin:', b'Host:'), head.replace(b'Origin:', b'Forwarded:'),
+                    head.replace(b'Origin:', b'Transfer-Encoding:')):
+            with self.assertRaises(ValueError):
+                relay.validate(bad)
+        callback = (b'GET /auth/callback?code=example HTTP/1.1\r\nHost: host.example.test\r\n'
+                    b'Sec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\n\r\n')
+        relay.validate(callback)
+        with self.assertRaises(ValueError):
+            relay.validate(callback.replace(b'/auth/callback', b'/api/sessions'))
+        for invalid in ('http://example.test', '127.0.0.1', 'host.test/path', 'host.test@other.test', 'host.test:99999'):
+            with self.assertRaises(ValueError):
+                browser_editor.HermesMobileRelay('b' * 64, 50001, invalid)
+
     def test_editor_choices_match_supported_connection(self):
         with tempfile.TemporaryDirectory() as root:
             config, state = {'primary_agent': 'hermes'}, Path(root)

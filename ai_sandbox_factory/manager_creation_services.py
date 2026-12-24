@@ -1,5 +1,5 @@
 """Service choices compiled for a new sandbox before its private state exists."""
-from . import (advisor_credentials, browser_features, connector_controls, connectors, document_search_controls,
+from . import (advisor_credentials, browser_features, connector_controls, connectors, document_search_controls, editor_controls, editor_settings,
                host_platform, primary_workspace, repositories, sandbox_advisors, sandbox_ssh,
                settings_controls, voice_input, voice_output)
 from .sandbox_options import options
@@ -36,6 +36,9 @@ def controls(draft, model_config, *, recipients=None):
             field('tls', 'Use an HTTPS certificate and key', 'checkbox', False),
             _private('certificate', 'Certificate file on this computer', 'tls'),
             _private('private_key', 'Private key file on this computer', 'tls')]))
+    if primary_workspace.agent(draft) == 'hermes' and draft.get('engine') == 'podman':
+        result.append(_form('hermes-mobile', 'editor-settings', 'Hermes Mobile',
+                            editor_controls.mobile_fields(draft.get('editor', {}))))
     plugins, errors = catalogue(draft)
     children = []
     for name, plugin in plugins.items():
@@ -94,7 +97,7 @@ def controls(draft, model_config, *, recipients=None):
 
 
 def owns(section):
-    return section in ('communications', 'advisors', 'voice-input', 'voice-output', 'document-search', 'editor-connection', 'ssh-setup') or section.startswith(('connector:', 'repository-key:'))
+    return section in ('communications', 'advisors', 'voice-input', 'voice-output', 'document-search', 'editor-connection', 'hermes-mobile', 'ssh-setup') or section.startswith(('connector:', 'repository-key:'))
 
 
 def _token(intents, group, target, routing):
@@ -141,6 +144,14 @@ def apply_sections(draft, rows, model_config, intents, *, for_cleanup=False):
     for identifier, row in repositories.public_connections(draft).items():
         if by_section.get('repository-key:' + identifier, {}).get('set_token'):
             _token(intents, 'repository_tokens', identifier, row)
+    if 'hermes-mobile' in by_section:
+        mobile = by_section['hermes-mobile']
+        if mobile.keys() - editor_controls.MOBILE or primary_workspace.agent(draft) != 'hermes':
+            raise ValueError('Review the Hermes Mobile settings.')
+        if not mobile.get('hermes_mobile'):
+            mobile = {'hermes_mobile': mobile.get('hermes_mobile', False)}
+        draft['editor'] = editor_settings.validate({**draft['editor'], **mobile})
+        editor_settings.check_mobile(draft, draft['editor'])
     if draft.get('editor', {}).get('mode', 'browser') == 'browser' and 'editor-connection' in by_section:
         values = by_section['editor-connection']
         try:

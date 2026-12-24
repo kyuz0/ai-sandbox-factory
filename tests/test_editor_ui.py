@@ -40,6 +40,43 @@ class EditorUI(unittest.IsolatedAsyncioTestCase):
         await self.app.workers.wait_for_complete()
         await pilot.pause()
 
+    async def test_mobile_stays_with_hermes_when_switching_clients(self):
+        (self.state / 'config.json').write_text(json.dumps({'primary_agent': 'hermes', 'engine': 'podman'}))
+        for size in ((80, 24), (120, 40)):
+            self.app = Cockpit(self.root, FakeService([]))
+            async with self.app.run_test(size=size) as pilot:
+                await self.ready(pilot)
+                await self.app.push_screen(EditorScreen('demo'))
+                await pilot.pause()
+                screen = self.app.screen
+                fields = screen.query_one(EditorFields)
+                mobile = fields.query_one('#editor-mobile', Collapsible)
+                self.assertTrue(mobile.collapsed)
+                mobile.collapsed = False
+                await settle_scroll(pilot, mobile, screen.query_one('.form'))
+                enabled = fields.query_one('#editor-mobile-enabled', Checkbox)
+                self.assertFalse(enabled.value)
+                enabled.focus()
+                await pilot.press('space')
+                port = fields.query_one('#editor-mobile-port', Input)
+                await settle_scroll(pilot, mobile, screen.query_one('.form'))
+                self.assertEqual(port.value, '9120')
+                port.value = '9121'
+                fields.query_one('#editor-mode', Select).value = 'pi'
+                await pilot.pause()
+                port.scroll_visible(animate=False, immediate=True)
+                await pilot.pause()
+                self.assertTrue(port.region.height and port.region.right <= mobile.content_region.right)
+                self.assertLess(port.region.bottom, screen.query_one('.wizard-actions').region.y)
+                mobile.collapsed = True
+                self.assertTrue(fields.collect()['hermes_mobile'])
+                self.assertEqual(fields.collect()['hermes_mobile_port'], '9121')
+                self.assertEqual(fields.collect()['mode'], 'pi')
+                port.value = '99999'
+                enabled.value = False
+                self.assertFalse(fields.collect()['hermes_mobile'])
+                self.assertEqual(fields.collect()['hermes_mobile_port'], '9120')
+
     async def test_default_connection_password_and_layout(self):
         for size in ((80, 24), (120, 40)):
             self.app = Cockpit(self.root, FakeService([]))

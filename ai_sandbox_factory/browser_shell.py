@@ -334,6 +334,8 @@ class Shell:
                 raise ValueError('The editor restarted. Reopen the sandbox.')
             if target == '/opencode-launch':
                 return {'url': await asyncio.to_thread(browser_editor.opencode_launch, self.state, editor)}
+            if editor.get('hermes_sign_in'):
+                return {'sign_in': editor['hermes_sign_in']}
             return {'url': await asyncio.to_thread(browser_editor.hermes_launch, editor)}
         if target == '/voice-models':
             from . import voice_input

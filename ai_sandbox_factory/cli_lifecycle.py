@@ -458,6 +458,10 @@ def from_arguments(args, *, opened=None):
     draft['engine'] = sandbox.choose_engine(engine or draft['engine'], quiet=True)
     if 'editor' not in value and not args.use_defaults:
         draft['editor']['mode'] = editor_settings.default_for_agent(primary_workspace.agent(draft), draft['engine'])
+    if getattr(args, 'hermes_mobile_port', None) is not None:
+        draft['editor'] = editor_settings.validate({**draft['editor'], 'hermes_mobile': True,
+                                                    'hermes_mobile_port': args.hermes_mobile_port})
+    editor_settings.check_mobile(draft, draft['editor'])
     draft['reuse_from'] = args.reuse_from
     draft['remove_skills'] = args.omit_skill
     if args.reuse_config_revision:

@@ -83,6 +83,75 @@ Enable **Read pages through Exa** separately to send page URLs for extraction.
 Hermes runs commands through the workspace shell. It can request changes through
 `sandbox_request`. Review requests in Factory.
 
+#### Hermes Mobile on a private tailnet
+
+In **New sandbox** or **Settings**, open **Editor → Hermes Mobile** on a rootless
+Podman host. Enable the gateway and choose a free localhost port (default
+`9120`). Keep a separate port for each sandbox. You can still choose the
+terminal as your usual client.
+
+For the CLI, add `--hermes-mobile-port 9120` to **create**, or change the saved
+editor settings for a sandbox named `hermes`:
+
+```sh
+printf '%s\n' '{"hermes_mobile":true,"hermes_mobile_port":"9120"}' |
+  ai-sandbox-factory editor set hermes --settings-file -
+ai-sandbox-factory up hermes
+```
+
+Saving editor settings closes a running Webapp and interrupts its active reply.
+Finish any work first. A new gateway stays private until you configure sign-in.
+
+1. Choose a working chat model. Connect your phone and the computer running
+   Factory to the same tailnet.
+2. On the computer, check `tailscale serve status`. Use a free HTTPS address.
+   The example below assumes the machine's port 443 is unused. Find its full
+   DNS name in Tailscale. Enabling HTTPS publishes the hostname in certificate
+   transparency logs. Keep access limited to your devices through tailnet policy.
+3. Stop the editor with `ai-sandbox-factory browser-editor hermes --stop`.
+   Choose one sign-in method below and substitute your own HTTPS hostname.
+   This login protects access to your chats and tools. It is independent of
+   your model provider.
+
+   **Nous Portal** is the recommended method. In restricted mode, allow
+   `portal.nousresearch.com:443` for sign-in.
+
+   ```sh
+   podman exec -it pi-sandbox-factory-hermes hermes auth add nous
+   podman exec -it pi-sandbox-factory-hermes hermes webapp register --public-url https://machine.example.ts.net
+   ```
+
+   **Local password** is an alternative for an isolated private network.
+   Restrict the tailnet route to your devices. Choose a strong, unique
+   password at the hidden prompt. This method needs no Nous account.
+
+   ```sh
+   podman exec -it pi-sandbox-factory-hermes hermes webapp password --username mobile
+   podman exec pi-sandbox-factory-hermes hermes config set webapp.enabled true
+   podman exec pi-sandbox-factory-hermes hermes config set webapp.public_url https://machine.example.ts.net
+   ```
+
+   Start the configured gateway with `ai-sandbox-factory up hermes`.
+
+4. Once the gateway is running, use `tailscale serve 9120` in a separate
+   terminal. Keep it running while connected. Use Serve only, never Funnel or a
+   public port forward. Forward only the Hermes Mobile port. The Factory manager,
+   approval controls and model endpoints should stay private.
+5. In **Hermes Mobile**, select **Connect to a Self-Hosted Server → Direct**.
+   Enter the same HTTPS URL without `:9120`. Sign in with the method you configured.
+   On the computer, **Open** now displays a link to the signed-in Webapp in
+   another tab. Keep the Factory tab for approval requests.
+
+Stop Serve with Ctrl+C before stopping the sandbox or changing the port.
+Otherwise another process could reuse the forwarded address. Starting the
+sandbox or opening its Webapp brings the configured gateway back. Stopping
+the Webapp or sandbox closes the listener. To return to local use, turn off
+**Hermes Mobile** and reopen the Webapp. The saved registration stays in your
+Hermes home. Configuration copies leave mobile access off.
+
+See [Hermes Mobile](https://hermesagent.com/docs/user-guide/mobile) and
+[Tailscale Serve](https://tailscale.com/kb/1312/serve) for account and HTTPS setup.
+
 #### Install skills and plugins
 
 In restricted mode, open **Network and Web Search → Allowed destinations →

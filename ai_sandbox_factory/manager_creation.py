@@ -445,6 +445,8 @@ def review_groups(draft, profile):
         add(settings_catalog.categories(agent)['primary-sign-in'].label,
             [('Host sign-in', 'Copy the host sign-in into this sandbox’s private service' if draft.get('primary_auth') == 'copy' else 'Sign in separately')])
     add(settings_catalog.CATEGORIES['editor-settings'].label, [('Editor', editor_settings.modes(agent)[draft['editor']['mode']]),
+        *([('Hermes Mobile', '127.0.0.1:' + draft['editor']['hermes_mobile_port'])]
+          if draft['editor'].get('hermes_mobile') else []),
         *([] if agent in ('hermes', 'opencode') else [('Browser file uploads', 'On' if draft['editor']['allow_uploads'] else 'Off')])])
     add(settings_catalog.CATEGORIES['folders'].label, [('Workspace', draft['workspace']),
         ('Starting folder', draft.get('working_directory', '.')),

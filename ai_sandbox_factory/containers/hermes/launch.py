@@ -91,6 +91,10 @@ def main():
                       **voice_chat(selected, providers, preferences)},
         'tools': {'tool_search': {'enabled': 'off'}},
     }
+    # A private browser launch must use Hermes' one-time local ticket even
+    # if this home retains a mobile registration for a later opt-in.
+    if os.environ.pop('FACTORY_PRIVATE_WEBAPP', '') == '1' and sys.argv[1:3] == ['gateway', 'run']:
+        config['webapp'] = {'public_url': ''}
     if runtime.get('transcribe_wav') and config['stt']['enabled']:
         config['stt'] = {'enabled': True, 'provider': 'factoryasr', 'providers': {'factoryasr': {
             'type': 'command', 'command': '/usr/local/bin/hermes-transcribe {input_path} {output_path}'}}}

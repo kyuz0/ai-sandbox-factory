@@ -806,6 +806,10 @@
     // A request, CLI job or rollback can replace it while keeping the same URL.
     const editorChanged = state.editor && ($('#editor').dataset.origin !== state.editor ||
       Boolean(editorRevision && state.editor_revision && editorRevision !== state.editor_revision));
+    if (!state.editor || editorChanged) {
+      $('#hermes-login').hidden = true;
+      $('#editor').hidden = false;
+    }
     if (editorChanged) {
       // Delegate only to the authenticated editor's exact origin. The browser
       // still asks the user before granting microphone access.
@@ -816,8 +820,15 @@
         const revision = state.editor_revision;
         if (state.opencode && frame.hasAttribute('src')) frame.src = 'about:blank';
         frame.title = state.opencode ? 'OpenCode Web' : 'Hermes Webapp';
-        request(state.opencode ? '/opencode-launch' : '/hermes-launch', {revision}).then(({url}) => {
-          if (state.editor_revision === revision && new URL(url).origin === state.editor) frame.src = url;
+        request(state.opencode ? '/opencode-launch' : '/hermes-launch', {revision}).then(({url, sign_in}) => {
+          if (state.editor_revision !== revision) return;
+          if (state.hermes && sign_in && new URL(sign_in).protocol === 'https:') {
+            const link = $('#hermes-login a');
+            link.textContent = 'Open ' + sign_in + ' in a new tab';
+            link.href = sign_in;
+            frame.hidden = true;
+            $('#hermes-login').hidden = false;
+          } else if (new URL(url).origin === state.editor) frame.src = url;
         }).catch(error => {
           if (state.editor_revision === revision) status(error.message, true);
         });

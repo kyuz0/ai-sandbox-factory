@@ -2284,6 +2284,33 @@ def recover_profile(config, state):
     return json.loads((Path(state) / 'config.json').read_text())
 
 
+def start_mobile(config, state):
+    """Start only on a user launch, never on a temporary up for validation or rollback."""
+    if primary_workspace.agent(config) != 'hermes' or not editor_settings.load(state)['hermes_mobile']:
+        return
+    from . import browser_editor
+    # Fresh homes have no registration. They must be usable for setup even
+    # before a model is available. Do not copy the user's config to the host.
+    query = ("from pathlib import Path; from gateway.webapp_listener import webapp_settings; "
+             "raise SystemExit(0 if webapp_settings(Path.home()/'.hermes').public_url else 42)")
+    probe = subprocess.run(['podman', 'exec', '-w', '/opt/hermes', names(config)[0],
+                            '/opt/hermes/.venv/bin/python', '-I', '-c', query], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+    if probe.returncode == 42:
+        print('Hermes Mobile pending. Register HTTPS sign-in in Hermes, then restart the browser editor.')
+        return
+    if probe.returncode:
+        raise ValueError('The sandbox started but Factory could not check Hermes Web access. Check the Hermes installation.')
+    try:
+        browser_editor.open_browser_editor(config, state, background=True, open_tab=False, recover=False)
+    except (ValueError, OSError) as exc:
+        port = editor_settings.load(state)['hermes_mobile_port']
+        raise ValueError(f'The sandbox started but Hermes Mobile could not start on 127.0.0.1:{port}. '
+                         f'Check the port, model and Hermes sign-in settings. {exc}') from exc
+    if not (browser_editor.runtime(state) or {}).get('hermes_sign_in'):
+        print('Hermes Mobile pending. Stop the browser editor and reopen it to load the registration.')
+
+
 def open_selected(config, state, mode=None):
     from . import browser_editor
     mode = mode or editor_settings.load(state)['mode']
@@ -2297,6 +2324,7 @@ def open_selected(config, state, mode=None):
         if mode == 'browser':
             from . import browser_shell
             return browser_shell.open_editor(config, state, background=True)
+        start_mobile(config, state)
         if primary_workspace.uses_inference(selected) and (config.get('local_model_ports') or config.get('model_providers')):
             initialize_models(config, state)
     # The interactive terminal must not hold the lock for the whole session.
@@ -2446,6 +2474,7 @@ def main(*, startup_notice=''):
     new.add_argument('--system-prompt-file', help='JSON file containing a system prompt name and text')
     new.add_argument('--start', action='store_true', help='Build images and start after creation')
     new.add_argument('--local-model-ports', help='Host-loopback model ports, e.g. 8000 or 8000-8003; rootless Podman only')
+    new.add_argument('--hermes-mobile-port', metavar='PORT', help='Enable the signed-in Hermes Mobile gateway on localhost')
     new.add_argument('--editor', choices=('browser', 'cli', 'pi'), help='Client to open: browser or cli (pi is an alias for cli)')
     new.add_argument('--open', action='store_true', help='Open the selected editor after startup; requires --start')
     descriptions = {
@@ -2637,7 +2666,8 @@ def main(*, startup_notice=''):
             parser.error('--secrets-stdin requires --start so credentials can reach their companion')
         if args.replace_conflicts and not args.start:
             parser.error('--replace-conflicts requires --start')
-        if not args.creation_token and (args.start or args.config or args.use_defaults or args.json or args.from_settings):
+        if not args.creation_token and (args.start or args.config or args.use_defaults or args.json
+                                        or args.from_settings or args.hermes_mobile_port is not None):
             with cli_lifecycle.creation_draft(args) as draft:
                 if args.start:
                     return cli_lifecycle.start_creation(args, draft)
@@ -2868,6 +2898,7 @@ def sandbox_command(args, state, parser):
         activity.save_config(state, config)
     elif args.command == 'up':
         up(config, state)
+        start_mobile(config, state)
     elif args.command == 'down':
         from . import browser_shell
         browser_shell.stop(state)

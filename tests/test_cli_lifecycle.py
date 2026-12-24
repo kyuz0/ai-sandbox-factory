@@ -685,6 +685,15 @@ class WorkerInvocation(CliCase):
         self.assertEqual(editor_settings.load(self.state / 'demo')['mode'], 'pi')
         self.assertFalse(operation_locks.in_use('demo'))
 
+    def test_mobile_port_without_start_is_saved_for_the_first_launch(self):
+        code, _, err = self.cli('create', 'mobile', '--workspace', str(self.workspace),
+                                '--primary-agent', 'hermes', '--editor', 'cli', '--hermes-mobile-port', '9121')
+        self.assertEqual(code, 0, err)
+        editor = editor_settings.load(self.state / 'mobile')
+        self.assertEqual(editor['mode'], 'pi')
+        self.assertTrue(editor['hermes_mobile'])
+        self.assertEqual(editor['hermes_mobile_port'], '9121')
+
     def test_creation_token_reaches_the_worker_path_and_is_hidden_from_the_log(self):
         draft = {**operations.DEFAULT_SETTINGS, 'name': 'demo', 'workspace': str(self.workspace), 'engine': 'podman',
                  'options': options(), 'allowlist': '', 'primary_agent': 'pi', 'subagents': False}

@@ -5,7 +5,18 @@ import json
 
 from . import editor_settings, primary_workspace, settings_catalog
 
-PUBLIC = frozenset(('mode', 'allow_uploads', 'address', 'port', 'password_action', 'certificate', 'private_key'))
+MOBILE = {'hermes_mobile', 'hermes_mobile_port'}
+
+
+def mobile_fields(value):
+    return [{'key': 'hermes_mobile', 'label': 'Enable Hermes Mobile', 'type': 'checkbox',
+             'value': value.get('hermes_mobile', False), 'help': editor_settings.MOBILE_HELP},
+            {'key': 'hermes_mobile_port', 'label': 'Localhost port', 'type': 'text', 'depends': 'hermes_mobile',
+             'value': value.get('hermes_mobile_port', editor_settings.DEFAULTS['hermes_mobile_port']),
+             'help': 'Choose a different port for each sandbox, from 1024 to 65535.'}]
+
+
+PUBLIC = MOBILE | frozenset(('mode', 'allow_uploads', 'address', 'port', 'password_action', 'certificate', 'private_key'))
 
 
 def revision(state, *, value=None):
@@ -47,9 +58,13 @@ def describe(config, state):
          'help':'Provide both files for HTTPS. Use an unencrypted key and a certificate trusted by the connecting browser.'},
     ]
     if primary_workspace.agent(config) in ('hermes', 'opencode'):
+        mobile = primary_workspace.agent(config) == 'hermes' and config.get('engine') == 'podman'
+        extra = [dict(field, group='hermes-mobile') for field in mobile_fields(previous)] if mobile else []
+        groups = [{'id': 'hermes-mobile', 'label': 'Hermes Mobile', 'collapsed': True,
+                   'state_field': 'hermes_mobile'}] if mobile else []
         return {'id': 'editor', 'label': settings_catalog.CATEGORIES['editor-settings'].label,
                 'description': f"Open {editor_settings.modes(primary_workspace.agent(config))['browser']} on this computer or use the terminal.",
-                'settings_revision': revision(state, value=previous), 'fields': fields[:1], 'groups': []}
+                'settings_revision': revision(state, value=previous), 'fields': fields[:1] + extra, 'groups': groups}
     for field in fields[2:]:
         field['group'] = 'browser-connection'
         field.setdefault('visible_when', {'mode':'browser'})
@@ -92,16 +107,22 @@ def prepare(config, state, values, credentials=None):
         raise ValueError('Editor settings accept only the displayed client and browser connection fields.')
     descriptor = describe(config, state)
     before = {field['key']:field['value'] for field in descriptor['fields'] if field['key'] in PUBLIC}
+    allowed_mobile = MOBILE.intersection(before)
+    if MOBILE.intersection(values) - allowed_mobile:
+        raise ValueError('Hermes Mobile requires a Hermes sandbox with rootless Podman.')
     if primary_workspace.agent(config) in ('hermes', 'opencode'):
         before = {**{key: value for key, value in editor_settings.load(state).items() if key in PUBLIC},
                   'password_action': 'keep'}
-        if any(key in PUBLIC and key != 'mode' and value != before.get(key) for key, value in values.items()):
+        if any(key in PUBLIC and key not in allowed_mobile | {'mode'} and value != before.get(key) for key, value in values.items()):
             raise ValueError('This web app uses a private connection on this computer.')
+    before = {**{key: editor_settings.DEFAULTS[key] for key in MOBILE}, **before}
     selected = {**before, **{key:value for key,value in values.items() if key in PUBLIC}}
+    if not selected['hermes_mobile']:
+        selected['hermes_mobile_port'] = before['hermes_mobile_port']
     if selected['mode'] not in editor_settings.modes(primary_workspace.agent(config)):
         raise ValueError('Choose a client supported by this sandbox’s coding agent.')
     if selected['mode'] != 'browser':
-        selected = {**before, 'mode':selected['mode']}
+        selected = {**before, 'mode':selected['mode'], **{key: selected[key] for key in allowed_mobile}}
     try:
         if isinstance(selected['port'], bool):
             raise ValueError('Boolean ports are not supported')
