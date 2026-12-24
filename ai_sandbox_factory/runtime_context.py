@@ -146,10 +146,25 @@ def snapshot(config, state):
                     'and continue on the same tab. Use localhost for project servers inside this sandbox.')
             else:
                 instructions.append('Interactive browsing is off. Ask the user to enable Browser in sandbox Settings if needed.')
+            instructions.append(
+                'Web search is built into OpenCode. Call websearch with a query. Exa supports keyless search. '
+                'An empty MCP list or a missing API key does not mean Exa is unavailable. '
+                'OpenCode remembers the user’s provider choice. For a specific provider on first use, tell the '
+                'user to select Choose another provider and then its name. The first option selects randomly. '
+                'The tool takes no provider argument. If a search fails and you cannot identify the provider, '
+                'ask which one the user selected. Never claim a specific provider ran without evidence. '
+                'Use the returned links directly when the user asks for search results. '
+                'If webfetch or a download fails, check access to the page or file host separately. '
+                'Do not probe the shell, MCP registry or credentials to diagnose a blocked page.')
             if mode == 'allowlist':
                 instructions.append(
-                    'If websearch or webfetch fails, check the selected provider or page against the allowed '
-                    'destinations. Request only the missing host and port for this task. For Exa use mcp.exa.ai:443, '
+                    'For restricted web search, check factory_sandbox_context for the provider destination. '
+                    'A failed search can mean blocked network access. If the user names a provider, use its '
+                    'destination. Allowing a host does not select a provider. Random selection can change '
+                    'providers across sessions. Do not silently substitute another search service. '
+                    'Use factory_sandbox_request with add_destinations for only the missing host and port when '
+                    'available. Wait for approval, check the updated context and retry websearch. '
+                    'For Exa use mcp.exa.ai:443, '
                     'Firecrawl mcp.firecrawl.dev:443, Parallel search.parallel.ai:443, Tavily api.tavily.com:443, '
                     'TinyFish agent.tinyfish.ai:443 or Perplexity api.perplexity.ai:443. '
                     'Fetching a result page needs that page’s own destination.')

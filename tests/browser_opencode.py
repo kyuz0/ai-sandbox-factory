@@ -109,7 +109,9 @@ return await page.title();"""
         elif last["role"] == "user" and "Request the docs destination" in json.dumps(last):
             assert "factory_sandbox_context" in json.dumps(messages[0])
             assert "/opt/sandbox/context.md" in json.dumps(messages[0])
-            assert "mcp.exa.ai:443" in json.dumps(messages[0])
+            for hint in ("mcp.exa.ai:443", "Exa supports keyless search", "Choose another provider",
+                         "first option selects randomly", "retry websearch"):
+                assert hint in json.dumps(messages[0]), hint
             assert "set_web_search_enabled" not in json.dumps(tools["factory_sandbox_request"])
             assert "factory_sandbox_request" in json.dumps(messages[0])
             assert "AI Sandbox Factory workspace" in json.dumps(messages[0])
