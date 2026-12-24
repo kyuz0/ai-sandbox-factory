@@ -3069,6 +3069,7 @@ class NewSandbox(Screen):
                                                 'website_groups': draft['options']['website_groups']})
                 if agent in ('hermes', 'opencode'):
                     draft['primary_auth'] = 'login'
+                if agent == 'hermes':
                     draft['options']['browser'] = False
                 draft.update({k: v for k, v in self.connector_draft.items() if k != 'git_identity'})
                 if 'git_identity' in self.connector_draft:
@@ -3194,6 +3195,10 @@ class SettingsForm(Screen):
         self.primary = coding_agent(draft)
         self.native = not uses_inference(self.primary)
         self.categories = primary_categories(self.primary) if self.native else CATEGORIES
+        if self.primary == 'opencode':
+            # Shared form collection also needs the hidden Pi controls.
+            self.categories = {**agent_categories(self.primary), **CATEGORIES}
+        self.edit_forms = self.categories if self.native else {**EDIT_FORMS, **self.categories}
         if self.native:
             self.AUTO_FOCUS = '#' + self.categories[setting].focus if setting else '#primary-auth'
         self.provider_forms = {}
@@ -3205,7 +3210,7 @@ class SettingsForm(Screen):
         self.allow_offline_search = editing and self.document_search['knowledge_embedding'] == 'local'
         if self.document_search['knowledge_embedding'] == 'local' and not editing and not imported:
             self.document_search['knowledge_embedding'] = 'off'
-        self.initial_section = (self.categories[setting].section if self.native else EDIT_FORMS[setting].section) if setting else section
+        self.initial_section = self.edit_forms[setting].section if setting else section
         self.search_keys = search_keys
         self.profile = (draft['reused_profile'] if draft.get('reused_profile') and draft['profile'] == draft['reused_profile']['path']
                         else sandbox.load_profile(draft['profile']))
@@ -3225,7 +3230,7 @@ class SettingsForm(Screen):
         review = self.has_class('settings-review')
         yield Header()
         if self.setting:
-            category = self.categories[self.setting] if self.native else EDIT_FORMS[self.setting]
+            category = self.edit_forms[self.setting]
             yield Label(category.label + ' · ' + value['name'],
                         classes='title focused-settings-title')
         elif review:
@@ -3778,6 +3783,8 @@ class SettingsForm(Screen):
                         widget.display = False
             for widget in self.query('#pi-seed-setting'):
                 widget.display = False
+        if self.primary == 'opencode':
+            self.primary_browser_changed()
         self.approval_summary()
         self.network_changed()
         self.local_models_changed()
@@ -3792,7 +3799,7 @@ class SettingsForm(Screen):
                     if isinstance(child, (Collapsible, CommunicationsForm)) or child.id == 'document-search-section':
                         child.display = child is section or child in section.ancestors
                 section.add_class('focused-setting')
-                focus = self.query_one('#' + EDIT_FORMS[self.setting].focus)
+                focus = self.query_one('#' + self.edit_forms[self.setting].focus)
                 if isinstance(focus, Collapsible):
                     focus = focus.query_one('CollapsibleTitle')
                 focus.focus()
@@ -4159,7 +4166,8 @@ class SettingsForm(Screen):
         selected.update(approval=self.query_one('#approval', Select).value, inner_sandbox=check('inner-sandbox'),
                         protect_credentials=check('protect-credentials'),
                         protect_browser_credentials=check('protect-browser-credentials'),
-                        goals=check('goals'), scheduling=check('scheduling'), question_forms=check('question-forms'), browser=check('browser'),
+                        goals=check('goals'), scheduling=check('scheduling'), question_forms=check('question-forms'),
+                        browser=check('primary-browser' if self.primary == 'opencode' else 'browser'),
                         compaction_recall=self.query_one('#compaction-recall', Select).value,
                         **self.document_search)
         from .voice_input_ui import VoiceInputFields
@@ -6085,7 +6093,7 @@ class Cockpit(App):
                                                  agent=PRIMARY_AGENTS[coding_agent(config)]))
         elif action == 'models':
             self.push_screen(ModelsScreen(record))
-        elif action in EDIT_FORMS or (native and action in ('primary-browser', 'primary-approvals')):
+        elif action in EDIT_FORMS or action == 'primary-browser' or (native and action == 'primary-approvals'):
             self.push_screen(SettingsForm(self.configuration_draft(record), editing=True, setting=action))
         elif action in ('preview-models', 'refresh-models'):
             mode = 'preview' if action == 'preview-models' else 'refresh'

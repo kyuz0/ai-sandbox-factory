@@ -1065,8 +1065,7 @@ export function CreationView({
 								]),
 					],
 				},
-				...(values.primary_agent === "hermes" ||
-				values.primary_agent === "opencode"
+				...(values.primary_agent === "hermes"
 					? []
 					: [
 							{

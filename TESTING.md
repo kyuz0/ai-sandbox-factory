@@ -81,8 +81,23 @@ recovery alongside successful hardware use.
 Run `python tests/browser_opencode.py --output /tmp/factory-opencode` with
 Playwright Chromium, tmux and the installed Factory command on PATH. Set
 `FACTORY_TEST_PRIVATE_INSTALL` to the wheel environment’s site-packages directory.
-The test creates a sandbox with a synthetic local model, approves a shell command
-and a Factory request in the browser, then verifies a CLI conversation after Stop.
+The test creates a sandbox with a synthetic local model and verifies that two
+parallel tool calls with a shared ID prefix return distinct, correctly paired
+results. It clicks through the live viewer, checks that OpenCode sees the
+change, approves a shell command and a Factory request in the browser, then
+verifies a CLI conversation after Stop.
+
+### Retiring the Mistral tool ID workaround
+
+[OpenCode #58323](https://github.com/anomalyco/opencode/issues/58323) tracks
+the truncation of parallel call IDs. When applying an OpenCode upgrade, the
+updater checks the tagged Chat Completions adapter. If that conversion changes,
+test the candidate in a disposable checkout with the plugin registration and
+Dockerfile copy removed. Run the installed-wheel OpenCode test above. If the
+stock client keeps both results paired and continues the conversation, remove
+the plugin, update check and workaround-specific maintenance assertions together.
+Keep the parallel-call regression. If the collision remains, update the check
+against the candidate’s actual conversion before promoting it.
 
 ## Release gates
 

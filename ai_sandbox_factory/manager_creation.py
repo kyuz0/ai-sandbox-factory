@@ -328,10 +328,11 @@ def compile_draft(application, values, sections=(), entered=None, *, for_cleanup
         draft['system_prompt'] = prompt_controls.resolve({key: values[key] for key in prompt_controls.FIELDS if key in values}, current)
     draft['options'] = options(draft.get('options'))
     if primary_workspace.agent(draft) in ('hermes', 'opencode'):
-        draft['options']['browser'] = False
         if primary_workspace.agent(draft) == 'hermes':
+            draft['options']['browser'] = False
             draft['options']['web_access'] = web_access.hermes_settings(draft['options']['web_access'])
         else:
+            draft['options']['browser'] = values.get('browser', draft['options']['browser'])
             draft['options'].update(web_access=web_access.settings({'enabled': False}), voice_input=False)
         draft['editor']['allow_uploads'] = False
         draft['primary_auth'] = 'login'
@@ -509,9 +510,11 @@ def review_groups(draft, profile):
         native_search = primary_workspace.WEB_SEARCH_OPTIONS[agent]
         shared_network = ('Network', 'Additional destinations', 'Website categories', REVIEW_OPTIONS['network-settings'][native_search])
         network_group['rows'] = [row for row in network_group['rows'] if row['label'] in shared_network]
+    if 'primary-browser' in settings_catalog.categories(agent):
         browser_group = next(row for row in groups if row['label'] == settings_catalog.CATEGORIES['agent-tools'].label)
         browser_group.update(label=settings_catalog.PRIMARY_CATEGORIES['primary-browser'].label,
             rows=[{'label':settings_catalog.CONTROL_LABELS['native_browser'], 'value':display(selected['browser'])}])
+    if not primary_workspace.uses_inference(agent):
         native_approvals = next(row for row in groups if row['label'] == settings_catalog.PRIMARY_CATEGORIES['primary-approvals'].label)
         native_approvals['rows'] = [{'label':settings_catalog.CONTROL_LABELS['native_approval'], 'value':display(selected['native_approval'])}]
         available = {category.label for category in settings_catalog.categories(agent).values()}

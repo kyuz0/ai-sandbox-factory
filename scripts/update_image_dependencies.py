@@ -673,7 +673,19 @@ def bundled_installers(edits):
     return changes
 
 
-def opencode_release(edits):
+def check_opencode_tool_ids(version):
+    # Check the tagged adapter, since issue closure can precede a release.
+    url = (f'https://raw.githubusercontent.com/anomalyco/opencode/v{version}/'
+           'packages/ai/src/protocols/openai-chat.ts')
+    source = request(url, json_result=False)
+    if not re.search(r'if\(mistral\)returnid\.replace\(/\[\^a-zA-Z0-9\]/g,["\']{2}\)\.slice\(0,9\)',
+                     re.sub(r'\s+', '', source)):
+        raise ValueError(f'OpenCode {version} changed Mistral tool IDs. Check '
+                         'https://github.com/anomalyco/opencode/issues/58323 and run tests/browser_opencode.py '
+                         'without the tool-ids plugin before updating. See TESTING.md.')
+
+
+def opencode_release(edits, *, apply=False):
     name = 'ai_sandbox_factory/containers/opencode/Dockerfile'
     recipe = edits.read(name)
     old = stable(re.search(r'opencode/releases/download/v([^/]+)/', recipe)[1])
@@ -690,6 +702,8 @@ def opencode_release(edits):
         if count != 1:
             raise ValueError(f'Expected one OpenCode checksum for {arch}')
     if newer(latest, old):
+        if apply and 'tool-ids.mjs' in recipe:
+            check_opencode_tool_ids(latest)
         edits.write(name, recipe.replace(f'/download/v{old}/', f'/download/v{latest}/'))
         return [f'OpenCode: {old} → {latest}']
     if latest == old and recipe != edits.read(name):
@@ -697,7 +711,7 @@ def opencode_release(edits):
     return []
 
 
-def tools(edits):
+def tools(edits, *, apply=False):
     changes = []
     name = 'ai_sandbox_factory/containers/primary/Dockerfile'
     old = re.search(r'mitmproxy==([\d.]+)', edits.read(name)).group(1)
@@ -738,7 +752,7 @@ def tools(edits):
             edits.replace(name, rf'({architecture}\) arch={binary}; sha=)[a-f0-9]+', r'\g<1>' + checksum.split(':')[1])
         edits.write(name, edits.read(name).replace(f'version={old}; asset="fd-', f'version={latest}; asset="fd-'))
         changes.append(f'fd: {old} → {latest}')
-    changes.extend(opencode_release(edits))
+    changes.extend(opencode_release(edits, apply=apply))
     changes.extend(bundled_installers(edits))
     return {'current': 'explicit tool versions', 'available': changes or 'unchanged',
             'changed': bool(changes), 'release_advisory': bool(changes)}
@@ -984,7 +998,7 @@ def update(root=ROOT, *, apply=False, components=None, refresh_os=False, check_l
     all_edits = Edits(root)
     result = {}
     resolvers = {'pi': pi, **{name: (lambda edits, name=name: agent(edits, name)) for name in ('codex', 'claude', 'agy')},
-                 'editor': editor, 'tools': tools, 'npm': lambda edits: npm_packages(edits, apply=apply, check_lock=check_lock),
+                 'editor': editor, 'tools': lambda edits: tools(edits, apply=apply), 'npm': lambda edits: npm_packages(edits, apply=apply, check_lock=check_lock),
                  'python': lambda edits: python_packages(edits, apply=apply), 'bases': base_images,
                  'security': lambda edits: security_sources(edits, release_check=release_check), 'extensions': extensions, 'host': host_packages, 'ci-tools': ci_tools, 'installers': installer_packages}
     if apply and refresh_os:

@@ -44,6 +44,12 @@ destinations, packages or GPU access. OpenCode asks about shell commands and
 edits in the conversation. Approving a command leaves Factory’s network and
 mount rules in place.
 
+**Browser tools** is on by default. Ask OpenCode to open a page and share the
+live browser link. Open the link on this computer to see and control the same
+Chromium tab inside the sandbox. Keep the link private. The sandbox’s network
+rules still apply. To turn this off, clear **Settings → Browser → Enable the
+browser**.
+
 Choose **Settings → Editor → OpenCode CLI** to open the same workspace in your
 terminal. From a terminal, use `ai-sandbox-factory open NAME --editor cli`
 for one session. Web and CLI use the sandbox’s private OpenCode home.

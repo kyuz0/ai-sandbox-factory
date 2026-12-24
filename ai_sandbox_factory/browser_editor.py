@@ -108,7 +108,7 @@ def ensure_installation(container, cache, archive=None, arch='x86_64'):
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def validate_head(head, host, scheme="http", *, embedded_navigation=False, toolbar_origin='', public_document_navigation=False, hermes=False):
+def validate_head(head, host, scheme="http", *, embedded_navigation=False, toolbar_origin='', public_document_navigation=False, hermes=False, opencode=False):
     """Validate browser origin and authority before creating the fixed connector."""
     if len(head) > 16384:
         raise ValueError('Headers too large')
@@ -138,7 +138,15 @@ def validate_head(head, host, scheme="http", *, embedded_navigation=False, toolb
     toolbar_navigation = (bool(toolbar_origin) and method == 'GET' and
         headers.get('sec-fetch-mode') == 'navigate' and headers.get('sec-fetch-dest') == 'iframe'
         and (target.split('?', 1)[0] in ('/', '/login') or (hermes and target == '/webapp/launch')))
-    safe_navigation = safe_navigation or toolbar_navigation
+    # Chromium replays an iframe navigation through OpenCode's service
+    # worker with an empty destination. Only the paired toolbar loads this root.
+    worker_navigation = (opencode and toolbar_origin and method == 'GET' and target == '/'
+        and headers.get('referer') == toolbar_origin + '/'
+        and headers.get('sec-fetch-mode') == 'navigate' and headers.get('sec-fetch-dest') == 'empty'
+        and 'origin' not in headers and 'upgrade' not in headers
+        and 'upgrade' not in headers.get('connection', '').lower()
+        and headers.get('content-length', '0') == '0')
+    safe_navigation = safe_navigation or toolbar_navigation or worker_navigation
     # Firefox marks a cross-origin iframe's redirect as cross-site even when
     # both URLs use the same host. Its origin-only referrer still identifies
     # the trusted toolbar; never extend this exception to other requests.
@@ -190,6 +198,7 @@ class Relay:
         self.socket = SOCKET
         self.webapp_port = None
         self.hermes = False
+        self.opencode = False
         self.host = ''
         self.scheme = 'http'
         self.tasks = set()
@@ -197,7 +206,8 @@ class Relay:
         self.state = None
 
     def validate(self, head):
-        return validate_head(head, self.host, self.scheme, toolbar_origin=self.toolbar_origin(), hermes=self.hermes)
+        return validate_head(head, self.host, self.scheme, toolbar_origin=self.toolbar_origin(),
+                             hermes=self.hermes, opencode=self.opencode)
 
     def toolbar_origin(self):
         from . import browser_shell
@@ -467,6 +477,7 @@ async def serve(container, cwd, preferences, state, ready=None, connection=None)
         selected = primary_workspace.agent(config)
         if selected in ('hermes', 'opencode'):
             relay.hermes = selected == 'hermes'
+            relay.opencode = selected == 'opencode'
             if relay.hermes:
                 relay.webapp_port = 30000 + secrets.randbelow(30000)
                 settings['webapp_port'] = relay.webapp_port

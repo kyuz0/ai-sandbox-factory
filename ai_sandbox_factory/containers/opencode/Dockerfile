@@ -10,8 +10,9 @@ RUN set -eu; case "$(uname -m)" in \
     echo "$sha  /tmp/opencode.tar.gz" | sha256sum -c -; \
     mkdir -p /opt/opencode /run/primary-runtime; \
     tar -xzf /tmp/opencode.tar.gz -C /opt/opencode opencode; rm /tmp/opencode.tar.gz; \
-    echo '{"settings_requests":true,"sandbox_context":true}' > /run/primary-runtime/settings.json
-COPY --chmod=0644 worker-tools.mjs /opt/opencode/worker-tools.mjs
+    ln -s /opt/pi-security/config/opencode.json /run/primary-runtime/settings.json
+COPY --chmod=0644 worker-tools.mjs /opt/opencode/
+COPY --chmod=0644 tool-ids.mjs /opt/opencode/tool-ids/index.js
 COPY --chmod=0755 launch.py /usr/local/bin/opencode
 USER node
 RUN /opt/opencode/opencode --version

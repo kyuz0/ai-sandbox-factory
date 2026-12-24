@@ -1714,7 +1714,10 @@ def prepare_options(config, state):
                 endpoints[endpoint] = 'anthropic_messages'
             elif agent == 'opencode' and prefix + '/responses' in paths:
                 endpoints[endpoint] = 'responses'
-        write_json(target / (agent + '.json'), {'endpoints': endpoints} if agent == 'opencode' else {
+        write_json(target / (agent + '.json'), {
+            'endpoints': endpoints, 'settings_requests': True, 'sandbox_context': True,
+            'browser': selected['browser'],
+        } if agent == 'opencode' else {
             'endpoints': endpoints,
             'speech': {'enabled': True, 'provider': 'openai',
                        'openai': {'base_url': voice_input.companion_endpoint(config),

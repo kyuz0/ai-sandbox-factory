@@ -66,7 +66,7 @@ def primary_categories(agent):
 
 def categories(agent='pi'):
     if agent in ('hermes', 'opencode'):
-        return {key: CATEGORIES[key] for key in _CATALOG['hermes']}
+        return {key: Category(**_CATALOG['categories'][key]) for key in _CATALOG[agent]}
     return CATEGORIES if agent == 'pi' else primary_categories(agent)
 
 EDIT_FORMS = {action: category for action, category in CATEGORIES.items() if category.focus}

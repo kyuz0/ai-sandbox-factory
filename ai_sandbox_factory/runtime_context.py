@@ -137,6 +137,15 @@ def snapshot(config, state):
                 '/opt/sandbox/context.md before diagnosing blocked access and after settings change. '
                 'An OpenCode permission, including Auto-accept, cannot grant Factory access. '
                 'A pending Factory request needs host approval in the Requests toolbar.')
+            if selected['browser']:
+                instructions.append(
+                    'Use factory_browser for interactive browsing and Playwright JavaScript. The page variable is '
+                    'the active Chromium tab inside the sandbox. Reuse it across calls. For a live view, return '
+                    'the Live browser link from the tool in a normal chat message. It grants control of this '
+                    'session. Share it only with the user, never with a site. For manual steps wait for the user '
+                    'and continue on the same tab. Use localhost for project servers inside this sandbox.')
+            else:
+                instructions.append('Interactive browsing is off. Ask the user to enable Browser in sandbox Settings if needed.')
             if mode == 'allowlist':
                 instructions.append(
                     'If websearch or webfetch fails, check the selected provider or page against the allowed '
@@ -149,7 +158,6 @@ def snapshot(config, state):
         client_context['securityGuidance'] = '\n\n'.join(part for part in instructions if part)
     if agent == 'opencode':
         values['Tool permissions'] = 'OpenCode controls tool approvals. Factory reviews changes to sandbox access separately.'
-        values.pop('Browser', None)
     elif agent == 'hermes':
         values['Inner command sandbox'] = _switch(selected['inner_sandbox'])
         values['Protect workspace credentials'] = _switch(selected['protect_credentials'])

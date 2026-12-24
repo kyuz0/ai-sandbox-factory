@@ -7,7 +7,7 @@ export function creationCategories(agent: string) {
 	const overrides: Record<string, Partial<Category>> = catalog.native_overrides;
 	return (
 		agent === "hermes" || agent === "opencode"
-			? catalog.hermes
+			? catalog[agent]
 			: agent === "pi"
 				? catalog.pi
 				: catalog.native

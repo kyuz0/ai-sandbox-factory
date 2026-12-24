@@ -253,7 +253,14 @@ class DependencyUpdates(unittest.TestCase):
                 updates.opencode_release(edits)
             self.assertFalse(edits.files)
             release['assets'].append(arm)
-            self.assertTrue(updates.opencode_release(edits))
+            with patch.object(updates, 'request', side_effect=[release, 'return uniqueID(id)']):
+                with self.assertRaisesRegex(ValueError, '58323'):
+                    updates.opencode_release(edits, apply=True)
+            self.assertFalse(edits.files)
+            adapter = 'if (mistral) return id.replace(/[^a-zA-Z0-9]/g, "").slice(0, 9).padEnd(9, "0")'
+            with patch.object(updates, 'request', side_effect=[release, adapter]) as get:
+                self.assertTrue(updates.opencode_release(edits, apply=True))
+                self.assertIn('/v999.1.0/', get.call_args.args[0])
             recipe = edits.read('ai_sandbox_factory/containers/opencode/Dockerfile')
             self.assertIn('arch=x64; sha=' + 'b' * 64, recipe)
             self.assertIn('/download/v999.1.0/', recipe)

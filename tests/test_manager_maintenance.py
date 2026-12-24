@@ -53,6 +53,10 @@ class Maintenance(fixture.ManagerFixture, TestCase):
                 populated = set(areas.values())
                 if agent in ('hermes', 'opencode'):
                     self.assertEqual(areas['editor'], 'editor-settings')
+                    if agent == 'opencode':
+                        self.assertEqual(areas['browser'], 'primary-browser')
+                    else:
+                        self.assertNotIn('browser', areas)
                     self.assertNotIn('sign_in', data)
                     self.assertEqual(areas['models'], 'models')
                     self.assertNotIn('approvals', areas)

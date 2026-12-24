@@ -2,6 +2,7 @@
 
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import sys
 import tempfile
 import threading
 import time
+from urllib.parse import urlsplit
 import uuid
 
 # A wheel installed into a private target must own both imports and CLI children.
@@ -19,7 +21,7 @@ ROOT = Path(PRIVATE).resolve(strict=True) if PRIVATE else Path(__file__).resolve
 sys.path.insert(0, str(ROOT))
 from playwright.sync_api import expect, sync_playwright
 from manager_geometry import assert_action_groups, assert_page_width, expand_creation_sections, settle_disclosures
-from ai_sandbox_factory import manager, manager_application
+from ai_sandbox_factory import host_platform, manager, manager_application
 
 
 class Model(BaseHTTPRequestHandler):
@@ -37,7 +39,7 @@ class Model(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/v1/models":
-            value = {"data": [{"id": "factory-test", "object": "model", "context_length": 65536}]}
+            value = {"data": [{"id": "mistral-factory-test", "object": "model", "context_length": 65536}]}
         elif self.path == "/props":
             value = {"modalities": {"vision": False}}
         else:
@@ -47,8 +49,13 @@ class Model(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
-        assert body["model"] == "factory-test"
+        assert body["model"] == "mistral-factory-test"
         messages = body["messages"]
+        # OpenCode can append a user-role reminder after a tool result.
+        # Only the explicit destination prompt should initiate a settings request.
+        if (len(messages) > 1 and messages[-2]["role"] == "tool"
+                and messages[-1]["role"] == "user" and "Request the docs destination" not in json.dumps(messages[-1])):
+            messages = messages[:-1]
         last = messages[-1]
         tools = {item["function"]["name"]: item["function"]["parameters"] for item in body.get("tools", [])}
 
@@ -66,15 +73,40 @@ class Model(BaseHTTPRequestHandler):
                 ]
             }
 
+        # Exercise the provider's actual wire IDs, including Mistral's nine-character limit.
+        calls = {call["id"]: call["function"]["name"]
+                 for message in messages for call in message.get("tool_calls", [])}
+        returned = calls.get(last.get("tool_call_id"))
         if not tools:
             delta = {"content": "Fixture title"}
         elif last["role"] == "user" and "Terminal check" in json.dumps(last):
             delta = call("factory_sandbox_context", "call_current", {})
-        elif last.get("tool_call_id") == "call_current":
+        elif last["role"] == "user" and "Interactive check" in json.dumps(last):
+            delta = call("factory_sandbox_context", "chatcmpl-tool-first", {})
+            script = """await page.setContent('<title>Viewer check</title><button style="position:fixed;inset:0;width:100%;height:100%;background:#008866" onclick="this.style.background=\\'red\\';this.textContent=\\'Clicked\\'">Click</button>');
+return await page.title();"""
+            other = call("factory_browser", "chatcmpl-tool-second", {"code": script})
+            delta["tool_calls"].append(dict(other["tool_calls"][0], index=1))
+        elif last["role"] == "user" and "Read viewer" in json.dumps(last):
+            delta = call("factory_browser", "chatcmpl-tool-third", {"code": "return await page.locator('button').innerText();"})
+        elif returned == "factory_browser" and "Read viewer" in json.dumps(messages):
+            assert "Clicked" in last["content"]
+            delta = {"content": "Verified viewer input"}
+        elif returned in ("factory_browser", "factory_sandbox_context") and "Interactive check" in json.dumps(messages):
+            results = messages[-2:]
+            assert all(row["role"] == "tool" for row in results)
+            assert len({row["tool_call_id"] for row in results}) == 2
+            assert all(re.fullmatch(r"[a-zA-Z0-9]{9}", row["tool_call_id"]) for row in results)
+            paired = {calls[row["tool_call_id"]]: row["content"] for row in results}
+            assert "factory_sandbox_request" in paired["factory_sandbox_context"]
+            assert "Viewer check" in paired["factory_browser"]
+            self.server.viewer = paired["factory_browser"].split("Live browser: ")[1].strip()
+            delta = {"content": "Viewer ready"}
+        elif returned == "factory_sandbox_context":
             assert "docs.example.test:443" in last["content"]
             assert "factory_sandbox_request" in last["content"]
             delta = {"content": "Terminal reply verified"}
-        elif last["role"] == "user":
+        elif last["role"] == "user" and "Request the docs destination" in json.dumps(last):
             assert "factory_sandbox_context" in json.dumps(messages[0])
             assert "/opt/sandbox/context.md" in json.dumps(messages[0])
             assert "mcp.exa.ai:443" in json.dumps(messages[0])
@@ -98,7 +130,7 @@ class Model(BaseHTTPRequestHandler):
                     },
                 },
             )
-        elif last["tool_call_id"] == "call_factory":
+        elif returned == "factory_sandbox_request":
             assert json.loads(last["content"])["state"] == "pending"
             delta = call(
                 "shell",
@@ -108,7 +140,7 @@ class Model(BaseHTTPRequestHandler):
                 },
             )
         else:
-            assert last["tool_call_id"] == "call_shell" and "/workspace\nfactory-shell-safe" in last["content"]
+            assert returned == "shell" and "/workspace\nfactory-shell-safe" in last["content"]
             delta = {"content": "Fixture reply from OpenCode"}
         event = {"id": "test", "object": "chat.completion.chunk", "model": body["model"], "created": 1}
         finish = "tool_calls" if "tool_calls" in delta else "stop"
@@ -196,6 +228,12 @@ def check(output):
                     expect(page.get_by_label("Local model ports", exact=True)).to_have_value(
                         str(server.server_port)
                     )
+                    tools = page.get_by_role("switch", name="Browser tools")
+                    expect(tools).to_be_checked()
+                    tools.press("Space")
+                    expect(tools).not_to_be_checked()
+                    tools.press("Space")
+                    expect(tools).to_be_checked()
                     page.get_by_role("button", name="Review sandbox", exact=True).click()
                     expect(page.get_by_role("heading", name="Review new sandbox", exact=True)).to_be_visible()
                     expect(
@@ -231,7 +269,7 @@ def check(output):
                     expect(frame.get_by_role("heading", name="New session")).to_be_visible(timeout=120000)
                     editor.screenshot(path=str(output / "open.png"))
                     expect(
-                        frame.get_by_role("button", name=re.compile("Choose model: .*factory-test", re.I))
+                        frame.get_by_role("button", name=re.compile("Choose model: .*mistral-factory-test", re.I))
                     ).to_be_visible(timeout=12000)
                     origin = editor.locator("#editor").get_attribute("data-origin")
                     probe = playwright.request.new_context()
@@ -241,6 +279,46 @@ def check(output):
                         assert probe.get(origin + "/api/info").status in (401, 403)
                     finally:
                         probe.dispose()
+                    # Reload after the worker takes control. First navigation alone
+                    # never exercises the worker's request for the embedded document.
+                    frame.locator("body").evaluate("async () => { await navigator.serviceWorker.ready; }", timeout=60000)
+                    with editor.expect_response(lambda response: response.url.split("#")[0] == origin + "/"
+                                                and response.request.resource_type == "document") as document:
+                        editor.reload(wait_until="domcontentloaded")
+                    assert document.value.from_service_worker and document.value.ok, document.value.status
+                    expect(frame.get_by_role("button", name="Search sessions")).to_be_visible(timeout=60000)
+                    expect(
+                        frame.get_by_role("button", name=re.compile("Choose model: .*mistral-factory-test", re.I))
+                    ).to_be_visible(timeout=12000)
+                    milestone("Verified OpenCode Web reload through its service worker")
+                    editor.keyboard.type("Interactive check")
+                    editor.keyboard.press("Enter")
+                    expect(frame.get_by_text("Viewer ready", exact=False).first).to_be_visible(timeout=90000)
+                    link = urlsplit(server.viewer)
+                    assert link.scheme == "http" and link.port and link.hostname
+                    assert ipaddress.ip_address(host_platform.listen_address(link.hostname)).is_loopback
+                    viewer = browser.new_page()
+                    viewer.goto(server.viewer)
+                    viewer.wait_for_function("() => document.querySelector('#screen')?.dataset.connected === 'true'")
+                    canvas = viewer.locator("canvas")
+
+                    def wait_color(red, green, blue):
+                        viewer.wait_for_function("""([r,g,b]) => {
+                            const c = document.querySelector('canvas');
+                            if (!c?.width || !c.height) return false;
+                            const p = c.getContext('2d').getImageData(c.width/2, c.height/2, 1, 1).data;
+                            return Math.abs(p[0]-r)<15 && Math.abs(p[1]-g)<15 && Math.abs(p[2]-b)<15;
+                        }""", arg=[red, green, blue])
+
+                    wait_color(0, 136, 102)
+                    canvas.click()
+                    wait_color(255, 0, 0)
+                    viewer.close()
+                    editor.bring_to_front()
+                    editor.keyboard.type("Read viewer")
+                    editor.keyboard.press("Enter")
+                    expect(frame.get_by_text("Verified viewer input", exact=False).first).to_be_visible(timeout=60000)
+                    milestone("Verified parallel calls and input through the live sandbox browser")
                     editor.keyboard.type("Request the docs destination")
                     editor.keyboard.press("Enter")
                     options = frame.get_by_role("button", name="Approval options")
@@ -295,10 +373,10 @@ def check(output):
                         while True:
                             screen = tmux("capture-pane", "-p")
                             (output / "cli.txt").write_text(screen)
-                            if ("factory-test" in screen and "1 MCP" in screen) or time.monotonic() > deadline:
+                            if ("mistral-factory-test" in screen and "1 MCP" in screen) or time.monotonic() > deadline:
                                 break
                             time.sleep(1)
-                        assert "factory-test" in screen and "1 MCP" in screen, screen[-1600:]
+                        assert "mistral-factory-test" in screen and "1 MCP" in screen, screen[-1600:]
                         milestone("Verified OpenCode CLI from stopped sandbox")
                         tmux("send-keys", "-l", "Terminal check")
                         deadline = time.monotonic() + 15

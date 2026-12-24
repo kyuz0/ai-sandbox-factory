@@ -105,6 +105,16 @@
     "connectors",
     "resources"
   ],
+  "opencode": [
+    "models",
+    "editor-settings",
+    "folders",
+    "network-settings",
+    "primary-browser",
+    "system-prompt",
+    "connectors",
+    "resources"
+  ],
   "native": [
     "primary-sign-in",
     "editor-settings",

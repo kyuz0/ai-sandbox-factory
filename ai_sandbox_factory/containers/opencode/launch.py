@@ -38,6 +38,7 @@ def configuration(runtime, settings, providers):
         if name == settings.get('defaultProvider') and settings.get('defaultModel') in models:
             default = provider + '/' + settings['defaultModel']
     config = {
+        'plugins': ['/opt/opencode/tool-ids'],
         'providers': catalogue, 'share': 'disabled', 'update': 'disable',
         'instructions': [str(CONFIG / 'sandbox-context.md')],
         'permissions': [{'action': action, 'resource': '*', 'effect': 'ask'}

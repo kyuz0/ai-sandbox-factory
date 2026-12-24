@@ -229,8 +229,8 @@ def complete_draft(value, args, *, staged_inputs=None, defaults=None, workspace_
     draft.setdefault('primary_agent', 'pi')
     if draft['primary_agent'] in ('hermes', 'opencode'):
         draft['primary_auth'] = 'login'
-        draft['options']['browser'] = False
         if draft['primary_agent'] == 'hermes':
+            draft['options']['browser'] = False
             draft['options']['web_access'] = web_access.hermes_settings(draft['options']['web_access'])
         else:
             draft['options'].update(web_access=web_access.settings({'enabled': False}), voice_input=False)

@@ -94,6 +94,12 @@ class PrimaryAgentsUI(unittest.TestCase):
             self.assertFalse(review.query_one('#agent-section').display)
             self.assertFalse(review.query('#voice-enabled'))
             self.assertFalse(review.query('#web-enabled'))
+            browser = review.query_one('#primary-browser', Checkbox)
+            self.assertTrue(browser.value)
+            browser.value = False
+            self.assertFalse(review.collect()[0]['options']['browser'])
+            browser.value = True
+            self.assertTrue(review.collect()[0]['options']['browser'])
             editor = review.query_one('#editor-mode', Select)
             self.assertEqual(editor.value, 'browser')
             editor.value = 'pi'
