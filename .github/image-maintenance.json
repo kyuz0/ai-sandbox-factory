@@ -1,29 +1,45 @@
 {
-  "checked_at": "2026-12-22T20:05:27.193224+00:00",
-  "candidate_run": "51154030903",
+  "checked_at": "2026-12-24T10:20:20.294438+00:00",
+  "candidate_run": "51562542740",
   "components": {
-    "extensions": {
-      "current": "reviewed extension sources",
-      "available": [
-        "pi-local-model-manager: d9b0d1e62d9d7830c1e1e410c919c510b3eec347 \u2192 0c1920fb77eeaecfb3bb09f1678b46e826040473"
-      ],
-      "changed": true,
-      "checked_paths": {
-        "pi-session-naming": {
-          "main": "b30aca450456144ccfe1db1bd3297104727e2a21",
-          "paths": [
-            "LICENSE",
-            "pi-packages/session-naming/config.ts",
-            "pi-packages/session-naming/extensions/index.ts",
-            "pi-packages/session-naming/generator.ts"
-          ],
-          "content_changed": false
+    "security": {
+      "current": "751d12ff5ea4db95a1197756e48d006773f6864c",
+      "available": "751d12ff5ea4db95a1197756e48d006773f6864c",
+      "changed": false,
+      "checked_dependencies": {
+        "@anthropic-ai/sandbox-runtime": "0.0.84",
+        "@earendil-works/pi-ai": "1.11.0",
+        "@earendil-works/pi-coding-agent": "1.11.0",
+        "@gotgenes/pi-permission-system": "58.0.0",
+        "@earendil-works/pi-tui": "1.11.0",
+        "jiti": "2.7.0",
+        "pi-goal": "0.1.7",
+        "pi-schedule-prompt": "0.5.1",
+        "pi-subagents": "0.91.0",
+        "typebox": "1.4.12",
+        "@types/node": "26.6.12",
+        "typescript": "7.1.2"
+      },
+      "native_sources": {
+        "sandbox-runtime": {
+          "url": "https://codeload.github.com/anthropics/sandbox-runtime/tar.gz/49abe53d05cc28c6de5cf9d556aa397598608ffd",
+          "sha256": "87962aa5ae6c2b401a211ba33fe05dd2d39bbc80e74faef0a656dc888de4344e"
+        },
+        "bubblewrap": {
+          "url": "https://codeload.github.com/containers/bubblewrap/tar.gz/362936aea0d5c6e70f7af75d2d44b5a914cb4ba2",
+          "sha256": "b14d917140deeee7c0696feb49a93699f1a4c745125d28e9dc8d8775ac7a5a45"
         }
       },
-      "status": "updated"
+      "status": "current"
+    },
+    "bases": {
+      "current": "declared base tags",
+      "available": "unchanged",
+      "changed": false,
+      "status": "current"
     }
   },
-  "base_commit": "c20e5dae29eef5390dfb0e10f2d5890b65740f42",
+  "base_commit": "52b722a32da571389d8fa369bd151bb577162613",
   "review_head": "",
-  "image_index_sha256": "cf871a14d3a1584bdb4552e2a53cf63d34ff046054585c73588f33344fea9fec"
+  "image_index_sha256": "d9f5216eb9e9fee2e7805e25fa5c723381d9fed7628094f4c2fbbecdc4eb7387"
 }
