@@ -191,16 +191,16 @@ Codex receives it through `developer_instructions`; Claude Code through its
 configuration directory's `CLAUDE.md`; and Antigravity through its configuration
 directory's `AGENTS.md`. The project's `/workspace/AGENTS.md` is not changed.
 Hermes receives the profile and any selected prompt add-on through the Factory
-plugin at the start of each turn.
+plugin at the start of each turn. OpenCode loads the managed instructions in both the web and terminal clients.
 
 Existing profiles remain Pi profiles unless they declare an `agents` list:
 
 ```json
-{"version": 1, "name": "developer", "description": "Developer tools", "agents": ["pi", "hermes", "codex", "claude", "agy"]}
+{"version": 1, "name": "developer", "description": "Developer tools", "agents": ["pi", "hermes", "opencode", "codex", "claude", "agy"]}
 ```
 
 The built-in Default Developer Sandbox and Developer + PostgreSQL support all
-five coding agents. A portable profile adds tools through `ARG BASE_IMAGE` and
+six coding agents. A portable profile adds tools through `ARG BASE_IMAGE` and
 finishes as `USER node`. Pi extensions and Pi-specific resources require Pi;
 declaring other agents does not translate those extensions.
 

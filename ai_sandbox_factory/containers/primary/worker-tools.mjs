@@ -16,7 +16,20 @@ const settings = await readFile('/run/primary-runtime/settings.json', 'utf8').th
 const hasBrowser = settings.browser === true && await access(browserPath, constants.R_OK).then(() => true, () => false);
 const tools = hasBrowser ? [browser] : [];
 const requestTool = settings.settings_requests === true ? await import('/opt/cli-tools/request-tool.mjs') : undefined;
-if (requestTool?.requestAvailable()) tools.push(requestTool.requestDescriptor());
+if (settings.sandbox_context === true) {
+  tools.push({
+    name: 'sandbox_context',
+    description: 'Read the current Factory sandbox settings, available access requests and examples. Check after a settings change or blocked operation.',
+    inputSchema: {type: 'object', properties: {}, additionalProperties: false}
+  });
+}
+if (requestTool?.requestAvailable()) {
+  const descriptor = requestTool.requestDescriptor();
+  if (settings.sandbox_context === true) {
+    descriptor.inputSchema = JSON.parse(await readFile('/opt/pi-security/config/request-schema.json', 'utf8'));
+  }
+  tools.push(descriptor);
+}
 let browserSession;
 const requests = new Map();
 
@@ -51,7 +64,10 @@ async function respond(message) {
       const {name, arguments: args = {}} = message.params;
       try {
         if (!tools.some(tool => tool.name === name)) throw new Error('Unknown workspace tool');
-        const text = name === 'sandbox_request' ? JSON.stringify(await requestTool.callRequest(args, request.signal)) : await callBrowser(args.code);
+        let text;
+        if (name === 'sandbox_context') text = await readFile('/opt/pi-security/config/sandbox-context.md', 'utf8');
+        else if (name === 'sandbox_request') text = JSON.stringify(await requestTool.callRequest(args, request.signal));
+        else text = await callBrowser(args.code);
         reply.result = {content: [{type: 'text', text}]};
       } catch (error) {
         reply.result = {isError: true, content: [{type: 'text', text: error.message}]};

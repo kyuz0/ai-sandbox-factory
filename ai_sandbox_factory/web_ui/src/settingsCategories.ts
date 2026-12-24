@@ -6,15 +6,15 @@ export function creationCategories(agent: string) {
 	const entries: Record<string, Category> = catalog.categories;
 	const overrides: Record<string, Partial<Category>> = catalog.native_overrides;
 	return (
-		agent === "hermes"
-			? catalog.hermes
+		agent === "hermes" || agent === "opencode"
+			? catalog[agent]
 			: agent === "pi"
 				? catalog.pi
 				: catalog.native
 	).map((id) => ({
 		id,
 		label:
-			agent === "pi" || agent === "hermes"
+			agent === "pi" || agent === "hermes" || agent === "opencode"
 				? entries[id].label
 				: overrides[id]?.label || entries[id].label,
 	}));

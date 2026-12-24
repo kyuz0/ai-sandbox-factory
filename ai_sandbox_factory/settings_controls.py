@@ -114,7 +114,9 @@ def groups(config):
     else:
         result['web-search'] = (settings_catalog.WEB_SEARCH_LABEL, (
             Field(primary_workspace.WEB_SEARCH_OPTIONS[selected], settings_catalog.CONTROL_LABELS['native_web_search'], option=True),))
-        result['browser'] = ('Browser', (Field('browser', settings_catalog.CONTROL_LABELS['native_browser'], option=True),))
+    if 'primary-browser' in settings_catalog.categories(selected):
+        result['browser'] = ('Browser', (Field('browser', settings_catalog.CONTROL_LABELS['native_browser'], option=True,
+            help='Use the viewer link from the agent to see and interact with the browser inside the sandbox.'),))
     result['resources'] = ('Resources', RESOURCES)
     result['directory'] = ('Starting directory', (Field('working_directory', 'Starting directory', 'text',
         help='Relative to /workspace. Applies to the next client or terminal launch.'),
@@ -122,8 +124,11 @@ def groups(config):
               help='Folders are mounted separately under /mnt. New grants are read-only. Removing a grant keeps its files on the host. Separately mounted filesystems inside an added folder are not included.')))
     result['packages'] = ('Install system packages', (Field('packages', 'Debian package names', 'text',
         help='Separate names with spaces or commas, for example jq ripgrep.'),))
-    if selected == 'hermes':
+    if selected in ('hermes', 'opencode'):
         del result['features']
+    if selected == 'opencode':
+        label, fields = result['models']
+        result['models'] = (label, tuple(field for field in fields if field.key == 'local_model_ports'))
     return result
 
 
@@ -138,11 +143,14 @@ def describe(config, state, *, discover_gpus=True):
         models['groups'] = [{'id': 'local-models', 'label': settings_catalog.LOCAL_MODELS_LABEL, 'collapsed': False},
                            {'id': 'voice-input', 'label': settings_catalog.VOICE_INPUT.label,
                              'state_field': 'voice_input', 'collapsed': True}]
+        if primary_workspace.agent(config) == 'opencode':
+            models['groups'] = models['groups'][:1]
         for field in models['fields']:
             field['group'] = 'local-models' if field['key'] == 'local_model_ports' else 'voice-input'
         controls.insert(controls.index(models) + 1, provider_controls.describe(config))
         index = next(index for index,row in enumerate(controls) if row['id'] == 'approvals')
-        controls.insert(index,browser_features.web_search(config))
+        if primary_workspace.agent(config) != 'opencode':
+            controls.insert(index,browser_features.web_search(config))
     resources = next(row for row in controls if row['id'] == 'resources')
     resources['groups'] = [{'id': 'gpu-access', 'label': 'GPU access', 'collapsed': True, 'state_field': 'gpus'}]
     index = next(index for index,row in enumerate(controls) if row['id'] == 'resources')
@@ -165,7 +173,7 @@ def describe(config, state, *, discover_gpus=True):
     controls.append(connector_controls.describe(config, state))
     from . import prompt_controls, prompt_library
     controls.append(prompt_controls.describe(prompt_library.selection(state)))
-    if primary_workspace.agent(config) == 'hermes':
+    if primary_workspace.agent(config) in ('hermes', 'opencode'):
         controls = [row for row in controls if row['id'] not in ('approvals', 'skills')]
     return controls
 

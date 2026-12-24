@@ -26,6 +26,8 @@ def controls(draft, profile):
     gpu = control('gpu-access', 'resources', 'GPU access', [gpu_access.field(draft)])
     gpu['groups'] = [{'id': 'gpu-access', 'label': 'GPU access', 'collapsed': True, 'state_field': 'gpus'}]
     result = [network, gpu]
+    if agent == 'opencode':
+        return result
     specs = settings_controls.groups(draft)
     approval_id = 'approval-settings' if primary_workspace.uses_inference(agent) else 'primary-approvals'
     approvals = [spec.describe(draft, None) for spec in specs['approvals'][1]]

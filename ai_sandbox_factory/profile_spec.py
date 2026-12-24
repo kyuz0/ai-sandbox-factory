@@ -3,7 +3,7 @@ from pathlib import Path
 import json
 import re
 
-AGENTS = ('pi', 'hermes', 'codex', 'claude', 'agy')
+AGENTS = ('pi', 'hermes', 'opencode', 'codex', 'claude', 'agy')
 TOOL_NAME = re.compile(r'[a-z][a-z0-9_]{0,63}')
 
 
@@ -124,7 +124,7 @@ def services(metadata, root):
 def compatible(metadata, agent):
     declared = metadata.get('agents', ['pi'] if metadata.get('name') != 'base' else list(AGENTS))
     if not isinstance(declared, list) or not declared or any(a not in AGENTS for a in declared):
-        raise ValueError('Profile agents must be a nonempty list of pi, hermes, codex, claude or agy.')
+        raise ValueError('Profile agents must be a nonempty list of pi, hermes, opencode, codex, claude or agy.')
     return agent in declared
 
 

@@ -1,4 +1,4 @@
-FROM docker.io/library/python:3.13-slim-trixie@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
+FROM docker.io/library/python:3.13-slim-trixie@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
 # Refresh OS packages when applying a tested maintenance update, including local builds.
 ARG FACTORY_APT_REFRESH=51053118014-1
 # The broker uses only the standard library and never installs Python packages.

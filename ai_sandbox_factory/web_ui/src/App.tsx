@@ -1038,13 +1038,15 @@ export function App() {
 															? "Not configured"
 															: row.agent === "pi"
 																? "Pi"
-																: row.agent === "hermes"
-																	? "Hermes"
-																	: row.agent === "codex"
-																		? "Codex"
-																		: row.agent === "claude"
-																			? "Claude Code"
-																			: "Antigravity"}{" "}
+																: row.agent === "opencode"
+																	? "OpenCode"
+																	: row.agent === "hermes"
+																		? "Hermes"
+																		: row.agent === "codex"
+																			? "Codex"
+																			: row.agent === "claude"
+																				? "Claude Code"
+																				: "Antigravity"}{" "}
 														· {row.profile || row.engine}
 													</td>
 													<td>

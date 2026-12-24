@@ -148,6 +148,8 @@ def translate(config, state, request):
         return _destinations(config, state, intent)
     enabled = intent['enabled']
     agent = primary_workspace.agent(config)
+    if agent == 'opencode':
+        raise ValueError('OpenCode uses its own web tools. Request the required destinations in Network instead.')
     if primary_workspace.uses_inference(agent):
         search = selected['web_access']
         if enabled and not web_access.active({**search, 'enabled': True}):

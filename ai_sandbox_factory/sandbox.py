@@ -445,6 +445,14 @@ def package_image_revision(package):
     return package['digest']
 
 
+def agent_layer_digest(agent):
+    recipe = tree_digest(ROOT / 'containers' / agent)
+    if agent == 'opencode':
+        worker = (ROOT / 'containers/primary/worker-tools.mjs').read_bytes()
+        return hashlib.sha256(recipe.encode() + worker).hexdigest()[:16]
+    return recipe
+
+
 def image_names(config):
     proxy = image_sources.reference(config, 'gateway', 'localhost/pi-sandbox-factory-proxy:1')
     if config.get('image_refs', {}).get('workspace'):
@@ -453,8 +461,9 @@ def image_names(config):
         return primary_workspace.image(config), proxy
     profile = selected_profile(config)
     suffix = ('-' + hashlib.sha256(json.dumps([package_image_revision(s) for s in config['extra_skills']]).encode()).hexdigest()[:12]) if config.get('extra_skills') else ''
-    if primary_workspace.agent(config) == 'hermes':
-        suffix += '-hermes-' + tree_digest(ROOT / 'containers/hermes')
+    agent = primary_workspace.agent(config)
+    if agent in ('hermes', 'opencode'):
+        suffix += f'-{agent}-' + agent_layer_digest(agent)
     if options(config.get('options'))['browser']:
         suffix += '-browser'
     if options(config.get('options'))['web_access']['enabled']:
@@ -520,9 +529,17 @@ def build(config, state=None, *, keep_roles=()):
         retained = [item for item in config.get('image_artifacts', []) if item['role'] in keep_roles]
         with image_sources.recording() as artifacts, profile_runtime.recording(config, state):
             dev = _build(config)
-            if primary_workspace.agent(config) == 'hermes':
-                target = stage_image(dev, '-hermes')
-                _build_workspace_layer(config['engine'], target, dev, ROOT / 'containers/hermes', factory_owned=True)
+            agent = primary_workspace.agent(config)
+            if agent in ('hermes', 'opencode'):
+                target = stage_image(dev, '-' + agent)
+                source = ROOT / 'containers' / agent
+                if agent == 'opencode':
+                    with sandbox_extensions.temporary_build_context('opencode-') as context:
+                        shutil.copytree(source, context, dirs_exist_ok=True)
+                        shutil.copy(source.parent / 'primary/worker-tools.mjs', context)
+                        _build_workspace_layer(config['engine'], target, dev, context, factory_owned=True)
+                else:
+                    _build_workspace_layer(config['engine'], target, dev, source, factory_owned=True)
                 dev = target
             if not isinstance(dev, str) or not dev:
                 raise ValueError('Image preparation returned no main agent image. Retry the build with the current Factory version.')
@@ -1502,10 +1519,10 @@ def _create(args, state):
         workspace, state.parent, private_paths=[shared], saved=getattr(args, 'reviewed_folders', False))
     if sharing:
         config[profile_edit.EDIT] = profile_edit.shared_source(reuse, config, state)
-    if selected == 'hermes':
+    if selected in ('hermes', 'opencode'):
         primary_workspace.validate_mounts(config, state.parent)
         if shared or getattr(args, 'advisor', []) or config['subagents']:
-            raise ValueError('Pi settings, advisors and Pi subagents are unavailable in Hermes.')
+            raise ValueError(f'Pi settings, advisors and Pi subagents are unavailable in {primary_workspace.AGENTS[selected]}.')
     if native:
         if shared or getattr(args, 'local_model_ports', None) or getattr(args, 'model_provider', None) or getattr(args, 'advisor', []):
             raise ValueError('Pi configuration, model providers, local models and advisors apply to Pi sandboxes.')
@@ -1683,7 +1700,8 @@ def prepare_options(config, state):
         'title': profile.get('description') or profile['name'],
         'text': registry.profile_guide(profile['path']),
     })
-    if primary_workspace.agent(config) == 'hermes':
+    agent = primary_workspace.agent(config)
+    if agent in ('hermes', 'opencode'):
         from . import voice_input
         endpoints = {}
         for name, route in inference.routes(config).items():
@@ -1694,7 +1712,12 @@ def prepare_options(config, state):
                 endpoints[endpoint] = 'chat_completions'
             elif prefix + '/v1/messages' in paths:
                 endpoints[endpoint] = 'anthropic_messages'
-        write_json(target / 'hermes.json', {
+            elif agent == 'opencode' and prefix + '/responses' in paths:
+                endpoints[endpoint] = 'responses'
+        write_json(target / (agent + '.json'), {
+            'endpoints': endpoints, 'settings_requests': True, 'sandbox_context': True,
+            'browser': selected['browser'],
+        } if agent == 'opencode' else {
             'endpoints': endpoints,
             'speech': {'enabled': True, 'provider': 'openai',
                        'openai': {'base_url': voice_input.companion_endpoint(config),
@@ -2280,7 +2303,7 @@ def open_selected(config, state, mode=None):
         return primary_agents.open_terminal(config, state)
     tty = ['-it'] if sys.stdin.isatty() else ['-i']
     run([config['engine'], 'exec', '--workdir', folders.container_cwd(config),
-         *tty, names(config)[0], 'hermes' if selected == 'hermes' else 'pi'])
+         *tty, names(config)[0], selected])
 
 
 def package_command(args):
@@ -3095,7 +3118,7 @@ def sandbox_command(args, state, parser):
                     up(config, state)
                     if config.get('local_model_ports') or config.get('model_providers'):
                         initialize_models(config, state)
-                command = ['hermes' if primary_workspace.agent(config) == 'hermes' else 'pi'] + command
+                command = [primary_workspace.agent(config) if primary_workspace.uses_inference(primary_workspace.agent(config)) else 'pi'] + command
             if not command:
                 parser.error('exec requires a command after the sandbox name')
             tty = ['-it'] if sys.stdin.isatty() else ['-i']

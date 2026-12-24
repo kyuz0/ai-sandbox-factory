@@ -1,5 +1,5 @@
 {
   "name": "base",
   "description": "Default Developer Sandbox",
-  "agents": ["pi", "hermes", "codex", "claude", "agy"]
+  "agents": ["pi", "hermes", "opencode", "codex", "claude", "agy"]
 }

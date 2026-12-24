@@ -54,7 +54,7 @@ def capture(ids, state, reviewed=None, reviewed_instructions=None, *, source=Non
 def check_mount(config, state, container):
     if not container:
         return
-    native = config.get('primary_agent', 'pi') not in ('pi', 'hermes')
+    native = config.get('primary_agent', 'pi') not in ('pi', 'hermes', 'opencode')
     source = Path(state) / ('primary-runtime' if native else 'runtime-config')
     target = '/run/primary-runtime' if native else '/opt/pi-security/config'
     if not any(m.get('Destination') == target and m.get('Source') == str(source)

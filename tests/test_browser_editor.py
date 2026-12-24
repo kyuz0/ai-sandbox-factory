@@ -157,6 +157,17 @@ class Requests(unittest.TestCase):
         with self.assertRaises(ValueError):
             editor.validate_head(navigation(), HOST)
 
+        worker = dict(site='same-site', destination='empty', target='/')
+        editor.validate_head(navigation(**worker), HOST, toolbar_origin=toolbar, opencode=True)
+        with self.assertRaises(ValueError):
+            editor.validate_head(navigation(**worker), HOST, toolbar_origin=toolbar)
+        for changes in ({'target': '/api/info'}, {'target': '/?redirect=1'}, {'site': 'cross-site'},
+                        {'mode': 'cors'}, {'method': 'POST'}, {'referer': ''}, {'referer': toolbar + '/other'},
+                        {'referer': 'http://127.0.0.2:40001/'}, {'extra': 'Origin: null\r\n'},
+                        {'extra': 'Upgrade: websocket\r\n'}, {'extra': 'Content-Length: 1\r\n'}):
+            with self.subTest(worker=changes), self.assertRaises(ValueError):
+                editor.validate_head(navigation(**(worker | changes)), HOST, toolbar_origin=toolbar, opencode=True)
+
     def test_archive_integrity(self):
         with tempfile.TemporaryDirectory() as folder:
             file = Path(folder) / 'archive'

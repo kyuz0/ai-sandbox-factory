@@ -73,6 +73,45 @@ class PrimaryAgentsUI(unittest.TestCase):
                     self.assertEqual(login.region.height, 1)
                     self.assertTrue(app.screen.region.contains_region(login.region))
 
+    async def test_opencode_uses_factory_models_and_offers_web_or_cli(self):
+        app = Cockpit(self.state, FakeService([]))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            await app.workers.wait_for_complete()
+            app.action_new()
+            await pilot.pause()
+            screen = app.screen
+            screen.query_one('#primary-agent', Select).value = 'opencode'
+            screen.query_one('#workspace', Input).value = str(self.state)
+            screen.query_one('#name', Input).value = 'opencode-demo'
+            await pilot.pause()
+            await pilot.click('#continue')
+            await pilot.pause()
+            review = app.screen
+            self.assertIsInstance(review, SettingsForm)
+            self.assertFalse(review.query('#primary-auth'))
+            self.assertTrue(review.query_one('#hosted-section').display)
+            self.assertFalse(review.query_one('#agent-section').display)
+            self.assertFalse(review.query('#voice-enabled'))
+            self.assertFalse(review.query('#web-enabled'))
+            browser = review.query_one('#primary-browser', Checkbox)
+            self.assertTrue(browser.value)
+            browser.value = False
+            self.assertFalse(review.collect()[0]['options']['browser'])
+            browser.value = True
+            self.assertTrue(review.collect()[0]['options']['browser'])
+            editor = review.query_one('#editor-mode', Select)
+            self.assertEqual(editor.value, 'browser')
+            editor.value = 'pi'
+            review.query_one('#local-models', Checkbox).value = True
+            review.query_one('#model-ports', Input).value = '8000'
+            await pilot.pause()
+            draft, keys = review.collect()
+            self.assertEqual(draft['primary_agent'], 'opencode')
+            self.assertEqual(draft['editor']['mode'], 'pi')
+            self.assertIn('local-model.internal:8000', draft['allowlist'])
+            self.assertFalse(keys)
+
     async def test_hermes_uses_workspace_models_and_exa_without_host_login(self):
         app = Cockpit(self.state, FakeService([]))
         async with app.run_test(size=(80, 24)) as pilot:

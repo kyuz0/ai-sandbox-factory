@@ -7,7 +7,7 @@ For a different Pi setup, pick **Custom profile…** or install a profile from
 
 ## Choose a coding agent
 
-Under **New sandbox → Coding agent**, select Pi, Hermes, Codex, Claude Code or
+Under **New sandbox → Coding agent**, select Pi, Hermes, OpenCode, Codex, Claude Code or
 Antigravity. To work with another agent later, create a separate sandbox.
 
 For Pi, choose a profile and connect a model. Codex, Claude Code and Antigravity
@@ -31,6 +31,41 @@ permanently removes the files it holds, which can include sign-ins and saved cha
 To keep a copy with Podman, cancel and run
 `podman volume export VOLUME --output VOLUME.tar`. Replace `VOLUME` with the
 listed volume name.
+
+### OpenCode
+
+Choose **OpenCode** and the **base** profile. Enter your **Local model ports**
+or add a provider under **Model Providers**. Select **Open** to start OpenCode
+Web on this computer. The first build downloads the OpenCode release for your
+container architecture. Factory checks its SHA-256 before installation.
+
+Use the Factory toolbar to change sandbox settings and review requests for
+destinations, packages or GPU access. OpenCode asks about shell commands and
+edits in the conversation. Approving a command leaves Factory’s network and
+mount rules in place.
+
+**Browser tools** is on by default. Ask OpenCode to open a page and share the
+live browser link. Open the link on this computer to see and control the same
+Chromium tab inside the sandbox. Keep the link private. The sandbox’s network
+rules still apply. To turn this off, clear **Settings → Browser → Enable the
+browser**.
+
+Choose **Settings → Editor → OpenCode CLI** to open the same workspace in your
+terminal. From a terminal, use `ai-sandbox-factory open NAME --editor cli`
+for one session. Web and CLI use the sandbox’s private OpenCode home.
+
+In OpenCode Web, press **Ctrl+,** and open **Preferences → Auto-accept permissions**.
+In the CLI, enter `/settings` and search for **Permissions**. Leave prompting on
+to review commands and edits, or use **Allow always** for a recurring action.
+Auto-accept answers ordinary OpenCode prompts, including shell commands.
+Changes to the sandbox still require approval in Factory.
+
+Ask OpenCode to check the current sandbox settings or request missing access.
+It can read `/opt/sandbox/context.md` through `factory_sandbox_context` and submit
+a change with `factory_sandbox_request`. For web search, select a provider when
+OpenCode asks. With Restricted networking, approve the selected service
+(for example, `mcp.exa.ai:443` for Exa). Opening a search result may require
+separate access to the page’s host.
 
 ### Hermes
 
@@ -78,13 +113,13 @@ resending a message.
 
 ## Open a sandbox
 
-Choose **Open** on the dashboard. Hermes opens its Webapp by default on supported hosts. Pi, Codex, Claude Code and Antigravity open a browser editor with a chat panel beside your files.
+Choose **Open** on the dashboard. OpenCode and Hermes open their own web apps by default on supported hosts. Pi, Codex, Claude Code and Antigravity open a browser editor with a chat panel beside your files.
 
 Use **Actions… → Open with…** to pick a different client for this launch. During creation,
 expand **Editor** to choose the browser editor or the selected agent's CLI.
 Clear the checkbox for opening your selected client if you want to open it yourself later.
 For an existing sandbox, **Settings → Editor** lets you change the default client.
-The Hermes Webapp runs locally. Other browser editors also offer address, port and password settings.
+OpenCode Web and the Hermes Webapp run locally. Other browser editors also offer address, port and password settings.
 
 Pi CLI opens in your current terminal. Exit Pi to return to Factory. Pi CLI and
 FrostPi use the same files, model settings, and saved chats, so you can open

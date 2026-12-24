@@ -25,7 +25,7 @@ def _private(field_name, label, depends):
 def controls(draft, model_config, *, recipients=None):
     field = browser_features.field
     result = []
-    if primary_workspace.agent(draft) != 'hermes' and draft.get('editor', {}).get('mode', 'browser') == 'browser':
+    if primary_workspace.agent(draft) not in ('hermes', 'opencode') and draft.get('editor', {}).get('mode', 'browser') == 'browser':
         editor = draft.get('editor', {})
         result.append(_form('editor-connection', 'editor-settings', 'Browser connection', [
             field('address', 'Listen address', value=editor.get('address', ''),

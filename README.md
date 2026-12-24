@@ -1,10 +1,10 @@
 # AI Sandbox Factory
 
-Run Pi, Hermes, Codex, Claude Code or Antigravity in a sandbox with your project folder, saved chats and restricted networking by default. Choose the coding agent when you create the sandbox.
+Run Pi, Hermes, OpenCode, Codex, Claude Code or Antigravity in a sandbox with your project folder, saved chats and restricted networking by default. Choose the coding agent when you create the sandbox.
 
 The recommended way to use Pi is **VS Code in your browser with the [FrostPi](https://github.com/kyuz0/pi-vscode-ui) extension**. This is the most feature-rich Pi experience, with chat, files and terminals together. Choose **Browser editor** in Factory. For Codex, Claude Code and Antigravity, this option opens VS Code in your browser with the selected agent’s extension.
 
-[Hermes](docs/usage.md#hermes) opens in the Hermes Webapp by default on supported Podman hosts. You can also use the selected agent’s CLI. FrostPi and Pi CLI use the same Pi executable and saved chats.
+[OpenCode](docs/usage.md#opencode) opens its own web interface with the Factory settings and request toolbar. [Hermes](docs/usage.md#hermes) opens in the Hermes Webapp by default on supported Podman hosts. You can also use the selected agent’s CLI. FrostPi and Pi CLI use the same Pi executable and saved chats.
 
 ![AI Sandbox Factory dashboard](docs/sandboxes.png)
 
@@ -62,6 +62,7 @@ to edit files, chat and use the terminal in VS Code. [Web manager guide](docs/we
 1. Choose **New sandbox** and select a **Coding agent**. Choose a compatible **Container profile**. Pick your **Workspace**, check the **Sandbox name**, then choose **Continue**.
 2. On **Review sandbox**, set up the agent you chose.
    - **Pi** — Open **Model Providers**. For a local model, enable **Connect to models on this computer** and enter the server port, usually `8000`. If a model is missing, check that the server is running and refresh the model list. For OpenRouter, Together, Azure/Foundry or Bedrock, choose **Connect hosted provider…**. Hosted credentials stay in a separate container. [Local models](docs/usage.md#local-models) · [Hosted models](docs/hosted-models.md)
+   - **OpenCode** — Enter your local model ports or choose a provider. Keep **OpenCode Web** or select **OpenCode CLI** under **Editor**.
    - **Hermes** — Choose a chat model connection in **Model Providers**. Expand **Voice input** to connect a speech service for dictation. Choose **Hermes Webapp** or **Hermes CLI** under **Editor**.
    - **Codex, Claude Code or Antigravity** — **Copy sign-in from this computer** is selected by default where supported. Choose **Sign in inside the sandbox** if you want a fresh login. [Agent sign-in](docs/usage.md#choose-a-coding-agent)
 3. Open **Connectors** if your agent needs SSH, Git, AWS or an installed HTTPS service. Choose what this sandbox may use. You can make this choice later in **Settings → Connectors**. [Connector setup](docs/connectors.md)

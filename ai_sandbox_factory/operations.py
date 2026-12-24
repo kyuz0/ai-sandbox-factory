@@ -179,7 +179,7 @@ def copy_for_agent(value, agent):
         return draft
     selected = options(value.get('options'))
     shared = {key: selected[key] for key in ('browser', 'git_identity', 'website_groups')}
-    if source not in ('pi', 'hermes') and agent not in ('pi', 'hermes'):
+    if source not in ('pi', 'hermes', 'opencode') and agent not in ('pi', 'hermes', 'opencode'):
         shared['native_approval'] = selected['native_approval']
     draft.update(primary_agent=agent, model_providers={}, local_model_ports=None, subagents=False, advisors={},
                  options=options(shared), _copy_source_agent=source)
@@ -281,7 +281,7 @@ class Service:
         with operation_locks.sandbox(name, 'show CLI commands for'):
             config = self.config(name)
         status = None
-        if coding_agent(config) in ('pi', 'hermes') and inference.enabled(config):
+        if coding_agent(config) in ('pi', 'hermes', 'opencode') and inference.enabled(config):
             companion = sandbox.inspect(config, inference.names(config)[0])
             if companion and companion.get('State', {}).get('Running'):
                 status = inference.credentials(config, self.state / name, {'status': True})
@@ -381,7 +381,7 @@ class Service:
 
     def pi_config(self, name):
         config = self.config(name)
-        if coding_agent(config) not in ('pi', 'hermes'):
+        if coding_agent(config) not in ('pi', 'hermes', 'opencode'):
             raise ValueError('Factory model connections apply to Pi sandboxes. '
                              'Use primary-login or open for this sandbox’s coding agent.')
         return config
@@ -390,7 +390,7 @@ class Service:
     def changing(self, name, action, *, pi=False):
         with operation_locks.sandbox(name, action), runtime_context.applied(self.state / name, require_save=True):
             config = self.config(name)
-            if pi and coding_agent(config) not in ('pi', 'hermes'):
+            if pi and coding_agent(config) not in ('pi', 'hermes', 'opencode'):
                 raise ValueError('Factory model connections apply to Pi sandboxes. '
                                  'Use primary-login or open for this sandbox’s coding agent.')
             yield config
@@ -417,7 +417,7 @@ class Service:
     def _preview_settings(self, name, changes):
         from . import aws_access, connector_settings, folders, sandbox_advisors, sandbox_ssh, settings_effects, settings_plan
         config = self.config(name)
-        native = coding_agent(config) not in ('pi', 'hermes')
+        native = coding_agent(config) not in ('pi', 'hermes', 'opencode')
         special = {'approval_model', 'native_approval', 'codex_web_search', 'claude_web_search', 'agy_web_search',
                    'connector_ids', 'connector_operations'}
         if not isinstance(changes, dict):
@@ -456,9 +456,9 @@ class Service:
                 raise ValueError('Change an agent approval or Web Search shortcut in a separate update.')
             key = next(iter(requested))
             agent = coding_agent(config)
-            if key == 'approval_model' and agent not in ('pi', 'hermes'):
+            if key == 'approval_model' and agent not in ('pi', 'hermes', 'opencode'):
                 raise ValueError('approval_model applies only to Pi sandboxes.')
-            if key == 'native_approval' and agent in ('pi', 'hermes'):
+            if key == 'native_approval' and agent in ('pi', 'hermes', 'opencode'):
                 raise ValueError('native_approval applies to Codex, Claude Code or Antigravity sandboxes.')
             if key in primary_workspace.WEB_SEARCH_OPTIONS.values() and primary_workspace.WEB_SEARCH_OPTIONS.get(agent) != key:
                 raise ValueError(f'{key} does not apply to {agent}; use its own Web Search setting.')
@@ -1010,7 +1010,7 @@ class Service:
                 repository_access.private_operation(config, self.state / name,
                     {'operation': 'save-token', 'repository': identifier, 'token': token})
             log('Repository tokens saved.')
-        if coding_agent(draft) not in ('pi', 'hermes'):
+        if coding_agent(draft) not in ('pi', 'hermes', 'opencode'):
             return
         if runtime_ready:
             self._configure_created_providers(name, draft, log)

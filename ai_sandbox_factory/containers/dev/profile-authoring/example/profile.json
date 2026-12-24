@@ -5,6 +5,7 @@
   "agents": [
     "pi",
     "hermes",
+    "opencode",
     "codex",
     "claude",
     "agy"

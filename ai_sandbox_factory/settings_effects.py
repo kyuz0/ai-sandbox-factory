@@ -12,7 +12,7 @@ def open_client(mode):
 
 
 def enables_pi_search(original, draft):
-    if original.get('primary_agent', 'pi') not in ('pi', 'hermes'):
+    if original.get('primary_agent', 'pi') not in ('pi', 'hermes', 'opencode'):
         return False
     before = options(original.get('options'))['web_access']
     after = options(draft.get('options'))['web_access']
@@ -70,7 +70,7 @@ OPTION_GROUPS = {
 def configuration_changes(original, draft):
     """Describe changes to sandbox settings without credential values."""
     before, after = options(original.get('options')), options(draft.get('options'))
-    native = original.get('primary_agent', 'pi') not in ('pi', 'hermes')
+    native = original.get('primary_agent', 'pi') not in ('pi', 'hermes', 'opencode')
     groups = {'Browser' if native and key == 'browser' else title
               for key, title in OPTION_GROUPS.items() if before[key] != after[key]}
     if image_sources.mode(original) != image_sources.mode(draft):

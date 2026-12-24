@@ -108,7 +108,7 @@ def ensure_installation(container, cache, archive=None, arch='x86_64'):
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def validate_head(head, host, scheme="http", *, embedded_navigation=False, toolbar_origin='', public_document_navigation=False, hermes=False):
+def validate_head(head, host, scheme="http", *, embedded_navigation=False, toolbar_origin='', public_document_navigation=False, hermes=False, opencode=False):
     """Validate browser origin and authority before creating the fixed connector."""
     if len(head) > 16384:
         raise ValueError('Headers too large')
@@ -138,7 +138,15 @@ def validate_head(head, host, scheme="http", *, embedded_navigation=False, toolb
     toolbar_navigation = (bool(toolbar_origin) and method == 'GET' and
         headers.get('sec-fetch-mode') == 'navigate' and headers.get('sec-fetch-dest') == 'iframe'
         and (target.split('?', 1)[0] in ('/', '/login') or (hermes and target == '/webapp/launch')))
-    safe_navigation = safe_navigation or toolbar_navigation
+    # Chromium replays an iframe navigation through OpenCode's service
+    # worker with an empty destination. Only the paired toolbar loads this root.
+    worker_navigation = (opencode and toolbar_origin and method == 'GET' and target == '/'
+        and headers.get('referer') == toolbar_origin + '/'
+        and headers.get('sec-fetch-mode') == 'navigate' and headers.get('sec-fetch-dest') == 'empty'
+        and 'origin' not in headers and 'upgrade' not in headers
+        and 'upgrade' not in headers.get('connection', '').lower()
+        and headers.get('content-length', '0') == '0')
+    safe_navigation = safe_navigation or toolbar_navigation or worker_navigation
     # Firefox marks a cross-origin iframe's redirect as cross-site even when
     # both URLs use the same host. Its origin-only referrer still identifies
     # the trusted toolbar; never extend this exception to other requests.
@@ -189,6 +197,8 @@ class Relay:
         self.container = container
         self.socket = SOCKET
         self.webapp_port = None
+        self.hermes = False
+        self.opencode = False
         self.host = ''
         self.scheme = 'http'
         self.tasks = set()
@@ -196,7 +206,8 @@ class Relay:
         self.state = None
 
     def validate(self, head):
-        return validate_head(head, self.host, self.scheme, toolbar_origin=self.toolbar_origin(), hermes=bool(self.webapp_port))
+        return validate_head(head, self.host, self.scheme, toolbar_origin=self.toolbar_origin(),
+                             hermes=self.hermes, opencode=self.opencode)
 
     def toolbar_origin(self):
         from . import browser_shell
@@ -426,6 +437,9 @@ async def serve(container, cwd, preferences, state, ready=None, connection=None)
             os.utime(control_path.parent, None)
             await asyncio.sleep(3600)
 
+    pairing_lock = asyncio.Lock()
+    pairing_ready = False
+
     async def request_stop(reader, writer):
         try:
             command = await asyncio.wait_for(reader.readline(), 2)
@@ -434,6 +448,12 @@ async def serve(container, cwd, preferences, state, ready=None, connection=None)
                 if action == b'status':
                     writer.write(b'ready\n')
                     await writer.drain()
+                elif action == b'pair' and pairing_ready and editor.returncode is None:
+                    async with pairing_lock:
+                        code = await asyncio.wait_for(pair_opencode(editor), 8)
+                    if code:
+                        writer.write(code)
+                        await writer.drain()
                 elif action == b'stop':
                     writer.write(b'stopping\n')
                     await writer.drain()
@@ -455,10 +475,14 @@ async def serve(container, cwd, preferences, state, ready=None, connection=None)
         config = json.loads(config_path.read_text()) if config_path.exists() else {}
         from . import primary_workspace, native_editor
         selected = primary_workspace.agent(config)
-        if selected == 'hermes':
-            relay.webapp_port = 30000 + secrets.randbelow(30000)
-            settings['webapp_port'] = relay.webapp_port
-            command = ['python3', '-I', '-u', '-c', (source / 'hermes_webapp.py').read_text()]
+        if selected in ('hermes', 'opencode'):
+            relay.hermes = selected == 'hermes'
+            relay.opencode = selected == 'opencode'
+            if relay.hermes:
+                relay.webapp_port = 30000 + secrets.randbelow(30000)
+                settings['webapp_port'] = relay.webapp_port
+            script = 'opencode_web.py' if selected == 'opencode' else 'hermes_webapp.py'
+            command = ['python3', '-I', '-u', '-c', (source / script).read_text()]
         settings.update(agent=selected, native_settings=native_editor.settings(selected))
         settings.update(host_platform.editor_launch_options())
         if selected == 'pi':
@@ -483,14 +507,20 @@ async def serve(container, cwd, preferences, state, ready=None, connection=None)
         editor.stdin.write((json.dumps(settings) + '\n').encode())
         await editor.stdin.drain()
         status = await asyncio.wait_for(editor.stdout.readline(), 60)
-        if status != b'ready\n':
+        if selected == 'opencode':
+            match = re.fullmatch(rb'ready ([0-9]{1,5})\n', status)
+            if not match or not 1 <= int(match[1]) <= 65535:
+                raise ValueError('OpenCode did not report its private port. See browser-editor.log.')
+            relay.webapp_port = int(match[1])
+        elif status != b'ready\n':
             raise ValueError('Browser editor did not start; see the error above')
+        pairing_ready = selected == 'opencode'
         url = relay.scheme + '://' + relay.host
         editor_settings.remember_connection(state, preferences, address, port)
         write_json(state / 'browser-editor-runtime.json', {
             'pid': os.getpid(), 'token': token, 'url': url,
             'container': container, 'preferences': preferences,
-            'hub_url': hub_url, 'hermes': selected == 'hermes',
+            'hub_url': hub_url, 'hermes': selected == 'hermes', 'opencode': selected == 'opencode',
         })
         if ready:
             ready(url)
@@ -598,9 +628,9 @@ def open_browser_editor(config, state, archive=None, background=False, open_tab=
             raise ValueError('The browser editor requires rootless Podman')
         arch = subprocess.check_output(['podman', 'exec', container, 'uname', '-m'], text=True).strip()
         from . import primary_workspace, native_editor
-        if primary_workspace.agent(config) == 'hermes':
+        if primary_workspace.agent(config) in ('hermes', 'opencode'):
             if preferences['address'] or preferences['password_hash']:
-                raise ValueError('Hermes Webapp uses a private local address. Choose automatic addressing without an editor password.')
+                raise ValueError('This web app uses a private local address. Choose automatic addressing without an editor password.')
         else:
             release(arch)
             ensure_installation(container, state.parent / '.browser-editor-downloads', archive, arch)
@@ -634,6 +664,29 @@ def hermes_launch(editor):
     return editor['url'] + '/webapp/launch#' + fragment.decode('ascii')
 
 
+async def pair_opencode(editor):
+    # A slow reply from a timed-out request must never pair a different tab.
+    nonce = secrets.token_hex(16).encode()
+    editor.stdin.write(nonce + b'\n')
+    await editor.stdin.drain()
+    while line := await editor.stdout.readline():
+        request, _, code = line.partition(b' ')
+        if request == nonce:
+            return code if re.fullmatch(rb'[A-Za-z0-9_-]{22}\n', code) else None
+
+
+def opencode_launch(state, editor):
+    if not editor.get('opencode'):
+        raise ValueError('Open a running OpenCode sandbox.')
+    try:
+        code = control_request(state, 'pair', editor['token']).strip()
+    except OSError:
+        code = b''
+    if not re.fullmatch(rb'[A-Za-z0-9_-]{22}', code):
+        raise ValueError('OpenCode could not pair this tab. Reopen the sandbox.')
+    return editor['url'] + '/#pair=' + code.decode('ascii')
+
+
 def runtime(state):
     try:
         value = json.loads((state / 'browser-editor-runtime.json').read_text())
@@ -646,9 +699,12 @@ def runtime(state):
 
 def control_request(state, action, token):
     with socket.socket(socket.AF_UNIX) as client:
-        client.settimeout(2)
+        client.settimeout(10 if action == "pair" else 2)
         client.connect(str(host_platform.control_path(state)))
         client.sendall((action + ' ' + token + '\n').encode())
+        if action == 'pair':
+            with client.makefile('rb') as reply:
+                return reply.readline(256)
         return client.recv(32)
 
 

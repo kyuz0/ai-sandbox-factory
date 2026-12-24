@@ -31,8 +31,9 @@ def workspace_layers(config, *, stock):
     files = {}
     if primary_workspace.uses_inference(primary_workspace.agent(config)):
         layers['common'] = config['common']['digest']
-        if primary_workspace.agent(config) == 'hermes':
-            layers['hermes'] = sandbox.tree_digest(sandbox.ROOT / 'containers/hermes')
+        agent = primary_workspace.agent(config)
+        if agent in ('hermes', 'opencode'):
+            layers[agent] = sandbox.agent_layer_digest(agent)
         if stock:
             # The stock artifact already fingerprints its provider and AWS layers.
             return layers

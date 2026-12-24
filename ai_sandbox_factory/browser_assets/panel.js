@@ -812,10 +812,11 @@
       $('#editor').allow = `clipboard-read; clipboard-write; microphone ${new URL(state.editor).origin}`;
       const frame = $('#editor');
       frame.dataset.origin = state.editor;
-      if (state.hermes) {
+      if (state.hermes || state.opencode) {
         const revision = state.editor_revision;
-        frame.title = 'Hermes Webapp';
-        request('/hermes-launch', {revision}).then(({url}) => {
+        if (state.opencode && frame.hasAttribute('src')) frame.src = 'about:blank';
+        frame.title = state.opencode ? 'OpenCode Web' : 'Hermes Webapp';
+        request(state.opencode ? '/opencode-launch' : '/hermes-launch', {revision}).then(({url}) => {
           if (state.editor_revision === revision && new URL(url).origin === state.editor) frame.src = url;
         }).catch(error => {
           if (state.editor_revision === revision) status(error.message, true);

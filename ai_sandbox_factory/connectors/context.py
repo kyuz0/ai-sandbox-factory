@@ -59,7 +59,7 @@ def render(config, state):
     hints.extend(_external(config, plugin) for plugin in saved(config, state))
     if not hints:
         return '', ''
-    pi = config.get('primary_agent', 'pi') in ('pi', 'hermes')
+    pi = config.get('primary_agent', 'pi') in ('pi', 'hermes', 'opencode')
     path = '/opt/pi-security/config/connectors.md' if pi else '/run/primary-runtime/connectors.md'
     introduction = ['# Configured connectors', '', f'Read {path} in the workspace for the full connector reference.']
     options = config.get('options', {})
@@ -111,6 +111,6 @@ def write(config, state):
     from .. import repository_access
     repository_access.write_manifest(config, state)
     summary, details = render(config, state)
-    root = Path(state) / ('runtime-config' if config.get('primary_agent', 'pi') in ('pi', 'hermes') else 'primary-runtime')
+    root = Path(state) / ('runtime-config' if config.get('primary_agent', 'pi') in ('pi', 'hermes', 'opencode') else 'primary-runtime')
     write_text(root / 'connectors.md', details)
     write_text(root / 'connectors-prompt.md', summary)
