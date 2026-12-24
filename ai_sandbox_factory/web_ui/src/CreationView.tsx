@@ -1185,6 +1185,9 @@ export function CreationView({
 						values.editor === "browser" &&
 						values.allow_uploads &&
 						"Uploads",
+					values.primary_agent === "hermes" &&
+						displayedEdits["hermes-mobile"]?.hermes_mobile &&
+						"Hermes Mobile",
 					values.open_editor && "Offer to open",
 				]
 					.filter(Boolean)

@@ -398,6 +398,47 @@ class Relay:
         await asyncio.gather(*list(self.tasks), return_exceptions=True)
 
 
+class HermesMobileRelay(Relay):
+    """Pass only the registered HTTPS origin to the signed-in Hermes listener."""
+
+    def __init__(self, container, webapp_port, authority):
+        super().__init__(container)
+        if (len(authority) > 253 or not re.fullmatch(
+                r'(?:[a-z0-9][a-z0-9-]{0,62}\.)+[a-z]{2,63}(?::[1-9][0-9]{0,4})?', authority)):
+            raise ValueError('Register an HTTPS hostname for Hermes Mobile.')
+        if ':' in authority and int(authority.rsplit(':', 1)[1]) > 65535:
+            raise ValueError('Invalid Hermes Mobile HTTPS port.')
+        self.host = authority
+        self.scheme = 'https'
+        self.webapp_port = webapp_port
+
+    def request_head(self, head):
+        # Tailscale Serve preserves Host. Do not trust proxy identity headers
+        # from local clients or pass the user's tailnet identity into Hermes.
+        lines = [line for line in head[:-4].split(b'\r\n')
+                 if not line.lower().startswith((b'x-forwarded-', b'tailscale-'))]
+        return b'\r\n'.join([*lines, b'X-Forwarded-Host: ' + self.host.encode(),
+                             b'X-Forwarded-Proto: https', b'', b''])
+
+    def validate(self, head):
+        # Browsers return from the identity provider by top-level navigation.
+        # Preserve Fetch Metadata for Hermes. Never relax Host or Origin.
+        if len(head) > 16384:
+            raise ValueError('Headers too large')
+        lines = head[:-4].split(b'\r\n')
+        path = lines[0].split(b' ')[1].split(b'?', 1)[0] if b' ' in lines[0] else b''
+        navigation = (lines[0].startswith(b'GET ') and path in (
+                      b'/', b'/login', b'/auth/login', b'/auth/callback', b'/auth/native/authorize')
+                      and b'sec-fetch-mode: navigate' in head.lower().split(b'\r\n')
+                      and b'sec-fetch-dest: document' in head.lower().split(b'\r\n'))
+        skip = (b'x-forwarded-',) + ((b'sec-fetch-site:',) if navigation else ())
+        clean = b'\r\n'.join(line for line in lines if not line.lower().startswith(skip))
+        headers = validate_head(clean + b'\r\n\r\n', self.host, self.scheme)
+        if navigation and ('upgrade' in headers or headers.get('content-length', '0') != '0'):
+            raise ValueError('Invalid sign-in navigation')
+        return headers
+
+
 async def serve(container, cwd, preferences, state, ready=None, connection=None):
     task = asyncio.current_task()
     for signum in (signal.SIGTERM, signal.SIGINT):
@@ -424,6 +465,8 @@ async def serve(container, cwd, preferences, state, ready=None, connection=None)
     editor = None
     agent_hub = None
     agent_server = None
+    mobile_server = None
+    sign_in = ''
     control = None
     heartbeat = None
     hub_url = None
@@ -481,6 +524,7 @@ async def serve(container, cwd, preferences, state, ready=None, connection=None)
             if relay.hermes:
                 relay.webapp_port = 30000 + secrets.randbelow(30000)
                 settings['webapp_port'] = relay.webapp_port
+                settings['mobile'] = preferences.get('hermes_mobile', False)
             script = 'opencode_web.py' if selected == 'opencode' else 'hermes_webapp.py'
             command = ['python3', '-I', '-u', '-c', (source / script).read_text()]
         settings.update(agent=selected, native_settings=native_editor.settings(selected))
@@ -512,6 +556,14 @@ async def serve(container, cwd, preferences, state, ready=None, connection=None)
             if not match or not 1 <= int(match[1]) <= 65535:
                 raise ValueError('OpenCode did not report its private port. See browser-editor.log.')
             relay.webapp_port = int(match[1])
+        elif relay.hermes and status.startswith(b'sign-in '):
+            mobile = HermesMobileRelay(container, relay.webapp_port, status[8:].strip().decode('ascii'))
+            if preferences.get('hermes_mobile'):
+                port_number = int(preferences['hermes_mobile_port'])
+                mobile_server = await asyncio.start_server(mobile.handle, '127.0.0.1', port_number, limit=16384)
+                sign_in = 'https://' + mobile.host
+            else:
+                raise ValueError('Hermes uses remote sign-in. Enable Hermes Mobile or remove webapp.public_url in Hermes.')
         elif status != b'ready\n':
             raise ValueError('Browser editor did not start; see the error above')
         pairing_ready = selected == 'opencode'
@@ -520,7 +572,7 @@ async def serve(container, cwd, preferences, state, ready=None, connection=None)
         write_json(state / 'browser-editor-runtime.json', {
             'pid': os.getpid(), 'token': token, 'url': url,
             'container': container, 'preferences': preferences,
-            'hub_url': hub_url, 'hermes': selected == 'hermes', 'opencode': selected == 'opencode',
+            'hermes_sign_in': sign_in, 'hub_url': hub_url, 'hermes': selected == 'hermes', 'opencode': selected == 'opencode',
         })
         if ready:
             ready(url)
@@ -539,6 +591,10 @@ async def serve(container, cwd, preferences, state, ready=None, connection=None)
             control.close()
             await control.wait_closed()
             control_path.unlink(missing_ok=True)
+        if mobile_server:
+            mobile_server.close()
+            await mobile.close()
+            await mobile_server.wait_closed()
         server.close()
         await relay.close()
         await server.wait_closed()

@@ -45,6 +45,14 @@ class EditorFields(Vertical):
             yield Static('', id='editor-description', classes='setting-help')
         with Vertical(classes='setting', id='editor-upload-fields'):
             yield Checkbox('Allow file uploads', value=self.value['allow_uploads'], id='editor-uploads')
+        if self.agent == 'hermes':
+            with Collapsible(title='Hermes Mobile', collapsed=True, id='editor-mobile'):
+                with Vertical(classes='setting'):
+                    yield Checkbox('Enable Hermes Mobile', value=self.value['hermes_mobile'], id='editor-mobile-enabled')
+                    yield Static(editor_settings.MOBILE_HELP, classes='setting-help')
+                with Vertical(classes='setting', id='editor-mobile-fields'):
+                    yield Label('Localhost port · 1024 to 65535')
+                    yield Input(self.value['hermes_mobile_port'], id='editor-mobile-port')
         if not self.connection_settings:
             return
         with Collapsible(title='Browser connection', collapsed=True, id='editor-connection'):
@@ -78,6 +86,7 @@ class EditorFields(Vertical):
         self.sync()
 
     @on(Select.Changed, '#editor-mode')
+    @on(Checkbox.Changed, '#editor-mobile-enabled')
     @on(Checkbox.Changed, '#editor-auth')
     @on(Input.Changed, '#editor-address')
     @on(Input.Changed, '#editor-port')
@@ -96,6 +105,10 @@ class EditorFields(Vertical):
         for section in self.screen.query('#editor-section'):
             section.title = CATEGORIES['editor-settings'].label + ' · ' + self.modes[mode]
         self.query_one('#editor-upload-fields').display = mode == 'browser' and self.agent not in ('hermes', 'opencode')
+        if self.agent == 'hermes':
+            mobile = self.query_one('#editor-mobile-enabled', Checkbox).value
+            self.query_one('#editor-mobile-fields').display = mobile
+            self.query_one('#editor-mobile', Collapsible).title = 'Hermes Mobile · ' + ('On' if mobile else 'Off')
         if not self.connection_settings:
             self.space_fields()
             return
@@ -138,7 +151,11 @@ class EditorFields(Vertical):
 
     def collect(self):
         mode = self.query_one('#editor-mode', Select).value
-        if self.agent in ('hermes', 'opencode'):
+        if self.agent == 'hermes':
+            enabled = self.query_one('#editor-mobile-enabled', Checkbox).value
+            port = self.query_one('#editor-mobile-port', Input).value.strip() if enabled else self.value['hermes_mobile_port']
+            return editor_settings.validate({'mode': mode, 'hermes_mobile': enabled, 'hermes_mobile_port': port})
+        if self.agent == 'opencode':
             return editor_settings.validate({'mode': mode})
         choices = dict(mode=mode, allow_uploads=self.query_one('#editor-uploads', Checkbox).value)
         if not self.connection_settings:

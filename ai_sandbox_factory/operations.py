@@ -609,6 +609,8 @@ class Service:
                     raise ValueError('Editor settings changed after review. Review their current values before applying; the editor was not stopped.')
             previous = editor_settings.load(state)
             value = editor_settings.validate({**previous, **changes})
+            if value['hermes_mobile']:
+                editor_settings.check_mobile(self.config(name), value)
             editor_settings.tls_context(value)
             if value == previous:
                 return {'changed': False, 'editor_stopped': False}
@@ -814,6 +816,7 @@ class Service:
         return state
 
     def create(self, draft, key, log, cancellation=None, *, creation_token=None):
+        editor_settings.check_mobile(draft, draft.get('editor') or {})
         if cancellation is not None:
             return cancellation.run(self, draft, key, log)
         from .job_progress import Progress

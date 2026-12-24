@@ -11,7 +11,17 @@ from .request_access import _write as write_json
 from . import host_platform, activity
 
 MODES = {'browser': 'Browser editor', 'pi': 'Pi CLI'}
-DEFAULTS = {'mode': 'browser', 'address': '', 'port': 0, 'password_hash': '', 'certificate': '', 'private_key': '', 'allow_uploads': False}
+DEFAULTS = {'mode': 'browser', 'address': '', 'port': 0, 'password_hash': '', 'certificate': '', 'private_key': '', 'allow_uploads': False,
+            'hermes_mobile': False, 'hermes_mobile_port': '9120'}
+MOBILE_HELP = ('Starts with the sandbox on 127.0.0.1 only. Register an HTTPS address and sign-in in Hermes, '
+               'then start the editor again. Until then the port stays closed. Set up Tailscale Serve separately.')
+
+
+def check_mobile(config, value):
+    if value.get('hermes_mobile'):
+        from . import primary_workspace
+        if primary_workspace.agent(config) != 'hermes' or config.get('engine') != 'podman':
+            raise ValueError('Hermes Mobile requires a Hermes sandbox with rootless Podman.')
 
 
 class EditorSaveUncertain(OSError):
@@ -45,6 +55,13 @@ def validate(value=None, *, password_pending=False):
     result = {**DEFAULTS, **value}
     if result['mode'] == 'cli':
         result['mode'] = 'pi'
+    if type(result['hermes_mobile']) is not bool:
+        raise ValueError('Enable Hermes Mobile must be true or false.')
+    port = result['hermes_mobile_port']
+    if not isinstance(port, str) or not re.fullmatch('[1-9][0-9]{3,4}', port) or not 1024 <= int(port) <= 65535:
+        raise ValueError('Enter a Hermes Mobile port from 1024 to 65535.')
+    if result['hermes_mobile'] and result['port'] == int(port):
+        raise ValueError('Choose different ports for Hermes Mobile and the local editor.')
     if not isinstance(result['allow_uploads'], bool):
         raise ValueError('Allow file uploads must be true or false')
     if result['mode'] not in MODES:
