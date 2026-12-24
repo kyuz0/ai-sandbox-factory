@@ -106,6 +106,22 @@ def _provider_routes(config):
             'basePath': url.path, 'operations': []})
         operation = {'method': 'POST', 'path': url.path.rstrip('/') + '/audio/transcriptions', 'streamUpload': True}
         result[selected_voice] = {**route, 'operations': [*route['operations'], operation]}
+    from . import voice_output
+    if speech := voice_output.runtime(config):
+        port = voice_output.port(config)
+        name = local_route_id(port) if port else 'openrouter'
+        if port:
+            expected = {**local_route(port), 'operations': []}
+            route = result.get(name, expected)
+            if any(route.get(k) != expected[k] for k in ('origin', 'auth', 'local', 'basePath')):
+                raise ValueError('The selected speech server conflicts with another provider.')
+        elif name not in result or name not in config.get('hosted_connections', {}):
+            raise ValueError('Connect OpenRouter before applying Voice output.')
+        else:
+            route = result[name]
+        operation = {'method': 'POST', 'path': route['basePath'] + '/audio/speech',
+                     'speech': {'model': speech['model'], 'voice': speech['voice']}}
+        result[name] = {**route, 'operations': [*route['operations'], operation]}
     for provider, route in result.items():
         if route.get('credentialCheck') and route['auth']['type'] in ('bearer', 'header'):
             identity = {key: route.get(key) for key in ('origin', 'auth', 'basePath', 'credentialCheck')}

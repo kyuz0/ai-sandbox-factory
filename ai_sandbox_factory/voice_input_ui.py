@@ -97,3 +97,116 @@ class VoiceInputFields(Vertical):
         picker.display = bool(models)
         self.query_one('#voice-discovery-status', Static).update(message)
         self.query_one('#voice-discover', Button).disabled = False
+
+
+class VoiceOutputFields(Vertical):
+    DEFAULT_CSS = """
+    VoiceOutputFields, VoiceOutputFields #output-local { height: auto; }
+    VoiceOutputFields Static { height: auto; }
+    """
+
+    def __init__(self, selected):
+        super().__init__(id='output-fields', classes='spaced-form-fields')
+        self.selected = selected
+
+    def compose(self):
+        from . import voice_output
+        yield Label('Text-to-speech service')
+        yield Select(voice_output.SOURCES, value=self.selected['voice_output_source'], allow_blank=False, id='output-source')
+        with Vertical(id='output-local', classes='setting'):
+            yield Label('Text-to-speech server port')
+            yield Input(self.selected['voice_output_port'], placeholder='8092', id='output-port')
+        for key, label in [('model', 'Text-to-speech model ID'), ('voice', 'Voice ID')]:
+            yield Label(label)
+            yield Input(self.selected['voice_output_' + key], id='output-' + key)
+        yield OutputDiscovery(self.collect, self.set_choice)
+
+    def on_mount(self):
+        self.display = self.selected['voice_output']
+        self.reset_choices()
+
+    @on(Select.Changed, '#output-source')
+    @on(Input.Changed, '#output-port')
+    @on(Input.Changed, '#output-model')
+    def reset_choices(self, event=None):
+        if not live_ui_owner(self) or (event and (not live_event_control(self, event.control)
+                                                 or event.value != event.control.value)):
+            return
+        self.query_one('#output-local').display = self.query_one('#output-source', Select).value == 'local'
+        self.query_one(OutputDiscovery).refresh_target(self.collect())
+
+    def set_choice(self, key, value):
+        self.query_one('#output-' + key, Input).value = value
+
+    def collect(self):
+        return {'voice_output_source': self.query_one('#output-source', Select).value,
+                **{'voice_output_' + key: self.query_one('#output-' + key, Input).value.strip()
+                   for key in ('port', 'model', 'voice')}}
+
+
+class OutputDiscovery(Vertical):
+    """Reuse the same model and voice picker in New sandbox and Settings."""
+    DEFAULT_CSS = 'OutputDiscovery, OutputDiscovery Static { height: auto; }'
+
+    def __init__(self, collect, choose):
+        super().__init__(classes='spaced-form-fields')
+        self.collect, self.choose = collect, choose
+        self.target = self.owner = None
+
+    def compose(self):
+        for key, action in [('model', 'Find speech output models'), ('voice', 'Find voices')]:
+            yield Button(action, id='find-' + key)
+            yield Select([], prompt='Choose a ' + key, id='pick-' + key)
+        yield Static('', id='output-status', markup=False)
+        yield Static('Use Read aloud on a reply in the Hermes Webapp to listen.', classes='setting-help')
+
+    def refresh_target(self, selected):
+        target = tuple(selected['voice_output_' + k] for k in ('source','port','model'))
+        if self.target == target:
+            return
+        self.owner = None
+        for key in ('model', 'voice'):
+            if key == 'model' and self.target and self.target[:2] == target[:2]:
+                continue
+            picker = self.query_one('#pick-' + key, Select)
+            picker.set_options([])
+            picker.display = False
+        self.target = target
+        self.query_one('#output-status', Static).update('')
+
+    @on(Select.Changed, '#pick-model')
+    @on(Select.Changed, '#pick-voice')
+    def chosen(self, event):
+        if (live_event_control(self, event.select) and event.select.display and event.value is not Select.NULL
+                and event.value == event.select.value):
+            self.choose(event.select.id[5:], str(event.value))
+
+    @on(Button.Pressed, '#find-model')
+    @on(Button.Pressed, '#find-voice')
+    @work(group='output-discovery', exclusive=True)
+    async def find(self, event):
+        from . import voice_output
+        if not active_ui_owner(self):
+            return
+        self.owner = owner = object()
+        key = event.button.id[5:]
+        selected = self.collect()
+        source = selected['voice_output_source']
+        model = selected['voice_output_model'] if key == 'voice' else ''
+        status = self.query_one('#output-status', Static)
+        if key == 'voice' and not model:
+            status.update('Choose or enter a model ID first.')
+            return
+        status.update('Finding ' + key + 's…')
+        try:
+            rows = (await asyncio.to_thread(voice_output.discover, {'source': source, 'model': model,
+                    'port': selected['voice_output_port'] if source == 'local' else ''}))['models']
+            message = '' if rows else 'No results. Enter an ID manually.'
+        except ValueError as error:
+            message, rows = str(error), []
+        if not live_ui_owner(self) or self.owner is not owner:
+            return
+        picker = self.query_one('#pick-' + key, Select)
+        picker.set_options([(row, row) for row in rows])
+        picker.display = bool(rows)
+        status.update(message)

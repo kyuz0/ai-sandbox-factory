@@ -29,6 +29,8 @@ def register(subparsers):
     command = _leaf(actions, 'speech', 'Discover speech models without changing chat models', speech_models)
     command.add_argument('--source', choices=('local', 'openrouter', 'huggingface', 'custom'), required=True)
     command.add_argument('--port', default='')
+    command.add_argument('--output', action='store_true', help='Find text-to-speech models')
+    command.add_argument('--voices', metavar='MODEL', help='Find voices for a text-to-speech model')
     command.add_argument('--url', default='')
 
     command = _leaf(actions, 'connections', 'Show the hosted model connections of a sandbox', connections)
@@ -460,6 +462,13 @@ def forget_credential(args):
 
 def speech_models(args):
     from . import voice_input
+    if args.output or args.voices:
+        from . import voice_output
+        if args.url:
+            raise ValueError('Voice output supports local ports and OpenRouter only.')
+        result = voice_output.discover({'source': args.source, 'port': args.port, 'model': args.voices or ''})['models']
+        return cli_support.emit(args, {('voices' if args.voices else 'models'): result} if args.json else
+                                '\n'.join(result) or 'No matching speech results. Enter the ID manually.')
     models = voice_input.catalogue(args.source, port=args.port, url=args.url)
     return cli_support.emit(args, {'models': models} if args.json else '\n'.join(models) or
                             'No speech capability was advertised. Enter the speech model ID manually.')

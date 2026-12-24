@@ -1,3 +1,4 @@
+import {execFile} from 'node:child_process';
 import http from 'node:http';
 import https from 'node:https';
 import fs from 'node:fs';
@@ -47,6 +48,43 @@ function errorDetails(error, seen=new Set()) {
   return detail;
 }
 
+// llama.cpp Kokoro handles English text and splits long phoneme sequences itself.
+// Only its Italian voices need the client to supply pronunciation.
+export async function prepareSpeech(payload, local, signal, convert=italianPhonemes) {
+  if (!local || payload.model.toLowerCase() !== 'kokoro' || !['if_sara','im_nicola'].includes(payload.voice)) return payload;
+  return {...payload, raw_prompt:true, input:await convert(payload.input,signal)};
+}
+
+async function italianPhonemes(text,signal) {
+  // One line per clause, with a final newline so eSpeak keeps the last vowel.
+  const parts = text.replace(/[\[\]\p{Cc}]/gu,' ').split(/([,;:.!?…—]+(?!\d))/u);
+  const lines = parts.filter((s,i) => i%2 === 0 && s.trim());
+  const ipa = await new Promise((resolve,reject) => {
+    const child = execFile('/usr/bin/espeak-ng',['-q','--ipa','-v','it','-b','1'],
+      {signal,timeout:5000,maxBuffer:262144,env:{LANG:'C.UTF-8'}},
+      (error,stdout) => error ? reject(error) : resolve(stdout.trim()));
+    child.stdin.on('error',reject);
+    child.stdin.end(lines.join('\n')+'\n');
+  });
+  if (!ipa) throw Error('Empty pronunciation.');
+  const sounds = ipa.replace(/\([a-z0-9-]+\)/gi,'').replaceAll('dʒ','ʤ').replaceAll('tʃ','ʧ')
+    .replaceAll('dz','ʣ').replaceAll('ts','ʦ').split('\n');
+  if (sounds.length !== lines.length) return sounds.join(' ');
+  let index = 0;
+  return parts.map((s,i) => i%2 ? s : s.trim() ? ' '+sounds[index++] : '').join('').trim();
+}
+
+export function isChatCandidate(model) {
+  const {input_modalities: input, output_modalities: output} = model?.architecture ?? {};
+  if (model?.capabilities?.chat === true) return true;
+  if (model?.capabilities?.transcription === true || model?.capabilities?.audio_asr === true ||
+      model?.capability === 'audio_asr') return false;
+  if (!Array.isArray(output) || !output.length) return true;
+  if (output.every(kind => ['speech','audio','transcription'].includes(kind))) return false;
+  return !(output.length === 1 && output[0] === 'text' && Array.isArray(input) && input.includes('audio') &&
+    /(?:^|\/)qwen3-asr(?:$|[-_.])/i.test(model?.id));
+}
+
 export function compileRoutes(values, {allowHttpFixture=false}={}) {
   const routes = new Map();
   for (const [id, value] of Object.entries(values)) {
@@ -73,6 +111,11 @@ export function compileRoutes(values, {allowHttpFixture=false}={}) {
     const operations = value.operations.map(op => {
       if (!['GET','POST'].includes(op.method) || !op.path.startsWith('/') || op.path.includes('..')) throw Error('Invalid route operation.');
       if (op.upstreamPath && (!op.upstreamPath.startsWith('/') || /[?%\\{}]/.test(op.upstreamPath) || op.upstreamPath.includes('..') || op.upstreamPath.includes('//'))) throw Error('Invalid upstream path.');
+      if (op.speech !== undefined && (op.method !== 'POST' || op.upstreamPath ||
+          op.path !== (local ? '/v1/audio/speech' : '/api/v1/audio/speech') ||
+          (!local && id !== 'openrouter') || ![op.speech?.model,op.speech?.voice].every(v => typeof v === 'string' && v.trim()))) {
+        throw Error('Invalid speech output operation.');
+      }
       if (op.streamUpload !== undefined && typeof op.streamUpload !== 'boolean') throw Error(`Inference route ${id}, ${op.method} ${op.path}: streamUpload must be a boolean; received ${typeof op.streamUpload}.`);
       if (op.streamUpload && (op.method !== 'POST' || !/^\/(?:[A-Za-z0-9._~-]+\/)*audio\/transcriptions$/.test(op.path) ||
           (op.upstreamPath || op.path) !== op.path || value.auth.type === 'sigv4'))
@@ -210,7 +253,8 @@ export function createBroker(routes, credentials, {idleMs=0, totalMs=0, maxBody=
       if (route.auth.type !== 'none' && !matchesCredentialScope(route, secret)) return fail(res,503);
       if (!route.local && route.auth.type !== 'none' && (route.auth.type === 'sigv4' ? !(secret.accessKeyId && secret.secretAccessKey) : !secret.key)) return fail(res,503);
       streamingUpload = op.streamUpload === true;
-      if (!streamingUpload && Number(req.headers['content-length']) > maxBody) return fail(res,413);
+      const limit = op.speech ? Math.min(maxBody, 65536) : maxBody;
+      if (!streamingUpload && Number(req.headers['content-length']) > limit) return fail(res,413);
       active++; counted = true;
       if (totalMs > 0) deadline = setTimeout(() => {
         fail(res,504,`Inference request exceeded its configured ${totalMs} ms total deadline.`,undefined,'total_timeout'); cleanup();
@@ -229,7 +273,7 @@ export function createBroker(routes, credentials, {idleMs=0, totalMs=0, maxBody=
         const chunks = [];
         for await (const chunk of req) {
           if (finished) return;
-          if (held + chunk.length > maxBody) return fail(res,413);
+          if (held + chunk.length > limit) return fail(res,413);
           if (held + chunk.length > admission.bytes) {
             res.setHeader('retry-after','1');
             return fail(res,503,'Inference upload buffer is busy. Retry shortly.');
@@ -239,6 +283,26 @@ export function createBroker(routes, credentials, {idleMs=0, totalMs=0, maxBody=
         if (finished) return;
         body = Buffer.concat(chunks);
         chunks.length = 0;
+        if (op.speech) {
+          let payload;
+          try { payload = JSON.parse(body.toString('utf8')); } catch { return fail(res,400); }
+          if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '') ||
+              payload?.model !== op.speech.model || payload.voice !== op.speech.voice ||
+              typeof payload.input !== 'string' || !payload.input.trim() || payload.input.length > 8192 ||
+              !['pcm',route.local ? 'wav' : 'mp3'].includes(payload.response_format) ||
+              Object.keys(payload).some(k => !['model','voice','input','response_format'].includes(k))) {
+            return fail(res,400,'Use the configured speech model, voice and format with up to 8192 characters.');
+          }
+          // Re-serialize the checked object so a duplicate key cannot be interpreted differently upstream.
+          const controller = new AbortController();
+          res.once('close', () => controller.abort());
+          try {
+            body = Buffer.from(JSON.stringify(await prepareSpeech(payload,route.local,controller.signal)));
+          } catch {
+            if (!finished) fail(res,502,'Could not prepare Italian speech. Check the Kokoro voice and input.');
+            return;
+          }
+        }
       }
       let headers = {'accept-encoding':'identity'};
       if (streamingUpload) {
@@ -303,6 +367,24 @@ export function createBroker(routes, credentials, {idleMs=0, totalMs=0, maxBody=
           if(typeof errorType==='string'&&/^[A-Za-z0-9_.:#-]{1,256}$/.test(errorType)&&redact(errorType,secrets)===errorType)headers['x-amzn-errortype']=errorType;
           if(!finished){res.writeHead(status,headers);res.end(safe);}
           return;
+        }
+        // The local catalogue feeds the chat picker. Speech-only servers may
+        // also advertise context lengths, which alone do not imply chat support.
+        if (route.local && rawPath === '/v1/models' && response.statusCode === 200 && !response.headers['content-encoding']) {
+          try {
+            const chunks = [];
+            let size = 0;
+            for await (const chunk of response) {
+              size += chunk.length;
+              if (size > 16 * 1024 * 1024) throw Error('Local catalogue too large');
+              chunks.push(chunk);
+            }
+            const original = Buffer.concat(chunks);
+            const data = JSON.parse(original.toString('utf8'));
+            const models = Array.isArray(data?.data) ? data.data.filter(isChatCandidate) : null;
+            res.writeHead(response.statusCode,{'content-type':'application/json'});
+            return res.end(models && models.length !== data.data.length ? JSON.stringify({...data,data:models}) : original);
+          } catch (error) { return fail(res,502,'Could not read the local model catalogue.',error); }
         }
         const safe = {};
         for (const key of responseHeaders) if (response.headers[key]) safe[key] = response.headers[key];

@@ -1,4 +1,8 @@
-# Voice input
+# Voice input and output
+
+For spoken Hermes replies, see [Read aloud in Hermes](#read-aloud-in-hermes).
+
+## Voice input
 
 FrostPi and the Hermes Webapp can record from your browser's microphone, transcribe through a selected
 speech service, and insert the text into the current chat draft. You can edit the
@@ -47,6 +51,72 @@ allow microphone access. Speak, then click **Turn off dictation**. Check the
 text in the draft before you send it. Factory routes the audio through the
 inference companion to your selected speech service. This setting controls
 dictation. Live voice conversations use separate Hermes settings.
+
+## Read aloud in Hermes
+
+In the Factory web or terminal UI, choose **Hermes → Model Providers → Voice output**
+during creation or in Settings. Enable voice output. Dictation is optional.
+
+1. Choose **Local speech server** and enter its port on the Factory host, for
+   example `8092`. For a remote server, forward its port to the Factory host first.
+   To use **OpenRouter**, connect it under **Model Providers** and choose it here.
+2. Select **Find speech output models**, choose a model, then **Find voices**
+   and choose a voice. For example, a local Kokoro server may offer `kokoro`
+   and `af_heart`. You can also enter both IDs manually.
+3. In the web manager, **Test voice** requests a fixed sample from a local
+   server that advertises models and voices. Press Play to hear it.
+   **Test microphone** under Voice input shows the input level in your browser.
+4. Review and apply. Open **Hermes Webapp**, hover over a completed reply and
+   select **Read aloud**. Playback uses your browser's speakers. Configuring
+   speech from a terminal does not give the sandbox access to host audio devices.
+
+Local servers must support OpenAI-compatible `POST /v1/audio/speech` with
+24 kHz mono PCM for streaming and WAV for whole replies. Discovery reads
+`/v1/models` and `/props`. OpenRouter discovery lists endpoints advertising
+PCM and MP3. Hosted synthesis sends text to OpenRouter and may incur charges.
+The inference companion keeps the key. Copies retain the hosted model and
+voice but require reconnecting the provider and enabling output again.
+
+### One voice per Hermes sandbox
+
+In the Hermes Webapp, choose **Settings → Appearance → Language → Italiano**.
+Hermes saves personal preferences in the sandbox. Factory still supplies the
+selected model and speech routes. The [Italian language pack](https://github.com/gradia64/hermes-lang-it-full)
+covers most labels. Untranslated labels stay in English. This choice is independent
+of the speech voice.
+
+On a local llama.cpp server advertising `kokoro`, choose `af_heart` for English
+or `if_sara` or `im_nicola` for Italian. For the two Italian voices, Factory
+converts text to Italian phonemes with eSpeak NG inside the inference companion.
+The voice stays fixed until you change it in Settings. It does not translate replies.
+
+For a spoken conversation, enable both voice input and output and select
+**Talk to Hermes**. For local chat models that require reasoning, Factory uses
+the lowest supported voice effort advertised by the model at launch.
+
+### Configure voice output from the CLI
+
+```sh
+ai-sandbox-factory models speech --source local --port 8092 --output
+ai-sandbox-factory models speech --source local --port 8092 --voices kokoro
+ai-sandbox-factory models speech --source openrouter --output
+ai-sandbox-factory models speech --source openrouter --voices hexgrad/kokoro-82m
+```
+
+For an existing Hermes sandbox named `dev`, keep its other options when
+changing the voice. This example uses `jq` and the IDs from local discovery.
+
+```sh
+ai-sandbox-factory show dev --section settings --json |
+  jq '{options: (.options + {voice_output: true, voice_output_source: "local",
+    voice_output_port: "8092", voice_output_model: "kokoro",
+    voice_output_voice: "af_heart"})}' > voice.json
+ai-sandbox-factory update dev --settings-file voice.json --preview
+ai-sandbox-factory update dev --settings-file voice.json
+```
+
+For hosted output, use `"openrouter"` as the source and the model and voice
+IDs from OpenRouter discovery. Set `voice_output` to `false` to turn it off.
 
 ## Recording and service limits in FrostPi
 

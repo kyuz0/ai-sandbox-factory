@@ -22,6 +22,7 @@ import {
 import { GPUChoices } from "./GPUChoices";
 import { SettingRows } from "./SettingRows";
 import { SpeechModels } from "./SpeechModels";
+import { MicrophoneTest, SpeechOutput } from "./SpeechOutput";
 import type { Control, Field, Value, Values } from "./types";
 
 function MultiField({
@@ -578,6 +579,22 @@ export function ControlFields({
 				</>
 			);
 		}
+		if (items.some((field) => field.key === "voice_output")) {
+			return (
+				<>
+					{renderFields(items.filter((field) => field.key === "voice_output"))}
+					{values.voice_output ? (
+						<SpeechOutput
+							values={values}
+							render={(...keys) =>
+								renderFields(items.filter((field) => keys.includes(field.key)))
+							}
+							change={(key, id) => onChange(control.id, key, id)}
+						/>
+					) : null}
+				</>
+			);
+		}
 		if (!items.some((field) => field.key === "voice_input"))
 			return relatedFields(items);
 		const speech = items.filter((field) => field.depends === "voice_input");
@@ -606,6 +623,9 @@ export function ControlFields({
 						{renderFields(
 							speech.filter((field) => field.key === "voice_input_language"),
 						)}
+						{items.some((f) => f.key === "voice_input" && f.microphone_test) ? (
+							<MicrophoneTest />
+						) : null}
 					</div>
 				) : null}
 			</>

@@ -150,6 +150,10 @@ def copy_draft(record, state_root):
     if provider := voice_input.provider(config):
         value['_voice_copy_notice'] = (f'Voice input is off in this copy because {hosted_models.PROVIDERS[provider]} needs a new connection. '
             'Connect it in Model providers, then enable Voice input. The selected speech model has been kept.')
+    from . import voice_output
+    if voice_output.hosted(config):
+        value['_voice_copy_notice'] = (value.get('_voice_copy_notice', '') +
+            ' Voice output is off in this copy. Connect OpenRouter and enable Voice output to use the saved voice.').strip()
     value['_reuse_config_revision'] = sandbox.config_revision(config)
     value['share_editable_profile'] = False
     value['source_editable_profile'] = copy.deepcopy(config.get(profile_edit.EDIT))
@@ -701,6 +705,8 @@ class Service:
             initial_options = dict(draft['options'])
             if initial_options.get('voice_input_source') in pending:
                 initial_options['voice_input'] = False
+            if initial_options.get('voice_output_source') in pending:
+                initial_options['voice_output'] = False
             write_json(selected, initial_options)
             args = ['create', name, '--profile', draft['profile'], '--workspace', draft['workspace'],
                     '--engine', draft['engine'], '--image-source',
@@ -800,6 +806,8 @@ class Service:
                 config['hosted_connections'] = {p: hosted_models.connection(v) for p,v in pending.items()}
                 if draft['options'].get('voice_input_source') in pending:
                     config['options']['voice_input'] = draft['options']['voice_input']
+                if draft['options'].get('voice_output_source') in pending:
+                    config['options']['voice_output'] = draft['options']['voice_output']
                 activity.save_config(state, config)
                 (state / 'squid.conf').write_text(sandbox.network_policy(config, sandbox.parse_rules(draft['allowlist'])))
             editor_settings.save(state, draft.get('editor', editor_settings.DEFAULTS))

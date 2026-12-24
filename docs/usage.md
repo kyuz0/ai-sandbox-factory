@@ -76,7 +76,7 @@ reopen the Webapp after changing the default to reload the connection.
 
 On supported rootless Podman hosts, **Open** launches the Hermes Webapp on this
 computer. Use **Editor → Hermes CLI** for a terminal session. Both use the
-sandbox’s private Hermes home. For microphone setup, see [Voice input](voice-input.md).
+sandbox’s private Hermes home. See [Voice input and output](voice-input.md) for dictation and **Read aloud**.
 
 Under **Network and Web Search**, turn on **Search with Exa** for web queries.
 Enable **Read pages through Exa** separately to send page URLs for extraction.

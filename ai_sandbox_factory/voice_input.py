@@ -112,24 +112,23 @@ def provider(config):
     return value['voice_input_source'] if value and value['voice_input_source'] in ENDPOINTS else None
 
 
+def ports(config):
+    from . import voice_output
+    return {p for p in (port(config), voice_output.port(config)) if p}
+
+
 def allowlist(config, text, previous=None):
-    """Grant only the explicitly selected speech destination."""
+    """Keep a shared local destination until its last consumer is removed."""
     from .sandbox import local_model_ports, parse_rules
-    old_port = port(previous) if previous else None
-    chat_ports = set(local_model_ports(config['local_model_ports'])) if config.get('local_model_ports') else set()
-    if old_port and old_port != port(config) and old_port not in chat_ports:
-        text = '\n'.join(line for line in text.splitlines()
-                         if ('local-model.internal', old_port) not in parse_rules(line)) + '\n'
-    base, _ = target(config)
-    if base:
-        from .sandbox import parse_rules
-        url = urlsplit(base)
-        # Remote speech leaves from the companion, not the sandbox's network.
-        if url.hostname != 'local-model.internal':
-            return text
-        destination = (url.hostname, url.port or (443 if url.scheme == 'https' else 80))
-        if destination not in parse_rules(text):
-            return text.rstrip() + f'\n{destination[0]}:{destination[1]}\n'
+    current = ports(config)
+    chat = set(local_model_ports(config['local_model_ports'])) if config.get('local_model_ports') else set()
+    removed = {('local-model.internal', p) for p in ports(previous or {}) - current - chat}
+    if removed:
+        text = '\n'.join(line for line in text.splitlines() if not removed.intersection(parse_rules(line))) + '\n'
+    rules = set(parse_rules(text))
+    for number in sorted(current):
+        if ('local-model.internal', number) not in rules:
+            text = text.rstrip() + f'\nlocal-model.internal:{number}\n'
     return text
 
 
@@ -163,7 +162,10 @@ def _get(url):
             if len(data) > 65536:
                 body += ' [diagnostic truncated after 65536 bytes]'
             raise ValueError(f'Speech model discovery at {url} returned HTTP {response.status}: {body}. Enter a model ID manually or retry.')
-        body = response.read().decode(errors='replace')
+        payload = response.read(8 * 1024 * 1024 + 1)
+        if len(payload) > 8 * 1024 * 1024:
+            raise ValueError('Speech catalogue exceeds 8 MiB. Enter the ID manually.')
+        body = payload.decode(errors='replace')
         try:
             return json.loads(body), response.getheader('Link', '')
         except ValueError:
@@ -172,6 +174,10 @@ def _get(url):
         raise ValueError(f'Speech model discovery at {url} could not connect: {error}. Check the address or enter a model ID manually.') from error
     finally:
         connection.close()
+
+
+def qwen_asr(model):
+    return bool(re.search(r'(?:^|/)qwen3-asr(?:$|[-_.])', model, re.I))
 
 
 def catalogue(source, *, port='', url=''):
@@ -214,6 +220,10 @@ def catalogue(source, *, port='', url=''):
                 supported = 'transcription' in outputs
             else:
                 supported = row.get('capability') == 'audio_asr' or capabilities.get('audio_asr') is True or capabilities.get('transcription') is True or 'transcription' in outputs
+                if (isinstance(architecture, dict) and isinstance(architecture.get('input_modalities'), list)
+                        and 'audio' in architecture['input_modalities']
+                        and outputs == ['text'] and qwen_asr(row['id'])):
+                    supported = True
             if supported:
                 found.add(row['id'])
         match = re.search(r'<([^>]+)>;\s*rel="next"', link) if source == 'huggingface' else None

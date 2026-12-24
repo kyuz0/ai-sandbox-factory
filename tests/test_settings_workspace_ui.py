@@ -328,6 +328,44 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
                 await self.ready(app,pilot)
                 self.assertEqual(app.screen.fields[0].query_one(Input).value,'12g')
 
+    async def test_hermes_voice_discovery_survives_navigation(self):
+        state = self.root / 'demo'
+        state.mkdir()
+        (state / 'allowlist.txt').write_text('')
+        config = {'name':'demo','primary_agent':'hermes','network':'allowlist','options':{}}
+        self.described.side_effect = lambda *_: self.real_describe(config, state)
+        app = WorkspaceApp(self.root)
+        async with app.run_test(size=(80,24)) as pilot:
+            await wait_for(pilot, lambda:isinstance(app.screen, SettingsWorkspace) and bool(app.screen.current)
+                           and not app.screen._render_owner)
+            screen = app.screen
+            await screen.show_section('models')
+            await pilot.pause()
+            fold = screen.query_one('#settings-group-voice-output')
+            fold.collapsed = False
+            def field(key):
+                return next(f for f in screen.fields if f.descriptor['key'] == 'voice_output' + key).query_one('#field-value')
+            field('').value = True
+            field('_port').value = '8092'
+            await pilot.pause()
+            with patch('ai_sandbox_factory.voice_output.discover',side_effect=[{'models':['synth']},{'models':['sample']}] ):
+                for key, value in [('model','synth'),('voice','sample')]:
+                    button = screen.query_one('#find-' + key, Button)
+                    button.scroll_visible(animate=False)
+                    await pilot.pause()
+                    self.assertTrue(button.region.overlaps(screen.region))
+                    button.focus()
+                    await pilot.press('enter')
+                    picker = screen.query_one('#pick-' + key)
+                    await wait_for(pilot,lambda:picker.display)
+                    picker.value = value
+                    await pilot.pause()
+                    self.assertEqual(field('_'+key).value, value)
+            await screen.show_section('resources')
+            await screen.show_section('models')
+            await pilot.pause()
+            self.assertEqual(field('_voice').value, 'sample')
+
     async def test_voice_is_collapsed_under_models_and_edits_survive_navigation(self):
         from ai_sandbox_factory.tui_widgets import WrappingCollapsible
         state = self.root / 'demo'

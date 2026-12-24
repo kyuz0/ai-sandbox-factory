@@ -35,7 +35,8 @@ OPTION_POLICY = {
         'protect_credentials', 'protect_browser_credentials', 'compaction_recall', 'disabled_skills',
         'website_groups', 'communications', 'knowledge_embedding', 'knowledge_embedding_provider',
         'knowledge_embedding_url', 'knowledge_embedding_model', 'voice_input', 'voice_input_port',
-        'voice_input_model', 'voice_input_language', 'voice_input_source', 'voice_input_url'}),
+        'voice_input_model', 'voice_input_language', 'voice_input_source', 'voice_input_url',
+        'voice_output', 'voice_output_source', 'voice_output_port', 'voice_output_model', 'voice_output_voice'}),
     'recipient': frozenset({'git_identity'}),
     'without_keys': frozenset({'web_access'}),
 }
@@ -74,6 +75,9 @@ def local_copy(config, state):
     value['working_directory'] = '.'
     value['options']['approval_model'] = 'current'
     from . import voice_input
+    from . import voice_output
+    if voice_output.hosted(config):
+        value['options']['voice_output'] = False
     if voice_input.provider(config):
         # Copies need a fresh hosted sign-in; retain the service/model for setup.
         value['options']['voice_input'] = False

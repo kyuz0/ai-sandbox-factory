@@ -260,6 +260,10 @@ class HTTP:
                         value = await asyncio.to_thread(self.application.library_review, body, session)
                     elif request.method == 'POST' and path == '/api/library/apply':
                         value = await asyncio.to_thread(self.application.library_apply, body, session)
+                    elif request.method == 'POST' and path in ('/api/voice/output', '/api/voice/preview'):
+                        from . import voice_output
+                        loader = voice_output.preview if path.endswith('/preview') else voice_output.discover
+                        value = await self.metadata_catalogue(loader, body)
                     elif request.method == 'POST' and path == '/api/voice/catalogue':
                         value = await self.speech_catalogue(body)
                     elif request.method == 'GET' and path == '/api/creation':
@@ -454,7 +458,7 @@ class HTTP:
         response.headers.update({'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
                                  'Cross-Origin-Opener-Policy': 'same-origin',
                                  'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY',
-                                 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"})
+                                 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src data:; connect-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"})
         return response
 
     def app(self):

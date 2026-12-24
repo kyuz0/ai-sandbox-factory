@@ -55,6 +55,8 @@ OPTION_GROUPS = {
     'browser': 'Browser and saved vault protection',
     'goals': PI_FEATURES_LABEL, 'scheduling': PI_FEATURES_LABEL,
     'question_forms': PI_FEATURES_LABEL, 'compaction_recall': PI_FEATURES_LABEL,
+    'voice_output': 'Voice output', 'voice_output_source': 'Voice output',
+    'voice_output_port': 'Voice output', 'voice_output_model': 'Voice output', 'voice_output_voice': 'Voice output',
     'voice_input': 'Voice input', 'voice_input_source': 'Voice input',
     'voice_input_port': 'Voice input', 'voice_input_url': 'Voice input',
     'voice_input_model': 'Voice input', 'voice_input_language': 'Voice input',

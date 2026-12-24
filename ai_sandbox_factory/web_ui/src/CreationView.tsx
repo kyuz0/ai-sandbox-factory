@@ -1229,6 +1229,12 @@ export function CreationView({
 						child.fields.find((field) => field.key === "enabled")?.value;
 					if (enabled) parts.push(child.label);
 				}
+			} else if (control.id === "voice-output") {
+				if (
+					displayedEdits[control.id]?.voice_output ??
+					control.fields.find((f) => f.key === "voice_output")?.value
+				)
+					parts.push("Voice output on");
 			} else if (control.id === "voice-input") {
 				if (
 					displayedEdits[control.id]?.voice_input ??
