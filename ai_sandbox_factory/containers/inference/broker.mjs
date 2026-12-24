@@ -1,3 +1,4 @@
+import {execFile} from 'node:child_process';
 import http from 'node:http';
 import https from 'node:https';
 import fs from 'node:fs';
@@ -45,6 +46,32 @@ function errorDetails(error, seen=new Set()) {
   if (error.cause !== undefined) detail.cause = errorDetails(error.cause,seen);
   if (Array.isArray(error.errors)) detail.errors = error.errors.map(item => errorDetails(item,seen));
   return detail;
+}
+
+// llama.cpp Kokoro handles English text and splits long phoneme sequences itself.
+// Only its Italian voices need the client to supply pronunciation.
+export async function prepareSpeech(payload, local, signal, convert=italianPhonemes) {
+  if (!local || payload.model.toLowerCase() !== 'kokoro' || !['if_sara','im_nicola'].includes(payload.voice)) return payload;
+  return {...payload, raw_prompt:true, input:await convert(payload.input,signal)};
+}
+
+async function italianPhonemes(text,signal) {
+  // One line per clause, with a final newline so eSpeak keeps the last vowel.
+  const parts = text.replace(/[\[\]\p{Cc}]/gu,' ').split(/([,;:.!?…—]+(?!\d))/u);
+  const lines = parts.filter((s,i) => i%2 === 0 && s.trim());
+  const ipa = await new Promise((resolve,reject) => {
+    const child = execFile('/usr/bin/espeak-ng',['-q','--ipa','-v','it','-b','1'],
+      {signal,timeout:5000,maxBuffer:262144,env:{LANG:'C.UTF-8'}},
+      (error,stdout) => error ? reject(error) : resolve(stdout.trim()));
+    child.stdin.on('error',reject);
+    child.stdin.end(lines.join('\n')+'\n');
+  });
+  if (!ipa) throw Error('Empty pronunciation.');
+  const sounds = ipa.replace(/\([a-z0-9-]+\)/gi,'').replaceAll('dʒ','ʤ').replaceAll('tʃ','ʧ')
+    .replaceAll('dz','ʣ').replaceAll('ts','ʦ').split('\n');
+  if (sounds.length !== lines.length) return sounds.join(' ');
+  let index = 0;
+  return parts.map((s,i) => i%2 ? s : s.trim() ? ' '+sounds[index++] : '').join('').trim();
 }
 
 export function isChatCandidate(model) {
@@ -267,7 +294,14 @@ export function createBroker(routes, credentials, {idleMs=0, totalMs=0, maxBody=
             return fail(res,400,'Use the configured speech model, voice and format with up to 8192 characters.');
           }
           // Re-serialize the checked object so a duplicate key cannot be interpreted differently upstream.
-          body = Buffer.from(JSON.stringify(payload));
+          const controller = new AbortController();
+          res.once('close', () => controller.abort());
+          try {
+            body = Buffer.from(JSON.stringify(await prepareSpeech(payload,route.local,controller.signal)));
+          } catch {
+            if (!finished) fail(res,502,'Could not prepare Italian speech. Check the Kokoro voice and input.');
+            return;
+          }
         }
       }
       let headers = {'accept-encoding':'identity'};

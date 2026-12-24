@@ -196,6 +196,18 @@ def check(cli, output):
         assert len(replies) == 1
         assert replies[0]['model'] == 'fixture-tts' and replies[0]['voice'] == 'voice-9'
         assert replies[0]['response_format'] == 'pcm' and 'fixture-chat' in replies[0]['input']
+        # A visible locale alone does not prove that the private home can save preferences.
+        app.get_by_role('button', name='Settings', exact=True).first.click()
+        app.get_by_text('Appearance', exact=True).first.click()
+        app.get_by_role('button', name=re.compile('Switch language')).first.click()
+        search = app.locator('[cmdk-input]:visible')
+        search.fill('Italiano')
+        italy = app.get_by_role('option', name=re.compile('Italiano'))
+        expect(italy).to_have_attribute('aria-selected', 'true')
+        search.press('Enter')
+        expect(app.get_by_text('Lingua', exact=True).first).to_be_visible()
+        editor.reload()
+        expect(app.get_by_role('button', name='Impostazioni', exact=True).first).to_be_visible(timeout=60000)
         editor.close()
         saved = json.loads((state / name / 'config.json').read_text())
         assert saved['name'] == name and Path(saved['workspace']).resolve() == workspace.resolve()

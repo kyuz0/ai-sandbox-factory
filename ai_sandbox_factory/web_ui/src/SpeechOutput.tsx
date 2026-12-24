@@ -45,7 +45,7 @@ export function SpeechOutput({
 				scopeKey={JSON.stringify([source, port, model])}
 				selected={voice}
 				disabled={(local && !port) || !model}
-				help="Choose a voice for this model or enter its ID. Use Read aloud on a reply in the Hermes Webapp."
+				help="Choose one voice for this sandbox. For local Kokoro, use af_heart for English or if_sara for Italian."
 				discover={() => find(model)}
 				onSelect={(id) => change("voice_output_voice", id)}
 			>
@@ -72,6 +72,12 @@ function VoiceTest({
 	model: string;
 	voice: string;
 }) {
+	const italian =
+		model.toLowerCase() === "kokoro" &&
+		["if_sara", "im_nicola"].includes(voice);
+	const sample = italian
+		? "Ciao, questa è una prova della voce italiana."
+		: "Hello, this is a voice test from Hermes.";
 	const [audio, setAudio] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [error, setError, ref] = useActionError<HTMLParagraphElement>();
@@ -114,14 +120,12 @@ function VoiceTest({
 					<audio controls aria-label="Voice sample" src={audio}>
 						<track
 							kind="captions"
-							srcLang="en"
-							label="English"
-							src="data:text/vtt;charset=utf-8,WEBVTT%0A%0A00%3A00.000%20--%3E%2000%3A30.000%0AHello%2C%20this%20is%20a%20voice%20test%20from%20Hermes.%0A"
+							srcLang={italian ? "it" : "en"}
+							label={italian ? "Italian" : "English"}
+							src={`data:text/vtt;charset=utf-8,WEBVTT%0A%0A00%3A00.000%20--%3E%2000%3A30.000%0A${encodeURIComponent(sample)}%0A`}
 						/>
 					</audio>
-					<p className="field-help">
-						“Hello, this is a voice test from Hermes.”
-					</p>
+					<p className="field-help">“{sample}”</p>
 				</>
 			) : null}
 		</div>

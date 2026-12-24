@@ -98,6 +98,27 @@ class VoiceOutput(unittest.TestCase):
             self.assertEqual(voice_output.catalogue('local',port='8091'), ['synthetic-tts'])
             self.assertEqual(voice_output.catalogue('local',port='8091',model='synthetic-tts'), ['a','b'])
 
+    def test_local_preview_uses_fixed_pronunciation_only_for_italian_kokoro(self):
+        for model, voice, italian in [('kokoro', 'if_sara', True), ('kokoro', 'im_nicola', True),
+                                      ('kokoro', 'af_heart', False), ('other', 'if_sara', False)]:
+            with self.subTest(model=model, voice=voice), \
+                    patch.object(voice_output, 'discover', return_value={'models': [voice]}), \
+                    patch.object(voice_output.http.client, 'HTTPConnection') as connection:
+                response = connection.return_value.getresponse.return_value
+                response.status = 200
+                response.read.return_value = b'RIFF0000WAVE'
+                voice_output.preview({'port': '8092', 'model': model, 'voice': voice})
+                method, path, body, _ = connection.return_value.request.call_args.args
+                self.assertEqual((method, path), ('POST', '/v1/audio/speech'))
+                payload = json.loads(body)
+                self.assertEqual(payload['voice'], voice)
+                if italian:
+                    self.assertIs(payload['raw_prompt'], True)
+                    self.assertIn('ʧˈao', payload['input'])
+                else:
+                    self.assertNotIn('raw_prompt', payload)
+                    self.assertTrue(payload['input'].startswith('Hello'))
+
     def test_hosted_metadata_never_follows_a_user_url(self):
         row = {'id':'fixture/test', 'endpoints':[{'output_modalities':[{'type':'speech', 'supported_parameters':{
             'voice':{'values':['one']}, 'response_format':{'values':['mp3','pcm']}}}]}]}

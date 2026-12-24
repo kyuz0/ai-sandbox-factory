@@ -25,6 +25,26 @@ class HermesClient(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     model(runtime, settings, {'test': {**row, **change}})
 
+    def test_voice_effort_respects_selected_local_model(self):
+        voice_chat = runpy.run_path(str(Path(browser_editor.__file__).parent / 'containers/hermes/launch.py'))['voice_chat']
+        for route in ['local-8000', 'openrouter']:
+            url = f'http://127.0.0.1:19431/r/{route}/v1'
+            model = {'id': 'demo', 'reasoning': True,
+                     'thinkingLevelMap': {'off': None, 'minimal': None, 'low': 'low', 'high': 'high', 'max': 'max'}}
+            providers = {'test': {'baseUrl': url, 'models': [model]}}
+            selected = {'default': 'demo', 'base_url': url}
+            expected = {'voice_chat': {'reasoning_effort': 'low'}} if route == 'local-8000' else {}
+            self.assertEqual(voice_chat(selected, providers), expected)
+            self.assertEqual(voice_chat({**selected, 'default': 'other'}, providers), {})
+            own = {'auxiliary': {'voice_chat': {'model': 'different'}}}
+            self.assertEqual(voice_chat(selected, providers, own), {})
+            for effort, result in [('high', {}), ('none', expected)]:
+                own = {'auxiliary': {'voice_chat': {'reasoning_effort': effort}}}
+                self.assertEqual(voice_chat(selected, providers, own), result)
+            for levels in ({}, {'off': 'none', 'low': 'low'}, {'low': 'low'}):
+                model['thinkingLevelMap'] = levels
+                self.assertEqual(voice_chat(selected, providers), {})
+
     def test_editor_choices_match_supported_connection(self):
         with tempfile.TemporaryDirectory() as root:
             config, state = {'primary_agent': 'hermes'}, Path(root)

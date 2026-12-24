@@ -77,6 +77,23 @@ PCM and MP3. Hosted synthesis sends text to OpenRouter and may incur charges.
 The inference companion keeps the key. Copies retain the hosted model and
 voice but require reconnecting the provider and enabling output again.
 
+### One voice per Hermes sandbox
+
+In the Hermes Webapp, choose **Settings → Appearance → Language → Italiano**.
+Hermes saves personal preferences in the sandbox. Factory still supplies the
+selected model and speech routes. The [Italian language pack](https://github.com/gradia64/hermes-lang-it-full)
+covers most labels. Untranslated labels stay in English. This choice is independent
+of the speech voice.
+
+On a local llama.cpp server advertising `kokoro`, choose `af_heart` for English
+or `if_sara` or `im_nicola` for Italian. For the two Italian voices, Factory
+converts text to Italian phonemes with eSpeak NG inside the inference companion.
+The voice stays fixed until you change it in Settings. It does not translate replies.
+
+For a spoken conversation, enable both voice input and output and select
+**Talk to Hermes**. For local chat models that require reasoning, Factory uses
+the lowest supported voice effort advertised by the model at launch.
+
 ### Configure voice output from the CLI
 
 ```sh

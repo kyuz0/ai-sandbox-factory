@@ -7,7 +7,7 @@ import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {compileRoutes,createBroker,isChatCandidate} from '../ai_sandbox_factory/containers/inference/broker.mjs';
+import {compileRoutes,createBroker,isChatCandidate,prepareSpeech} from '../ai_sandbox_factory/containers/inference/broker.mjs';
 import {checkCredential,readCredentials,updateCredentials} from '../ai_sandbox_factory/containers/inference/credentials.mjs';
 
 const listen = server => new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
@@ -625,7 +625,7 @@ test('speech output pins model, voice and formats, and forwards only the selecte
   const post=body=>fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
   const ok=await post(data);
   assert.equal(ok.status,200);assert.deepEqual(Buffer.from(await ok.arrayBuffer()),audio);
-  for(const change of [{model:'another'},{voice:'other'},{response_format:'wav'},{input:'a'.repeat(8193)},{extra:true}]){
+  for(const change of [{model:'another'},{voice:'other'},{response_format:'wav'},{input:'a'.repeat(8193)},{raw_prompt:true},{extra:true}]){
     const denied=await post({...data,...change});assert.equal(denied.status,400);
   }
   assert.equal((await post({...data,input:'a'.repeat(66000)})).status,413);
@@ -643,4 +643,17 @@ test('local speech servers stay out of chat without hiding audio-capable chat',(
     {id:'transcriber',capabilities:{transcription:true}}
   ];
   assert.deepEqual(models.filter(isChatCandidate).map(row=>row.id),['chat','chat-and-asr','chat-mixed','legacy']);
+});
+
+test('only the two fixed local Kokoro Italian voices require phonemes',async()=>{
+  const text = {model:'kokoro',voice:'if_sara',input:'Ciao!',response_format:'pcm'};
+  const convert = async input=>{assert.equal(input,'Ciao!');return 'ʧˈao!';};
+  for (const voice of ['if_sara','im_nicola']) for (const response_format of ['wav','pcm']) {
+    const request = {...text,voice,response_format};
+    assert.deepEqual(await prepareSpeech(request,true,undefined,convert),{...request,input:'ʧˈao!',raw_prompt:true});
+  }
+  for (const [payload,local] of [[text,false],[{...text,voice:'af_heart'},true],[{...text,model:'other'},true]]) {
+    assert.equal(await prepareSpeech(payload,local,undefined,assert.fail),payload);
+  }
+  await assert.rejects(prepareSpeech(text,true,undefined,async()=>{throw Error('offline');}),/offline/);
 });

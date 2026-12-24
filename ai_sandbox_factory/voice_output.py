@@ -130,8 +130,11 @@ def preview(body):
     port = local_port(body['port'])
     if not body['model'] or body['voice'] not in discover({'source': 'local', 'port': str(port), 'model': body['model']})['models']:
         raise ValueError('Choose a voice advertised by the selected model.')
-    request = json.dumps({'model': body['model'], 'voice': body['voice'], 'response_format': 'wav',
-                          'input': 'Hello, this is a voice test from Hermes.'})
+    sample = {'input': 'Hello, this is a voice test from Hermes.'}
+    if body['model'].lower() == 'kokoro' and body['voice'] in ('if_sara', 'im_nicola'):
+        # Fixed pronunciation of “Ciao, questa è una prova della voce italiana.”
+        sample = {'raw_prompt': True, 'input': 'ʧˈao, kwˈesta ˈɛ ˌʊna prˈɔva dˌella vˈoʧe italiˈana.'}
+    request = json.dumps({'model': body['model'], 'voice': body['voice'], 'response_format': 'wav', **sample})
     client = http.client.HTTPConnection('127.0.0.1', port, timeout=30)
     try:
         client.request('POST', '/v1/audio/speech', request, {'Content-Type': 'application/json'})
