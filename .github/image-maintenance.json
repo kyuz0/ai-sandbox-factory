@@ -1,7 +1,13 @@
 {
-  "checked_at": "2026-12-24T10:20:20.294438+00:00",
-  "candidate_run": "51562542740",
+  "checked_at": "2026-12-24T18:52:47.651972+00:00",
+  "candidate_run": "51647126014",
   "components": {
+    "bases": {
+      "current": "declared base tags",
+      "available": "unchanged",
+      "changed": false,
+      "status": "current"
+    },
     "security": {
       "current": "751d12ff5ea4db95a1197756e48d006773f6864c",
       "available": "751d12ff5ea4db95a1197756e48d006773f6864c",
@@ -31,15 +37,9 @@
         }
       },
       "status": "current"
-    },
-    "bases": {
-      "current": "declared base tags",
-      "available": "unchanged",
-      "changed": false,
-      "status": "current"
     }
   },
-  "base_commit": "52b722a32da571389d8fa369bd151bb577162613",
+  "base_commit": "de9830eb1d416fedcc0cd383df9ccfcde2a5cfe9",
   "review_head": "",
-  "image_index_sha256": "d9f5216eb9e9fee2e7805e25fa5c723381d9fed7628094f4c2fbbecdc4eb7387"
+  "image_index_sha256": "7620c55d74525e0692a804b3bbd33ea00760fdc41cdb03962e76616a64abe67a"
 }
