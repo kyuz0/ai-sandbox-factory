@@ -131,6 +131,57 @@ def native_sign_in(port, secret):
     call('/api/sessions', 200, token=token)
     call('/auth/native/token', 400, grant)
     print('Native app sign-in, session access and single-use grant verified', flush=True)
+    return call('/api/webapp/socket-ticket?socket=gateway', 200, {}, token=token)['ticket']
+
+
+def mobile_image(port, ticket, jpeg, chat):
+    """Replay the mobile file chip and inspect the actual chat-completions request."""
+    from websockets.sync.client import connect
+
+    requests = []
+    chat.observe_chat = requests.append
+    address = 'ws://factory.example.test/api/ws?' + urlencode({'ticket': ticket})
+    with socket.create_connection(('127.0.0.1', port), timeout=30) as sock, connect(
+            address, sock=sock, origin='https://factory.example.test', proxy=None) as ws:
+        def rpc(method, **params):
+            rid = uuid4().hex
+            ws.send(json.dumps(dict(jsonrpc='2.0', id=rid, method=method, params=params)))
+            while True:
+                answer = json.loads(ws.recv(timeout=90))
+                if answer.get('id') == rid:
+                    assert 'result' in answer, method
+                    return answer['result']
+
+        client = {'name': 'mobile', 'kind': 'mobile'}
+        rpc('client.capabilities', client=client)
+        session = rpc('session.create', request_id=uuid4().hex, source='gui', client=client)
+        sid = session['session_id']
+        upload = rpc('file.attach', session_id=sid, name='Camera sample 01.jpg', data_url=jpeg)
+        assert 'Camera sample 01.jpg' in upload['ref_text']
+        prompt = 'Describe the uploaded test image.'
+        rpc('prompt.submit', session_id=sid, submission_id=uuid4().hex, text=upload['ref_text'] + '\n' + prompt)
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            current = rpc('session.resume', session_id=sid)
+            if current['messages'] and not current['pending'] and not current['running']:
+                break
+            time.sleep(.25)
+        else:
+            raise TimeoutError('Mobile image turn did not complete')
+        assert [m['role'] for m in current['messages']] == ['user', 'assistant']
+        for request in requests:
+            for message in request['messages']:
+                parts = message['content']
+                if message['role'] != 'user' or not isinstance(parts, list):
+                    continue
+                text = ' '.join(p.get('text', '') for p in parts)
+                if prompt in text:
+                    assert 'attached image pixels' in text and 'binary file, not inlined' not in text
+                    assert any(p.get('type') == 'image_url' and
+                               p['image_url']['url'].startswith('data:image/jpeg;base64,') for p in parts)
+                    print('Mobile JPEG with spaces reached the selected model inline', flush=True)
+                    return
+        raise AssertionError('No native image turn reached the selected model')
 
 
 def check(cli, output):
@@ -167,7 +218,7 @@ def check(cli, output):
             if not (state / name).exists():
                 shutil.rmtree(root)
 
-        chat = stack.enter_context(model_server('fixture-chat', None))
+        chat = stack.enter_context(model_server('fixture-chat', None, vision=True))
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
@@ -243,7 +294,9 @@ def check(cli, output):
         sessions(401)
         sessions(403, Host='other.example.test')
         sessions(403, Origin='https://wrong.example.test')
-        native_sign_in(port, secret)
+        ticket = native_sign_in(port, secret)
+        jpeg = page.evaluate("() => document.createElement('canvas').toDataURL('image/jpeg')")
+        mobile_image(port, ticket, jpeg, chat)
         run('browser-editor', name, '--stop')
         closed(port)
         run('up', name)

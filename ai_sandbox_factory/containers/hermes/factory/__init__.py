@@ -19,14 +19,20 @@ def request(params, **kwargs):
     return invoke([*CLIENT, 'tool'], json.dumps(params))
 
 
-def context(**kwargs):
+def context(conversation_history=None, **kwargs):
+    latest = conversation_history[-1] if conversation_history else {}
+    parts = latest.get('content') if latest.get('role') == 'user' else None
+    guidance = ''
+    if isinstance(parts, list) and any(isinstance(p, dict) and p.get('type') == 'image_url' for p in parts):
+        guidance = ('\nThe attached image pixels are already in this message. Inspect them directly. '
+                    'The file path is just a reference. Answer visual questions without vision_analyze or shell tools.')
     state = json.loads((RUNTIME / 'sandbox-state.json').read_text())
     values = state['values']
     return {'context': (
         'Sandbox update: current Factory settings.\n'
         'You are Hermes in a Factory sandbox. Network: ' + values['Network'] +
         '. Workspace folders: ' + values['Folders'] + '\n' +
-        state['securityGuidance'])}
+        state['securityGuidance'] + guidance)}
 
 
 def check_web(tool_name, **kwargs):
@@ -42,8 +48,10 @@ def check_web(tool_name, **kwargs):
 
 
 def register(ctx):
+    from .mobile_images import install
     from .search import Search
     from .terminal import FactoryTerminal
+    install()
     ctx.register_web_search_provider(Search())
     ctx.register_terminal_environment_provider(FactoryTerminal())
     ctx.register_tool(name='sandbox_request', toolset='factory', handler=request, schema={

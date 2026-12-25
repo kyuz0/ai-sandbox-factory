@@ -27,6 +27,20 @@ def model(runtime, settings, providers):
     raise SystemExit('Choose a connected chat model in Factory → Models, then reopen Hermes.')
 
 
+def vision_settings(selected, providers):
+    """Describe only the selected local model, leaving Hermes's image mode automatic."""
+    url = selected['base_url']
+    if url.startswith('http://127.0.0.1:19431/r/local-'):
+        for provider in providers.values():
+            if provider.get('baseUrl') != url:
+                continue
+            for row in provider.get('models', []):
+                inputs = row.get('input')
+                if row.get('id') == selected['default'] and isinstance(inputs, list) and 'image' in inputs:
+                    return {'custom': {'models': {selected['default']: {'supports_vision': True}}}}
+    return {}
+
+
 def voice_chat(selected, providers, preferences=None):
     """Use the lowest supported voice effort when the local model cannot turn reasoning off."""
     auxiliary = preferences.get('auxiliary') if isinstance(preferences, dict) else None
@@ -108,6 +122,8 @@ def main():
         'terminal': {'backend': 'factory', 'cwd': runtime['working_directory']},
         'auxiliary': voice_chat(selected, providers, preferences),
     }
+    if vision := vision_settings(selected, providers):
+        config['providers'] = vision
     # Keep Hermes's platform defaults and the user's tool choices. The Factory
     # plugin contributes the request tool alongside the native toolsets.
     search = load(Path('/opt/pi-security/config/web-providers.json'))

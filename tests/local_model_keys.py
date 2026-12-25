@@ -20,7 +20,7 @@ from ai_sandbox_factory.sandbox_tui import Service
 
 
 @contextmanager
-def model_server(model, key):
+def model_server(model, key, *, vision=False):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -38,8 +38,10 @@ def model_server(model, key):
                 return
             if self.path == '/v1/models':
                 value = {'data': [{'id': model, 'context_length': 65536}]}
+                if vision:
+                    value['data'][0]['architecture'] = {'input_modalities': ['text', 'image']}
             elif self.path == '/props':
-                value = {'modalities': {'vision': False}}
+                value = {'modalities': {'vision': vision}}
             else:
                 self.send_error(404)
                 return

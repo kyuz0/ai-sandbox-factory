@@ -52,6 +52,19 @@ class HermesClient(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     model(runtime, settings, {'test': {**row, **change}})
 
+    def test_vision_metadata_is_scoped_to_the_selected_local_model(self):
+        vision = runpy.run_path(str(Path(browser_editor.__file__).parent / 'containers/hermes/launch.py'))['vision_settings']
+        url = 'http://127.0.0.1:19431/r/local-8000/v1'
+        providers = {'test': {'baseUrl': url, 'models': [
+            {'id': 'camera', 'input': ['text', 'image']}, {'id': 'chat', 'input': ['text']}]}}
+        selected = {'default': 'camera', 'base_url': url}
+        self.assertEqual(vision(selected, providers), {'custom': {'models': {'camera': {'supports_vision': True}}}})
+        self.assertEqual(vision({**selected, 'default': 'chat'}, providers), {})
+        self.assertEqual(vision({**selected, 'base_url': url.replace('8000', '8001')}, providers), {})
+        other = url.replace('local-8000', 'remote')
+        providers['test']['baseUrl'] = other
+        self.assertEqual(vision({**selected, 'base_url': other}, providers), {})
+
     def test_voice_effort_respects_selected_local_model(self):
         voice_chat = runpy.run_path(str(Path(browser_editor.__file__).parent / 'containers/hermes/launch.py'))['voice_chat']
         for route in ['local-8000', 'openrouter']:
