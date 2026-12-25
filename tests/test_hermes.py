@@ -11,6 +11,21 @@ from ai_sandbox_factory import browser_editor, editor_controls, hermes_chat as c
 
 
 class HermesClient(unittest.TestCase):
+    def test_container_defaults_preserve_native_preferences(self):
+        settings = runpy.run_path(str(Path(browser_editor.__file__).parent / 'containers/hermes/launch.py'))['container_settings']
+        cwd = '/workspace/project'
+        native = {'terminal': {'cwd': cwd}}
+        self.assertEqual(settings(cwd, {}, podman=False), native)
+        legacy = {'terminal': {'backend': 'factory'}, 'browser': {'chromium_args': []}}
+        self.assertEqual(settings(cwd, legacy, podman=True), {
+            'terminal': {'cwd': cwd, 'backend': 'local'},
+            'browser': {'chromium_args': ['--no-sandbox', '--disable-dev-shm-usage']},
+        })
+        self.assertEqual(legacy['terminal']['backend'], 'factory')
+        for browser in ({'chromium_args': ['--lang=it']}, {'executable_path': '/other/browser'}):
+            custom = {'terminal': {'backend': 'ssh'}, 'browser': browser}
+            self.assertEqual(settings(cwd, custom, podman=True), native)
+
     def test_native_web_preferences_and_managed_routes(self):
         from ai_sandbox_factory import web_access
         web = runpy.run_path(str(Path(browser_editor.__file__).parent / 'containers/hermes/launch.py'))['web_settings']

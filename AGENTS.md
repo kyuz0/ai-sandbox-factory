@@ -4,6 +4,14 @@ AI Sandbox Factory manages Pi, Codex, Claude Code and Antigravity sandboxes with
 Read `README.md` and `TESTING.md`. For package work, use `docs/profiles.md`,
 `docs/providers.md` and the runnable `examples/`.
 
+## Native Hermes tools
+
+HARD GATE — preserve Hermes's standard tools, backends and approvals inside
+the Factory container. Do not route Hermes through Pi's command runner or
+replace native tools with Factory equivalents. Verify actual commands, file
+operations and a browser interaction through Hermes. Tool names, Webapp
+startup and provider search alone cannot demonstrate these capabilities.
+
 ## Conversation and cache integrity
 
 HARD GATE — freeze Factory's system instructions at the start of a chat.

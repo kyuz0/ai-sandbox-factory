@@ -11,11 +11,13 @@ import model_tools
 from agent.web_search_registry import get_active_search_provider
 
 
+assert load_config()['terminal']['backend'] == 'local'
+assert not Path('/opt/pi-security/hermes-terminal.mjs').exists()
 for platform in ('cli', 'webapp'):
     enabled = _get_platform_tools(load_config(), 'cli') if platform == 'cli' else _resolve_toolsets({}, load_config(), platform, False)
     tools = model_tools._select_tool_names(enabled, None, True)
     required = {'memory', 'session_search', 'skill_view', 'skills_list', 'terminal', 'read_file',
-                'write_file', 'web_search', 'web_extract', 'sandbox_request'}
+                'write_file', 'browser_exec', 'web_search', 'web_extract', 'sandbox_request'}
     assert required <= tools, (platform, required - tools)
     print(platform, 'native Hermes tools available')
 

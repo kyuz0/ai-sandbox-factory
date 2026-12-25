@@ -1,4 +1,4 @@
-"""Hermes tool adapters. Factory owns the request protocol and the shell policy."""
+"""Connect Hermes to Factory settings, search and sandbox access requests."""
 import json
 from pathlib import Path
 import subprocess
@@ -35,10 +35,8 @@ def register(ctx):
     from .context import initial, changes
     from .mobile_images import install
     from .search import Search
-    from .terminal import FactoryTerminal
     install()
     ctx.register_web_search_provider(Search())
-    ctx.register_terminal_environment_provider(FactoryTerminal())
     ctx.register_tool(name='sandbox_request', toolset='factory', handler=request, schema={
         'name': 'sandbox_request',
         'description': 'Request Factory settings changes, check status or cancel a pending request.',

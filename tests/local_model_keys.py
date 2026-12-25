@@ -58,13 +58,17 @@ def model_server(model, key, *, vision=False):
                 self.send_error(400)
                 return
             self.send_response(200)
-            if self.server.observe_chat:
-                self.server.observe_chat(data)
+            call = self.server.observe_chat(data) if self.server.observe_chat else None
             self.send_header('Content-Type', 'text/event-stream')
             self.end_headers()
             chunk = {'id': 'local-test', 'object': 'chat.completion.chunk', 'model': model,
                      'choices': [{'index': 0, 'finish_reason': 'stop',
                                   'delta': {'role': 'assistant', 'content': 'LOCAL_MODEL_KEY_OK_' + model}}]}
+            if call:
+                name, arguments, call_id = call
+                tool = {'index': 0, 'id': call_id, 'type': 'function',
+                        'function': {'name': name, 'arguments': json.dumps(arguments)}}
+                chunk['choices'][0].update(finish_reason='tool_calls', delta={'role': 'assistant', 'tool_calls': [tool]})
             self.wfile.write(('data: ' + json.dumps(chunk) + '\n\ndata: [DONE]\n\n').encode())
 
     with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:

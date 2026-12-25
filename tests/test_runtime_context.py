@@ -56,7 +56,11 @@ class SandboxContextTests(unittest.TestCase):
             self.assertNotIn('workspace_shell', text)
             self.assertIn((sandbox.ROOT / 'profiles/base/profile.md').read_text().strip(), text)
             self.assertNotIn('bash_escalate', text)
-            self.assertNotIn('Goal tracking', self.read()['values'])
+            values = self.read()['values']
+            self.assertNotIn('Goal tracking', values)
+            self.assertNotIn('Inner command sandbox', values)
+            self.assertNotIn('Protect workspace credentials', values)
+            self.assertIn('Hermes', values['Tool permissions'])
 
             if mode == 'allowlist':
                 frozen = text

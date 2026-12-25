@@ -86,6 +86,20 @@ def web_settings(search, preferences):
     return {'web': web}
 
 
+def container_settings(cwd, preferences, *, podman):
+    settings = {'terminal': {'cwd': cwd}}
+    # Ignore the retired adapter if an older home saved it as a preference.
+    terminal = preferences.get('terminal')
+    if isinstance(terminal, dict) and terminal.get('backend') == 'factory':
+        settings['terminal']['backend'] = 'local'
+    # Hermes detects Docker but misses Podman. Match its container defaults
+    # when the bundled Chromium would otherwise try a nested PID namespace.
+    browser = preferences.get('browser') or {}
+    if podman and isinstance(browser, dict) and not browser.get('chromium_args') and not browser.get('executable_path'):
+        settings['browser'] = {'chromium_args': ['--no-sandbox', '--disable-dev-shm-usage']}
+    return settings
+
+
 def main():
     os.umask(0o077)
     runtime = load(Path('/opt/pi-security/config/hermes.json'))
@@ -119,9 +133,9 @@ def main():
         'stt': runtime['speech'],
         'model_catalog': {'enabled': False},
         'plugins': {'enabled': list(dict.fromkeys([*plugins, 'factory']))},
-        'terminal': {'backend': 'factory', 'cwd': runtime['working_directory']},
         'auxiliary': voice_chat(selected, providers, preferences),
     }
+    config.update(container_settings(runtime['working_directory'], preferences, podman=Path('/run/.containerenv').exists()))
     if vision := vision_settings(selected, providers):
         config['providers'] = vision
     # Keep Hermes's platform defaults and the user's tool choices. The Factory
