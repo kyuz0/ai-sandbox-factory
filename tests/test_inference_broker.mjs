@@ -657,3 +657,15 @@ test('only the two fixed local Kokoro Italian voices require phonemes',async()=>
   }
   await assert.rejects(prepareSpeech(text,true,undefined,async()=>{throw Error('offline');}),/offline/);
 });
+
+test('local Qwen3-TTS sends the configured language and plain text for both output formats', async()=>{
+  for (const [voice, input] of [['it','Buongiorno.'],['en','Good morning.']]) {
+    for (const response_format of ['wav','pcm']) {
+      const speech = {model:'qwen3-tts',input,response_format};
+      const payload = {...speech,voice};
+      assert.deepEqual(await prepareSpeech(payload,true),{...speech,lang:voice});
+      assert.deepEqual(await prepareSpeech(payload,false),payload);
+      await assert.rejects(prepareSpeech({...payload,voice:'if_sara'},true),/language/);
+    }
+  }
+});

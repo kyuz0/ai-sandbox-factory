@@ -137,7 +137,8 @@ class PrimaryAgentsUI(unittest.TestCase):
             self.assertTrue(review.query_one('#hermes-read-pages').display)
             review.query_one('#hermes-read-pages', Checkbox).value = True
             review.query_one('#web-add', Button).press()
-            await wait_for(pilot, lambda: app.screen is not review)
+            # The screen changes before Textual mounts the select and applies its initial value.
+            await wait_for(pilot, lambda: app.screen is not review and app.screen.is_mounted)
             self.assertEqual(app.screen.query_one('#search-provider-name', Select).value, 'tavily')
             app.screen.query_one('#search-key', Input).value = 'synthetic-tavily'
             app.screen.query_one('#search-save', Button).press()

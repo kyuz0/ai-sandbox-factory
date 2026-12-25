@@ -10,6 +10,7 @@ from textual.screen import Screen
 from textual.widgets import Button, Footer, Header, Input, Label, OptionList, Select, Static, TextArea
 from rich.text import Text
 
+from . import voice_output
 from .voice_input_ui import OutputDiscovery
 from . import browser_features, settings_batch, settings_controls, settings_draft, settings_jobs
 from .tui_widgets import (Bullet, Checkbox, Command, Details, Feedback, WrappingCollapsible,
@@ -120,6 +121,9 @@ class Field(Vertical):
     def conditional(self, values):
         conditions = self.descriptor.get('visible_when', {})
         self.display = all(values.get(key) == value for key, value in conditions.items())
+        if self.descriptor['key'] == 'voice_output_voice' and voice_output.language_choice(
+                values.get('voice_output_source'), values.get('voice_output_model')):
+            self.display = False
         self.disabled = bool(self.descriptor.get('depends') and not values.get(self.descriptor['depends']))
         for row in self._rows:
             children = [child for child in row.children if isinstance(child, Field)]

@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { api } from "./api";
 import { ModelDiscovery } from "./ModelDiscovery";
 import type { Values } from "./types";
@@ -17,7 +17,10 @@ export function SpeechOutput({
 	const local = source === "local";
 	const port = local ? String(values.voice_output_port || "").trim() : "";
 	const model = String(values.voice_output_model || "").trim();
-	const voice = String(values.voice_output_voice || "").trim();
+	const languageId = useId();
+	const language = local && model === "qwen3-tts";
+	const saved = String(values.voice_output_voice || "").trim();
+	const voice = language && !["en", "it"].includes(saved) ? "" : saved;
 	const find = (model: string) =>
 		api<{ models: string[] }>("/api/voice/output", { source, port, model });
 	return (
@@ -40,17 +43,44 @@ export function SpeechOutput({
 			>
 				{render("voice_output_model")}
 			</ModelDiscovery>
-			<ModelDiscovery
-				kind="voice"
-				scopeKey={JSON.stringify([source, port, model])}
-				selected={voice}
-				disabled={(local && !port) || !model}
-				help="Choose one voice for this sandbox. For local Kokoro, use af_heart for English or if_sara for Italian."
-				discover={() => find(model)}
-				onSelect={(id) => change("voice_output_voice", id)}
-			>
-				{render("voice_output_voice")}
-			</ModelDiscovery>
+			{language ? (
+				<div
+					className="field"
+					data-field="voice_output_voice"
+					data-field-type="select"
+				>
+					<label htmlFor={languageId}>Speech language</label>
+					<select
+						id={languageId}
+						aria-describedby={languageId + "-help"}
+						value={voice}
+						onChange={(event) =>
+							change("voice_output_voice", event.target.value)
+						}
+					>
+						<option value="" disabled>
+							Choose a language
+						</option>
+						<option value="en">English</option>
+						<option value="it">Italian</option>
+					</select>
+					<p className="field-help" id={languageId + "-help"}>
+						Qwen3-TTS uses the server’s default speaker.
+					</p>
+				</div>
+			) : (
+				<ModelDiscovery
+					kind="voice"
+					scopeKey={JSON.stringify([source, port, model])}
+					selected={voice}
+					disabled={(local && !port) || !model}
+					help="Choose one voice for this sandbox. For local Kokoro, use af_heart for English or if_sara for Italian."
+					discover={() => find(model)}
+					onSelect={(id) => change("voice_output_voice", id)}
+				>
+					{render("voice_output_voice")}
+				</ModelDiscovery>
+			)}
 			{local ? (
 				<VoiceTest
 					key={JSON.stringify([port, model, voice])}
@@ -73,8 +103,9 @@ function VoiceTest({
 	voice: string;
 }) {
 	const italian =
-		model.toLowerCase() === "kokoro" &&
-		["if_sara", "im_nicola"].includes(voice);
+		(model === "qwen3-tts" && voice === "it") ||
+		(model.toLowerCase() === "kokoro" &&
+			["if_sara", "im_nicola"].includes(voice));
 	const sample = italian
 		? "Ciao, questa è una prova della voce italiana."
 		: "Hello, this is a voice test from Hermes.";
@@ -108,7 +139,7 @@ function VoiceTest({
 				{busy ? "Testing voice…" : "Test voice"}
 			</button>
 			<p className="field-help">
-				Generate a short sample on the local server using an advertised voice.
+				Generate a short sample with the selected local speech settings.
 			</p>
 			{error ? (
 				<p role="alert" className="error action-error" tabIndex={-1} ref={ref}>

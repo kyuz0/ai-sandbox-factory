@@ -44,6 +44,7 @@ def speech_service():
             if self.path != '/v1/models':
                 return self.send_error(404)
             self.reply({'data': [{'id': 'qwen3-asr-fixture', 'capabilities': {'transcription': True}},
+                                 {'id': 'qwen3-tts', 'architecture': {'output_modalities': ['audio']}},
                                  {'id': 'fixture-tts', 'architecture': {'output_modalities': ['audio']}}]})
 
         def do_POST(self):
@@ -180,6 +181,20 @@ def check(cli, output):
         speech_port.fill(str(port))
         find = page.get_by_role('button', name='Find speech output models')
         find.press('Enter')
+        page.get_by_role('radio', name='qwen3-tts', exact=True).check()
+        language = page.get_by_role('combobox', name='Speech language', exact=True)
+        expect(language).to_have_value('')
+        expect(page.get_by_role('button', name='Find voices')).to_have_count(0)
+        expect(page.get_by_role('button', name='Test voice')).to_be_disabled()
+        language.select_option(label='Italian')
+        expect(language).to_have_value('it')
+        for width in (390, 834, 1440):
+            page.set_viewport_size({'width': width, 'height': 900})
+            settle_disclosures(page)
+            assert_page_width(page)
+            assert_action_groups(page)
+            assert_field_spacing(page)
+        expect(page.get_by_role('button', name='Test voice')).to_be_enabled()
         page.get_by_role('radio', name='fixture-tts', exact=True).check()
         page.get_by_role('button', name='Find voices').click()
         search = page.get_by_role('searchbox', name='Search voices')

@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 from . import (cli_lifecycle, creation, creation_defaults, editor_settings, folders, manager_jobs, manager_lifecycle,
                operations, operation_locks, primary_workspace, prompt_controls, registry, sandbox, settings_catalog, web_access)
+from . import voice_output
 from . import manager_creation_choices as creation_choices, manager_creation_import as archive_import
 from . import creation_workspace, manager_creation_setup as setup
 from .manager_store import atomic_json, identifier, sandbox_instance
@@ -480,7 +481,10 @@ def review_groups(draft, profile):
         *([('Voice output', 'On' if selected['voice_output'] else 'Off'),
            *([('Text-to-speech service', 'OpenRouter' if selected['voice_output_source'] == 'openrouter'
                else 'Local port ' + selected['voice_output_port']),
-              ('Text-to-speech model', selected['voice_output_model']), ('Voice', selected['voice_output_voice'])]
+              ('Text-to-speech model', selected['voice_output_model']), (
+                  ('Speech language', voice_output.QWEN_LANGUAGES.get(selected['voice_output_voice'], 'Not selected'))
+                  if voice_output.language_choice(selected['voice_output_source'], selected['voice_output_model'])
+                  else ('Voice', selected['voice_output_voice']))]
              if selected['voice_output'] else [])] if agent == 'hermes' else [])])
     add(settings_catalog.CATEGORIES['skills'].label, [('Additional skills', ', '.join(draft.get('library_skills', []) + [row['name'] for row in draft.get('extra_skills', []) if row['name'] not in draft.get('remove_skills', [])]) or 'None'),
         ('Skill source', draft.get('skill_repo') or 'None'), ('Skill subfolder', draft.get('skill_path') or 'Repository root'),

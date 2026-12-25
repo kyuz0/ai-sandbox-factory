@@ -51,6 +51,11 @@ function errorDetails(error, seen=new Set()) {
 // llama.cpp Kokoro handles English text and splits long phoneme sequences itself.
 // Only its Italian voices need the client to supply pronunciation.
 export async function prepareSpeech(payload, local, signal, convert=italianPhonemes) {
+  if (local && payload.model === 'qwen3-tts') {
+    const {voice, ...speech} = payload;
+    if (!['en','it'].includes(voice)) throw Error('Invalid Qwen3-TTS language.');
+    return {...speech, lang:voice};
+  }
   if (!local || payload.model.toLowerCase() !== 'kokoro' || !['if_sara','im_nicola'].includes(payload.voice)) return payload;
   return {...payload, raw_prompt:true, input:await convert(payload.input,signal)};
 }
@@ -299,7 +304,7 @@ export function createBroker(routes, credentials, {idleMs=0, totalMs=0, maxBody=
           try {
             body = Buffer.from(JSON.stringify(await prepareSpeech(payload,route.local,controller.signal)));
           } catch {
-            if (!finished) fail(res,502,'Could not prepare Italian speech. Check the Kokoro voice and input.');
+            if (!finished) fail(res,502,'Could not prepare speech. Check the selected voice or language and input.');
             return;
           }
         }

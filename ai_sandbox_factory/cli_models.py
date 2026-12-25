@@ -467,6 +467,9 @@ def speech_models(args):
         if args.url:
             raise ValueError('Voice output supports local ports and OpenRouter only.')
         result = voice_output.discover({'source': args.source, 'port': args.port, 'model': args.voices or ''})['models']
+        if voice_output.language_choice(args.source, args.voices):
+            return cli_support.emit(args, {'languages': result} if args.json else
+                                    '\n'.join(f'{code} ({voice_output.QWEN_LANGUAGES[code]})' for code in result))
         return cli_support.emit(args, {('voices' if args.voices else 'models'): result} if args.json else
                                 '\n'.join(result) or 'No matching speech results. Enter the ID manually.')
     models = voice_input.catalogue(args.source, port=args.port, url=args.url)

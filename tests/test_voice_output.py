@@ -98,6 +98,33 @@ class VoiceOutput(unittest.TestCase):
             self.assertEqual(voice_output.catalogue('local',port='8091'), ['synthetic-tts'])
             self.assertEqual(voice_output.catalogue('local',port='8091',model='synthetic-tts'), ['a','b'])
 
+    def test_qwen_languages_are_local_and_verified_against_the_current_model_list(self):
+        for model in ('kokoro', 'qwen3-tts'):
+            endpoint = {'data': [{'id': model, 'architecture': {'output_modalities': ['audio']}}]}
+            with patch.object(voice_input, '_get', return_value=(endpoint, None)) as get:
+                query = dict(source='local', port='8092', model='qwen3-tts')
+                if model == 'kokoro':
+                    with self.assertRaisesRegex(ValueError, 'did not advertise'):
+                        voice_output.catalogue(**query)
+                else:
+                    self.assertEqual(voice_output.catalogue(**query), ['en', 'it'])
+                get.assert_called_once_with('http://127.0.0.1:8092/v1/models')
+        for model, choice in [('qwen3-tts', 'if_sara'), ('qwen3-tts', ''), ('kokoro', 'it')]:
+            with self.assertRaises(ValueError):
+                config(voice_output_model=model, voice_output_voice=choice)
+        for lang in ('it', 'en'):
+            with patch.object(voice_input, '_get', return_value=(endpoint, None)), \
+                    patch.object(voice_output.http.client, 'HTTPConnection') as connection:
+                response = connection.return_value.getresponse.return_value
+                response.status = 200
+                response.read.return_value = b'RIFF0000WAVE'
+                voice_output.preview({'port': '8092', 'model': 'qwen3-tts', 'voice': lang})
+                payload = json.loads(connection.return_value.request.call_args.args[2])
+                self.assertEqual(payload['lang'], lang)
+                self.assertTrue(payload['input'].startswith('Ciao' if lang == 'it' else 'Hello'))
+                self.assertNotIn('voice', payload)
+                self.assertNotIn('raw_prompt', payload)
+
     def test_local_preview_uses_fixed_pronunciation_only_for_italian_kokoro(self):
         for model, voice, italian in [('kokoro', 'if_sara', True), ('kokoro', 'im_nicola', True),
                                       ('kokoro', 'af_heart', False), ('other', 'if_sara', False)]:
