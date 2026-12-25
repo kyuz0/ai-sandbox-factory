@@ -365,6 +365,19 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
             await screen.show_section('models')
             await pilot.pause()
             self.assertEqual(field('_voice').value, 'sample')
+            field('_model').value = 'qwen3-tts'
+            await pilot.pause()
+            language = screen.query_one('#pick-voice')
+            self.assertTrue(language.display)
+            self.assertFalse(screen.query_one('#find-voice').display)
+            language.value = 'en'
+            await pilot.pause()
+            await screen.show_section('resources')
+            await screen.show_section('models')
+            await pilot.pause()
+            self.assertEqual(screen.query_one('#pick-voice').value, 'en')
+            self.assertEqual(field('_voice').value, 'en')
+
 
     async def test_voice_is_collapsed_under_models_and_edits_survive_navigation(self):
         from ai_sandbox_factory.tui_widgets import WrappingCollapsible

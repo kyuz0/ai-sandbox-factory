@@ -20,7 +20,7 @@ from ai_sandbox_factory.sandbox_tui import Service
 
 
 @contextmanager
-def model_server(model, key):
+def model_server(model, key, *, vision=False):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -38,8 +38,10 @@ def model_server(model, key):
                 return
             if self.path == '/v1/models':
                 value = {'data': [{'id': model, 'context_length': 65536}]}
+                if vision:
+                    value['data'][0]['architecture'] = {'input_modalities': ['text', 'image']}
             elif self.path == '/props':
-                value = {'modalities': {'vision': False}}
+                value = {'modalities': {'vision': vision}}
             else:
                 self.send_error(404)
                 return
@@ -56,13 +58,17 @@ def model_server(model, key):
                 self.send_error(400)
                 return
             self.send_response(200)
-            if self.server.observe_chat:
-                self.server.observe_chat(data)
+            call = self.server.observe_chat(data) if self.server.observe_chat else None
             self.send_header('Content-Type', 'text/event-stream')
             self.end_headers()
             chunk = {'id': 'local-test', 'object': 'chat.completion.chunk', 'model': model,
                      'choices': [{'index': 0, 'finish_reason': 'stop',
                                   'delta': {'role': 'assistant', 'content': 'LOCAL_MODEL_KEY_OK_' + model}}]}
+            if call:
+                name, arguments, call_id = call
+                tool = {'index': 0, 'id': call_id, 'type': 'function',
+                        'function': {'name': name, 'arguments': json.dumps(arguments)}}
+                chunk['choices'][0].update(finish_reason='tool_calls', delta={'role': 'assistant', 'tool_calls': [tool]})
             self.wfile.write(('data: ' + json.dumps(chunk) + '\n\ndata: [DONE]\n\n').encode())
 
     with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:

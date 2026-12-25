@@ -44,6 +44,7 @@ def speech_service():
             if self.path != '/v1/models':
                 return self.send_error(404)
             self.reply({'data': [{'id': 'qwen3-asr-fixture', 'capabilities': {'transcription': True}},
+                                 {'id': 'qwen3-tts', 'architecture': {'output_modalities': ['audio']}},
                                  {'id': 'fixture-tts', 'architecture': {'output_modalities': ['audio']}}]})
 
         def do_POST(self):
@@ -77,6 +78,42 @@ def speech_service():
         finally:
             service.shutdown()
             thread.join()
+
+
+def native_actions(chat, app, draft, workspace):
+    """Drive real tools from the Webapp, including a second call on the same Chromium page."""
+    steps = [
+        ('terminal', {'command': 'pwd'}),
+        ('write_file', {'path': '/workspace/browser-test.txt', 'content': 'fixture-file'}),
+        ('read_file', {'path': '/workspace/browser-test.txt'}),
+        ('browser_exec', {'code': """new_tab('about:blank')
+print(js("document.body.innerHTML='<button onclick=window.chosen=41>Pick</button>'; document.body.innerText"))"""}),
+        ('browser_exec', {'code': """print(js("document.querySelector('button').click(); 'clicked-' + (window.chosen+1)"))"""}),
+    ]
+    outputs, ids, advertised = [], [], []
+
+    def next_call(request):
+        if not request.get('tools'):
+            return
+        last = request['messages'][-1]
+        if last['role'] == 'tool':
+            ids.append(last.get('tool_call_id'))
+            outputs.append(str(last['content']))
+        if len(outputs) < len(steps):
+            name, args = steps[len(outputs)]
+            advertised.append({tool['function']['name'] for tool in request['tools']})
+            if name in advertised[-1]:
+                return name, args, f'call_native_{len(outputs)}'
+
+    chat.observe_chat = next_call
+    draft.press_sequentially('Test the terminal, file tools and a browser click.')
+    draft.press('Enter')
+    expect(app.get_by_text('LOCAL_MODEL_KEY_OK_fixture-chat', exact=True)).to_have_count(2, timeout=90000)
+    assert ids == [f'call_native_{i}' for i in range(len(steps))], (ids, advertised, outputs)
+    assert '/workspace' in outputs[0] and 'fixture-file' in outputs[2], outputs
+    assert (workspace / 'browser-test.txt').read_text() == 'fixture-file'
+    assert 'Pick' in outputs[3] and 'clicked-42' in outputs[4], outputs
+    print('Hermes Webapp ran terminal, file write/read and Chromium click across two browser_exec calls.')
 
 
 def check(cli, output):
@@ -144,6 +181,20 @@ def check(cli, output):
         speech_port.fill(str(port))
         find = page.get_by_role('button', name='Find speech output models')
         find.press('Enter')
+        page.get_by_role('radio', name='qwen3-tts', exact=True).check()
+        language = page.get_by_role('combobox', name='Speech language', exact=True)
+        expect(language).to_have_value('')
+        expect(page.get_by_role('button', name='Find voices')).to_have_count(0)
+        expect(page.get_by_role('button', name='Test voice')).to_be_disabled()
+        language.select_option(label='Italian')
+        expect(language).to_have_value('it')
+        for width in (390, 834, 1440):
+            page.set_viewport_size({'width': width, 'height': 900})
+            settle_disclosures(page)
+            assert_page_width(page)
+            assert_action_groups(page)
+            assert_field_spacing(page)
+        expect(page.get_by_role('button', name='Test voice')).to_be_enabled()
         page.get_by_role('radio', name='fixture-tts', exact=True).check()
         page.get_by_role('button', name='Find voices').click()
         search = page.get_by_role('searchbox', name='Search voices')
@@ -227,6 +278,8 @@ def check(cli, output):
         assert len(replies) == 1
         assert replies[0]['model'] == 'fixture-tts' and replies[0]['voice'] == 'voice-9'
         assert replies[0]['response_format'] == 'pcm' and 'fixture-chat' in replies[0]['input']
+        native_actions(chat, app, draft, workspace)
+        chat.observe_chat = observe_chat
         # A visible locale alone does not prove that the private home can save preferences.
         app.get_by_role('button', name='Settings', exact=True).first.click()
         app.get_by_text('Appearance', exact=True).first.click()
@@ -246,7 +299,7 @@ def check(cli, output):
         assert saved['primary_agent'] == 'hermes' and not saved.get('extra_folders')
         run('delete', name)
         assert workspace.is_dir() and not (state / name).exists()
-        print('Hermes Webapp kept the edited draft until Send and received one reply.')
+        print('Hermes Webapp kept the edited draft until Send and received one voice reply.')
 
 
 if __name__ == '__main__':

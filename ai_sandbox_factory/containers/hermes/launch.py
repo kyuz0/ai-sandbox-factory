@@ -27,6 +27,20 @@ def model(runtime, settings, providers):
     raise SystemExit('Choose a connected chat model in Factory → Models, then reopen Hermes.')
 
 
+def vision_settings(selected, providers):
+    """Describe only the selected local model, leaving Hermes's image mode automatic."""
+    url = selected['base_url']
+    if url.startswith('http://127.0.0.1:19431/r/local-'):
+        for provider in providers.values():
+            if provider.get('baseUrl') != url:
+                continue
+            for row in provider.get('models', []):
+                inputs = row.get('input')
+                if row.get('id') == selected['default'] and isinstance(inputs, list) and 'image' in inputs:
+                    return {'custom': {'models': {selected['default']: {'supports_vision': True}}}}
+    return {}
+
+
 def voice_chat(selected, providers, preferences=None):
     """Use the lowest supported voice effort when the local model cannot turn reasoning off."""
     auxiliary = preferences.get('auxiliary') if isinstance(preferences, dict) else None
@@ -72,6 +86,20 @@ def web_settings(search, preferences):
     return {'web': web}
 
 
+def container_settings(cwd, preferences, *, podman):
+    settings = {'terminal': {'cwd': cwd}}
+    # Ignore the retired adapter if an older home saved it as a preference.
+    terminal = preferences.get('terminal')
+    if isinstance(terminal, dict) and terminal.get('backend') == 'factory':
+        settings['terminal']['backend'] = 'local'
+    # Hermes detects Docker but misses Podman. Match its container defaults
+    # when the bundled Chromium would otherwise try a nested PID namespace.
+    browser = preferences.get('browser') or {}
+    if podman and isinstance(browser, dict) and not browser.get('chromium_args') and not browser.get('executable_path'):
+        settings['browser'] = {'chromium_args': ['--no-sandbox', '--disable-dev-shm-usage']}
+    return settings
+
+
 def main():
     os.umask(0o077)
     runtime = load(Path('/opt/pi-security/config/hermes.json'))
@@ -105,9 +133,11 @@ def main():
         'stt': runtime['speech'],
         'model_catalog': {'enabled': False},
         'plugins': {'enabled': list(dict.fromkeys([*plugins, 'factory']))},
-        'terminal': {'backend': 'factory', 'cwd': runtime['working_directory']},
         'auxiliary': voice_chat(selected, providers, preferences),
     }
+    config.update(container_settings(runtime['working_directory'], preferences, podman=Path('/run/.containerenv').exists()))
+    if vision := vision_settings(selected, providers):
+        config['providers'] = vision
     # Keep Hermes's platform defaults and the user's tool choices. The Factory
     # plugin contributes the request tool alongside the native toolsets.
     search = load(Path('/opt/pi-security/config/web-providers.json'))

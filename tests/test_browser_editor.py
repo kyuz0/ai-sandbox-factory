@@ -398,6 +398,50 @@ class RelayChecks(unittest.IsolatedAsyncioTestCase):
             await server.wait_closed()
             await relay.close()
 
+    async def test_mobile_finishes_http_before_idle_and_preserves_websocket(self):
+        relay = editor.HermesMobileRelay('a' * 64, 8000, 'mobile.example.org')
+
+        async def connect():
+            return await asyncio.create_subprocess_exec(sys.executable, '-u', '-c', FAKE_SERVER,
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+
+        relay.connector = AsyncMock(side_effect=connect)
+        server = await asyncio.start_server(relay.handle, '127.0.0.1', 0)
+        port = server.sockets[0].getsockname()[1]
+
+        async def exchange(request):
+            reader, writer = await asyncio.open_connection('127.0.0.1', port)
+            self.addAsyncCleanup(writer.wait_closed)
+            self.addCleanup(writer.close)
+            writer.write(request)
+            await writer.drain()
+            return reader, writer, await asyncio.wait_for(reader.readuntil(b'\r\n\r\n'), 5)
+
+        try:
+            # Even if the backend offers keep-alive, the proxy must retire
+            # this socket before it could reuse it for a later voice POST.
+            reader, _, response = await exchange(head('/chunked', host=relay.host))
+            self.assertIn(b'Connection: close\r\n', response)
+            self.assertEqual(await asyncio.wait_for(reader.read(), 5),
+                             b'2\r\nOK\r\n3\r\nend\r\n0\r\nX-Trailer: yes\r\n\r\n')
+            upload = head('/echo', 'Content-Length: 5\r\n', relay.host).replace(b'GET ', b'POST ', 1)
+            reader, _, response = await exchange(upload + b'voice')
+            self.assertIn(b'Connection: close\r\n', response)
+            self.assertEqual(await asyncio.wait_for(reader.read(), 5), b'voice')
+
+            reader, writer, response = await exchange(head(
+                headers='Upgrade: websocket\r\nConnection: Upgrade\r\n', host=relay.host))
+            self.assertIn(b'101 Switching Protocols', response)
+            self.assertIn(b'Connection: Upgrade\r\n', response)
+            writer.write(b'\x82\x03abc')
+            await writer.drain()
+            self.assertEqual(await asyncio.wait_for(reader.readexactly(5), 5), b'\x82\x03abc')
+            self.assertEqual(relay.connector.await_count, 3)
+        finally:
+            server.close()
+            await relay.close()
+            await server.wait_closed()
+
     async def test_keepalive_body_chunks_cookies_and_second_request_validation(self):
         relay = editor.Relay('a' * 64)
         async def connect():

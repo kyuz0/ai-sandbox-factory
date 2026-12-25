@@ -12,6 +12,15 @@ SOURCES = (('Local speech server', 'local'), ('OpenRouter', 'openrouter'))
 CATALOGUE = voice_input.ENDPOINTS['openrouter'] + '/audio/speech/models'
 
 
+# The local Qwen3-TTS Base endpoint does not list named voices. Hermes passes a single
+# voice ID, so use that slot for the language and translate at the HTTP boundary.
+QWEN_LANGUAGES = {'en': 'English', 'it': 'Italian'}
+
+
+def language_choice(source, model):
+    return source == 'local' and model == 'qwen3-tts'
+
+
 def local_port(value):
     if not re.fullmatch(r'[0-9]{1,5}', str(value)) or not 1 <= int(value) <= 65535:
         raise ValueError('Voice output requires a server port from 1 to 65535.')
@@ -36,6 +45,10 @@ def settings(value):
     if enabled:
         if source == 'local':
             local_port(result['voice_output_port'])
+        if language_choice(source, result['voice_output_model']) and result['voice_output_voice'] not in QWEN_LANGUAGES:
+            raise ValueError('Choose English or Italian as the speech language for Qwen3-TTS.')
+        if source == 'local' and result['voice_output_model'].lower() == 'kokoro' and result['voice_output_voice'] in QWEN_LANGUAGES:
+            raise ValueError('Choose a Kokoro voice instead of a language code.')
         if not result['voice_output_model'] or not result['voice_output_voice']:
             raise ValueError('Choose a text-to-speech model and a voice, or enter their IDs.')
     return result
@@ -97,6 +110,8 @@ def catalogue(source, *, port='', model=''):
             return models
         if model not in models:
             raise ValueError('This server did not advertise that speech model. Check the port or enter a voice ID.')
+        if language_choice(source, model):
+            return list(QWEN_LANGUAGES)
         props, _ = voice_input._get(url + '/props')
         voices = props.get('voices')
         if not isinstance(voices, list):
@@ -134,7 +149,13 @@ def preview(body):
     if body['model'].lower() == 'kokoro' and body['voice'] in ('if_sara', 'im_nicola'):
         # Fixed pronunciation of “Ciao, questa è una prova della voce italiana.”
         sample = {'raw_prompt': True, 'input': 'ʧˈao, kwˈesta ˈɛ ˌʊna prˈɔva dˌella vˈoʧe italiˈana.'}
-    request = json.dumps({'model': body['model'], 'voice': body['voice'], 'response_format': 'wav', **sample})
+    if language_choice('local', body['model']):
+        sample['lang'] = body['voice']
+        if body['voice'] == 'it':
+            sample['input'] = 'Ciao, questa è una prova della voce italiana.'
+    else:
+        sample['voice'] = body['voice']
+    request = json.dumps({'model': body['model'], 'response_format': 'wav', **sample})
     client = http.client.HTTPConnection('127.0.0.1', port, timeout=30)
     try:
         client.request('POST', '/v1/audio/speech', request, {'Content-Type': 'application/json'})

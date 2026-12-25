@@ -95,6 +95,21 @@ class TUILayoutTests(unittest.TestCase):
             saved = form.collect()[0]['options']
             self.assertEqual((saved['voice_output_model'], saved['voice_output_voice']), ('synth','sample'))
             self.assertTrue(saved['voice_output'])
+            form.query_one('#output-model', Input).value = 'qwen3-tts'
+            await pilot.pause()
+            language = form.query_one('#pick-voice', Select)
+            self.assertTrue(language.display)
+            self.assertFalse(form.query_one('#find-voice').display)
+            self.assertFalse(form.query_one('#output-voice').display)
+            self.assertIs(language.value, Select.NULL)
+            language.value = 'it'
+            await pilot.pause()
+            self.assertEqual(form.collect()[0]['options']['voice_output_voice'], 'it')
+            form.query_one('#output-model', Input).value = 'kokoro'
+            await pilot.pause()
+            self.assertTrue(form.query_one('#find-voice').display)
+            self.assertFalse(language.display)
+
             self.assertFalse(saved['voice_input'])
 
     async def test_text_roles_distinguish_headings_labels_values_and_commands(self):

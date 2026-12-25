@@ -174,8 +174,7 @@ def snapshot(config, state):
     if agent == 'opencode':
         values['Tool permissions'] = 'OpenCode controls tool approvals. Factory reviews changes to sandbox access separately.'
     elif agent == 'hermes':
-        values['Inner command sandbox'] = _switch(selected['inner_sandbox'])
-        values['Protect workspace credentials'] = _switch(selected['protect_credentials'])
+        values['Tool permissions'] = 'Hermes controls tools inside the container. Factory reviews changes to sandbox access.'
         search = selected['web_access']
         providers = web_access.active(search)
         values['Web Search'] = _names(web_access.SERVICES[name][0] for name in providers) if providers else 'Off'

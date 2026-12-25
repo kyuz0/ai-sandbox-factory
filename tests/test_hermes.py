@@ -11,6 +11,21 @@ from ai_sandbox_factory import browser_editor, editor_controls, hermes_chat as c
 
 
 class HermesClient(unittest.TestCase):
+    def test_container_defaults_preserve_native_preferences(self):
+        settings = runpy.run_path(str(Path(browser_editor.__file__).parent / 'containers/hermes/launch.py'))['container_settings']
+        cwd = '/workspace/project'
+        native = {'terminal': {'cwd': cwd}}
+        self.assertEqual(settings(cwd, {}, podman=False), native)
+        legacy = {'terminal': {'backend': 'factory'}, 'browser': {'chromium_args': []}}
+        self.assertEqual(settings(cwd, legacy, podman=True), {
+            'terminal': {'cwd': cwd, 'backend': 'local'},
+            'browser': {'chromium_args': ['--no-sandbox', '--disable-dev-shm-usage']},
+        })
+        self.assertEqual(legacy['terminal']['backend'], 'factory')
+        for browser in ({'chromium_args': ['--lang=it']}, {'executable_path': '/other/browser'}):
+            custom = {'terminal': {'backend': 'ssh'}, 'browser': browser}
+            self.assertEqual(settings(cwd, custom, podman=True), native)
+
     def test_native_web_preferences_and_managed_routes(self):
         from ai_sandbox_factory import web_access
         web = runpy.run_path(str(Path(browser_editor.__file__).parent / 'containers/hermes/launch.py'))['web_settings']
@@ -51,6 +66,19 @@ class HermesClient(unittest.TestCase):
             for change in ({'baseUrl': 'https://unrelated.example'}, {'models': [{'id': 'first'}]}):
                 with self.assertRaises(SystemExit):
                     model(runtime, settings, {'test': {**row, **change}})
+
+    def test_vision_metadata_is_scoped_to_the_selected_local_model(self):
+        vision = runpy.run_path(str(Path(browser_editor.__file__).parent / 'containers/hermes/launch.py'))['vision_settings']
+        url = 'http://127.0.0.1:19431/r/local-8000/v1'
+        providers = {'test': {'baseUrl': url, 'models': [
+            {'id': 'camera', 'input': ['text', 'image']}, {'id': 'chat', 'input': ['text']}]}}
+        selected = {'default': 'camera', 'base_url': url}
+        self.assertEqual(vision(selected, providers), {'custom': {'models': {'camera': {'supports_vision': True}}}})
+        self.assertEqual(vision({**selected, 'default': 'chat'}, providers), {})
+        self.assertEqual(vision({**selected, 'base_url': url.replace('8000', '8001')}, providers), {})
+        other = url.replace('local-8000', 'remote')
+        providers['test']['baseUrl'] = other
+        self.assertEqual(vision({**selected, 'base_url': other}, providers), {})
 
     def test_voice_effort_respects_selected_local_model(self):
         voice_chat = runpy.run_path(str(Path(browser_editor.__file__).parent / 'containers/hermes/launch.py'))['voice_chat']

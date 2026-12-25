@@ -79,8 +79,13 @@ computer. Use **Editor → Hermes CLI** for a terminal session. Both use the
 sandbox’s private Hermes home. See [Voice input and output](voice-input.md) for dictation and **Read aloud**.
 
 Hermes keeps memory, searchable chat history, skills and preferences in its
-private home. Its terminal and file tools use the sandbox workspace policy.
-Review requests for additional access in Factory.
+private home. By default Hermes runs its own terminal, file tools and headless
+Chromium inside the container. On Podman, Chromium uses the same flags as
+in the Hermes Docker image, including `--no-sandbox`. The container provides
+process isolation. Hermes can read files accessible to the
+container user, including credentials in mounted folders. Only mount folders
+you intend to share. Read-only mounts prevent writes but still allow reads.
+Review requests for additional folders and network access in Factory.
 
 Under **Network and Web Search**, enable **Web Search**. Exa works without a
 key or with your own API key. Use **Add provider** to add Tavily with a key.

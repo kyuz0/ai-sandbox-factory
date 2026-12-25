@@ -52,6 +52,11 @@ text in the draft before you send it. Factory routes the audio through the
 inference companion to your selected speech service. This setting controls
 dictation. Live voice conversations use separate Hermes settings.
 
+Hermes Mobile can send a recorded message as an M4A attachment. When the
+app reports a failed transcription and local Qwen3-ASR is enabled, Factory
+retries that recording through the selected local transcriber before chat
+starts. Successful mobile transcripts pass through unchanged.
+
 ## Read aloud in Hermes
 
 In the Factory web or terminal UI, choose **Hermes → Model Providers → Voice output**
@@ -60,11 +65,12 @@ during creation or in Settings. Enable voice output. Dictation is optional.
 1. Choose **Local speech server** and enter its port on the Factory host, for
    example `8092`. For a remote server, forward its port to the Factory host first.
    To use **OpenRouter**, connect it under **Model Providers** and choose it here.
-2. Select **Find speech output models**, choose a model, then **Find voices**
-   and choose a voice. For example, a local Kokoro server may offer `kokoro`
-   and `af_heart`. You can also enter both IDs manually.
+2. Select **Find speech output models** and choose a model. For local
+   `qwen3-tts` Base, choose **English** or **Italian** under **Speech language**.
+   The server uses its default speaker. For Kokoro select **Find voices**
+   and choose a voice such as `af_heart`. You can also enter a voice ID manually.
 3. In the web manager, **Test voice** requests a fixed sample from a local
-   server that advertises models and voices. Press Play to hear it.
+   server for the selected language or voice. Press Play to hear it.
    **Test microphone** under Voice input shows the input level in your browser.
 4. Review and apply. Open **Hermes Webapp**, hover over a completed reply and
    select **Read aloud**. Playback uses your browser's speakers. Configuring
@@ -114,6 +120,22 @@ ai-sandbox-factory show dev --section settings --json |
 ai-sandbox-factory update dev --settings-file voice.json --preview
 ai-sandbox-factory update dev --settings-file voice.json
 ```
+
+For local Qwen3-TTS Base, use `"voice_output_model": "qwen3-tts"` and
+`"voice_output_voice": "it"` for Italian or `"en"` for English. Factory sends
+the language in the local server's `lang` field. The selection applies to
+all speech in this sandbox and is independent of dictation and UI language.
+
+Qwen3-TTS Base can change speaker between phrases. For a local llama.cpp
+server that accepts `speaker_ref_b64`, you can supply a synthetic reference
+on the Factory host. Place a short, clean WAV in the sandbox's state folder
+under `inference/qwen3-tts-8092-it.wav`, changing the port and language to
+match your settings. Use a standard 44-byte WAV header, mono 24 kHz, 16-bit
+PCM, up to 10 seconds. Only use audio you have permission to use.
+
+The inference companion sends the sample with each matching local synthesis
+request. Remove it to use the server default again. The language preview
+uses the server default, independently of any sandbox reference.
 
 For hosted output, use `"openrouter"` as the source and the model and voice
 IDs from OpenRouter discovery. Set `voice_output` to `false` to turn it off.

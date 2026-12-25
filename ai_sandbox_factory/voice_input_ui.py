@@ -5,7 +5,7 @@ from textual import on, work
 from textual.containers import Vertical
 from textual.widgets import Button, Input, Label, Select, Static
 
-from . import voice_input
+from . import voice_input, voice_output
 from .tui_widgets import active_ui_owner, live_event_control, live_ui_owner
 
 
@@ -110,14 +110,13 @@ class VoiceOutputFields(Vertical):
         self.selected = selected
 
     def compose(self):
-        from . import voice_output
         yield Label('Text-to-speech service')
         yield Select(voice_output.SOURCES, value=self.selected['voice_output_source'], allow_blank=False, id='output-source')
         with Vertical(id='output-local', classes='setting'):
             yield Label('Text-to-speech server port')
             yield Input(self.selected['voice_output_port'], placeholder='8092', id='output-port')
         for key, label in [('model', 'Text-to-speech model ID'), ('voice', 'Voice ID')]:
-            yield Label(label)
+            yield Label(label, id='output-' + key + '-label')
             yield Input(self.selected['voice_output_' + key], id='output-' + key)
         yield OutputDiscovery(self.collect, self.set_choice)
 
@@ -133,7 +132,10 @@ class VoiceOutputFields(Vertical):
                                                  or event.value != event.control.value)):
             return
         self.query_one('#output-local').display = self.query_one('#output-source', Select).value == 'local'
-        self.query_one(OutputDiscovery).refresh_target(self.collect())
+        selected = self.collect()
+        named = not voice_output.language_choice(selected['voice_output_source'], selected['voice_output_model'])
+        self.query_one('#output-voice-label').display = self.query_one('#output-voice').display = named
+        self.query_one(OutputDiscovery).refresh_target(selected)
 
     def set_choice(self, key, value):
         self.query_one('#output-' + key, Input).value = value
@@ -155,6 +157,8 @@ class OutputDiscovery(Vertical):
 
     def compose(self):
         for key, action in [('model', 'Find speech output models'), ('voice', 'Find voices')]:
+            if key == 'voice':
+                yield Label('Speech language', id='output-language-label')
             yield Button(action, id='find-' + key)
             yield Select([], prompt='Choose a ' + key, id='pick-' + key)
         yield Static('', id='output-status', markup=False)
@@ -171,6 +175,16 @@ class OutputDiscovery(Vertical):
             picker = self.query_one('#pick-' + key, Select)
             picker.set_options([])
             picker.display = False
+        language = voice_output.language_choice(target[0], target[2])
+        self.query_one('#output-language-label').display = language
+        self.query_one('#find-voice').display = not language
+        picker = self.query_one('#pick-voice', Select)
+        picker.prompt = 'Choose a language' if language else 'Choose a voice'
+        if language:
+            picker.set_options([(name, code) for code, name in voice_output.QWEN_LANGUAGES.items()])
+            if selected['voice_output_voice'] in voice_output.QWEN_LANGUAGES:
+                picker.value = selected['voice_output_voice']
+            picker.display = True
         self.target = target
         self.query_one('#output-status', Static).update('')
 

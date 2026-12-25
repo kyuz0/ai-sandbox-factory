@@ -90,7 +90,7 @@ def closed(port):
         assert sock.connect_ex(('127.0.0.1', port)) != 0
 
 
-def native_sign_in(port, secret):
+def native_sign_in(port, secret, clip=None):
     """Use Hermes' native client grant. Keep the synthetic tokens in memory."""
     def call(path, expected, body=None, cookie='', token=''):
         headers = {'Host': 'factory.example.test', 'X-Forwarded-Proto': 'https',
@@ -129,8 +129,152 @@ def native_sign_in(port, secret):
     grant = {'code': params['code'][0], 'code_verifier': verifier}
     token = call('/auth/native/token', 200, grant)['access_token']
     call('/api/sessions', 200, token=token)
+    if clip:
+        for mime in ('audio/aac', 'audio/mp4'):
+            data_url = f'data:{mime};base64,' + base64.b64encode(clip).decode()
+            result = call('/api/audio/transcribe', 200, {'data_url': data_url, 'mime_type': mime}, token=token)
+            assert result['transcript'] == 'Synthetic voice draft'
     call('/auth/native/token', 400, grant)
     print('Native app sign-in, session access and single-use grant verified', flush=True)
+    return call('/api/webapp/socket-ticket?socket=gateway', 200, {}, token=token)['ticket']
+
+
+def voice_note(rpc, chat, clip, uploads):
+    """Submit the Android fallback twice. Only one turn may reach ASR."""
+    session = rpc('session.create', request_id=uuid4().hex, source='gui', client={'kind': 'mobile', 'name': 'mobile'})
+    sid = session['session_id']
+    upload = rpc('file.attach', session_id=sid, name=f'voice-message-{uuid4()}.m4a',
+                 data_url='data:audio/mp4;base64,' + base64.b64encode(clip).decode())
+    path = upload['path']
+    text = (f'Listen to this voice message and respond to it.\nMEDIA:{path}\n@file:{path}\n\n'
+            '[voice message could not be transcribed automatically; the audio is attached above]')
+    submission = uuid4().hex
+    requests = []
+    chat.observe_chat = requests.append
+    for _ in range(2):
+        rpc('prompt.submit', session_id=sid, submission_id=submission, text=text)
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        snapshot = rpc('session.resume', session_id=sid, display_projection=True)
+        if not snapshot['pending'] and not snapshot['running'] and len(snapshot['messages']) >= 2:
+            break
+        time.sleep(.25)
+    else:
+        raise TimeoutError('Mobile recording did not complete')
+    assert [row['role'] for row in snapshot['messages']] == ['user', 'assistant']
+    assert len(uploads) == 1 and uploads[0][0] == b'qwen3-asr-fixture'
+    transcript = 'Synthetic voice draft'
+    visible = snapshot['messages'][0]['content']
+    assert transcript in visible and path in visible and 'attached above' not in visible
+    sent = next(req['messages'][-1]['content'] for req in requests if transcript in str(req['messages'][-1]))
+    assert 'Attached Context' not in sent and 'attached above' not in sent and sent.count(transcript) == 1
+    print('Mobile M4A reached local ASR once and delivered the transcript without file instructions', flush=True)
+
+
+def silent_m4a(container):
+    # Use the same AAC codec that ships in the Hermes image.
+    return subprocess.check_output(['podman', 'exec', container, '/opt/hermes/.venv/bin/python', '-c', """
+import av, io, sys
+output = io.BytesIO()
+with av.open(output, 'w', format='mp4') as f:
+    stream = f.add_stream('aac', rate=44100)
+    stream.layout = 'mono'
+    frame = av.AudioFrame(format='s16', layout='mono', samples=22050)
+    frame.sample_rate = 44100
+    frame.planes[0].update(bytes(frame.planes[0].buffer_size))
+    for packet in stream.encode(frame) + stream.encode():
+        f.mux(packet)
+sys.stdout.buffer.write(output.getvalue())
+"""])
+
+
+def mobile_image(port, ticket, jpeg, chat, change_network=None, *, resume=None, recording=None):
+    """Replay the mobile file chip and inspect the actual chat-completions request."""
+    from websockets.sync.client import connect
+
+    requests = []
+    chat.observe_chat = requests.append
+    address = 'ws://factory.example.test/api/ws?' + urlencode({'ticket': ticket})
+    with socket.create_connection(('127.0.0.1', port), timeout=30) as sock, connect(
+            address, sock=sock, origin='https://factory.example.test', proxy=None) as ws:
+        def rpc(method, **params):
+            rid = uuid4().hex
+            ws.send(json.dumps(dict(jsonrpc='2.0', id=rid, method=method, params=params)))
+            while True:
+                answer = json.loads(ws.recv(timeout=90))
+                if answer.get('id') == rid:
+                    assert 'result' in answer, method
+                    return answer['result']
+
+        client = {'name': 'mobile', 'kind': 'mobile'}
+        rpc('client.capabilities', client=client)
+        if resume:
+            sid, prefix = resume
+            prompts = [(4, 'Hello after restart.')]
+        else:
+            session = rpc('session.create', request_id=uuid4().hex, source='gui', client=client)
+            sid, prefix = session['session_id'], []
+            prompts = enumerate(('Say hello.', 'Describe the uploaded test image.',
+                                 'Describe this new image.', 'Repeat the image description.'))
+        section = 'You are Hermes in a Factory sandbox.'
+        notice = 'Sandbox update: current Factory settings. ['
+        if resume:
+            snapshot = rpc('session.resume', session_id=sid, display_projection=True)
+            assert all('@image:' in snapshot['messages'][j]['content'] for j in (2, 4))
+        for i, prompt in prompts:
+            if i == 2:
+                change_network()
+            text = prompt
+            if i in (1, 2):
+                name = f'Camera sample {i:02}.jpg'
+                upload = rpc('file.attach', session_id=sid, name=name, data_url=jpeg)
+                assert name in upload['ref_text']
+                text = upload['ref_text'] + '\n' + prompt
+            requests.clear()
+            rpc('prompt.submit', session_id=sid, submission_id=uuid4().hex, text=text)
+            deadline = time.monotonic() + 120
+            while time.monotonic() < deadline:
+                current = rpc('session.resume', session_id=sid, display_projection=True)
+                rows = current['messages']
+                if len(rows) >= 2 * (i + 1) and not current['pending'] and not current['running']:
+                    break
+                time.sleep(.25)
+            else:
+                raise TimeoutError('Mobile turn did not complete')
+            assert [m['role'] for m in rows] == ['user', 'assistant'] * (i + 1)
+            assert all(section not in m['content'] and notice not in m['content'] for m in rows)
+            visible = rows[-2]['content']
+            if i in (1, 2):
+                # file.attach accepts the original name above. Hermes then stages a
+                # unique private filename, addressed by the uploaded bytes' digest.
+                digest = hashlib.sha256(base64.b64decode(jpeg.split(',', 1)[1])).hexdigest()
+                assert visible.startswith(prompt + '\n@image:') and visible.endswith('.jpg'), repr(visible[:80])
+                assert '/native-inputs/' + digest + '/' in visible
+                assert current['display_messages'][-2]['text'] == visible
+                assert '[screenshot]' not in visible and '[Image attached' not in visible
+            else:
+                assert visible == prompt
+            messages = next(r['messages'] for r in requests if r['messages'][-1]['role'] == 'user'
+                            and prompt in str(r['messages'][-1]['content']) and section in str(r['messages'][0]))
+            assert messages[0]['role'] == 'system' and str(messages).count(section) == 1
+            assert messages[:len(prefix)] == prefix, 'Previously sent messages changed'
+            assert str(messages).count(notice) == int(i >= 2)
+            assert ('changed.invalid:443' in str(messages[-1])) == (i == 2), (i, str(messages[-1])[-360:])
+            if i in (1, 2):
+                parts = messages[-1]['content']
+                assert 'binary file, not inlined' not in str(parts)
+                assert any(p.get('type') == 'image_url' and
+                           p['image_url']['url'].startswith('data:image/jpeg;base64,') for p in parts)
+            prefix = messages
+        print('Mobile JPEG with spaces reached the selected model inline, prefix and updates verified',
+              'after restart' if resume else 'during live session', flush=True)
+        if recording:
+            previous = chat.observe_chat
+            try:
+                voice_note(rpc, chat, *recording)
+            finally:
+                chat.observe_chat = previous
+        return sid, prefix
 
 
 def check(cli, output):
@@ -167,7 +311,9 @@ def check(cli, output):
             if not (state / name).exists():
                 shutil.rmtree(root)
 
-        chat = stack.enter_context(model_server('fixture-chat', None))
+        from browser_hermes_voice import speech_service
+        speech_port, uploads, _, _ = stack.enter_context(speech_service())
+        chat = stack.enter_context(model_server('fixture-chat', None, vision=True))
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
@@ -186,6 +332,13 @@ def check(cli, output):
         page.locator('[data-field="primary_agent"] select').select_option('hermes')
         page.get_by_role('button', name='Continue to settings').click()
         page.get_by_label('Local model ports', exact=True).fill(str(chat.server_port))
+        network = page.locator('details[data-category-id="network-settings"] > summary')
+        network.press('Enter')
+        page.get_by_role('switch', name='Enable voice input in Hermes').check()
+        page.get_by_label('Speech-to-text server port', exact=True).fill(str(speech_port))
+        page.get_by_role('button', name='Find speech models').click()
+        page.get_by_role('radio', name='qwen3-asr-fixture').check()
+        network.press('Enter')
         editor = page.locator('details[data-category-id="editor-settings"] > summary')
         editor.press('Enter')
         enabled = page.get_by_role('switch', name='Enable Hermes Mobile')
@@ -243,7 +396,15 @@ def check(cli, output):
         sessions(401)
         sessions(403, Host='other.example.test')
         sessions(403, Origin='https://wrong.example.test')
-        native_sign_in(port, secret)
+        clip = silent_m4a('pi-sandbox-factory-' + name)
+        ticket = native_sign_in(port, secret, clip)
+        assert len(uploads) == 2
+        uploads.clear()
+        jpeg = page.evaluate("() => document.createElement('canvas').toDataURL('image/jpeg')")
+        rules = root / 'changed.txt'
+        rules.write_text((state / name / 'allowlist.txt').read_text() + '\nchanged.invalid:443\n')
+        resume = mobile_image(port, ticket, jpeg, chat, lambda: run('network', name, '--allowlist', str(rules)),
+                              recording=(clip, uploads))
         run('browser-editor', name, '--stop')
         closed(port)
         run('up', name)
@@ -252,6 +413,7 @@ def check(cli, output):
         closed(port)
         run('up', name)
         sessions(401)
+        mobile_image(port, native_sign_in(port, secret), jpeg, chat, resume=resume)
         assert secret not in saved.read_text()
         print('Denied anonymous session access, wrong Host and Origin', flush=True)
         page.get_by_role('button', name='Sandboxes', exact=True).click()

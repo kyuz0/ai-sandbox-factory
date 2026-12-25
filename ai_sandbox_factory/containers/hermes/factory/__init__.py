@@ -1,4 +1,4 @@
-"""Hermes tool adapters. Factory owns the request protocol and the shell policy."""
+"""Connect Hermes to Factory settings, search and sandbox access requests."""
 import json
 from pathlib import Path
 import subprocess
@@ -19,16 +19,6 @@ def request(params, **kwargs):
     return invoke([*CLIENT, 'tool'], json.dumps(params))
 
 
-def context(**kwargs):
-    state = json.loads((RUNTIME / 'sandbox-state.json').read_text())
-    values = state['values']
-    return {'context': (
-        'Sandbox update: current Factory settings.\n'
-        'You are Hermes in a Factory sandbox. Network: ' + values['Network'] +
-        '. Workspace folders: ' + values['Folders'] + '\n' +
-        state['securityGuidance'])}
-
-
 def check_web(tool_name, **kwargs):
     if tool_name not in ('web_search', 'web_extract'):
         return
@@ -42,14 +32,18 @@ def check_web(tool_name, **kwargs):
 
 
 def register(ctx):
+    from .context import initial, changes
+    from .mobile_images import install
+    from .mobile_voice import install as install_voice
     from .search import Search
-    from .terminal import FactoryTerminal
+    install()
+    install_voice()
     ctx.register_web_search_provider(Search())
-    ctx.register_terminal_environment_provider(FactoryTerminal())
     ctx.register_tool(name='sandbox_request', toolset='factory', handler=request, schema={
         'name': 'sandbox_request',
         'description': 'Request Factory settings changes, check status or cancel a pending request.',
         'parameters': json.loads(subprocess.check_output([*CLIENT, 'tool-schema'])),
     })
     ctx.register_hook('pre_tool_call', check_web)
-    ctx.register_hook('pre_llm_call', context)
+    ctx.register_system_prompt_section('factory', initial)
+    ctx.register_hook('pre_llm_call', changes)
