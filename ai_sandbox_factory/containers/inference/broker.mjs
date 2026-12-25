@@ -48,13 +48,41 @@ function errorDetails(error, seen=new Set()) {
   return detail;
 }
 
+// A host can opt a local Qwen Base sandbox into a stable speaker. No request
+// field chooses a file or carries a reference across routes or languages.
+async function speakerReference(directory, port, language) {
+  if (!/^[0-9]{1,5}$/.test(port) || !['it','en'].includes(language)) throw Error('Invalid speech route.');
+  const {O_RDONLY,O_NONBLOCK,O_NOFOLLOW} = fs.constants;
+  let file;
+  try {
+    file = await fs.promises.open(`${directory}/qwen3-tts-${port}-${language}.wav`, O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
+  } catch (error) {
+    if (error.code === 'ENOENT') return {};
+    throw error;
+  }
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size <= 44 || stat.size > 480044 || stat.size % 2) throw Error('Invalid speaker sample.');
+    const data = Buffer.alloc(stat.size);
+    const {bytesRead} = await file.read(data);
+    if (bytesRead !== stat.size || data.toString('latin1',0,4) !== 'RIFF' ||
+        data.readUInt32LE(4) !== stat.size - 8 || data.toString('latin1',8,16) !== 'WAVEfmt ' || data.readUInt32LE(16) !== 16 ||
+        data.readUInt16LE(20) !== 1 || data.readUInt16LE(22) !== 1 || data.readUInt32LE(24) !== 24000 ||
+        data.readUInt32LE(28) !== 48000 || data.readUInt16LE(32) !== 2 ||
+        data.readUInt16LE(34) !== 16 || data.toString('latin1',36,40) !== 'data' ||
+        data.readUInt32LE(40) !== stat.size - 44) throw Error('Expected mono 24 kHz PCM16 WAV.');
+    return {speaker_ref_b64:data.toString('base64')};
+  } finally { await file.close(); }
+}
+
 // llama.cpp Kokoro handles English text and splits long phoneme sequences itself.
 // Only its Italian voices need the client to supply pronunciation.
-export async function prepareSpeech(payload, local, signal, convert=italianPhonemes) {
+export async function prepareSpeech(payload, local, signal, convert=italianPhonemes, port, directory='/config') {
   if (local && payload.model === 'qwen3-tts') {
-    const {voice, ...speech} = payload;
+    const {model, voice, response_format, input} = payload;
     if (!['en','it'].includes(voice)) throw Error('Invalid Qwen3-TTS language.');
-    return {...speech, lang:voice};
+    const reference = port ? await speakerReference(directory,port,voice) : {};
+    return {model, input, response_format, lang:voice, ...reference};
   }
   if (!local || payload.model.toLowerCase() !== 'kokoro' || !['if_sara','im_nicola'].includes(payload.voice)) return payload;
   return {...payload, raw_prompt:true, input:await convert(payload.input,signal)};
@@ -302,7 +330,9 @@ export function createBroker(routes, credentials, {idleMs=0, totalMs=0, maxBody=
           const controller = new AbortController();
           res.once('close', () => controller.abort());
           try {
-            body = Buffer.from(JSON.stringify(await prepareSpeech(payload,route.local,controller.signal)));
+            const speech = await prepareSpeech(payload,route.local,controller.signal,undefined,route.origin.port || '80');
+            if (finished) return;
+            body = Buffer.from(JSON.stringify(speech));
           } catch {
             if (!finished) fail(res,502,'Could not prepare speech. Check the selected voice or language and input.');
             return;

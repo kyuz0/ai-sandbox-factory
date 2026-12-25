@@ -65,7 +65,7 @@ export function SpeechOutput({
 						<option value="it">Italian</option>
 					</select>
 					<p className="field-help" id={languageId + "-help"}>
-						Qwen3-TTS uses the server’s default speaker.
+						The preview uses the server’s default speaker.
 					</p>
 				</div>
 			) : (

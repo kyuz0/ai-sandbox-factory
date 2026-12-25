@@ -34,8 +34,10 @@ def check_web(tool_name, **kwargs):
 def register(ctx):
     from .context import initial, changes
     from .mobile_images import install
+    from .mobile_voice import install as install_voice
     from .search import Search
     install()
+    install_voice()
     ctx.register_web_search_provider(Search())
     ctx.register_tool(name='sandbox_request', toolset='factory', handler=request, schema={
         'name': 'sandbox_request',

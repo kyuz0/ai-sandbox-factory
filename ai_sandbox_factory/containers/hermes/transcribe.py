@@ -13,10 +13,16 @@ import httpx
 
 def wav_bytes(source):
     formats = {'.webm': 'matroska', '.ogg': 'ogg', '.wav': 'wav', '.mp4': 'mov', '.m4a': 'mov',
-               '.mp3': 'mp3', '.flac': 'flac'}
+               '.aac': 'aac', '.mp3': 'mp3', '.flac': 'flac'}
     fmt = formats.get(source.suffix.lower())
     if not fmt:
         raise ValueError('Unsupported dictation format.')
+    # Some clients label AAC in an M4A container as audio/aac. Hermes
+    # uses .webm for unknown MIME types. Keep decoding limited to audio.
+    if fmt in ('aac', 'matroska'):
+        with source.open('rb') as raw:
+            if raw.read(8)[4:] == b'ftyp':
+                fmt = 'mov'
     buffer = io.BytesIO()
     with source.open('rb') as raw, av.open(raw, format=fmt) as audio, wave.open(buffer, 'wb') as out:
         out.setparams((1, 2, 16000, 0, 'NONE', ''))

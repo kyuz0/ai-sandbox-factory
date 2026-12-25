@@ -12,7 +12,7 @@ SOURCES = (('Local speech server', 'local'), ('OpenRouter', 'openrouter'))
 CATALOGUE = voice_input.ENDPOINTS['openrouter'] + '/audio/speech/models'
 
 
-# The local Qwen3-TTS Base endpoint has one speaker. Hermes passes a single
+# The local Qwen3-TTS Base endpoint does not list named voices. Hermes passes a single
 # voice ID, so use that slot for the language and translate at the HTTP boundary.
 QWEN_LANGUAGES = {'en': 'English', 'it': 'Italian'}
 

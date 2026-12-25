@@ -52,6 +52,11 @@ text in the draft before you send it. Factory routes the audio through the
 inference companion to your selected speech service. This setting controls
 dictation. Live voice conversations use separate Hermes settings.
 
+Hermes Mobile can send a recorded message as an M4A attachment. When the
+app reports a failed transcription and local Qwen3-ASR is enabled, Factory
+retries that recording through the selected local transcriber before chat
+starts. Successful mobile transcripts pass through unchanged.
+
 ## Read aloud in Hermes
 
 In the Factory web or terminal UI, choose **Hermes → Model Providers → Voice output**
@@ -120,6 +125,17 @@ For local Qwen3-TTS Base, use `"voice_output_model": "qwen3-tts"` and
 `"voice_output_voice": "it"` for Italian or `"en"` for English. Factory sends
 the language in the local server's `lang` field. The selection applies to
 all speech in this sandbox and is independent of dictation and UI language.
+
+Qwen3-TTS Base can change speaker between phrases. For a local llama.cpp
+server that accepts `speaker_ref_b64`, you can supply a synthetic reference
+on the Factory host. Place a short, clean WAV in the sandbox's state folder
+under `inference/qwen3-tts-8092-it.wav`, changing the port and language to
+match your settings. Use a standard 44-byte WAV header, mono 24 kHz, 16-bit
+PCM, up to 10 seconds. Only use audio you have permission to use.
+
+The inference companion sends the sample with each matching local synthesis
+request. Remove it to use the server default again. The language preview
+uses the server default, independently of any sandbox reference.
 
 For hosted output, use `"openrouter"` as the source and the model and voice
 IDs from OpenRouter discovery. Set `voice_output` to `false` to turn it off.

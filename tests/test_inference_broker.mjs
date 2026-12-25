@@ -625,7 +625,7 @@ test('speech output pins model, voice and formats, and forwards only the selecte
   const post=body=>fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
   const ok=await post(data);
   assert.equal(ok.status,200);assert.deepEqual(Buffer.from(await ok.arrayBuffer()),audio);
-  for(const change of [{model:'another'},{voice:'other'},{response_format:'wav'},{input:'a'.repeat(8193)},{raw_prompt:true},{extra:true}]){
+  for(const change of [{model:'another'},{voice:'other'},{response_format:'wav'},{input:'a'.repeat(8193)},{raw_prompt:true},{speaker_ref_b64:'bad'},{extra:true}]){
     const denied=await post({...data,...change});assert.equal(denied.status,400);
   }
   assert.equal((await post({...data,input:'a'.repeat(66000)})).status,413);
@@ -668,4 +668,33 @@ test('local Qwen3-TTS sends the configured language and plain text for both outp
       await assert.rejects(prepareSpeech({...payload,voice:'if_sara'},true),/language/);
     }
   }
+});
+
+test('Qwen speaker samples stay bound to the local sandbox, speech port and language', async t=>{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'speech-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const file = path.join(dir,'qwen3-tts-8092-it.wav');
+  const data = Buffer.alloc(524);
+  data.write('RIFF'); data.writeUInt32LE(data.length-8,4); data.write('WAVEfmt ',8);
+  data.writeUInt32LE(16,16); data.writeUInt16LE(1,20); data.writeUInt16LE(1,22);
+  data.writeUInt32LE(24000,24); data.writeUInt32LE(48000,28); data.writeUInt16LE(2,32);
+  data.writeUInt16LE(16,34); data.write('data',36); data.writeUInt32LE(data.length-44,40);
+  const local = (voice='it',port='8092',model='qwen3-tts')=>prepareSpeech(
+    {model,voice,input:'Ciao',response_format:'pcm'},true,undefined,assert.fail,port,dir);
+  assert.equal((await local()).speaker_ref_b64,undefined);
+  const spoof = {model:'qwen3-tts', voice:'it', input:'Ciao', response_format:'pcm', speaker_ref_b64:'bad'};
+  assert.equal((await prepareSpeech(spoof,true,undefined,assert.fail,'8092',dir)).speaker_ref_b64,undefined);
+  fs.writeFileSync(file,data);
+  assert.equal((await local()).speaker_ref_b64,data.toString('base64'));
+  for (const other of [local('en'),local('it','8093'),local('it','8092','different')])
+    assert.equal((await other).speaker_ref_b64,undefined);
+  const hosted = {model:'qwen3-tts',voice:'it',input:'Ciao',response_format:'pcm'};
+  assert.equal(await prepareSpeech(hosted,false,undefined,assert.fail,'8092',dir),hosted);
+  fs.writeFileSync(file,Buffer.alloc(500000));
+  await assert.rejects(local(),/speaker sample/);
+  fs.writeFileSync(file,Buffer.alloc(500));
+  await assert.rejects(local(),/PCM16/);
+  fs.renameSync(file,file+'.bak');
+  fs.symlinkSync(file+'.bak',file);
+  await assert.rejects(local(),{code:'ELOOP'});
 });

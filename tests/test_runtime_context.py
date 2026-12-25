@@ -113,6 +113,39 @@ class SandboxContextTests(unittest.TestCase):
         literal = {'role': 'user', 'content': 'Look here\n[screenshot]\nFactory settings'}
         self.assertIs(module['display'](literal, root, repr), literal)
 
+    def test_mobile_voice_only_transcribes_a_failed_local_upload(self):
+        module = runpy.run_path(str(sandbox.ROOT / 'containers/hermes/factory/mobile_voice.py'))
+        root = self.state / 'attachments'
+        root.mkdir()
+        clip = root / 'voice-message-01234567-abcd-4567-89ab-0123456789ab.m4a'
+        prefix = f'Listen to this voice message and respond to it.\nMEDIA:{clip}\n@file:{clip}\n\n'
+        failure = '[voice message could not be transcribed automatically; the audio is attached above]'
+        match = module['_FAILED'].fullmatch
+        note = match(prefix + failure)
+        self.assertIsNotNone(note)
+        for text in (prefix + 'Transcript:\nAlready done', 'Other text\n' + prefix + failure,
+                     prefix.replace('@file:', '@file:/other') + failure, failure):
+            self.assertIsNone(match(text))
+
+        def transcribe(path):
+            self.assertEqual(Path(path).read_bytes(), clip.read_bytes())
+            return {'success': True, 'transcript': 'A test @file:reference'}
+
+        recover = module['recover']
+        clip.write_bytes(b'1234ftypmp42')
+        self.assertEqual(recover(note, self.state, transcribe), f'MEDIA:{clip}\n\nTranscript:\nA test @file:reference')
+        with self.assertRaises(ValueError):
+            recover(note, self.state / 'different', self.fail)
+        with self.assertRaises(ValueError):
+            recover(note, self.state, lambda _: {'success': False})
+        clip.write_bytes(b'bad file')
+        with self.assertRaises(ValueError):
+            recover(note, self.state, self.fail)
+        clip.unlink()
+        clip.symlink_to(self.state / 'config.json')
+        with self.assertRaises(OSError):
+            recover(note, self.state, self.fail)
+
     def test_all_agents_expect_update_notices_and_can_request_settings_changes(self):
         header = 'Sandbox update: current Factory settings.'
         for agent in ('pi', 'codex', 'claude', 'agy'):

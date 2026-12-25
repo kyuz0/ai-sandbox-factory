@@ -158,7 +158,7 @@ class OutputDiscovery(Vertical):
     def compose(self):
         for key, action in [('model', 'Find speech output models'), ('voice', 'Find voices')]:
             if key == 'voice':
-                yield Label('Speech language · server default speaker', id='output-language-label')
+                yield Label('Speech language', id='output-language-label')
             yield Button(action, id='find-' + key)
             yield Select([], prompt='Choose a ' + key, id='pick-' + key)
         yield Static('', id='output-status', markup=False)
