@@ -1,22 +1,16 @@
 {
-  "checked_at": "2026-12-24T18:52:47.651972+00:00",
-  "candidate_run": "51647126014",
+  "checked_at": "2026-12-25T10:12:20.529534+00:00",
+  "candidate_run": "51766918276",
   "components": {
-    "bases": {
-      "current": "declared base tags",
-      "available": "unchanged",
-      "changed": false,
-      "status": "current"
-    },
     "security": {
       "current": "751d12ff5ea4db95a1197756e48d006773f6864c",
-      "available": "751d12ff5ea4db95a1197756e48d006773f6864c",
-      "changed": false,
+      "available": "32bc97db7c0d9823af29ea112123075ea5cd952c",
+      "changed": true,
       "checked_dependencies": {
         "@anthropic-ai/sandbox-runtime": "0.0.84",
         "@earendil-works/pi-ai": "1.11.0",
         "@earendil-works/pi-coding-agent": "1.11.0",
-        "@gotgenes/pi-permission-system": "58.0.0",
+        "@gotgenes/pi-permission-system": "58.1.0",
         "@earendil-works/pi-tui": "1.11.0",
         "jiti": "2.7.0",
         "pi-goal": "0.1.7",
@@ -36,10 +30,10 @@
           "sha256": "b14d917140deeee7c0696feb49a93699f1a4c745125d28e9dc8d8775ac7a5a45"
         }
       },
-      "status": "current"
+      "status": "updated"
     }
   },
-  "base_commit": "de9830eb1d416fedcc0cd383df9ccfcde2a5cfe9",
+  "base_commit": "4e30f2d1207bff36d35d048a0f4e70c8d433fabb",
   "review_head": "",
-  "image_index_sha256": "7620c55d74525e0692a804b3bbd33ea00760fdc41cdb03962e76616a64abe67a"
+  "image_index_sha256": "1fee00ff856c8dbd5bdd76b10356bec7df951724415c3704111a4c84f0f7d606"
 }
