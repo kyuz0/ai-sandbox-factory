@@ -3,6 +3,7 @@ from pathlib import Path
 import tarfile
 import tempfile
 import unittest
+from zipfile import ZipFile
 from unittest.mock import patch
 
 from ai_sandbox_factory import curlie_catalog as curlie, network_groups
@@ -44,7 +45,52 @@ class CurlieTests(unittest.TestCase):
         with patch.object(network_groups, 'fetch', return_value='ut1.example\n'):
             return network_groups.snapshots(names, saved, cache=self.cache, warn=self.log, **kwargs)
 
-    def test_first_use_downloads_once_and_preserves_ut1_and_exact_hosts(self):
+    def test_first_use_offline_includes_all_topics_and_only_applies_selected_rules(self):
+        with patch.object(curlie, 'urlopen', side_effect=AssertionError('unexpected Curlie request')), \
+                patch.object(network_groups, 'fetch', side_effect=OSError('offline')):
+            info = curlie.metadata(self.cache)
+            self.assertEqual(info, curlie.bundled_metadata())
+            self.assertIsNotNone(info)
+            self.assertFalse(list(self.cache.iterdir()))
+            with ZipFile(curlie.BUNDLED) as archive:
+                self.assertEqual(archive.read('NOTICE.txt').decode(), curlie.NOTICE)
+                self.assertIsNone(archive.testzip())
+            stored, rules = curlie.read(self.cache, info['revision'], list(curlie.manifest()))
+            self.assertEqual(stored, info)
+            self.assertTrue(all(rules.values()))
+            names = ['ut1-press', 'curlie-health']
+            groups = network_groups.snapshots(names, cache=self.cache, warn=self.log)
+            self.assertEqual(set(groups), set(names))
+            self.assertEqual(groups['curlie-health']['domains'], rules['curlie-health'])
+            news = groups['ut1-press']
+            self.assertTrue(news['ut1_domains'])
+            self.assertEqual(set(news['domains']), set(news['ut1_domains']) | set(rules['ut1-press']))
+            self.assertEqual(curlie.assigned(groups), info)
+            with patch.object(curlie, 'bundled_metadata', return_value=None):
+                self.assertEqual(curlie.read(self.cache, info['revision'], names)[0], info)
+            with self.assertRaisesRegex(ValueError, 'no longer available'):
+                curlie.read(self.cache, 'a' * 32, names)
+
+    def test_explicit_update_failure_then_success_keeps_bundled_sandbox_pinned(self):
+        names = ['curlie-science']
+        saved = self.snapshots(names)
+        first = curlie.assigned(saved)
+        with patch.object(curlie, 'urlopen', side_effect=TimeoutError('offline')):
+            with self.assertRaisesRegex(ValueError, 'offline'):
+                curlie.refresh(self.cache, force=True, log=self.log)
+            self.assertEqual(curlie.metadata(self.cache), first)
+            self.assertEqual(self.snapshots(names), saved)
+        with patch.object(curlie, 'urlopen', return_value=self.response('news.example', 'updated')):
+            latest = curlie.refresh(self.cache, force=True, log=self.log)
+        self.assertNotEqual(first['revision'], latest['revision'])
+        self.assertEqual(self.snapshots(names, saved), saved)
+        self.assertEqual(self.snapshots(names, saved, download_curlie=False), saved)
+        updated = self.snapshots(names, saved, curlie_revision=latest['revision'])
+        self.assertEqual(updated, self.snapshots(names))
+        self.assertEqual(updated['curlie-science']['domains'], ['example.edu'])
+
+    @patch.object(curlie, 'bundled_metadata', return_value=None)
+    def test_without_bundle_downloads_once_and_preserves_ut1_and_exact_hosts(self, _bundle):
         self.assertIsNone(curlie.metadata(self.cache))
         self.assertFalse({'curlie-health', 'curlie-government'}.intersection(options()['website_groups']))
         with patch.object(curlie, 'urlopen', return_value=self.response('www.cnbc.com', 'first')) as fetch:
@@ -59,6 +105,7 @@ class CurlieTests(unittest.TestCase):
 
     def test_new_saved_copy_requires_opt_in_for_an_existing_sandbox(self):
         with patch.object(curlie, 'urlopen', return_value=self.response('old.example', 'first')):
+            curlie.refresh(self.cache, force=True, log=self.log)
             existing = self.snapshots(['ut1-press'])
         first = curlie.metadata(self.cache)
         with patch.object(curlie, 'urlopen', return_value=self.response('new.example', 'second')):
@@ -74,7 +121,7 @@ class CurlieTests(unittest.TestCase):
 
     def test_bad_archive_or_unchanged_etag_keeps_previous_download(self):
         with patch.object(curlie, 'urlopen', return_value=self.response('old.example', 'first')):
-            first = curlie.refresh(self.cache, log=self.log)
+            first = curlie.refresh(self.cache, force=True, log=self.log)
         same = io.BytesIO()
         same.headers = {'ETag': 'first'}
         with patch.object(curlie, 'urlopen', return_value=same):

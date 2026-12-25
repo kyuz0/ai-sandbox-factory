@@ -150,13 +150,14 @@ directory of the web. Contribute by submitting a website or becoming an editor.
 
 Factory checks for V2Fly and UT1 updates when you start a sandbox or apply
 network rules, at most once a day. If a source is unavailable, Factory uses the
-last copy it has. Factory downloads the Curlie website list the first time you
-create a sandbox or apply network rules that use it. The download is about
-180 MB. Future sandboxes use the saved copy.
+last copy it has. Factory includes the Curlie hostname lists for all 11 supported
+topics, so creating a sandbox needs no Curlie download. If you have already
+downloaded a list, Factory uses your saved copy.
 
-In **Website categories → Topics**, **Curlie website list** shows the download
-date. Choose **Check for newer list** to see if an update is available, then
-choose whether to download it. This changes the saved copy for future sandboxes.
+In the terminal UI, **Website categories → Topics → Curlie website list** shows
+the download date. Choose **Check for newer list** to see if an update is available, then
+choose whether to download it (about 180 MB). If the update fails, the current
+list stays available. A successful update changes the list for future sandboxes.
 Each existing sandbox keeps its current list. To update one, open its Network
 settings, select **Use newer list**, and choose **Apply**. Opening a website
 never downloads a list.

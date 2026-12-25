@@ -20,9 +20,11 @@ Contribute by submitting a website or becoming an editor.
 https://curlie.org/
 https://creativecommons.org/licenses/by/3.0/
 
-Factory downloads the Curlie archive on first use. The exact HTTP(S) hostname
-rules are derived from the directory TSVs. curlie.json defines the branches used
-for each topic. In **Website categories → Topics**, choose **Check for newer list**
+The bundled curlie.zip contains a subset of Curlie Directory Data (CC BY 3.0).
+Factory extracts, normalizes and deduplicates exact HTTP(S) hostnames from
+the directory TSVs using the branches in curlie.json. The archive includes
+the source modification date and ETag in download.json and credits in NOTICE.txt.
+In **Website categories → Topics**, choose **Check for newer list**
 to check for an updated archive.
 https://curlie.org/docs/en/rdf.html
 

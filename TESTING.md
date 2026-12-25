@@ -2188,12 +2188,17 @@ changes. Tests, scripts, actions and release-policy changes also start checks so
 stages, provider removal and restoration, and unchanged advanced settings.
 
 Run `PYTHONPATH=tests .venv/bin/python -m unittest test_curlie_catalog test_web_access test_tui.WebAccessUITests`
-to check the first Curlie download, reuse of the saved copy, and updates to one
+to check offline use of the bundled Curlie list, saved downloads, and updates to one
 sandbox at a time. The tests also check that an invalid download leaves the
-previous list available. Run `tests/render_tui.py` with the `curlie-*` fixture
+previous list available. To update the packaged snapshot, use **Check for newer list**
+in the TUI and download the update. Copy the generated archive identified by
+`curlie-latest.json` from the category cache's `curlie/` directory to
+`ai_sandbox_factory/network-catalog/curlie.zip`. Verify its provenance, credits,
+category membership and changes to the hostname rules before committing.
+Run `tests/render_tui.py` with the `curlie-*` fixture
 names `--only curlie-first-use curlie-saved curlie-confirm curlie-selected
-curlie-download-error` to review the download notice, saved date, confirmation
-and retry.
+curlie-download-error` to review the bundled and saved dates, update selection,
+download confirmation and failed job.
 
 For a live check, create the disposable sandbox described above with an options
 file containing `{"web_access":{"enabled":true},"website_groups":["dev-python"]}`.

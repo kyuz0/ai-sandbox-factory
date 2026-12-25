@@ -962,6 +962,13 @@
 	padding: 10px 15px;
 	font-weight: 600;
 }
+.curlie-credit {
+	margin: 0 15px 12px;
+}
+.curlie-credit a {
+	color: inherit;
+	text-decoration: underline;
+}
 :where(.choice-group summary small) {
 	display: block;
 	font-size: 12px;

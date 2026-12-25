@@ -153,6 +153,10 @@ class WebsiteGroups(Vertical):
                                      classes='section-intro')
                         with Vertical(classes='setting'):
                             yield Label('Curlie website list')
+                            yield Static('With content from Curlie.org - the largest human-edited directory of the web. '
+                                         'Contribute by submitting a website or becoming an editor. '
+                                         'Adapted hostname lists · CC BY 3.0 · https://creativecommons.org/licenses/by/3.0/',
+                                         id='curlie-credit', classes='setting-help')
                             yield Static('', id='curlie-status', classes='setting-help')
                             yield Button('Download Curlie list', id='refresh-curlie')
                             yield Feedback('', id='curlie-error', markup=False)
@@ -185,6 +189,8 @@ class WebsiteGroups(Vertical):
             text = f'This sandbox uses the list downloaded on {date(used)}.'
             if newer:
                 text += f'\nA newer list downloaded on {date(latest)} is available.'
+        elif latest and latest == curlie_catalog.bundled_metadata():
+            text = f'Factory includes the list downloaded on {date(latest)}. No download is needed.'
         elif latest:
             text = (f'This sandbox will use the list downloaded on {date(latest)}.' if selected else
                     f'The saved list was downloaded on {date(latest)}.')
