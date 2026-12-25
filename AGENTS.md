@@ -4,6 +4,19 @@ AI Sandbox Factory manages Pi, Codex, Claude Code and Antigravity sandboxes with
 Read `README.md` and `TESTING.md`. For package work, use `docs/profiles.md`,
 `docs/providers.md` and the runnable `examples/`.
 
+## Conversation and cache integrity
+
+HARD GATE — freeze Factory's system instructions at the start of a chat.
+Never rewrite an existing chat's system prefix or prior turns for a settings
+change, reconnect, reload or attachment. Never append full sandbox guidance
+to user messages, history, replay sidecars or per-turn hooks. Use only a
+short, necessary change notice on new input. Preserve the user's words and
+attachments in the transcript. Before shipping prompt changes, inspect real
+serialized multi-turn requests, including text, images, unchanged settings,
+a restriction change and resume. Verify the original prefix, absence of
+duplicate instructions, and clean display. An assistant reply alone is
+insufficient. Discuss any exception with the owner before implementation.
+
 ## Task completion
 
 HARD GATE — verify every changed workflow from the user's seat. For first

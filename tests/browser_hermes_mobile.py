@@ -134,7 +134,7 @@ def native_sign_in(port, secret):
     return call('/api/webapp/socket-ticket?socket=gateway', 200, {}, token=token)['ticket']
 
 
-def mobile_image(port, ticket, jpeg, chat):
+def mobile_image(port, ticket, jpeg, chat, change_network=None, *, resume=None):
     """Replay the mobile file chip and inspect the actual chat-completions request."""
     from websockets.sync.client import connect
 
@@ -154,34 +154,67 @@ def mobile_image(port, ticket, jpeg, chat):
 
         client = {'name': 'mobile', 'kind': 'mobile'}
         rpc('client.capabilities', client=client)
-        session = rpc('session.create', request_id=uuid4().hex, source='gui', client=client)
-        sid = session['session_id']
-        upload = rpc('file.attach', session_id=sid, name='Camera sample 01.jpg', data_url=jpeg)
-        assert 'Camera sample 01.jpg' in upload['ref_text']
-        prompt = 'Describe the uploaded test image.'
-        rpc('prompt.submit', session_id=sid, submission_id=uuid4().hex, text=upload['ref_text'] + '\n' + prompt)
-        deadline = time.monotonic() + 120
-        while time.monotonic() < deadline:
-            current = rpc('session.resume', session_id=sid)
-            if current['messages'] and not current['pending'] and not current['running']:
-                break
-            time.sleep(.25)
+        if resume:
+            sid, prefix = resume
+            prompts = [(4, 'Hello after restart.')]
         else:
-            raise TimeoutError('Mobile image turn did not complete')
-        assert [m['role'] for m in current['messages']] == ['user', 'assistant']
-        for request in requests:
-            for message in request['messages']:
-                parts = message['content']
-                if message['role'] != 'user' or not isinstance(parts, list):
-                    continue
-                text = ' '.join(p.get('text', '') for p in parts)
-                if prompt in text:
-                    assert 'attached image pixels' in text and 'binary file, not inlined' not in text
-                    assert any(p.get('type') == 'image_url' and
-                               p['image_url']['url'].startswith('data:image/jpeg;base64,') for p in parts)
-                    print('Mobile JPEG with spaces reached the selected model inline', flush=True)
-                    return
-        raise AssertionError('No native image turn reached the selected model')
+            session = rpc('session.create', request_id=uuid4().hex, source='gui', client=client)
+            sid, prefix = session['session_id'], []
+            prompts = enumerate(('Say hello.', 'Describe the uploaded test image.',
+                                 'Describe this new image.', 'Repeat the image description.'))
+        section = 'You are Hermes in a Factory sandbox.'
+        notice = 'Sandbox update: current Factory settings. ['
+        if resume:
+            snapshot = rpc('session.resume', session_id=sid, display_projection=True)
+            assert all('@image:' in snapshot['messages'][j]['content'] for j in (2, 4))
+        for i, prompt in prompts:
+            if i == 2:
+                change_network()
+            text = prompt
+            if i in (1, 2):
+                name = f'Camera sample {i:02}.jpg'
+                upload = rpc('file.attach', session_id=sid, name=name, data_url=jpeg)
+                assert name in upload['ref_text']
+                text = upload['ref_text'] + '\n' + prompt
+            requests.clear()
+            rpc('prompt.submit', session_id=sid, submission_id=uuid4().hex, text=text)
+            deadline = time.monotonic() + 120
+            while time.monotonic() < deadline:
+                current = rpc('session.resume', session_id=sid, display_projection=True)
+                rows = current['messages']
+                if len(rows) >= 2 * (i + 1) and not current['pending'] and not current['running']:
+                    break
+                time.sleep(.25)
+            else:
+                raise TimeoutError('Mobile turn did not complete')
+            assert [m['role'] for m in rows] == ['user', 'assistant'] * (i + 1)
+            assert all(section not in m['content'] and notice not in m['content'] for m in rows)
+            visible = rows[-2]['content']
+            if i in (1, 2):
+                # file.attach accepts the original name above. Hermes then stages a
+                # unique private filename, addressed by the uploaded bytes' digest.
+                digest = hashlib.sha256(base64.b64decode(jpeg.split(',', 1)[1])).hexdigest()
+                assert visible.startswith(prompt + '\n@image:') and visible.endswith('.jpg'), repr(visible[:80])
+                assert '/native-inputs/' + digest + '/' in visible
+                assert current['display_messages'][-2]['text'] == visible
+                assert '[screenshot]' not in visible and '[Image attached' not in visible
+            else:
+                assert visible == prompt
+            messages = next(r['messages'] for r in requests if r['messages'][-1]['role'] == 'user'
+                            and prompt in str(r['messages'][-1]['content']) and section in str(r['messages'][0]))
+            assert messages[0]['role'] == 'system' and str(messages).count(section) == 1
+            assert messages[:len(prefix)] == prefix, 'Previously sent messages changed'
+            assert str(messages).count(notice) == int(i >= 2)
+            assert ('changed.invalid:443' in str(messages[-1])) == (i == 2), (i, str(messages[-1])[-360:])
+            if i in (1, 2):
+                parts = messages[-1]['content']
+                assert 'binary file, not inlined' not in str(parts)
+                assert any(p.get('type') == 'image_url' and
+                           p['image_url']['url'].startswith('data:image/jpeg;base64,') for p in parts)
+            prefix = messages
+        print('Mobile JPEG with spaces reached the selected model inline, prefix and updates verified',
+              'after restart' if resume else 'during live session', flush=True)
+        return sid, prefix
 
 
 def check(cli, output):
@@ -296,7 +329,9 @@ def check(cli, output):
         sessions(403, Origin='https://wrong.example.test')
         ticket = native_sign_in(port, secret)
         jpeg = page.evaluate("() => document.createElement('canvas').toDataURL('image/jpeg')")
-        mobile_image(port, ticket, jpeg, chat)
+        rules = root / 'changed.txt'
+        rules.write_text((state / name / 'allowlist.txt').read_text() + '\nchanged.invalid:443\n')
+        resume = mobile_image(port, ticket, jpeg, chat, lambda: run('network', name, '--allowlist', str(rules)))
         run('browser-editor', name, '--stop')
         closed(port)
         run('up', name)
@@ -305,6 +340,7 @@ def check(cli, output):
         closed(port)
         run('up', name)
         sessions(401)
+        mobile_image(port, native_sign_in(port, secret), jpeg, chat, resume=resume)
         assert secret not in saved.read_text()
         print('Denied anonymous session access, wrong Host and Origin', flush=True)
         page.get_by_role('button', name='Sandboxes', exact=True).click()

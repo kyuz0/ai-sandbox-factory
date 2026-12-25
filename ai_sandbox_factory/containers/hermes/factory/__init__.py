@@ -19,22 +19,6 @@ def request(params, **kwargs):
     return invoke([*CLIENT, 'tool'], json.dumps(params))
 
 
-def context(conversation_history=None, **kwargs):
-    latest = conversation_history[-1] if conversation_history else {}
-    parts = latest.get('content') if latest.get('role') == 'user' else None
-    guidance = ''
-    if isinstance(parts, list) and any(isinstance(p, dict) and p.get('type') == 'image_url' for p in parts):
-        guidance = ('\nThe attached image pixels are already in this message. Inspect them directly. '
-                    'The file path is just a reference. Answer visual questions without vision_analyze or shell tools.')
-    state = json.loads((RUNTIME / 'sandbox-state.json').read_text())
-    values = state['values']
-    return {'context': (
-        'Sandbox update: current Factory settings.\n'
-        'You are Hermes in a Factory sandbox. Network: ' + values['Network'] +
-        '. Workspace folders: ' + values['Folders'] + '\n' +
-        state['securityGuidance'] + guidance)}
-
-
 def check_web(tool_name, **kwargs):
     if tool_name not in ('web_search', 'web_extract'):
         return
@@ -48,6 +32,7 @@ def check_web(tool_name, **kwargs):
 
 
 def register(ctx):
+    from .context import initial, changes
     from .mobile_images import install
     from .search import Search
     from .terminal import FactoryTerminal
@@ -60,4 +45,5 @@ def register(ctx):
         'parameters': json.loads(subprocess.check_output([*CLIENT, 'tool-schema'])),
     })
     ctx.register_hook('pre_tool_call', check_web)
-    ctx.register_hook('pre_llm_call', context)
+    ctx.register_system_prompt_section('factory', initial)
+    ctx.register_hook('pre_llm_call', changes)

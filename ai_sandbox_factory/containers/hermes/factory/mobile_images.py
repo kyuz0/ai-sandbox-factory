@@ -2,6 +2,7 @@
 from dataclasses import replace
 from functools import wraps
 from pathlib import Path
+import re
 
 
 def promote(payload, home, references, stage):
@@ -30,6 +31,43 @@ def promote(payload, home, references, stage):
     if not images:
         return payload
     return {**payload, 'text': ''.join([*parts, text[start:]]).strip(), 'attachments': images}
+
+
+def display(row, root, format_ref):
+    """Render a retained camera upload without changing stored/model history."""
+    content = row.get('content')
+    if row.get('role') != 'user' or not isinstance(content, str) or '[screenshot]' not in content:
+        return row
+    ask = (row.get('display_metadata') or {}).get('typed_ask')
+    if isinstance(ask, str) and content.startswith(ask + '\n[screenshot]'):
+        # Hermes stamps the text before adding internal notes to a media turn.
+        content = ask + re.match(r'(?:\n\[screenshot\])+', content[len(ask):])[0]
+        row = {**row, 'content': content}
+    refs = []
+    markers = re.search(r'(?:\n\[screenshot\])+\Z', content)
+    if not markers:
+        return row
+    text = content[:markers.start()]
+    for _ in range(markers[0].count('\n')):
+        text, _, hint = text.rpartition('\n')
+        match = re.fullmatch(r'\[Image attached at: (.+)\]', hint)
+        if not match:
+            return row
+        path = Path(match[1])
+        if (path.parent.parent != root or path.name in ('', '.', '..')
+                or not re.fullmatch('[a-f0-9]{64}', path.parent.name)):
+            return row
+        refs.append('@image:' + format_ref(str(path)))
+    caption = text.removesuffix('\n')
+    return {**row, 'content': '\n'.join(filter(None, [caption, *reversed(refs)]))}
+
+
+def _display_row(row):
+    if not row or row.get('role') != 'user' or '[screenshot]' not in (row.get('content') or ''):
+        return row
+    from agent.context_references import format_reference_value
+    from gateway.session_ingress_media import native_inputs_root
+    return display(row, native_inputs_root(), format_reference_value)
 
 
 def install():
@@ -76,5 +114,25 @@ def install():
 
         return replace(request, payload=promote(payload, home, refs, stage))
 
+    # REST history and session.resume(display_projection=True) share the
+    # upstream display helper. Mobile also renders the raw resume rows.
+    from agent import compaction_display
+    project = compaction_display.project_compaction_message_for_display
+
+    @wraps(project)
+    def project_display(message):
+        return _display_row(project(message))
+
+    original_resume = AuthorityConnection.resume
+
+    @wraps(original_resume)
+    async def resume(connection, ref, params):
+        result = await original_resume(connection, ref, params)
+        if (connection.client or {}).get('kind') == 'mobile' and result.get('messages'):
+            return {**result, 'messages': [_display_row(row) for row in result['messages']]}
+        return result
+
+    compaction_display.project_compaction_message_for_display = project_display
+    AuthorityConnection.resume = resume
     submission._factory_mobile_images = True
     AuthorityConnection.submission = submission
