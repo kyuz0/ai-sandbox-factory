@@ -190,6 +190,8 @@ def frame_ancestors(lines, origins):
 
 class Relay:
     """A byte relay to one fixed container socket; authentication belongs to code-server."""
+    keep_alive = True
+
     def __init__(self, container):
         if not re.fullmatch('[a-f0-9]{64}', container):
             raise ValueError('Expected immutable container ID')
@@ -288,6 +290,11 @@ class Relay:
                             fields[key.lower()] = value.strip()
                             if key.lower() == 'set-cookie' and self.scheme == 'https':
                                 lines[i] = line + '; Secure'
+                    if not self.keep_alive and status >= 200:
+                        lines = [line for line in lines if line and not line.lower().startswith(
+                            ('connection:', 'keep-alive:'))]
+                        lines += ['Connection: close', '', '']
+                        fields['connection'] = 'close'
                     transform = self.response_body_transform(head, status, fields)
                     if transform:
                         if fields.get('transfer-encoding', '').lower() == 'chunked':
@@ -400,6 +407,11 @@ class Relay:
 
 class HermesMobileRelay(Relay):
     """Pass only the registered HTTPS origin to the signed-in Hermes listener."""
+
+    # Hermes can retire its idle socket while Serve still pools ours.
+    # End each HTTP exchange explicitly so a later POST gets a fresh
+    # connector. Upgraded WebSockets continue to stream until disconnect.
+    keep_alive = False
 
     def __init__(self, container, webapp_port, authority):
         super().__init__(container)
