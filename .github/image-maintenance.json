@@ -152,5 +152,6 @@
     }
   },
   "base_commit": "4e30f2d1207bff36d35d048a0f4e70c8d433fabb",
-  "review_head": "cb04a4f4badc6399e55d85a2d3a6802253fd06ce"
+  "review_head": "cb04a4f4badc6399e55d85a2d3a6802253fd06ce",
+  "image_index_sha256": "2efaf44dd10d3f300238c8b8d300bfe8ec62be48924ab5a76dfde88cd27cc7ca"
 }
