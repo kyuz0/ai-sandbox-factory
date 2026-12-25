@@ -1,7 +1,69 @@
 {
-  "checked_at": "2026-12-24T18:52:47.651972+00:00",
-  "candidate_run": "51647126014",
+  "checked_at": "2026-12-25T10:32:56.640005+00:00",
+  "candidate_run": "51770265913",
   "components": {
+    "pi": {
+      "current": "1.11.0",
+      "available": "1.11.0",
+      "changed": false,
+      "status": "current"
+    },
+    "codex": {
+      "current": "0.179.0",
+      "available": "0.180.0",
+      "changed": true,
+      "status": "updated"
+    },
+    "claude": {
+      "current": "2.1.355",
+      "available": "2.1.358",
+      "changed": true,
+      "status": "updated"
+    },
+    "agy": {
+      "current": "1.6.2",
+      "available": "1.6.4",
+      "changed": true,
+      "status": "updated"
+    },
+    "editor": {
+      "current": "4.151.0",
+      "available": "4.151.0",
+      "changed": false,
+      "status": "current"
+    },
+    "tools": {
+      "current": "explicit tool versions",
+      "available": [
+        "AWS CLI: 2.44.6 \u2192 2.44.8"
+      ],
+      "changed": true,
+      "release_advisory": true,
+      "status": "updated"
+    },
+    "npm": {
+      "current": "locked packages",
+      "available": [
+        "pi-compaction-recall: 0.3.1 \u2192 0.4.0",
+        "ai_sandbox_factory/containers/dev/web-access/package.json: compatible dependency lock refreshed",
+        "lucide-react: 1.95.0 \u2192 1.96.0",
+        "@biomejs/biome: 2.6.11 \u2192 2.6.12",
+        "vite: 8.4.5 \u2192 8.4.6"
+      ],
+      "changed": true,
+      "release_advisory": true,
+      "status": "updated"
+    },
+    "python": {
+      "current": "resolved document and AWS SDK packages",
+      "available": [
+        "ai_sandbox_factory/containers/dev/document-requirements",
+        "ai_sandbox_factory/containers/aws-access/client/requirements"
+      ],
+      "changed": true,
+      "release_advisory": true,
+      "status": "updated"
+    },
     "bases": {
       "current": "declared base tags",
       "available": "unchanged",
@@ -10,13 +72,13 @@
     },
     "security": {
       "current": "751d12ff5ea4db95a1197756e48d006773f6864c",
-      "available": "751d12ff5ea4db95a1197756e48d006773f6864c",
-      "changed": false,
+      "available": "32bc97db7c0d9823af29ea112123075ea5cd952c",
+      "changed": true,
       "checked_dependencies": {
         "@anthropic-ai/sandbox-runtime": "0.0.84",
         "@earendil-works/pi-ai": "1.11.0",
         "@earendil-works/pi-coding-agent": "1.11.0",
-        "@gotgenes/pi-permission-system": "58.0.0",
+        "@gotgenes/pi-permission-system": "58.1.0",
         "@earendil-works/pi-tui": "1.11.0",
         "jiti": "2.7.0",
         "pi-goal": "0.1.7",
@@ -36,10 +98,59 @@
           "sha256": "b14d917140deeee7c0696feb49a93699f1a4c745125d28e9dc8d8775ac7a5a45"
         }
       },
+      "status": "updated"
+    },
+    "extensions": {
+      "current": "reviewed extension sources",
+      "available": "unchanged",
+      "changed": false,
+      "checked_paths": {
+        "pi-session-naming": {
+          "main": "39eeceb39afce52a42d969b0f21027c0b5481a95",
+          "paths": [
+            "LICENSE",
+            "pi-packages/session-naming/config.ts",
+            "pi-packages/session-naming/extensions/index.ts",
+            "pi-packages/session-naming/generator.ts"
+          ],
+          "content_changed": false
+        }
+      },
+      "status": "current"
+    },
+    "host": {
+      "current": "Factory host dependencies",
+      "available": "unchanged",
+      "changed": false,
+      "release_advisory": false,
+      "checked_dependencies": {
+        "textual": "8.2.8",
+        "textual-fspicker": "1.1.0",
+        "pyfiglet": "1.0.4",
+        "packaging": "26.4",
+        "argon2-cffi": "25.1.0",
+        "PyYAML": "6.0.5",
+        "keyring": "25.7.0",
+        "starlette": "1.11.2",
+        "uvicorn": "0.58.0",
+        "websockets": "17.4"
+      },
+      "status": "current"
+    },
+    "ci-tools": {
+      "current": "CI scanner, setup action and workflow linter",
+      "available": "Trivy 0.77.0, setup-trivy v0.3.1, actionlint 1.7.12",
+      "changed": false,
+      "status": "current"
+    },
+    "installers": {
+      "current": "recipe installer versions and verified npm archives",
+      "available": "unchanged",
+      "changed": false,
+      "release_advisory": false,
       "status": "current"
     }
   },
-  "base_commit": "de9830eb1d416fedcc0cd383df9ccfcde2a5cfe9",
-  "review_head": "",
-  "image_index_sha256": "7620c55d74525e0692a804b3bbd33ea00760fdc41cdb03962e76616a64abe67a"
+  "base_commit": "4e30f2d1207bff36d35d048a0f4e70c8d433fabb",
+  "review_head": "cb04a4f4badc6399e55d85a2d3a6802253fd06ce"
 }

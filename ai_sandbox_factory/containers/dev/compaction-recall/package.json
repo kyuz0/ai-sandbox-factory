@@ -2,7 +2,7 @@
   "name": "sandbox-compaction-recall",
   "private": true,
   "dependencies": {
-    "pi-compaction-recall": "0.3.1",
+    "pi-compaction-recall": "0.4.0",
     "typebox": "1.4.12"
   }
 }
