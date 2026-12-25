@@ -174,6 +174,14 @@ export async function subagentReply({ messages, tools, choice }) {
   const system = messages.find(message => ['system', 'developer'].includes(message.role));
   if (content(system).includes('You are an independent completion reviewer')) {
     const request = JSON.parse(content(messages.find(message => message.role === 'user')));
+    if (request.objective === 'Revised Factory objective') {
+      const last = messages.at(-1);
+      if (last.role === 'user') return choice('read', { path: '/workspace/approval-marker.txt' });
+      const verified = last.role === 'tool' && content(last).includes('FINAL_APPROVAL_ARGUMENT');
+      return { content: JSON.stringify(verified
+        ? { status: 'complete', reason: 'The workspace marker contains the approved final argument.' }
+        : { status: 'blocked', reason: 'The workspace marker is missing.' }) };
+    }
     if (!/^Factory (parent|child) worker goal$/.test(request.objective)) return;
     const last = messages.at(-1);
     if (last.role === 'user') return choice('read', { path: '/workspace/HOLD_WORKER.done' });

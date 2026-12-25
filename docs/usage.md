@@ -551,6 +551,10 @@ including in open chats. If a turn is already running, send another message afte
 it finishes. If this setting shows an update notice, run **Actions… → Update
 sources and recreate…** once.
 
+In an open FrostPi session, choose **Session actions → Inspect session context**.
+The **Prompt** tab shows the system prompt. **Tools** and **Skills** show what
+the session can use. Opening the inspector leaves the chat unchanged.
+
 ## Workspace and additional folders
 
 The project you select is available at `/workspace`. In **Folders**, you can
