@@ -1,29 +1,15 @@
 {
-  "checked_at": "2026-12-25T13:02:24.599773+00:00",
-  "candidate_run": "51787816524",
+  "checked_at": "2026-12-25T21:55:18.017395+00:00",
+  "candidate_run": "51853251421",
   "components": {
-    "extensions": {
-      "current": "reviewed extension sources",
-      "available": [
-        "frostpi: b2b8ba146f74c13500bd01991a6e75b0b2d2fb52 \u2192 ccfd67da0d97a0d169ca45c623846fe0af5b8ba0"
-      ],
-      "changed": true,
-      "checked_paths": {
-        "pi-session-naming": {
-          "main": "39eeceb39afce52a42d969b0f21027c0b5481a95",
-          "paths": [
-            "LICENSE",
-            "pi-packages/session-naming/config.ts",
-            "pi-packages/session-naming/extensions/index.ts",
-            "pi-packages/session-naming/generator.ts"
-          ],
-          "content_changed": false
-        }
-      },
-      "status": "updated"
+    "bases": {
+      "current": "declared base tags",
+      "available": "unchanged",
+      "changed": false,
+      "status": "current"
     }
   },
-  "base_commit": "638818b1e3a8ab4aa8182c3ec54f4fb9aa2f08ea",
+  "base_commit": "4a11a77f6844c3d5cd77f910ada1b201f274db78",
   "review_head": "",
-  "image_index_sha256": "cc599238660345f0c5a5bd4537c584bc95ac909490784417a37db347c76a215a"
+  "image_index_sha256": "edbc2ed942bb8c34478816e7a8be6936c35fb8a40fbf50127219a3b407e6b428"
 }
