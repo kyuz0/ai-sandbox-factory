@@ -22,6 +22,16 @@ from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED
 URL = 'https://curlie.org/directory-dl'
 DOWNLOAD_SIZE = 'about 180 MB'
 MANIFEST = Path(__file__).with_name('network-catalog') / 'curlie.json'
+BUNDLED = MANIFEST.with_suffix('.zip')
+NOTICE = '''With content from Curlie.org - the largest human-edited directory of the web.
+Contribute by submitting a website or becoming an editor.
+https://curlie.org/
+Curlie Directory Data, CC BY 3.0
+https://creativecommons.org/licenses/by/3.0/
+https://curlie.org/docs/en/rdf.html
+Factory extracted, normalized and deduplicated exact HTTP(S) hostnames
+from selected directory branches and grouped them by topic.
+'''
 
 
 @lru_cache(maxsize=1)
@@ -40,7 +50,27 @@ def category_layout():
     return sha256(json.dumps(branches, sort_keys=True).encode()).hexdigest()
 
 
+@lru_cache(maxsize=1)
+def bundled_metadata():
+    try:
+        with ZipFile(BUNDLED) as catalog:
+            info = json.loads(catalog.read('download.json'))
+            if info.get('layout') != category_layout() or not isinstance(info.get('downloaded_at'), (float, int)):
+                return None
+            version_path(Path('.'), info.get('revision'))
+            for name in manifest():
+                catalog.getinfo(name + '.txt')
+            return info
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, BadZipFile):
+        return None
+
+
 def metadata(cache=None):
+    """Prefer a saved download. Looking up the packaged list never writes to the cache."""
+    return cached_metadata(cache) or bundled_metadata()
+
+
+def cached_metadata(cache=None):
     try:
         root = Path(cache or category_cache())
         info = json.loads((root / 'curlie-latest.json').read_text())
@@ -61,8 +91,20 @@ def version_path(cache, revision):
 
 def read(cache, revision, names):
     try:
-        with ZipFile(version_path(cache, revision)) as catalog:
+        path = version_path(cache, revision)
+        if not path.exists():
+            bundled = bundled_metadata()
+            if bundled and revision == bundled['revision']:
+                # Keep the exact revision available if a later Factory ships a different list.
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with tempfile.TemporaryDirectory(dir=path.parent) as temp:
+                    staged = Path(temp) / path.name
+                    shutil.copyfile(BUNDLED, staged)
+                    staged.replace(path)
+        with ZipFile(path) as catalog:
             info = json.loads(catalog.read('download.json'))
+            if info.get('revision') != revision:
+                raise ValueError('The Curlie list revision does not match the requested version.')
             rules = {name: catalog.read(name + '.txt').decode('ascii').splitlines() for name in names}
             return info, rules
     except (OSError, ValueError, KeyError, BadZipFile) as error:
@@ -95,7 +137,8 @@ def check(cache=None):
                 return None
             return {'size': response.headers.get('Content-Length')}
     except OSError as error:
-        raise ValueError(f'The Curlie update check failed. {error}') from error
+        fallback = ' You can still use the current list.' if current else ''
+        raise ValueError(f'The Curlie update check failed. {error}.{fallback}') from error
 
 
 def matches(path, group):
@@ -146,6 +189,7 @@ def build(archive, output, info):
         for name, items in rules.items():
             catalog.writestr(name + '.txt', '\n'.join(sorted(items)) + '\n')
         catalog.writestr('download.json', json.dumps(info))
+        catalog.writestr('NOTICE.txt', NOTICE)
     return info
 
 

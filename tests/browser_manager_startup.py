@@ -61,10 +61,30 @@ def creation_steps(page):
     services = network.locator('.choice-group details').filter(has_text='Developer services')
     services.locator('summary').press('Enter')
     search = network.get_by_label('Search Website categories', exact=True)
+    topics = network.locator('.choice-group details').filter(has_text='Topics')
+    credit = topics.locator('.curlie-credit')
     boxes = services.get_by_role('checkbox')
     for width in (1440, 834, 390):
         page.set_viewport_size({'width': width, 'height': 900})
         settle_disclosures(page)
+        topics.locator('summary').press('Enter')
+        settle_disclosures(page)
+        expect(credit).to_be_visible()
+        source = credit.get_by_role('link', name='Curlie.org')
+        expect(source).to_have_attribute('href', 'https://curlie.org/')
+        expect(credit.get_by_role('link', name='CC BY 3.0')).to_have_attribute(
+            'href', 'https://creativecommons.org/licenses/by/3.0/')
+        page.keyboard.press('Tab')
+        expect(source).to_be_focused()
+        assert credit.evaluate('''node => {
+            const rect = node.getBoundingClientRect(), parent = node.parentElement.getBoundingClientRect();
+            const actions = node.nextElementSibling.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0 && rect.left >= parent.left && rect.right <= parent.right
+                && rect.bottom <= actions.top && node.scrollWidth <= node.clientWidth;
+        }''')
+        assert_page_width(page)
+        topics.locator('summary').press('Enter')
+        expect(credit).not_to_be_visible()
         if services.get_by_role('button', name='Clear all').is_enabled():
             services.get_by_role('button', name='Clear all').click()
         expect(services.locator('input:checked')).to_have_count(0)

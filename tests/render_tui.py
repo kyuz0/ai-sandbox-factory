@@ -1368,7 +1368,9 @@ async def capture(size):
                         widget.scroll_visible(top=True, animate=False)
                         await pilot.pause()
 
-                    for name, info in [('curlie-first-use', None), ('curlie-saved', newer)]:
+                    from ai_sandbox_factory import curlie_catalog
+                    from test_sandbox_jobs import wait_for
+                    for name, info in [('curlie-first-use', curlie_catalog.bundled_metadata()), ('curlie-saved', newer)]:
                         with patch('ai_sandbox_factory.curlie_catalog.metadata', return_value=info):
                             await app.push_screen(SettingsForm({**draft, 'options': research['options']}))
                             await topics()
@@ -1380,8 +1382,7 @@ async def capture(size):
                                     await shot('curlie-sources-' + part)
                                 for part, anchor in [('news', '#category-ut1-press'),
                                                      ('end', '#category-curlie-consumer')]:
-                                    app.screen.query_one(anchor).focus()
-                                    await shot('curlie-create-' + part)
+                                    await shot('curlie-create-' + part, focus=anchor)
                             await app.pop_screen()
                     research['website_groups'] = {'ut1-press': {'curlie_download': before}}
                     with patch('ai_sandbox_factory.curlie_catalog.metadata', return_value=newer):
@@ -1396,14 +1397,19 @@ async def capture(size):
                         update.value = False
                         websites.show_curlie_status()
                         websites.confirm_curlie_download('about 180 MB')
+                        await wait_for(pilot, lambda: isinstance(app.screen, Confirm)
+                                       and (yes := app.screen.query_one_optional('#yes', Button)) is not None
+                                       and yes.is_mounted)
                         await shot('curlie-confirm')
-                        await app.pop_screen()
                         with patch('ai_sandbox_factory.curlie_catalog.refresh', side_effect=ValueError(
                                 'The Curlie download failed. The connection closed.')):
-                            websites.download_curlie()
-                            await app.workers.wait_for_complete()
-                        await topics()
+                            app.screen.query_one('#yes', Button).press()
+                            await wait_for(pilot, lambda: isinstance(app.screen, JobDetails)
+                                           and app.screen.job.result == 'Failed')
                         await shot('curlie-download-error')
+                        await pilot.press('escape')
+                        await wait_for(pilot, lambda: app.screen is websites.screen)
+                        await topics()
                         app.screen.query_one('#allowlist', TextArea).load_text('invalid.example/path')
                         app.screen.query_one('#apply', Button).press()
                         await shot('curlie-network-error')

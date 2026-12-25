@@ -83,6 +83,32 @@ function MultiField({
 									</small>
 								</span>
 							</summary>
+							{field.key === "website_groups" && group.id === "ut1" ? (
+								<div
+									className="field-help curlie-credit"
+									title="Curlie Directory Attribution"
+								>
+									With content from{" "}
+									<a
+										href="https://curlie.org/"
+										target="_blank"
+										rel="noopener noreferrer"
+										title="Curlie - the largest human-edited directory of the web"
+									>
+										Curlie.org
+									</a>{" "}
+									- the largest human-edited directory of the web. Contribute by
+									submitting a website or becoming an editor. Adapted hostname
+									lists ·{" "}
+									<a
+										href="https://creativecommons.org/licenses/by/3.0/"
+										target="_blank"
+										rel="noopener noreferrer"
+									>
+										CC BY 3.0
+									</a>
+								</div>
+							) : null}
 							<fieldset className="group-actions" aria-label={group.label}>
 								<button
 									type="button"

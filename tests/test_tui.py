@@ -2553,6 +2553,24 @@ class WebAccessUITests(unittest.TestCase):
             web = app.screen.query_one(WebAccessForm)
             self.assertFalse(web.providers['brave']['has_key'])
 
+    async def test_bundled_curlie_selection_reaches_cli_without_download(self):
+        from ai_sandbox_factory import curlie_catalog
+        app = Cockpit(self.root, FakeService(self.records))
+        with patch.object(curlie_catalog, 'cached_metadata', return_value=None):
+            async with app.run_test(size=(80, 24)) as pilot:
+                await self.ready(app, pilot)
+                app.perform_action('network-settings')
+                await pilot.pause()
+                app.screen.query_one('#category-curlie-health', Checkbox).value = True
+                await pilot.pause()
+                self.assertIn('No download is needed', app.screen.query_one('#curlie-status', Static).render().plain)
+                self.assertIn('CC BY 3.0', app.screen.query_one('#curlie-credit', Static).render().plain)
+                self.assertFalse(app.screen.query_one('#curlie-download-notice').display)
+                app.screen.query_one('#apply', Button).press()
+                await pilot.pause()
+                await app.workers.wait_for_complete()
+                self.assertEqual(app.service.calls[-1][-2:], ['--curlie-list', curlie_catalog.metadata()['revision']])
+
     async def test_network_category_selection_reaches_cli(self):
         app = Cockpit(self.root, FakeService(self.records))
         with patch('ai_sandbox_factory.curlie_catalog.metadata', return_value=None):
