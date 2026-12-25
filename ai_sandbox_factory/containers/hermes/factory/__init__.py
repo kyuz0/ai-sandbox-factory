@@ -2,7 +2,6 @@
 import json
 from pathlib import Path
 import subprocess
-from urllib.parse import urlsplit
 
 CLIENT = ['/usr/bin/python3', '-I', '/opt/cli-tools/request_client.py']
 RUNTIME = Path('/opt/pi-security/config')
@@ -20,13 +19,6 @@ def request(params, **kwargs):
     return invoke([*CLIENT, 'tool'], json.dumps(params))
 
 
-def shell(params, **kwargs):
-    command = params.get('command')
-    if not isinstance(command, str) or not command.strip():
-        return json.dumps({'error': 'Enter a shell command.'})
-    return invoke(['node', '/opt/pi-security/hermes-terminal.mjs'], command)
-
-
 def context(**kwargs):
     state = json.loads((RUNTIME / 'sandbox-state.json').read_text())
     values = state['values']
@@ -37,46 +29,27 @@ def context(**kwargs):
         state['securityGuidance'])}
 
 
-def web_mode():
+def check_web(tool_name, **kwargs):
+    if tool_name not in ('web_search', 'web_extract'):
+        return
     selected = json.loads((RUNTIME / 'web-providers.json').read_text())
-    if not selected['enabled'] or 'exa' not in selected['providers']:
-        return 'off'
-    return 'pages' if json.loads((RUNTIME / 'hermes.json').read_text())['read_pages'] else 'search'
-
-
-def web(params, **kwargs):
-    from plugins.web.keyless_mcp import exa_search_keyless, exa_extract_keyless, KeylessMCPError
-    mode = web_mode()
-    try:
-        if mode in ('search', 'pages') and params.get('query'):
-            return json.dumps(exa_search_keyless(params['query']))
-        url = params.get('url', '')
-        parsed = urlsplit(url)
-        if mode == 'pages' and parsed.scheme in ('https', 'http') and parsed.hostname and not parsed.username:
-            pages = exa_extract_keyless([url])
-            for page in pages:
-                for field, value in page.items():
-                    if isinstance(value, str) and len(value) > 60000:
-                        page[field] = value[:60000] + '…'
-            return json.dumps(pages)
-    except (KeylessMCPError, ValueError, OSError) as error:
-        return json.dumps({'error': f'Exa request failed: {str(error)[:300]}'})
-    return json.dumps({'error': 'Check the web tool settings and the URL.'})
+    if not selected['enabled']:
+        return {'action': 'block', 'message': 'Enable Web Search in Factory first.'}
+    if selected['mode'] == 'tavily' and not selected['providers']['tavily']['has_key']:
+        return {'action': 'block', 'message': 'Only Tavily is selected. Add its API key in Factory.'}
+    if tool_name == 'web_extract' and not json.loads((RUNTIME / 'hermes.json').read_text())['read_pages']:
+        return {'action': 'block', 'message': 'Enable page reading in Factory first.'}
 
 
 def register(ctx):
-    def tool(name, description, handler, field=None):
-        schema = (json.loads(subprocess.check_output([*CLIENT, 'tool-schema'])) if not field else
-                  {'type': 'object', 'required': [field], 'additionalProperties': False,
-                   'properties': {field: {'type': 'string'}}})
-        ctx.register_tool(name=name, toolset='factory', handler=handler,
-                          schema={'name': name, 'description': description, 'parameters': schema})
-
-    tool('sandbox_request', 'Request Factory settings changes, check status or cancel a pending request.', request)
-    tool('workspace_shell', 'Run a shell command in the protected workspace. Read and edit files here.', shell, 'command')
-    mode = web_mode()
-    if mode != 'off':
-        tool('search_web', 'Search the web with Exa.', web, 'query')
-    if mode == 'pages':
-        tool('read_web_page', 'Send a public page URL to Exa and read the extracted page.', web, 'url')
+    from .search import Search
+    from .terminal import FactoryTerminal
+    ctx.register_web_search_provider(Search())
+    ctx.register_terminal_environment_provider(FactoryTerminal())
+    ctx.register_tool(name='sandbox_request', toolset='factory', handler=request, schema={
+        'name': 'sandbox_request',
+        'description': 'Request Factory settings changes, check status or cancel a pending request.',
+        'parameters': json.loads(subprocess.check_output([*CLIENT, 'tool-schema'])),
+    })
+    ctx.register_hook('pre_tool_call', check_web)
     ctx.register_hook('pre_llm_call', context)

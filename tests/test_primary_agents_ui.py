@@ -136,6 +136,19 @@ class PrimaryAgentsUI(unittest.TestCase):
             await pilot.pause()
             self.assertTrue(review.query_one('#hermes-read-pages').display)
             review.query_one('#hermes-read-pages', Checkbox).value = True
+            review.query_one('#web-add', Button).press()
+            await wait_for(pilot, lambda: app.screen is not review)
+            self.assertEqual(app.screen.query_one('#search-provider-name', Select).value, 'tavily')
+            app.screen.query_one('#search-key', Input).value = 'synthetic-tavily'
+            app.screen.query_one('#search-save', Button).press()
+            await wait_for(pilot, lambda: app.screen is review and review.query('#web-edit-tavily'))
+            mode = review.query_one('#web-mode', Select)
+            for pick in ('tavily', 'exa', 'auto'):
+                mode.value = pick
+                await pilot.pause()
+                selected, keys = review.collect()
+                self.assertEqual(selected['options']['web_access']['mode'], pick)
+                self.assertEqual(keys, {'tavily': 'synthetic-tavily'})
             voice = review.query_one('#voice-input-section', Collapsible)
             voice.collapsed = False
             form = review.query_one('.form', VerticalScroll)
@@ -171,7 +184,7 @@ class PrimaryAgentsUI(unittest.TestCase):
             self.assertTrue(draft['options']['hermes_read_pages'])
             self.assertEqual(draft['options']['voice_input_model'], 'synthetic-asr')
             self.assertIn('local-model.internal:8081', draft['allowlist'])
-            self.assertFalse(keys)
+            self.assertEqual(keys, {'tavily': 'synthetic-tavily'})
 
     async def test_create_and_review_native_agent_at_each_size(self):
         for size, agent in zip(((80, 24), (120, 40), (220, 50)), ('codex', 'claude', 'agy')):

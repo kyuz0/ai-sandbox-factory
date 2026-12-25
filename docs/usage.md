@@ -78,10 +78,20 @@ On supported rootless Podman hosts, **Open** launches the Hermes Webapp on this
 computer. Use **Editor → Hermes CLI** for a terminal session. Both use the
 sandbox’s private Hermes home. See [Voice input and output](voice-input.md) for dictation and **Read aloud**.
 
-Under **Network and Web Search**, turn on **Search with Exa** for web queries.
-Enable **Read pages through Exa** separately to send page URLs for extraction.
-Hermes runs commands through the workspace shell. It can request changes through
-`sandbox_request`. Review requests in Factory.
+Hermes keeps memory, searchable chat history, skills and preferences in its
+private home. Its terminal and file tools use the sandbox workspace policy.
+Review requests for additional access in Factory.
+
+Under **Network and Web Search**, enable **Web Search**. Exa works without a
+key or with your own API key. Use **Add provider** to add Tavily with a key.
+**Automatic fallback** tries Exa first and sends the query to Tavily if Exa
+fails or returns no results. **Only Exa** and **Only Tavily** keep queries
+with one service. Enable **Read pages with the search provider** to send
+page URLs for extraction. Fallback sends only the URLs still missing.
+
+Save keys in Factory’s Web Search defaults to reuse them in new sandboxes.
+Factory keeps managed keys in the credential companion. A sandbox copy includes
+keys only when you select that option. Reopen Hermes after changing providers.
 
 #### Hermes Mobile on a private tailnet
 

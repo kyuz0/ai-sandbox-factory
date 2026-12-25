@@ -128,7 +128,7 @@ def snapshot(config, state):
         capabilities = request_access.capabilities(config, state)
         instructions = access_guidance(mode, request_capabilities=capabilities, update_notice=agent != 'opencode')
         if agent == 'hermes':
-            instructions.append('Use workspace_shell for shell commands and file operations. Read the project instructions.')
+            instructions.append('Use the native terminal and file tools in the workspace. Read the project instructions.')
         instructions.extend(request_access.guidance(config, state, request_capabilities=capabilities))
         if agent == 'opencode':
             instructions = [part.replace('sandbox_request', 'factory_sandbox_request') for part in instructions]
@@ -177,9 +177,9 @@ def snapshot(config, state):
         values['Inner command sandbox'] = _switch(selected['inner_sandbox'])
         values['Protect workspace credentials'] = _switch(selected['protect_credentials'])
         search = selected['web_access']
-        enabled = search['enabled'] and 'exa' in search['providers']
-        values['Web Search'] = 'Exa' if enabled else 'Off'
-        values['Read pages through Exa'] = _switch(enabled and selected['hermes_read_pages'])
+        providers = web_access.active(search)
+        values['Web Search'] = _names(web_access.SERVICES[name][0] for name in providers) if providers else 'Off'
+        values['Read pages with the search provider'] = _switch(providers and selected['hermes_read_pages'])
         values['Dictation'] = _switch(selected['voice_input'])
         values.pop('Browser', None)
     elif agent == 'pi':

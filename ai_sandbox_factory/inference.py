@@ -1,4 +1,5 @@
 """Manage the credential companion; the development container receives only its socket."""
+from contextlib import contextmanager
 import hashlib
 import fcntl
 import json
@@ -164,20 +165,24 @@ def _embedding_target(config, providers):
 
 
 def routes(config):
+    from . import web_access
     providers = _provider_routes(config)
+    search = web_access.hermes_routes(config)
+    if config.get('primary_agent') == 'hermes' and any('search-' + n in providers for n in web_access.HERMES_PROVIDERS):
+        raise ValueError('This model provider name is reserved for Web Search.')
     base, name = _embedding_target(config, providers)
     if name:
         route = providers[name]
         operation = {'method': 'POST', 'path': urlsplit(base).path + '/embeddings'}
         if operation not in route['operations']:
             providers[name] = {**route, 'operations': [*route['operations'], operation]}
-    return providers
+    return {**providers, **search}
 
 
 def trusted_model_endpoints(config):
     """Non-secret API bases selected by the user, supplied to the permission reviewer."""
     endpoints = set()
-    for name, route in routes(config).items():
+    for name, route in _provider_routes(config).items():
         prefix = route.get('basePath', '')
         endpoints.add(route['origin'].rstrip('/') + prefix)
         endpoints.add(f'http://127.0.0.1:{PORT}/r/{name}' + prefix)
@@ -314,23 +319,30 @@ def up(config, state):
     raise ValueError('Inference service did not start. Check its container logs.')
 
 
+@contextmanager
+def credential_lock(config, state):
+    from . import operation_locks
+    with (Path(state) / 'inference' / 'credentials.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        child = operation_locks.engine_child(config['name'])
+        child['pass_fds'] = tuple(dict.fromkeys((*child.get('pass_fds', ()), lock.fileno())))
+        yield child
+
+
 def credentials(config, state, request):
-    from . import sandbox, model_providers, operation_locks
+    from . import sandbox, model_providers
     worker = names(config)[0]
     info = sandbox.inspect(config, worker)
     if not info or not info.get('State', {}).get('Running'):
         raise ValueError('Start the inference service before configuring credentials.')
     # Kernel locks release on process exit, including interrupted imports.
-    with (Path(state) / 'inference' / 'credentials.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with credential_lock(config, state) as child:
         def diagnostic(text):
             text = model_providers.diagnostic(text)
             for value in request.get('credentials', {}).values():
                 text = model_providers.diagnostic(text, value)
             return text
         try:
-            child = operation_locks.engine_child(config['name'])
-            child['pass_fds'] = tuple(dict.fromkeys((*child.get('pass_fds', ()), lock.fileno())))
             result = subprocess.run([config['engine'], 'exec', '-i', worker, 'node', '/app/credentials.mjs', '/private/credentials.json'],
                                     input=json.dumps(request), text=True, capture_output=True, timeout=30, **child)
         except subprocess.TimeoutExpired as error:

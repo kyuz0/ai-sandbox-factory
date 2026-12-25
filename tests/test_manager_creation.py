@@ -66,22 +66,25 @@ class Creation(unittest.TestCase):
         self.assertEqual(draft['_profile_digest'], row['digest'])
         self.assertTrue(draft['_reviewed_inputs']['profile']['context'])
 
-    def test_hermes_search_uses_only_keyless_exa_even_with_pi_defaults(self):
+    def test_hermes_reuses_only_supported_search_keys_from_defaults(self):
         from ai_sandbox_factory import manager_creation_choices
-        for provider in ('openai', 'exa'):
+        for provider in ('openai', 'exa', 'tavily'):
             with self.subTest(provider=provider):
                 search = {'enabled': True, 'mode': provider, 'providers': {provider: {'has_key': True}}}
                 operations.save_defaults_with_search(operations.load_defaults(), search, {provider: 'synthetic-key'})
                 self.refresh_baseline()
                 values = dict(self.values, primary_agent='hermes', local_model_ports='8000')
                 form = manager_creation_choices.flatten(self.app.creation_choices({'values': values})['controls'])['web-search']
-                self.assertEqual(form['fields'][0]['value'], provider == 'exa')
+                self.assertEqual(form['fields'][0]['value'], provider != 'openai')
                 sections = [{'section': 'web-search', 'values': {
                     'enabled': True, 'settings_revision': form['settings_revision']}}]
                 draft, _, keys = manager_creation.compile_draft(self.app, values, sections)
-                self.assertEqual(draft['options']['web_access'], web_access.settings({'enabled': True}))
-                self.assertEqual(keys, {})
-                self.assertEqual(manager_creation.search_keys(draft, self.app), {})
+                expected = {} if provider == 'openai' else {provider: 'synthetic-key'}
+                self.assertEqual(draft['options']['web_access'], web_access.settings(
+                    {'enabled': True} if not expected else search))
+                self.assertEqual(keys, expected)
+                self.assertEqual(manager_creation.search_keys(draft, self.app), expected)
+                self.assertNotIn('synthetic-key', json.dumps(form))
                 self.assertEqual(operations.default_search_keys(web_access.settings(search)), {provider: 'synthetic-key'})
 
     def test_hermes_creation_review_with_local_model_and_web(self):
@@ -234,6 +237,28 @@ class Creation(unittest.TestCase):
             command.assert_called_once()
             self.assertEqual(command.call_args.args[0][-2:], ['primary-login', 'example'])
             self.assertEqual(self.app.store.get('jobs', key)['interactive_setup'], {'primary-login': 'started'})
+
+    def test_hermes_copy_reuses_search_keys_only_when_requested(self):
+        providers = {name: {'has_key': True} for name in ('exa', 'tavily')}
+        stored = {name: {'endpoint': '', 'key': 'synthetic-' + name} for name in providers}
+        operations.save_defaults_with_search(operations.load_defaults(), {'providers': providers},
+                                             {name: 'different-default' for name in providers})
+        config = {**self.config, 'profile': sandbox.load_profile('base'), 'workspace': str(self.workspace),
+                  'primary_agent': 'hermes', 'local_model_ports': '8000',
+                  'options': {'web_access': {'enabled': True, 'providers': providers}}}
+        write_json(self.state / 'config.json', config)
+        root = {**self.app.creation_template({'source': 'example'})['values'],
+                'name': 'copy-example', 'workspace': str(self.workspace)}
+        with patch.object(operations.Service, 'search_keys', autospec=True, return_value=stored) as read:
+            draft, _, keys = manager_creation.compile_draft(self.app, root)
+            self.assertEqual(keys, {})
+            self.assertFalse(any(row['has_key'] for row in draft['options']['web_access']['providers'].values()))
+            read.assert_not_called()
+            explicit = self.choice_draft(root, {'copy-search': {'include_source_search_keys': True}})
+            review = self.app.creation_review({'draft': explicit['id'], 'revision': 1}, 'session')
+            plan = self.app.store.get('reviews', review['id'])['plan']['draft']
+            self.assertEqual(manager_creation.search_keys(plan, self.app),
+                             {name: entry['key'] for name, entry in stored.items()})
 
     def test_copy_opt_in_binds_source_endpoints_and_rotated_keys(self):
         self.search_defaults()

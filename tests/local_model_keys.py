@@ -56,6 +56,8 @@ def model_server(model, key):
                 self.send_error(400)
                 return
             self.send_response(200)
+            if self.server.observe_chat:
+                self.server.observe_chat(data)
             self.send_header('Content-Type', 'text/event-stream')
             self.end_headers()
             chunk = {'id': 'local-test', 'object': 'chat.completion.chunk', 'model': model,
@@ -65,6 +67,7 @@ def model_server(model, key):
 
     with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         server.key, server.model, server.requests = key, model, []
+        server.observe_chat = None
         thread = Thread(target=server.serve_forever)
         thread.start()
         try:

@@ -147,7 +147,7 @@ def choices(application, body):
                 baseline['_creation_connector_manifests'] = _connector_manifests(config, state)
             controls = _controls(values, baseline, source_has_keys=_source_key_providers(config), form_values=forms)
     else:
-        baseline = creation_defaults.snapshot(search_status=primary_workspace.agent(values) == 'pi')
+        baseline = creation_defaults.snapshot(search_status=primary_workspace.agent(values) in ('pi', 'hermes'))
         if receipt_text(baseline['receipt']) != values.get('defaults_receipt'):
             raise creation_defaults.DefaultsChanged('Workstation defaults changed. Copy the saved edits into a new draft.')
         controls = _controls(values, baseline['values'], form_values=forms)
@@ -269,7 +269,7 @@ def compile_draft(application, values, sections=(), entered=None, *, for_cleanup
             original_providers = options(config.get('options'))['web_access']['providers']
             draft['_source_has_search_keys'] = [p for p, row in original_providers.items() if row['has_key']]
             copy_keys = any(row['section'] == 'copy-search' and row['values'].get('include_source_search_keys') for row in sections)
-            if not for_cleanup and primary_workspace.agent(values) == 'pi' and copy_keys and draft['_source_has_search_keys']:
+            if not for_cleanup and primary_workspace.agent(values) in ('pi', 'hermes') and copy_keys and draft['_source_has_search_keys']:
                 keys = private_keys(web_access.matching_keys(application.service.search_keys(source), options(config.get('options'))['web_access']))
             target_agent = values.get('primary_agent') or primary_workspace.agent(draft)
             if target_agent != primary_workspace.agent(draft):
@@ -279,7 +279,7 @@ def compile_draft(application, values, sections=(), entered=None, *, for_cleanup
             draft['_reuse_state_revision'] = values['source_revision']
     else:
         snapshot = (creation_defaults.snapshot(search_status=True, include_search_keys=False) if for_cleanup else
-                    creation_defaults.snapshot(include_search_keys=primary_workspace.agent(values) == 'pi'))
+                    creation_defaults.snapshot(include_search_keys=primary_workspace.agent(values) in ('pi', 'hermes')))
         if values.get('defaults_receipt') != receipt_text(snapshot['receipt']):
             raise creation_defaults.DefaultsChanged('Workstation defaults changed or this draft predates defaults receipts. Copy the saved edits into a new draft to review them with current defaults.')
         defaults = snapshot['values']
@@ -532,7 +532,7 @@ def review_groups(draft, profile):
     if agent == 'opencode':
         network_group['rows'] = [row for row in network_group['rows'] if row['label'] in ('Network', 'Additional destinations', 'Website categories')]
     if agent == 'hermes':
-        network_group['rows'].append({'label': 'Read pages through Exa', 'value': display(search['enabled'] and selected['hermes_read_pages'])})
+        network_group['rows'].append({'label': 'Read pages with the search provider', 'value': display(search['enabled'] and selected['hermes_read_pages'])})
     order = {category.label: index for index, category in enumerate(settings_catalog.categories(primary_workspace.agent(draft)).values())}
     return sorted(groups, key=lambda group: -1 if group['label'] == 'Sandbox' else order.get(group['label'], len(order)))
 
@@ -690,7 +690,7 @@ def cancel(application, key):
 
 def search_keys(draft, application=None):
     """New uses endpoint-matched workstation keys; Copy never falls back to them."""
-    if primary_workspace.agent(draft) != 'pi':
+    if primary_workspace.agent(draft) not in ('pi', 'hermes'):
         return {}
     selected = draft['options']['web_access']
     inherited = {p for p, row in selected['providers'].items() if row['has_key'] and p not in draft.get('_search_key_actions', {})}

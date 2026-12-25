@@ -32,7 +32,7 @@ def controls(draft, profile):
     approval_id = 'approval-settings' if primary_workspace.uses_inference(agent) else 'primary-approvals'
     approvals = [spec.describe(draft, None) for spec in specs['approvals'][1]]
     if primary_workspace.uses_inference(agent):
-        if agent == 'pi' and draft.get('reuse_from') and draft.get('_source_has_search_keys'):
+        if agent in ('pi', 'hermes') and draft.get('reuse_from') and draft.get('_source_has_search_keys'):
             result.append(control('copy-search', 'network-settings', 'Copy search credentials', [
                 field('include_source_search_keys', 'Include matching Web Search API keys from the source sandbox', 'checkbox', False)]))
         search = browser_features.web_search(draft)
@@ -125,14 +125,14 @@ def flatten(controls):
 def apply_sections(draft, profile, sections, entered, *, require_private=True):
     """Apply only the submitted deltas. Keep hidden agent choices in the public draft."""
     forms = flatten(controls(draft, profile))
-    search_base = {'options': options(draft['options'])}
+    search_base = {'primary_agent': primary_workspace.agent(draft), 'options': options(draft['options'])}
     search = draft['options']['web_access']
     private_actions = {}
     mode = None
     for row in public_sections(sections):
         section, values = row['section'], dict(row['values'])
         if section not in forms:
-            if section == 'copy-search' and primary_workspace.agent(draft) == 'pi' and values.get('include_source_search_keys'):
+            if section == 'copy-search' and primary_workspace.agent(draft) in ('pi', 'hermes') and values.get('include_source_search_keys'):
                 raise ValueError('This source does not offer Web Search keys to copy.')
             continue
         form = forms[section]
