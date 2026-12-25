@@ -336,13 +336,14 @@ class SearchProviderDialog(EntryDialog):
     #search-provider-fields { height: 1fr; }
     """
 
-    def __init__(self, providers, name=None, selected_mode='auto'):
+    def __init__(self, providers, name=None, selected_mode='auto', services=web_access.SERVICES):
+        self.services = services
         super().__init__()
         self.providers, self.provider_name, self.selected_mode = providers, name, selected_mode
         self.original = providers.get(name, {})
 
     def compose(self):
-        choices = [name for name in web_access.SERVICES if name == self.provider_name or name not in self.providers]
+        choices = [name for name in self.services if name == self.provider_name or name not in self.providers]
         name = self.provider_name or choices[0]
         with Vertical(id='search-provider-dialog'):
             yield Label('Edit search provider' if self.provider_name else 'Add search provider', classes='title')
@@ -528,9 +529,13 @@ class WebAccessForm(Vertical):
     .search-provider-row Static { width: 1fr; height: auto; }
     """
 
-    def __init__(self, value, defaults=False):
+    def __init__(self, value, defaults=False, *, read_pages=None):
         super().__init__()
-        self.value, self.defaults_mode = web_access.settings(value), defaults
+        self.hermes = read_pages is not None
+        self.read_pages = read_pages
+        self.services = web_access.HERMES_PROVIDERS if self.hermes else web_access.SERVICES
+        self.value = web_access.hermes_settings(value) if self.hermes else web_access.settings(value)
+        self.defaults_mode = defaults
         self.providers = self.value['providers']
         self.keys = {}
 
@@ -538,8 +543,12 @@ class WebAccessForm(Vertical):
         with Collapsible(title=WEB_SEARCH_LABEL, collapsed=True, id='web-section'):
             with Vertical(classes='setting', id='web-enable-setting'):
                 yield Checkbox(f'Enable {WEB_SEARCH_LABEL}', value=self.value['enabled'], id='web-enabled')
-                yield Static('Search provider endpoints are allowed automatically. Reading pages uses your network rules and website categories.', classes='setting-help checkbox-help')
+                yield Static(web_access.HERMES_HELP if self.hermes else
+                             'Search provider endpoints are allowed automatically. Reading pages uses your network rules and website categories.',
+                             classes='setting-help checkbox-help')
             with Vertical(id='web-fields'):
+                if self.hermes:
+                    yield Checkbox('Read pages with the search provider', value=self.read_pages, id='hermes-read-pages')
                 with Vertical(classes='setting'):
                     yield Label('Search mode')
                     yield Select(self.mode_choices(), value=self.value['mode'], allow_blank=False, id='web-mode')
@@ -562,6 +571,10 @@ class WebAccessForm(Vertical):
         if result is None or not live_ui_owner(self):
             return
         value, keys = result
+        if self.hermes:
+            value = web_access.hermes_settings(value)
+            if keys is not None:
+                keys = {k: v for k, v in keys.items() if k in value['providers']}
         if keys is None:
             keys = {}
             for name, row in value['providers'].items():
@@ -597,7 +610,7 @@ class WebAccessForm(Vertical):
             saved_defaults = {'keys': {}}
             self._default_search_receipt = None
         if not getattr(self.screen, 'editing', False):
-            self.keys = dict(supplied) if supplied is not None else saved_defaults['keys']
+            self.keys = {k: v for k, v in (supplied if supplied is not None else saved_defaults['keys']).items() if k in self.providers}
             for name, row in self.providers.items():
                 row['has_key'] = bool(self.keys.get(name))
         await self.refresh_providers()
@@ -643,7 +656,7 @@ class WebAccessForm(Vertical):
             await listing.mount(*rows)
         if self._provider_refresh is not request or not live_ui_owner(listing):
             return
-        self.query_one('#web-add', Button).disabled = len(self.providers) == len(web_access.SERVICES)
+        self.query_one('#web-add', Button).disabled = len(self.providers) == len(self.services)
         names = [web_access.SERVICES[n][0] for n, row in self.providers.items() if mode in ('auto', n) and web_access.ready(n, row)]
         self.query_one('#web-active', Static).update('Active providers: ' + (', '.join(names) or 'none'))
         self.sync_fields()
@@ -691,7 +704,7 @@ class WebAccessForm(Vertical):
         event.stop()
         name = button.removeprefix('web-edit-') if button.startswith('web-edit-') else None
         self.app.push_screen(SearchProviderDialog(self.providers, name,
-            self.query_one('#web-mode', Select).value), self.provider_saved)
+            self.query_one('#web-mode', Select).value, self.services), self.provider_saved)
 
     async def provider_saved(self, result):
         if result is None or not live_ui_owner(self):
@@ -3072,7 +3085,9 @@ class NewSandbox(Screen):
                                  allowlist='', env_file='', pi_config='',
                                  editor={'mode': editor_settings.default_for_agent(agent, draft['engine'])})
                     draft['options'] = options({'git_identity': draft['options']['git_identity'],
-                                                'website_groups': draft['options']['website_groups']})
+                                                'website_groups': draft['options']['website_groups'],
+                                                'web_access': web_access.hermes_settings(draft['options']['web_access'])
+                                                if agent == 'hermes' else web_access.settings()})
                 if agent in ('hermes', 'opencode'):
                     draft['primary_auth'] = 'login'
                 if agent == 'hermes':
@@ -3092,7 +3107,7 @@ class NewSandbox(Screen):
                     fields.query_one('#working-directory-field', PathField).root = str(workspace)
                 else:
                     self.dispose_review()
-                    review = SettingsForm(draft, search_keys=self.search_keys if agent == 'pi' else {},
+                    review = SettingsForm(draft, search_keys=self.search_keys if agent in ('pi', 'hermes') else {},
                                           on_create=self.start_creation, imported=self.imported)
                     if self.imported:
                         self.review_screen = review
@@ -3592,13 +3607,9 @@ class SettingsForm(Screen):
         with Collapsible(title=category.label, collapsed=True, id=category.section, classes='spaced-form-fields'):
             with Collapsible(title=NETWORK_LABEL, collapsed=True, id='network-section'):
                 yield from self.compose_network_fields(value, selected)
-            if self.primary == 'hermes':
-                with Vertical(classes='setting'):
-                    yield Checkbox('Search with Exa', value=selected['web_access']['enabled'], id='web-enabled')
-                    yield Checkbox('Read pages through Exa', value=selected['hermes_read_pages'], id='hermes-read-pages')
-                    yield Static('Exa receives your searches and any page URLs you ask it to read.', classes='setting-help')
-            elif self.primary != 'opencode':
-                yield WebAccessForm(selected['web_access'], self.defaults_mode)
+            if self.primary != 'opencode':
+                yield WebAccessForm(selected['web_access'], self.defaults_mode,
+                                    read_pages=selected['hermes_read_pages'] if self.primary == 'hermes' else None)
 
     def compose_network_fields(self, value, selected):
         from . import settings_catalog
@@ -4162,10 +4173,9 @@ class SettingsForm(Screen):
         key = {}
         if self.primary == 'opencode':
             selected.update(web_access=web_access.settings({'enabled': False}), voice_input=False)
-        elif self.primary == 'hermes':
-            selected['web_access'] = web_access.settings({'enabled': check('web-enabled')})
-            selected['hermes_read_pages'] = check('hermes-read-pages')
         elif self.setting in (None, 'network-settings'):
+            if self.primary == 'hermes':
+                selected['hermes_read_pages'] = check('hermes-read-pages')
             web_search = self.query_one(WebAccessForm)
             if self.setting is None or web_search.has_changes(selected['web_access']):
                 selected['web_access'], key = web_search.collect()

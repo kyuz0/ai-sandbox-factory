@@ -84,9 +84,37 @@ def settings(value=None):
     return result
 
 
+HERMES_PROVIDERS = ('exa', 'tavily')
+HERMES_HELP = ('Automatic fallback tries Exa first, then Tavily if configured. Only sends queries to one provider. '
+               'Page reading shares requested URLs with the selected providers. Direct browsing follows network rules.')
+
+
 def hermes_settings(value):
-    """Hermes uses keyless Exa. Never substitute it for another active provider."""
-    return settings({'enabled': 'exa' in active(value)})
+    """Project shared defaults without changing an unsupported Only selection into an active one."""
+    value = settings(value)
+    providers = {k: v for k, v in value['providers'].items() if k in HERMES_PROVIDERS}
+    if not providers or value['mode'] not in ('auto', *providers):
+        return settings()
+    return {**value, 'providers': providers}
+
+
+def hermes_routes(config):
+    if config.get('primary_agent') != 'hermes':
+        return {}
+    selected = config.get('options', {})
+    routes = {}
+    for name, row in active(selected.get('web_access')).items():
+        if name not in HERMES_PROVIDERS or not row['has_key']:
+            continue
+        paths = ['/search']
+        if selected.get('hermes_read_pages'):
+            paths.append('/contents' if name == 'exa' else '/extract')
+        routes['search-' + name] = {
+            'origin': 'https://api.' + ('exa.ai' if name == 'exa' else 'tavily.com'),
+            'auth': {'type': 'header', 'header': 'x-api-key'} if name == 'exa' else {'type': 'bearer'},
+            'operations': [{'method': 'POST', 'path': path} for path in paths],
+        }
+    return routes
 
 
 def ready(name, row):

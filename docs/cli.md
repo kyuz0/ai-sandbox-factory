@@ -236,6 +236,7 @@ and edit it.
 | Folders | `working_directory`, `extra_folders` |
 | Network and resources | `network`, `allowlist`, `memory`, `subagents`, `env_file` |
 | Pi and models | `options`, `model_providers`, `local_model_ports`, `approval_model` |
+| Hermes search | `options.web_access`, `options.hermes_read_pages` |
 | Native agents | `native_approval`, `codex_web_search`, `claude_web_search`, `agy_web_search` |
 | Connectors and companions | `ssh`, `aws_access`, `advisors`, `connector_ids`, `connector_operations` |
 | Skills | `skill_source`, `skill_path`, `remove_skills`, `library_skills` |
@@ -323,6 +324,29 @@ assigning it. To save a key while you enter it, add `--remember LABEL` to
 `credentials forget REF`. Assignment checks that the provider and endpoint match.
 `list` and `status` show names and endpoints, never key values.
 
+For Hermes, include both providers in the creation file's `options` object:
+
+```json
+{
+  "web_access": {
+    "enabled": true,
+    "mode": "auto",
+    "providers": {"exa": {}, "tavily": {}}
+  },
+  "hermes_read_pages": true
+}
+```
+
+Choose `exa` or `tavily` instead of `auto` to use only that service. With both
+configured, automatic search tries Exa first. Use `--use-defaults` to reuse
+matching keys or supply `web_keys` through `--secrets-stdin`. For a running
+sandbox named `demo`, use the masked prompts and check key status:
+
+```sh
+ai-sandbox-factory web-key demo --prompt-provider exa --prompt-provider tavily
+ai-sandbox-factory web-key demo --status
+```
+
 For Web Search, Slack, SSH and advisor credentials, see
 [Web access](web-access.md), [Slack](communications.md), [SSH](ssh.md) and
 [Advisors](advisors.md).
@@ -348,7 +372,7 @@ connections and connectors are set up again.
 | `--primary-agent AGENT` | Uses another coding agent. Agent-specific settings use that agent's defaults. |
 | `--profile PROFILE` | Chooses another compatible profile |
 | `--secrets-stdin` | Supplies credentials, as for `create` |
-| `--include-web-search-keys` | Copies the source's matching Web Search keys (Pi copies only) |
+| `--include-web-search-keys` | Copies the source's matching Web Search keys (Pi and Hermes copies) |
 | `--share-editable-profile` | Attaches the same editable profile folder to both sandboxes. Each sandbox applies edits separately. |
 | `--open` | Opens the new sandbox when it is ready |
 

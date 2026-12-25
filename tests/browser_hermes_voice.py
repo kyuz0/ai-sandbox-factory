@@ -96,6 +96,17 @@ def check(cli, output):
 
     with ExitStack() as stack:
         chat = stack.enter_context(model_server('fixture-chat', None))
+        turns, titles = [], []
+
+        def observe_chat(request):
+            names = {tool['function']['name'] for tool in request.get('tools', [])}
+            system = ' '.join(str(m['content']) for m in request['messages'] if m['role'] == 'system')
+            if not names and 'title' in system.lower():
+                titles.append(True)
+            else:
+                turns.append(names)
+
+        chat.observe_chat = observe_chat
         port, uploads, replies, played = stack.enter_context(speech_service())
         pw = stack.enter_context(sync_playwright())
         browser = pw.chromium.launch(args=['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'])
@@ -111,6 +122,15 @@ def check(cli, output):
         page.locator('[data-field="primary_agent"] select').select_option('hermes')
         page.get_by_role('button', name='Continue to settings').click()
         page.get_by_label('Local model ports', exact=True).fill(str(chat.server_port))
+        page.locator('details[data-category-id="network-settings"] > summary').press('Enter')
+        page.get_by_role('switch', name='Enable Web Search', exact=True).check()
+        page.get_by_role('switch', name='Read pages with the search provider').check()
+        page.get_by_role('button', name='Add provider…', exact=True).click()
+        page.get_by_role('button', name='Add Tavily', exact=True).press('Enter')
+        page.locator('[data-control="search-provider:tavily"]').get_by_label('API key', exact=True).fill('synthetic-tavily')
+        mode = page.get_by_label('Search mode', exact=True)
+        for choice in ('Only Tavily', 'Only Exa', 'Automatic fallback'):
+            mode.select_option(label=choice)
         page.get_by_role('switch', name='Enable voice input in Hermes').check()
         page.get_by_label('Speech-to-text server port', exact=True).fill(str(port))
         page.get_by_role('button', name='Find speech models').click()
@@ -164,6 +184,10 @@ def check(cli, output):
         expect(status).to_have_attribute('data-status', re.compile('^(succeeded|failed|cancelled|uncertain)$'),
                                          timeout=900000)
         assert status.get_attribute('data-status') == 'succeeded'
+        assert json.loads(run('web-key', name, '--status')) == {'exa': False, 'tavily': True}
+        config = (state / name / 'config.json').read_text()
+        assert 'synthetic-tavily' not in config
+        assert json.loads(config)['options']['hermes_read_pages']
         page.get_by_role('button', name='Sandboxes', exact=True).click()
         row = page.get_by_role('row').filter(has=page.get_by_text(name, exact=True))
         with page.expect_popup() as opened:
@@ -187,8 +211,15 @@ def check(cli, output):
         editor.screenshot(path=output / 'hermes-draft.png')
         draft.press('Enter')
         expect(app.get_by_text('LOCAL_MODEL_KEY_OK_fixture-chat', exact=True).first).to_be_visible(timeout=90000)
-        assert [key for path, key in chat.requests if path == '/v1/chat/completions'] == [None]
+        # Hermes may also request an automatic title. Only one agent turn may be submitted.
+        assert len(turns) == 1 and len(titles) <= 1, (turns, titles)
+        assert {'memory', 'terminal', 'read_file', 'write_file', 'skill_view', 'web_search', 'web_extract'} <= turns[0]
+        assert [key for path, key in chat.requests if path == '/v1/chat/completions'] == [None] * (1 + len(titles))
         editor.screenshot(path=output / 'hermes-sent.png')
+        subprocess.run(['podman', 'exec', '-i', '-w', '/opt/hermes', '-e',
+                        'HERMES_MANAGED_DIR=/home/node/.hermes/.factory', 'pi-sandbox-factory-' + name,
+                        '/opt/hermes/.venv/bin/python', '-'], check=True,
+                       input=Path(__file__).with_name('hermes_native_tools.py').read_bytes())
         assert not replies
         app.get_by_text('LOCAL_MODEL_KEY_OK_fixture-chat', exact=True).first.hover()
         app.get_by_role('button', name='Read aloud', exact=True).first.click()
@@ -208,6 +239,7 @@ def check(cli, output):
         expect(app.get_by_text('Lingua', exact=True).first).to_be_visible()
         editor.reload()
         expect(app.get_by_role('button', name='Impostazioni', exact=True).first).to_be_visible(timeout=60000)
+        assert len(turns) == 1 and len(titles) <= 1
         editor.close()
         saved = json.loads((state / name / 'config.json').read_text())
         assert saved['name'] == name and Path(saved['workspace']).resolve() == workspace.resolve()

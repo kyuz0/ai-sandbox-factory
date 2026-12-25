@@ -55,6 +55,23 @@ def voice_chat(selected, providers, preferences=None):
     return {}
 
 
+def web_settings(search, preferences):
+    """Use native user choices in automatic mode unless Factory manages the credentials."""
+    if not search['enabled']:
+        disabled = (preferences.get('agent') or {}).get('disabled_toolsets') or []
+        if isinstance(disabled, str):
+            disabled = [disabled]
+        return {'agent': {'disabled_toolsets': list(dict.fromkeys([*disabled, 'web']))}}
+    # Hermes normally retries on unrelated public services. Factory controls
+    # fallback so a query or page URL stays with the providers the user chose.
+    web = {'keyless_rescue': False}
+    native = preferences.get('web') or {}
+    if (search['mode'] != 'auto' or any(row['has_key'] for row in search['providers'].values())
+            or not any(native.get(key) for key in ('backend', 'search_backend', 'extract_backend'))):
+        web.update(search_backend='factory', extract_backend='factory')
+    return {'web': web}
+
+
 def main():
     os.umask(0o077)
     runtime = load(Path('/opt/pi-security/config/hermes.json'))
@@ -77,20 +94,24 @@ def main():
         preferences = yaml.safe_load((home / 'config.yaml').read_text())
     except yaml.YAMLError:
         preferences = {}  # Leave config diagnostics to Hermes.
+    preferences = preferences if isinstance(preferences, dict) else {}
+    plugins = (preferences.get('plugins') or {}).get('enabled') or []
+    if isinstance(plugins, str):
+        plugins = [plugins]
     providers = load(agent / 'models.json').get('providers', {})
     selected = model(runtime, load(agent / 'settings.json'), providers)
     config = {
         'model': selected,
         'stt': runtime['speech'],
         'model_catalog': {'enabled': False},
-        'plugins': {'enabled': ['factory']},
-        'agent': {'disabled_toolsets': ['project', 'catalog']},
-        'platform_toolsets': {key: ['factory', 'no_mcp'] for key in ('cli', 'acp', 'web', 'tui', 'api_server')},
-        'security': {'allow_lazy_installs': False},
-        'auxiliary': {'background_review': {'enabled': False}, 'title_generation': {'enabled': False},
-                      **voice_chat(selected, providers, preferences)},
-        'tools': {'tool_search': {'enabled': 'off'}},
+        'plugins': {'enabled': list(dict.fromkeys([*plugins, 'factory']))},
+        'terminal': {'backend': 'factory', 'cwd': runtime['working_directory']},
+        'auxiliary': voice_chat(selected, providers, preferences),
     }
+    # Keep Hermes's platform defaults and the user's tool choices. The Factory
+    # plugin contributes the request tool alongside the native toolsets.
+    search = load(Path('/opt/pi-security/config/web-providers.json'))
+    config.update(web_settings(search, preferences))
     # A private browser launch must use Hermes' one-time local ticket even
     # if this home retains a mobile registration for a later opt-in.
     if os.environ.pop('FACTORY_PRIVATE_WEBAPP', '') == '1' and sys.argv[1:3] == ['gateway', 'run']:

@@ -3022,8 +3022,14 @@ def sandbox_command(args, state, parser):
             raise ValueError('Start this sandbox before setting its search API key')
         selected = options(config.get('options'))
         search = selected['web_access']
-        command = [config['engine'], 'exec', '-i', names(config)[0], 'python3',
-                   '/usr/local/lib/sandbox-web-access.py']
+        hermes = primary_workspace.agent(config) == 'hermes'
+        if hermes:
+            helper = (ROOT / 'containers/hermes/search-keys.mjs').read_text()
+            command = [config['engine'], 'exec', '-i', inference.names(config)[0],
+                       'node', '--input-type=module', '-e', helper, '--', json.dumps(list(search['providers']))]
+        else:
+            command = [config['engine'], 'exec', '-i', names(config)[0], 'python3',
+                       '/usr/local/lib/sandbox-web-access.py']
         if args.bindings or args.expected_endpoints is not None:
             probe = subprocess.run(command + ['--describe-bindings'], stdin=subprocess.DEVNULL, text=True, capture_output=True)
             if probe.returncode:
@@ -3049,7 +3055,8 @@ def sandbox_command(args, state, parser):
             for name, endpoint in expected.items():
                 if binding['providers'].get(name) != endpoint:
                     raise ValueError(f'Cannot send a key for Web Search provider {name!r}: its running endpoint differs from the reviewed endpoint. Review Web Search again. No keys were sent.')
-            command += ['--expected-endpoints', json.dumps(expected)]
+            if not hermes:  # Both Hermes origins are fixed in the companion.
+                command += ['--expected-endpoints', json.dumps(expected)]
         changed = {}
         def credential_diagnostic(result):
             # Even a truncated export on stdout can contain private keys.
@@ -3088,7 +3095,12 @@ def sandbox_command(args, state, parser):
                 from .cli_support import read_secret
                 key = read_secret(args.key_stdin, 'Search API key (empty removes saved key)')
                 changed = {provider: key.strip()}
-            result = subprocess.run(command + ['--keys-stdin'], input=json.dumps(changed), text=True, capture_output=True)
+            if hermes:
+                with inference.credential_lock(config, state) as child:
+                    result = subprocess.run(command + ['--keys-stdin'], input=json.dumps(changed),
+                                            text=True, capture_output=True, **child)
+            else:
+                result = subprocess.run(command + ['--keys-stdin'], input=json.dumps(changed), text=True, capture_output=True)
         if result.returncode:
             raise ValueError(f'Web Search credential command in {names(config)[0]} exited with status {result.returncode}: '
                              + (credential_diagnostic(result) or 'No diagnostic output was returned.'))
@@ -3107,7 +3119,13 @@ def sandbox_command(args, state, parser):
                 update_network(updated, state, (state / 'allowlist.txt').read_text(), refresh_categories=False)
             else:
                 activity.save_config(state, updated)
+            if hermes and inference.routes(config) != inference.routes(updated):
+                inference.up(updated, state)
             prepare_options(updated, state)
+            if hermes:
+                activity.record(state, 'edited')
+                print('Search keys updated. Reopen Hermes to reload the provider.')
+                return
             result = subprocess.run(command, stdin=subprocess.DEVNULL, text=True, capture_output=True)
             if result.returncode:
                 raise ValueError(f'Web Search key saved, but configuration refresh in {names(config)[0]} '

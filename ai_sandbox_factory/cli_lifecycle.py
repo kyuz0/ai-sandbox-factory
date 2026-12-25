@@ -502,8 +502,6 @@ def start_creation(args, draft, secret_values=None):
         values = secrets(args)
     if not primary_workspace.uses_inference(primary_workspace.agent(draft)) and any(value for field, value in values.items() if field not in ('editor', 'repository_tokens')):
         raise ValueError('Pi model, Web Search and Slack credentials apply only to Pi sandboxes. Use primary-login for this coding agent.')
-    if primary_workspace.agent(draft) == 'hermes' and values.get('web_keys'):
-        raise ValueError('Hermes uses Exa without a search API key.')
     keys = attach_secrets(draft, values)
     from . import repositories
     configured = repositories.public_connections(draft)
@@ -519,7 +517,7 @@ def start_creation(args, draft, secret_values=None):
         from . import settings_transfer
         settings_transfer.check_start(draft, archive['path'])
     validate_draft(draft, manager.state)
-    if getattr(args, 'use_defaults', False) and primary_workspace.agent(draft) == 'pi':
+    if getattr(args, 'use_defaults', False) and primary_workspace.agent(draft) in ('pi', 'hermes'):
         defaults_keys = operations.default_search_keys(draft['options']['web_access'])
         keys = {**defaults_keys, **(keys or {})}
     if primary_workspace.uses_inference(primary_workspace.agent(draft)):
@@ -572,13 +570,13 @@ def copy_sandbox(args):
         draft.update(name=args.name, workspace=args.workspace or config['workspace'], open_editor=args.open,
                      share_editable_profile=args.share_editable_profile)
         draft['editor'] = editor_settings.copy_choice(draft['editor'])
-        if args.include_web_search_keys and primary_workspace.agent(draft) != 'pi':
-            raise ValueError('--include-web-search-keys applies only to Pi copies.')
+        if args.include_web_search_keys and primary_workspace.agent(draft) not in ('pi', 'hermes'):
+            raise ValueError('--include-web-search-keys applies only to Pi or Hermes copies.')
         source_keys = manager.search_keys(args.source) if args.include_web_search_keys else None
     if source_keys:
         # Same endpoint matching as the TUI; no workstation default keys are inherited.
         settings = options(config.get('options'))['web_access']
-        source_keys = web_access.matching_keys(source_keys, settings) if primary_workspace.agent(draft) == 'pi' else {}
+        source_keys = web_access.matching_keys(source_keys, settings) if primary_workspace.agent(draft) in ('pi', 'hermes') else {}
         for provider, row in draft['options']['web_access']['providers'].items():
             row['has_key'] = bool(source_keys.get(provider))
     else:

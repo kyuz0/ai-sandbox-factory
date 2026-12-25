@@ -11,6 +11,33 @@ from ai_sandbox_factory import browser_editor, editor_controls, hermes_chat as c
 
 
 class HermesClient(unittest.TestCase):
+    def test_native_web_preferences_and_managed_routes(self):
+        from ai_sandbox_factory import web_access
+        web = runpy.run_path(str(Path(browser_editor.__file__).parent / 'containers/hermes/launch.py'))['web_settings']
+        native = {'web': {'backend': 'tavily'}, 'agent': {'disabled_toolsets': ['other']}}
+        self.assertEqual(web(web_access.settings(), native)['agent']['disabled_toolsets'], ['other', 'web'])
+        search = web_access.settings({'enabled': True})
+        self.assertNotIn('search_backend', web(search, native)['web'])
+        search['providers'] = {name: {'has_key': True} for name in ('tavily', 'exa')}
+        config = {'primary_agent': 'hermes', 'options': {'web_access': search, 'hermes_read_pages': True}}
+        for mode, names in [('auto', ('exa', 'tavily')), ('exa', ('exa',)), ('tavily', ('tavily',))]:
+            search['mode'] = mode
+            managed = web(search, native)['web']
+            self.assertEqual((managed['search_backend'], managed['extract_backend']), ('factory', 'factory'))
+            self.assertFalse(managed['keyless_rescue'])
+            for pages in (True, False):
+                config['options']['hermes_read_pages'] = pages
+                routes = web_access.hermes_routes(config)
+                self.assertEqual(set(routes), {'search-' + n for n in names})
+                for n in names:
+                    paths = ['/search'] + (['/contents' if n == 'exa' else '/extract'] if pages else [])
+                    self.assertEqual(routes['search-' + n]['operations'], [{'method': 'POST', 'path': p} for p in paths])
+        search['providers']['tavily']['has_key'] = False
+        self.assertFalse(web_access.hermes_routes(config))
+        self.assertEqual(web(search, native)['web']['search_backend'], 'factory')
+        search['enabled'] = False
+        self.assertFalse(web_access.hermes_routes(config))
+
     def test_model_uses_selected_route_and_rejects_unregistered_destinations(self):
         model = runpy.run_path(str(Path(browser_editor.__file__).parent / 'containers/hermes/launch.py'))['model']
         url = 'http://127.0.0.1:19431/r/test/v1'

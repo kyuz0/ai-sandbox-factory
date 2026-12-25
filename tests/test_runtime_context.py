@@ -51,7 +51,8 @@ class SandboxContextTests(unittest.TestCase):
             runtime_context.publish_saved(self.state)
             text = hook()['context']
             self.assertIn('Network: ' + label, text)
-            self.assertIn('workspace_shell', text)
+            self.assertIn('native terminal and file tools', text)
+            self.assertNotIn('workspace_shell', text)
             self.assertIn((sandbox.ROOT / 'profiles/base/profile.md').read_text().strip(), text)
             self.assertNotIn('bash_escalate', text)
             self.assertNotIn('Goal tracking', self.read()['values'])
