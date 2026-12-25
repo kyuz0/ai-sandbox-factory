@@ -906,16 +906,19 @@ print(matches[0])
                 model_log = inside('cat', '/tmp/fixture.log')
                 assert 'Sandbox prompt DEFAULT' in model_log
                 frame.get_by_role('button', name='Session actions', exact=True).click()
-                frame.get_by_role('button', name='View system prompt', exact=True).click()
-                details = frame.get_by_role('region', name='Prompt details', exact=True)
-                prompt_view = details.get_by_role('region').filter(has_text=re.compile(r'^System prompt\b'))
-                prompt_view.hover()
-                details.get_by_role('button', name='Expand text', exact=True).click()
-                expect(details.get_by_role('button', name='Collapse text', exact=True)).to_be_visible()
+                frame.locator('.session-menu button').filter(has_text='Inspect session context').click()
+                details = frame.get_by_role('dialog', name='Session Context', exact=True)
+                expect(details).to_be_visible()
+                prompt_view = details.locator('.context-prompt-pre')
+                expect(prompt_view).to_be_visible(timeout=15000)
                 for text in ('/workspace/AGENTS.md', 'FACTORY PROJECT CONTEXT MARKER', 'Use HTTP_PROXY/HTTPS_PROXY when present.'):
                     expect(prompt_view).to_contain_text(text)
                 page.screenshot(path=str(output / 'system-prompt-viewer.png'))
-                frame.get_by_role('group', name='Choices', exact=True).get_by_role('button', name='Close', exact=True).click()
+                details.get_by_role('tab', name=re.compile('Tools')).click()
+                expect(details.locator('.context-card-name').filter(has_text=re.compile('^read$')).first).to_be_visible()
+                details.get_by_role('tab', name=re.compile('Skills')).click()
+                expect(details.get_by_role('searchbox', name='Filter skills')).to_be_visible()
+                details.get_by_role('button', name='Close session context', exact=True).click()
                 expect(details).not_to_be_visible()
                 expect(frame.get_by_label('Message Pi', exact=True)).to_be_editable()
                 assert inside('sha256sum', session_file) == saved_history, 'Viewing the system prompt changed the saved chat'
@@ -985,7 +988,9 @@ def check_scheduled_tasks(page, frame, send, inside, output):
         open_list()
 
     def saved_job():
-        return json.loads(inside('cat', '/workspace/.pi/schedule-prompts.json'))['jobs'][0]
+        script = ("import {CronStorage} from '/opt/pi-security/node_modules/pi-schedule-prompt/dist/storage.js';"
+                  "console.log(JSON.stringify(new CronStorage('/workspace').load()))")
+        return json.loads(inside('node', '--input-type=module', '-e', script))['jobs'][0]
 
     expect(summary).to_have_count(0)
     send('Schedule the fixture check in 45 seconds.')
@@ -1852,6 +1857,10 @@ p.write_text(json.dumps(v))
                 assert 'FINAL_APPROVAL_ARGUMENT' in detail
                 assert '\n\nJustification\nCheck the full approval request' in detail
                 assert '\n\nExecution scope\nThis uses the outer container' in detail
+                card.locator('.prompt-viewport').hover()
+                card.get_by_role('button', name='Expand text', exact=True).click()
+                expect(card.get_by_role('button', name='Collapse text', exact=True)).to_be_visible()
+                card = card.locator('.prompt-viewport')
                 assert card.evaluate('(e) => e.scrollHeight > e.clientHeight && e.scrollWidth <= e.clientWidth')
                 page.screenshot(path=str(output / 'approval-start.png'))
                 frame_height = frame.evaluate('window.innerHeight')
@@ -1865,8 +1874,8 @@ p.write_text(json.dumps(v))
                 while time.monotonic() < deadline and not card.evaluate(at_end):
                     page.wait_for_timeout(50)
                 assert card.evaluate(at_end)
-                assert card.evaluate('''(e) => {
-                    const text = e.querySelector('p').firstChild;
+                marker_visible = '''(e) => {
+                    const text = e.querySelector('.prompt-text').firstChild;
                     const marker = 'FINAL_APPROVAL_ARGUMENT';
                     const offset = text.textContent.lastIndexOf(marker);
                     const range = document.createRange();
@@ -1875,7 +1884,20 @@ p.write_text(json.dumps(v))
                     const detail = range.getBoundingClientRect();
                     const bounds = e.getBoundingClientRect();
                     return detail.top >= bounds.top && detail.bottom <= bounds.bottom;
-                }''')
+                }'''
+                # The justification and execution scope follow the command.
+                # Scroll back from the end until the final argument is in view.
+                viewport = card.element_handle()
+                while not card.evaluate(marker_visible) and card.evaluate('e => e.scrollTop > 0'):
+                    card.evaluate('''e => {
+                        e.dataset.scrolling = "true";
+                        e.addEventListener("scrollend", () => delete e.dataset.scrolling, { once: true });
+                    }''')
+                    card.press('ArrowUp')
+                    frame.wait_for_function('e => !e.dataset.scrolling', arg=viewport, timeout=3000)
+                assert card.evaluate(marker_visible), 'Keyboard scrolling could not reach the final argument'
+                assert card.evaluate('''e => e.getBoundingClientRect().bottom <=
+                    e.closest(".extension-ui-body").getBoundingClientRect().bottom + 1''')
                 assert allow.is_visible() and deny.is_visible()
                 page.screenshot(path=str(output / 'approval.png'))
                 deny.click()
