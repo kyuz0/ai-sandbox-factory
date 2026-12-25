@@ -1,39 +1,29 @@
 {
-  "checked_at": "2026-12-25T10:12:20.529534+00:00",
-  "candidate_run": "51766918276",
+  "checked_at": "2026-12-25T13:02:24.599773+00:00",
+  "candidate_run": "51787816524",
   "components": {
-    "security": {
-      "current": "751d12ff5ea4db95a1197756e48d006773f6864c",
-      "available": "32bc97db7c0d9823af29ea112123075ea5cd952c",
+    "extensions": {
+      "current": "reviewed extension sources",
+      "available": [
+        "frostpi: b2b8ba146f74c13500bd01991a6e75b0b2d2fb52 \u2192 ccfd67da0d97a0d169ca45c623846fe0af5b8ba0"
+      ],
       "changed": true,
-      "checked_dependencies": {
-        "@anthropic-ai/sandbox-runtime": "0.0.84",
-        "@earendil-works/pi-ai": "1.11.0",
-        "@earendil-works/pi-coding-agent": "1.11.0",
-        "@gotgenes/pi-permission-system": "58.1.0",
-        "@earendil-works/pi-tui": "1.11.0",
-        "jiti": "2.7.0",
-        "pi-goal": "0.1.7",
-        "pi-schedule-prompt": "0.5.1",
-        "pi-subagents": "0.91.0",
-        "typebox": "1.4.12",
-        "@types/node": "26.6.12",
-        "typescript": "7.1.2"
-      },
-      "native_sources": {
-        "sandbox-runtime": {
-          "url": "https://codeload.github.com/anthropics/sandbox-runtime/tar.gz/49abe53d05cc28c6de5cf9d556aa397598608ffd",
-          "sha256": "87962aa5ae6c2b401a211ba33fe05dd2d39bbc80e74faef0a656dc888de4344e"
-        },
-        "bubblewrap": {
-          "url": "https://codeload.github.com/containers/bubblewrap/tar.gz/362936aea0d5c6e70f7af75d2d44b5a914cb4ba2",
-          "sha256": "b14d917140deeee7c0696feb49a93699f1a4c745125d28e9dc8d8775ac7a5a45"
+      "checked_paths": {
+        "pi-session-naming": {
+          "main": "39eeceb39afce52a42d969b0f21027c0b5481a95",
+          "paths": [
+            "LICENSE",
+            "pi-packages/session-naming/config.ts",
+            "pi-packages/session-naming/extensions/index.ts",
+            "pi-packages/session-naming/generator.ts"
+          ],
+          "content_changed": false
         }
       },
       "status": "updated"
     }
   },
-  "base_commit": "4e30f2d1207bff36d35d048a0f4e70c8d433fabb",
+  "base_commit": "638818b1e3a8ab4aa8182c3ec54f4fb9aa2f08ea",
   "review_head": "",
-  "image_index_sha256": "1fee00ff856c8dbd5bdd76b10356bec7df951724415c3704111a4c84f0f7d606"
+  "image_index_sha256": "cc599238660345f0c5a5bd4537c584bc95ac909490784417a37db347c76a215a"
 }
