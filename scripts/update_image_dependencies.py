@@ -380,6 +380,29 @@ def packaged_extension_identity(source):
                       for path in target.rglob('*') if path.is_file())
 
 
+def hermes_italian(edits):
+    """Follow the latest change to the Italian Desktop pack, ignoring unrelated commits."""
+    repo = 'gradia64/hermes-lang-it-full'
+    source = 'locales/it.desktop.yaml'
+    folder = 'ai_sandbox_factory/containers/hermes/locales'
+    pack = f'{folder}/it.desktop.yaml'
+    license_file = f'{folder}/LICENSE.it.desktop'
+    prefix = f'Italian desktop translation from https://github.com/{repo}/tree/'
+    current = edits.read(license_file).partition('\n')[0].removeprefix(prefix)
+    history = request(f'https://api.github.com/repos/{repo}/commits?path={source}&per_page=1')
+    latest = history[0]['sha'] if history else ''
+    if not all(re.fullmatch('[a-f0-9]{40}', rev) for rev in (current, latest)):
+        raise ValueError('Expected full commit IDs for the bundled and upstream Italian language pack.')
+    text = request(f'https://raw.githubusercontent.com/{repo}/{latest}/{source}', binary=True).decode('utf-8')
+    if not text.strip():
+        raise ValueError('Empty Hermes Italian language pack.')
+    changed = current != latest or edits.read(pack) != text
+    if changed:
+        edits.replace(license_file, '^' + re.escape(prefix + current) + '$', prefix + latest)
+        edits.write(pack, text)
+    return {'current': current, 'available': latest, 'changed': changed}
+
+
 def extensions(edits):
     name = 'ai_sandbox_factory/containers/dev/extensions.lock.json'
     from ai_sandbox_factory.sandbox_extensions import read_lock
@@ -1000,7 +1023,8 @@ def update(root=ROOT, *, apply=False, components=None, refresh_os=False, check_l
     resolvers = {'pi': pi, **{name: (lambda edits, name=name: agent(edits, name)) for name in ('codex', 'claude', 'agy')},
                  'editor': editor, 'tools': lambda edits: tools(edits, apply=apply), 'npm': lambda edits: npm_packages(edits, apply=apply, check_lock=check_lock),
                  'python': lambda edits: python_packages(edits, apply=apply), 'bases': base_images,
-                 'security': lambda edits: security_sources(edits, release_check=release_check), 'extensions': extensions, 'host': host_packages, 'ci-tools': ci_tools, 'installers': installer_packages}
+                 'security': lambda edits: security_sources(edits, release_check=release_check), 'extensions': extensions,
+                 'hermes-italian': hermes_italian, 'host': host_packages, 'ci-tools': ci_tools, 'installers': installer_packages}
     if apply and refresh_os:
         refresh_os_cache(all_edits)
     for name in components or resolvers:
@@ -1033,7 +1057,7 @@ def main():
     parser.add_argument('--python-version', action='store_true', help='Print the selected container Python minor for dependency lock compilation')
     parser.add_argument('--apply', action='store_true', help='Write successfully resolved components; failed components remain unchanged')
     parser.add_argument('--root', type=Path, default=ROOT)
-    parser.add_argument('--components', nargs='+', choices=('pi','codex','claude','agy','editor','tools','npm','python','bases','security','extensions','host','ci-tools','installers'))
+    parser.add_argument('--components', nargs='+', choices=('pi','codex','claude','agy','editor','tools','npm','python','bases','security','extensions','hermes-italian','host','ci-tools','installers'))
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
     if args.python_version:
