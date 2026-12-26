@@ -1,15 +1,51 @@
 {
-  "checked_at": "2026-12-25T23:05:33.213451+00:00",
-  "candidate_run": "51861329354",
+  "checked_at": "2026-12-26T09:21:15.405221+00:00",
+  "candidate_run": "51926277451",
   "components": {
     "bases": {
       "current": "declared base tags",
       "available": "unchanged",
       "changed": false,
       "status": "current"
+    },
+    "security": {
+      "current": "8f558da078488adefb110011c425e7ef13df82b0",
+      "available": "8f558da078488adefb110011c425e7ef13df82b0",
+      "changed": false,
+      "checked_dependencies": {
+        "@anthropic-ai/sandbox-runtime": "0.0.84",
+        "@earendil-works/pi-ai": "1.12.0",
+        "@earendil-works/pi-coding-agent": "1.12.0",
+        "@gotgenes/pi-permission-system": "58.1.0",
+        "@earendil-works/pi-tui": "1.12.0",
+        "jiti": "2.7.0",
+        "pi-goal": "0.1.7",
+        "pi-schedule-prompt": "0.5.1",
+        "pi-subagents": "0.91.0",
+        "typebox": "1.4.12",
+        "@types/node": "26.6.12",
+        "typescript": "7.1.2"
+      },
+      "native_sources": {
+        "sandbox-runtime": {
+          "url": "https://codeload.github.com/anthropics/sandbox-runtime/tar.gz/49abe53d05cc28c6de5cf9d556aa397598608ffd",
+          "sha256": "87962aa5ae6c2b401a211ba33fe05dd2d39bbc80e74faef0a656dc888de4344e"
+        },
+        "bubblewrap": {
+          "url": "https://codeload.github.com/containers/bubblewrap/tar.gz/362936aea0d5c6e70f7af75d2d44b5a914cb4ba2",
+          "sha256": "b14d917140deeee7c0696feb49a93699f1a4c745125d28e9dc8d8775ac7a5a45"
+        }
+      },
+      "status": "current"
+    },
+    "hermes-italian": {
+      "current": "051b131cedc64a146daf76dd29a86ebc00d90022",
+      "available": "051b131cedc64a146daf76dd29a86ebc00d90022",
+      "changed": false,
+      "status": "current"
     }
   },
-  "base_commit": "4a11a77f6844c3d5cd77f910ada1b201f274db78",
+  "base_commit": "8cacc8d104263c218ca61e1553a16b1e6e0ce940",
   "review_head": "",
-  "image_index_sha256": "717b69ba63ef3c6d21111eb115efb091b5d7b7ed16dde1e426e36af1de9be846"
+  "image_index_sha256": "b09f310ee313b00629186568923e85861f546dbf8a3830905456bbeb670662d5"
 }
