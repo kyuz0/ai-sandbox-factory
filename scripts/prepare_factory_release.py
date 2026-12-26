@@ -26,7 +26,7 @@ def freshness_source(root):
 def check_freshness(root, report, *, preflight=False):
     from update_image_dependencies import routine_update, update
     components = ('pi', 'codex', 'claude', 'agy', 'editor', 'tools', 'npm', 'python',
-                  'bases', 'security', 'extensions', 'host', 'installers')
+                  'bases', 'security', 'extensions', 'hermes-italian', 'host', 'installers')
     if Path(report).resolve().is_relative_to(Path(root).resolve()):
         raise ValueError('Save the release freshness report outside the checkout.')
     source = freshness_source(root)
