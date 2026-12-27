@@ -1,0 +1,86 @@
+"""Host-only CLI for the same scratch actions as the managers."""
+import json
+from pathlib import Path
+import secrets
+import time
+
+from . import manager_store, scratch
+from .cli_support import emit
+
+
+def _allow(value):
+    return {'all': list(scratch.ACTIONS), 'none': []}.get(value, value.split(','))
+
+
+def creation_policy(args, saved=None):
+    value = json.loads(args.scratch_vm) if getattr(args, 'scratch_vm', None) else saved or {}
+    if getattr(args, 'scratch_lifecycle', None):
+        value = {**scratch.normalize(value), 'allow': _allow(args.scratch_lifecycle)}
+    return scratch.normalize(value)
+
+
+def register(sub):
+    actions = sub.add_parser('scratch', help='Manage the sandbox’s private scratch VM').add_subparsers(
+        required=True, dest='action')
+    for action in ('status', 'configure', 'apply', 'resize', 'network', 'recover', *scratch.ACTIONS):
+        p = actions.add_parser(action)
+        p.set_defaults(cli_handler=run)
+        p.add_argument('name')
+        p.add_argument('--json', action='store_true')
+        if action in ('status', 'apply'):
+            if action == 'apply':
+                p.add_argument('--review', required=True)
+            continue
+        p.add_argument('--preview', action='store_true', help='Save the exact operation for review')
+        if action == 'configure':
+            p.add_argument('--allow', help='all, none, or comma-separated lifecycle actions')
+            p.add_argument('--network-requests', choices=('within-limits', 'ask'))
+        if action in ('configure', 'resize'):
+            for key in ('cpus', 'memory-gib', 'disk-gib'):
+                p.add_argument('--' + key, type=int)
+        if action in ('configure', 'network'):
+            p.add_argument('--internet', choices=('gateway', 'off'))
+            ports = p.add_mutually_exclusive_group()
+            ports.add_argument('--service', action='append', metavar='workspace:PORT')
+            ports.add_argument('--clear-services', action='store_true')
+
+
+def _params(args, state):
+    fields = {k: v for k, v in vars(args).items() if k in ('cpus', 'memory_gib', 'disk_gib') and v is not None}
+    if getattr(args, 'internet', None):
+        fields['internet'] = args.internet == 'gateway'
+    if getattr(args, 'clear_services', False):
+        fields['ports'] = []
+    if getattr(args, 'service', None):
+        if any(not s.startswith('workspace:') or not s[10:].isdecimal() for s in args.service):
+            raise ValueError('Use --service workspace:PORT.')
+        fields['ports'] = [int(s[10:]) for s in args.service]
+    if args.action == 'configure':
+        if args.allow is not None:
+            fields['allow'] = _allow(args.allow)
+        if args.network_requests:
+            fields['auto_network'] = args.network_requests == 'within-limits'
+        return {'policy': {**scratch.status(state)['policy'], **fields}}
+    return fields
+
+
+def run(args):
+    from .cli_management import service
+    state = Path(service(args).state) / args.name
+    if args.action == 'status':
+        return emit(args, scratch.status(state))
+    path = state / 'scratch' / 'cli-review.json'
+    if args.action == 'apply':
+        item = json.loads(path.read_text())
+        if item['id'] != args.review or item['expires'] < time.time():
+            raise ValueError('The scratch review expired or was replaced. Preview the operation again.')
+        reviewed = item['plan']
+    else:
+        reviewed = scratch.plan(state, args.action, **_params(args, state))
+        if args.preview or args.action in ('delete', 'reset', 'resize', 'configure', 'recover'):
+            token = secrets.token_hex(16)
+            manager_store.private_directory(path.parent)
+            manager_store.atomic_json(path, dict(id=token, plan=reviewed, expires=time.time() + 900))
+            return emit(args, dict(review=token, summary=reviewed['summary'],
+                                   next=f'ai-sandbox-factory scratch apply {args.name} --review {token}'))
+    emit(args, scratch.apply(state, reviewed))

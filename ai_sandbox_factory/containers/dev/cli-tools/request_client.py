@@ -62,6 +62,19 @@ def call(action, body):
         raise ValueError(message if isinstance(message, str) else 'Settings-request receiver rejected the operation without a diagnostic. Check its logs in Factory.')
     if 'result' not in response:
         raise ValueError('Settings-request receiver omitted the result. Check its logs in Factory, then retry status.')
+    if action == 'status':
+        # Factory publishes a small, read-only snapshot. Only the host can
+        # resolve its opaque revision or operate the corresponding machine.
+        for path in CONFIGURATIONS:
+            if not path.is_file():
+                continue
+            try:
+                response['result']['scratch'] = contract.loads(path.with_name('scratch-status.json').read_bytes())
+            except FileNotFoundError:
+                pass
+            except (OSError, ValueError):
+                response['result']['scratch'] = {'state': 'unavailable', 'ready': False}
+            break
     return response['result']
 
 

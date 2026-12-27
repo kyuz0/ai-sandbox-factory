@@ -180,11 +180,43 @@ class RequestContract(unittest.TestCase):
         forward = contract.validate(value)
         reverse = contract.validate({**value, 'changes': list(reversed(changes))})
         self.assertEqual(forward, reverse)
-        self.assertEqual([row['type'] for row in forward['changes']], list(contract.INTENTS))
+        self.assertEqual([row['type'] for row in forward['changes']],
+                         [contract.DESTINATIONS, contract.SEARCH, contract.PACKAGES, contract.GPU])
         self.assertEqual(forward['changes'][2]['packages'], ['jq', 'ripgrep'])
         self.assertEqual(len(forward['changes'][0]['destinations']), 2)
         self.assertEqual(contract.digest(contract.validate(saved)), saved_digest)
         self.assertEqual(contract.intents(saved), [saved['intent']])
+
+    def test_scratch_request_names_one_current_operation_without_host_authority(self):
+        revision = 'a' * 64
+        create = dict(type='scratch_vm', action='create', revision=revision)
+        network = dict(type='scratch_network', internet=False, ports=[8080, 3000], revision=revision)
+        size = dict(type='scratch_size', cpus=2, memory_gib=4, disk_gib=16, revision=revision)
+
+        def validate(*changes):
+            return contract.validate(dict(version=2, changes=list(changes), reason='Build in a disposable guest.'))
+
+        for action in ('create', 'start', 'stop', 'reset', 'delete'):
+            change = dict(create, action=action)
+            self.assertEqual(validate(change)['changes'], [change])
+        self.assertEqual(validate(network)['changes'], [dict(network, ports=[3000, 8080])])
+        self.assertEqual(validate(size)['changes'], [size])
+        self.assertNotIn('scratch_vm', json.dumps(contract.schema(request_version=1)))
+        with self.assertRaises(ValueError):
+            contract.validate(dict(self.request, intent=create))
+        for extra in (create, size, network, self.request['intent']):
+            with self.assertRaisesRegex(ValueError, 'separately'):
+                validate(create, extra)
+        for key in ('engine', 'backend', 'image', 'mount', 'command', 'id', 'approved', 'allow', 'policy', 'cpus'):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                validate({**create, key: 'caller supplied'})
+        invalid = [dict(create, action='configure'), dict(create, revision=''), dict(create, revision='z' * 64),
+                   dict(size, cpus=True), dict(size, memory_gib=1), dict(size, disk_gib=11), dict(network, internet='no')]
+        invalid.extend(dict(network, ports=ports) for ports in ([True], [1023], [65536], [3128], [3129], [3130],
+                       [19431], [19432], [3000, 3000], list(range(3000, 3009))))
+        for change in invalid:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                validate(change)
 
     def test_bundle_rejects_contradictions_and_forged_authority_without_weakening_other_members(self):
         valid = {'version': 2, 'changes': [self.request['intent'], {'type': contract.SEARCH, 'enabled': True}],

@@ -105,7 +105,7 @@ def start_job(state, plan, *, lock_fd=None, identifier=None, request_binding=Non
         replaces_editor = isinstance(changes, dict) and changes.get('expected_aws_installation') == 'restart'
         if plan.get('operation', 'update') in ('update', 'batch'):
             write_json(path / 'changes.json', plan.get('changes', {}))
-        request = {key:plan[key] for key in ('operation','packages','destination','profile_revision','skill_import',
+        request = {key:plan[key] for key in ('operation','scratch','packages','destination','profile_revision','skill_import',
                                              'profile','groups','sections','clear_keys','prompt','editor') if key in plan}
         if request_binding and manager_job:
             raise ValueError('A settings job cannot use both model-request and web-review authority.')
@@ -252,6 +252,8 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=(), *, manager_job=N
             # The CLI also inherits the receipt lock: killing this runner cannot
             # falsely report completion while its lifecycle child still runs.
             request = json.loads((path / 'request.json').read_text())
+            if request.get('operation') == 'scratch' and not request.get('settings_request'):
+                raise ValueError('A scratch VM request requires its approved request receipt.')
             manager_owned = manager_owned or bool(request.get('manager_job'))
             try:
                 binding = settings_requests.worker_binding(state, job)
@@ -273,6 +275,7 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=(), *, manager_job=N
                     raise ValueError('Settings-request authority cannot carry editor credentials. No changes were started.')
                 operation = request.get('operation', 'update')
                 allowed = {'operation', 'settings_request'} | ({'packages'} if operation == 'install-system-packages' else
+                    {'scratch'} if operation == 'scratch' else
                     {'packages', 'groups', 'sections', 'clear_keys'} if operation == 'batch' else set())
                 if (not binding or request.get('settings_request') != binding or job.get('request_id') != binding.get('id')
                         or job['id'] != binding.get('job') or set(request) != allowed or keys or clear_keys):
@@ -288,7 +291,7 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=(), *, manager_job=N
                 from . import skill_library
                 changes['expected_library_skills'] = {row['id']:skill_library.selection_revision(row) for row in request['skill_import']['rows']}
                 write_json(path / 'changes.json', changes)
-            if request.get('operation') == 'batch':
+            if request.get('operation') in ('batch', 'scratch'):
                 argv = None
             elif request.get('operation', 'update') == 'update':
                 argv = ['update', Path(state).name, '--settings-file', str(path / 'changes.json'), '--revision', revision]
@@ -305,7 +308,11 @@ def run_job(state, revision, lock_fd, keys=None, clear_keys=(), *, manager_job=N
                 raise ValueError('Unknown browser operation. Review the requested action again.')
             child = operation_locks.factory_child(state.name)
             child['pass_fds'] = tuple(dict.fromkeys((*child.get('pass_fds',()),lock_fd)))
-            if request.get('operation') == 'batch':
+            if request.get('operation') == 'scratch':
+                from . import scratch_dispatch
+                scratch_dispatch.execute(state, binding, request['scratch'])
+                result = subprocess.CompletedProcess([], 0)
+            elif request.get('operation') == 'batch':
                 executable = host_platform.python_command('ai_sandbox_factory.settings_batch',
                     str(state), revision, job['id'], str(lock_fd), *([manager_job] if manager_job else []))
                 result = subprocess.run(executable, input=json.dumps({'plan': {**request, 'changes': changes}, 'keys': keys, 'editor_private':editor_private}),

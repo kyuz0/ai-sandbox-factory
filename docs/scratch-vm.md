@@ -1,0 +1,77 @@
+# Scratch VM
+
+Use a scratch VM when a build needs root, its own Docker daemon, or a clean machine.
+Each sandbox can have one VM. Nothing boots until you or the agent explicitly
+request it. Factory runs the VM on the host. The agent gets root **inside the guest**.
+
+## Set up the Linux host
+
+Use native Linux with KVM, a working Factory engine, OpenSSH, `ip` and `taskset`.
+Your user needs read and write access to `/dev/kvm`. Install the optional
+`scratch` extra with Factory, or install the pinned
+[Microsandbox CLI](https://pypi.org/project/microsandbox/0.8.7/) separately on the host.
+
+```sh
+pipx install microsandbox==0.8.7
+msb --version
+test -r /dev/kvm && test -w /dev/kvm
+```
+
+The first creation builds the Alpine Linux guest from the pinned Docker image.
+The host needs registry and package access for this step. The VM has Docker
+Engine, BuildKit, Compose and curl. Keep your normal host engine. The VM uses
+its own Docker socket. Use a fresh Factory sandbox or update older workspace
+containers to install the private SSH link and request helper.
+
+## Start with owner approval
+
+1. Open **Settings → Resources & environment → Scratch VM**. Leave **Allow agent-managed lifecycle** off to review every request. You can also set the permissions during creation.
+2. Save your changes. Choose **Create or manage VM…** and review **Create VM**. The parent sandbox must be running.
+3. In a sandbox terminal, run `ssh scratch`. Use `/work` for builds. Transfer files explicitly, for example `scp -O main.py scratch:/work/`. Copy valuable outputs back before a reset.
+
+The VM has no mount of the project, host home or credentials. Microsandbox provides a private runtime mount for its own services. Use existing Git or SSH grants in the main sandbox. The guest does not inherit them.
+
+## Choose what the agent can do
+
+**Allow agent-managed lifecycle** initially selects Create, Start, Stop, Reset and Delete. Use **Choose actions** to require review for any of them. A background Factory process handles permitted requests while the sandbox runs. Unapproved actions stay in **Requests** for owner review. The [agent request format](settings-requests.md#scratch-vm-requests) uses a fresh revision for every change.
+
+| Action | Effect |
+|---|---|
+| Create | Start a new VM in an empty slot. |
+| Stop | Release compute and keep the disk. Stop the parent to stop both. |
+| Start | Boot the saved disk. Starting the parent leaves its VM stopped. |
+| Reset | Replace the guest with a fresh one. **Erases the old disk.** |
+| Delete | **Erase the guest and its disk.** Keep the sandbox and its permissions. |
+
+Deleting the parent sandbox also deletes its VM. A copy or export excludes the VM, credentials and delegated permissions. Close active SSH sessions before stopping or replacing a guest. Root access allows the agent to change or remove files inside the guest even if Reset and Delete require review.
+
+**VM limits** apply to every creation. The suggested size is 2 vCPUs, 2 GiB RAM and 16 GiB disk, or 1 vCPU, 2 GiB RAM and 12 GiB disk on smaller hosts. Factory checks CPU, available memory and real free storage before starting. It reserves disk space on the host. Leave room for both disks during reset and growth. To change an existing size, stop the VM, then open **VM status and actions… → Resize VM**. Growth requires review. Disks cannot shrink.
+
+## Network
+
+**Network** sets the maximum. Use **Connections** on a VM to temporarily narrow access. Changes stay in effect across Stop, Reset and Delete. If you delegate network changes, the agent can request restoration within those limits. Adding another destination to the sandbox still needs a separate grant.
+
+- **Internet** allows public web traffic through the sandbox gateway rules. HTTP uses port 80 and HTTPS uses CONNECT on port 443. Even with an unrestricted parent, the guest has no direct internet, DNS, LAN or host-network route. Select **Off** to close the web path.
+- **Workspace ports** lets the guest reach selected TCP services on the main sandbox, for example `http://workspace:3000`. Leave empty for SSH only. Each port grants access to whichever process listens there. A permitted application or an SSH user can relay data. For an offline task, restrict the parent and its services too.
+- Use proxy-aware clients. For Docker pulls, allow the registry, authentication and any blob hosts used by the registry. Package indexes can redirect to a separate mirror. Check [network settings](web-access.md#network-access) before adding a host.
+
+## CLI
+
+```sh
+ai-sandbox-factory scratch status dev
+ai-sandbox-factory scratch configure dev --allow create,start,stop --service workspace:3000
+ai-sandbox-factory scratch apply dev --review REVIEW_ID
+ai-sandbox-factory scratch create dev
+ai-sandbox-factory exec dev -- ssh scratch docker compose version
+ai-sandbox-factory scratch network dev --internet off
+ai-sandbox-factory scratch stop dev
+ai-sandbox-factory scratch resize dev --disk-gib 20
+```
+
+Use the review ID printed by Configure, Resize, Reset, Recover or Delete. An edited policy or changed VM invalidates the review. Add `--preview` to review other actions first. For creation use `--scratch-lifecycle create,start,stop`, or supply `--scratch-vm` with a JSON policy. For example, `'{"allow":["start","stop"],"internet":false,"ports":[3000]}'` permits automatic Start and Stop and limits outgoing connections to the specified workspace service.
+
+If Factory reports an interrupted operation, check `scratch status` first. Use `scratch recover` to reconcile the slot and close access. Recovery may discard unpublished staging data or finish retiring a disk from an approved reset. It does not repeat an interrupted delete. Review the resulting state before requesting another action.
+
+## Host adapters
+
+`scratch.Driver` defines the host operations. `host_platform.scratch_driver()` selects the native Linux adapter. New platform adapters must enforce the same limits, private links, storage ownership, disconnection and recovery semantics. The CLI, managers and request receiver never select an executable, guest image or host path on an agent's behalf. macOS and Windows currently have no scratch driver.

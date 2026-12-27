@@ -17,6 +17,7 @@ import unittest
 from unittest.mock import patch
 
 from ai_sandbox_factory import operation_locks, operations, request_access, sandbox, settings_jobs, settings_requests, settings_plan, system_packages
+from ai_sandbox_factory import host_platform, scratch, scratch_dispatch, scratch_policy
 from ai_sandbox_factory.connectors.companion.request_broker import Receiver
 from ai_sandbox_factory.connectors.companion.request_store import Store
 from ai_sandbox_factory.containers.dev.shared import request_contract as contract
@@ -421,6 +422,159 @@ class HostRequests(unittest.TestCase):
     def save_config(self, **changes):
         self.config.update(changes)
         write_json(self.state / 'config.json', self.config)
+
+    def scratch_fixture(self, **policy):
+        self.save_config(scratch_vm=policy)
+        value = request_access.enrollment(self.config, self.state)
+        value.update(committed=True, capabilities=list(contract.INTENTS), scratch_epoch=secrets.token_hex(16))
+        request_access._write(request_access.directory(self.state) / 'enrollment.json', value)
+        request_access._write(request_access.directory(self.state) / 'availability.json', {'available': True})
+        self.enterContext(patch.object(host_platform, 'private_runtime_dir', return_value=self.locks))
+        self.workspace = {'Id': secrets.token_hex(16), 'State': {'Running': True}}
+        self.enterContext(patch.object(sandbox, 'inspect', autospec=True, return_value=self.workspace))
+        self.launch = self.enterContext(patch.object(settings_jobs, 'start_job', autospec=True,
+                                                  return_value={'status': 'running'}))
+        self.snapshot = request_access.runtime(self.state, self.config) / 'scratch-status.json'
+        with patch.object(host_platform, 'reap_background'), patch.object(subprocess, 'Popen') as spawn:
+            scratch_dispatch.ensure(self.config, self.state)
+            self.assertEqual(spawn.call_count, int(bool(policy.get('allow') or policy.get('auto_network'))))
+            if spawn.called:
+                self.assertEqual(len(spawn.call_args.kwargs['pass_fds']), 1)
+                self.assertNotIn(self.token, str(spawn.call_args))
+        snapshot = json.loads(self.snapshot.read_text())
+        self.assertNotIn(self.token, self.snapshot.read_text())
+        self.assertNotIn(str(self.root), self.snapshot.read_text())
+        self.assertNotIn('ssh', snapshot)
+        self.assertEqual(snapshot['state'], 'absent')
+        return snapshot['revision']
+
+    def request_vm(self, revision, kind='scratch_vm', **params):
+        request = dict(version=2, reason='Use an isolated guest for the task.',
+                       changes=[dict(type=kind, revision=revision, **params)])
+        return self.submit(request)
+
+    def test_scratch_owner_approval_is_specific_to_one_action_and_slot(self):
+        revision = self.scratch_fixture()
+        identifier = self.request_vm(revision, action='create')
+        with patch.object(operation_locks, 'sandbox', side_effect=AssertionError('Review must remain available')):
+            self.assertIsNone(self.requests.dispatch('example', self.instance, identifier))
+        review = self.requests.review('example', identifier)
+        self.assertEqual(review['groups'][0]['label'], 'Scratch VM')
+        self.assertIn('GiB', ' '.join(review['notes']))
+        with self.assertRaisesRegex(ValueError, 'Review ID'):
+            self.requests.approve('example', None)
+        scratch._store(self.state, {})  # A create/delete cycle also ends in the absent state.
+        with self.assertRaisesRegex(ValueError, 'changed'):
+            self.requests.approve('example', review['review_id'])
+        self.launch.assert_not_called()
+        self.store.decide(self.instance, identifier, 'cancelled')
+        scratch_dispatch.publish(self.config, self.state)
+        revision = json.loads(self.snapshot.read_text())['revision']
+        identifier = self.request_vm(revision, action='create')
+        review = self.requests.review('example', identifier)
+        self.requests.approve('example', review['review_id'])
+        plan = self.launch.call_args.args[1]
+        self.assertEqual(plan['scratch']['action'], 'create')
+        self.assertFalse(plan['scratch']['automatic'])
+        binding = self.launch.call_args.kwargs['request_binding']
+        forged = dict(plan, scratch=dict(plan['scratch'], action='reset'))
+        with self.assertRaisesRegex(ValueError, 'no longer matches'):
+            settings_requests.verify_worker(self.state, binding, settings_requests.execution(forged), review['revision'])
+        with self.assertRaisesRegex(ValueError, 'cannot grant'):
+            settings_requests.execution({'changes': {'scratch_vm': {'allow': ['reset']}}})
+
+    def test_only_the_enrolled_running_workspace_can_use_delegation(self):
+        revision = self.scratch_fixture(allow=['create'])
+        identifier = self.request_vm(revision, action='create')
+        dispatch = self.requests.dispatch
+        self.assertIsNone(dispatch('example', secrets.token_hex(16), identifier))
+        self.assertIsNone(dispatch('example', self.instance, secrets.token_hex(16)))
+        with patch.dict(self.workspace, Id='replacement'):
+            self.assertIsNone(dispatch('example', self.instance, identifier))
+        with patch.dict(self.workspace['State'], Running=False):
+            self.assertIsNone(dispatch('example', self.instance, identifier))
+        self.launch.assert_not_called()
+        self.assertEqual(dispatch('example', self.instance, identifier)['state'], 'applying')
+        self.assertIsNone(dispatch('example', self.instance, identifier))
+        self.launch.assert_called_once()
+        binding = self.launch.call_args.kwargs['request_binding']
+        vm = self.launch.call_args.args[1]['scratch']
+        with patch.object(scratch, 'execute', autospec=True) as perform:
+            with self.assertRaisesRegex(ValueError, 'no longer claimed'):
+                scratch_dispatch.execute(self.state, dict(binding, job=secrets.token_hex(16)), vm)
+            scratch_dispatch.pause(self.config, self.state)
+            self.assertFalse(self.snapshot.exists())
+            with self.assertRaisesRegex(ValueError, 'permissions changed'):
+                scratch_dispatch.execute(self.state, binding, vm)
+            perform.assert_not_called()
+
+    def test_failed_registration_does_not_restore_scratch_authority_or_block_normal_start(self):
+        revision = self.scratch_fixture(allow=['create'])
+        identifier = self.request_vm(revision, action='create')
+        directory = request_access.directory(self.state)
+        request_access._write(directory / 'availability.json', {'available': False, 'message': 'Unconfirmed setup'})
+        with patch.object(subprocess, 'Popen', side_effect=AssertionError('No dispatch during failed setup')):
+            scratch.started(self.config, self.state)
+            self.assertFalse(self.snapshot.exists())
+            with self.assertRaisesRegex(ValueError, 'unavailable'):
+                self.requests.dispatch('example', self.instance, identifier)
+            with self.assertRaisesRegex(ValueError, 'unavailable'):
+                self.requests.review('example', identifier)
+            self.launch.assert_not_called()
+            (directory / 'availability.json').unlink()
+            (directory / 'enrollment.json').write_text('{broken')
+            scratch.started(self.config, self.state)
+            self.assertFalse(self.snapshot.exists())
+
+    def test_scratch_size_and_erase_need_separate_owner_decisions(self):
+        self.scratch_fixture(allow=['create', 'start', 'stop'], auto_network=True)
+        with patch.object(host_platform, 'scratch_driver') as driver, patch.object(scratch_policy, 'admit'):
+            driver.return_value.inspect.return_value = dict(state='stopped', ready=False)
+            scratch._store(self.state, dict(generation=secrets.token_hex(16),
+                                           size=dict(cpus=1, memory_gib=2, disk_gib=12)))
+            scratch_dispatch.publish(self.config, self.state)
+            revision = json.loads(self.snapshot.read_text())['revision']
+            size = self.request_vm(revision, 'scratch_size', cpus=2, memory_gib=4, disk_gib=16)
+            self.assertIsNone(self.requests.dispatch('example', self.instance, size))
+            self.assertIn('4 GiB RAM', ' '.join(self.requests.review('example', size)['notes']))
+            self.store.decide(self.instance, size, 'cancelled')
+            for action in ('reset', 'delete'):
+                identifier = self.request_vm(revision, action=action)
+                self.assertIsNone(self.requests.dispatch('example', self.instance, identifier))
+                self.assertIn('erases', ' '.join(self.requests.review('example', identifier)['notes']))
+                self.store.decide(self.instance, identifier, 'cancelled')
+            self.launch.assert_not_called()
+
+    def test_scratch_network_delegation_runs_once_within_limits_and_keeps_owner_policy(self):
+        revision = self.scratch_fixture(internet=False, ports=[3000], auto_network=True)
+        for internet, ports in ((True, [3000]), (False, [4000])):
+            identifier = self.request_vm(revision, 'scratch_network', internet=internet, ports=ports)
+            with self.assertRaisesRegex(ValueError, 'exceeds the approved network'):
+                self.requests.dispatch('example', self.instance, identifier)
+            self.store.decide(self.instance, identifier, 'cancelled')
+        identifier = self.request_vm(revision, action='create')
+        self.assertIsNone(self.requests.dispatch('example', self.instance, identifier))
+        self.store.decide(self.instance, identifier, 'cancelled')
+        self.launch.assert_not_called()
+        identifier = self.request_vm(revision, 'scratch_network', internet=False, ports=[])
+        self.requests.dispatch('example', self.instance, identifier)
+        plan = self.launch.call_args.args[1]
+        binding = self.launch.call_args.kwargs['request_binding']
+        directory = settings_jobs.directory(self.state)
+        write_json(directory / 'job.json', dict(id=binding['job'], request_id=identifier, status='running'))
+        write_json(directory / 'request.json', dict(settings_request=binding, **settings_requests.execution(plan)))
+        with settings_jobs.claim_slot(self.state) as fd, patch.object(host_platform, 'scratch_driver') as driver:
+            settings_jobs.run_job(self.state, plan['revision'], os.dup(fd))
+            driver.return_value.boot.assert_not_called()
+        self.assertEqual(self.requests.show('example', identifier)['state'], 'applied')
+        snapshot = json.loads(self.snapshot.read_text())
+        self.assertEqual(snapshot['ports'], [])
+        self.assertEqual(snapshot['policy']['ports'], [3000])
+        self.assertNotEqual(snapshot['revision'], revision)
+        identifier = self.request_vm(revision, 'scratch_network', internet=False, ports=[3000])
+        with self.assertRaisesRegex(ValueError, 'changed'):
+            self.requests.dispatch('example', self.instance, identifier)
+        self.launch.assert_called_once()
 
     def route_request(self, *ports):
         return {'version': 2, 'reason': 'Read a local service.', 'changes': [

@@ -18,6 +18,59 @@ def is_mac():
     return platform.system() == 'Darwin'
 
 
+def scratch_capacity():
+    """Effective CPUs, total GiB and currently available GiB for VM admission."""
+    cpus = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1
+    gib = 1024 ** 3
+    try:
+        info = {line.split(':')[0]: int(line.split()[1]) * 1024
+                for line in Path('/proc/meminfo').read_text().splitlines() if line.startswith(('MemTotal:', 'MemAvailable:'))}
+        total, available = info['MemTotal'], info['MemAvailable']
+    except (OSError, KeyError, ValueError):
+        return cpus, 0, 0
+    controllers = Path('/sys/fs/cgroup')
+    try:
+        relative = next(s[3:] for s in Path('/proc/self/cgroup').read_text().splitlines() if s.startswith('0::'))
+        node = controllers / relative.lstrip('/')
+        if '..' in node.parts:
+            node = controllers
+        while node.is_relative_to(controllers):
+            if (node / 'memory.max').exists():
+                limit = (node / 'memory.max').read_text().strip()
+                if limit != 'max':
+                    total = min(total, int(limit))
+                    available = min(available, int(limit) - int((node / 'memory.current').read_text()))
+            if (node / 'cpu.max').exists():
+                quota, period = (node / 'cpu.max').read_text().split()
+                if quota != 'max':
+                    cpus = min(cpus, int(quota) // int(period))
+            node = node.parent
+    except (OSError, ValueError, StopIteration):
+        return cpus, 0, 0
+    return cpus, total / gib, available / gib
+
+
+def scratch_host_addresses():
+    """Public interface addresses must also be out of bounds to the guest."""
+    import ipaddress
+    data = subprocess.run(['ip', '-j', 'address', 'show'], text=True, capture_output=True, check=True)
+    addresses = {ipaddress.ip_address(row['local']) for iface in json.loads(data.stdout)
+                 for row in iface.get('addr_info', []) if 'local' in row}
+    return sorted(str(a) for a in addresses if a.is_global)
+
+
+def scratch_supported():
+    return platform.system() == 'Linux' and not is_wsl() and platform.machine() in ('x86_64', 'aarch64')
+
+
+def scratch_driver():
+    """Load a trusted host adapter only on explicit VM operations."""
+    if not scratch_supported():
+        raise ValueError('Scratch VMs currently require native Linux with KVM.')
+    from .scratch_linux import Microsandbox
+    return Microsandbox()
+
+
 def gpu_inventory():
     """Identify local Linux GPUs without opening an engine or changing the host."""
     if is_mac():

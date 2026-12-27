@@ -1,0 +1,82 @@
+"""Scratch VM settings and host resource admission. No hypervisor imports here."""
+import shutil
+
+from . import host_platform
+from .containers.dev.shared.request_contract import (LIFECYCLE as ACTIONS, MAX_PORTS, RESERVED,
+    SCRATCH_MINIMUM, check_scratch_size, scratch_ports as ports)
+
+SIZE = tuple(SCRATCH_MINIMUM)
+GIB = 1024 ** 3
+
+
+def defaults():
+    cpu, ram, _ = host_platform.scratch_capacity()
+    small = cpu < 4 or ram < 16
+    return dict(allow=[], cpus=1 if small else 2, memory_gib=2, disk_gib=12 if small else 16,
+                internet=True, ports=[], auto_network=False)
+
+
+def normalize(value):
+    result = defaults()
+    if not isinstance(value, dict) or set(value) - result.keys():
+        raise ValueError('Unknown scratch VM setting. Use the supported lifecycle, size and network controls.')
+    result.update(value)
+    allow = result['allow']
+    if (not isinstance(allow, list) or any(action not in ACTIONS for action in allow)
+            or len(allow) != len(set(allow))):
+        raise ValueError('Choose each scratch VM action at most once from ' + ', '.join(ACTIONS) + '.')
+    result['allow'] = [a for a in ACTIONS if a in allow]
+    for key in ('internet', 'auto_network'):
+        if type(result[key]) is not bool:
+            raise ValueError(f'Scratch VM {key} must be a boolean.')
+    result['ports'] = ports(result['ports'])
+    check_scratch_size(result)
+    return result
+
+
+def policy(config):
+    return normalize(config.get('scratch_vm', {}))
+
+
+def shape(value):
+    return {key: value[key] for key in SIZE}
+
+
+def dimensions(value):
+    return f"{value['cpus']} vCPU · {value['memory_gib']} GiB RAM · {value['disk_gib']} GiB disk"
+
+
+def connectivity(value):
+    web = 'Through sandbox gateway' if value['internet'] else 'Off'
+    apps = ', '.join('workspace:' + str(port) for port in value['ports']) or 'SSH only'
+    return f'Internet: {web}. Sandbox: {apps}.'
+
+
+def summary(value):
+    p = normalize(value)
+    lines = ['Allowed without review: ' + ', '.join(p['allow']) if p['allow'] else 'Ask first for every VM action.',
+             dimensions(p), connectivity(p),
+             'Agent network changes: ' + ('Within approved limits.' if p['auto_network'] else 'Ask first.')]
+    if {'reset', 'delete'}.intersection(p['allow']):
+        lines.append('The agent may erase all files on the scratch VM without another approval.')
+    if p['allow'] or p['auto_network']:
+        lines.append('Factory handles permitted requests on this host while the sandbox runs.')
+    return lines
+
+
+def admit(path, size, others=(), *, allocate=True, running=True, growth=False):
+    cpu, memory, available = host_platform.scratch_capacity()
+    if cpu < 2 or memory < 8:
+        raise ValueError('Scratch VMs need at least two available CPUs and 8 GiB host memory.')
+    vcpus = size['cpus'] + sum(row['cpus'] for row in others)
+    ram = size['memory_gib'] + sum(row['memory_gib'] for row in others)
+    if vcpus > cpu // 2 or ram > memory // 2:
+        raise ValueError(f'Scratch VMs together may use up to {cpu // 2} CPUs and {memory // 2} GiB RAM.')
+    if running and available < size['memory_gib'] + 4.5 + sum(row.get('starting', 0) for row in others):
+        raise ValueError('Leave at least 4 GiB available memory after starting the scratch VM.')
+    # The image cache, export and writable disk coexist during first boot.
+    required = 16 + sum(row.get('staging', 0) for row in others)
+    if allocate or growth:
+        required += size['disk_gib'] + (4 if allocate else 0)
+    if shutil.disk_usage(path).free < required * GIB:
+        raise ValueError(f'The scratch VM needs {required} GiB free including host reserves.')

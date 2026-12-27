@@ -14,16 +14,18 @@ from urllib.parse import urlsplit
 
 from . import browser_editor, browser_shell, cli_support, editor_settings, host_platform, manager_jobs, manager_maintenance, manager_packages, manager_service_data, operation_locks, operations, primary_workspace, sandbox, settings_plan
 from .manager_store import Store, identifier, sandbox_instance
+from . import manager_scratch
 
 ACTIONS = {'repair': 'Repair connections', 'start': 'Start sandbox', 'stop': 'Stop sandbox', 'delete': 'Delete sandbox', 'open': 'Open editor',
            'open-browser': 'Open with browser editor', manager_packages.ACTION: manager_packages.TITLE,
-           **manager_maintenance.ACTIONS, **manager_service_data.ACTIONS}
+           **manager_maintenance.ACTIONS, **manager_service_data.ACTIONS, **manager_scratch.ACTIONS}
 EDITOR_ACTIONS = ('open', 'open-browser')
 DIAGNOSTIC_BYTES = 65536
 
 
 def digest(plan):
-    return manager_jobs.digest({key: plan[key] for key in ('action', 'containers', 'editor_revision', 'maintenance', 'installation', 'service_data') if key in plan})
+    return manager_jobs.digest({key: plan[key] for key in ('action', 'containers', 'editor_revision', 'maintenance', 'installation',
+                                                          'service_data', 'scratch', 'scratch_revision') if key in plan})
 
 
 def diagnostic(text):
@@ -102,7 +104,10 @@ def claim(store, key, inherited=None):
 def preview(application, name, body, session):
     package_review = body.get('action') == manager_packages.ACTION
     data_review = body.get('action') in manager_service_data.ACTIONS if isinstance(body.get('action'), str) else False
-    shapes = (({'action', 'instance', 'values'},) if data_review else
+    scratch_review = isinstance(body.get('action'), str) and body['action'] in manager_scratch.ACTIONS
+    shapes = (({'action', 'instance', 'revision', 'params'},) if body.get('action') in ('scratch-resize','scratch-network') else
+              ({'action', 'instance', 'revision'},) if scratch_review else
+              ({'action', 'instance', 'values'},) if data_review else
               ({'action', 'instance', 'packages'},) if package_review else ({'action'}, {'action', 'instance'}))
     if (set(body) not in shapes or not isinstance(body['action'], str)
             or body['action'] not in ACTIONS):
@@ -129,6 +134,14 @@ def preview(application, name, body, session):
                    [f'Start {name} using its saved configuration. Missing images may need preparation.'] if action == 'start' else
                    [f'Stop {name}, including its active agent tasks, terminals and browser processes.'] if action == 'stop' else
                    [f'Delete {name}: its containers, private home, saved conversations, service data and saved configuration.'])
+        if action in ('stop', 'delete'):
+            plan['scratch_revision'] = manager_scratch.parent_revision(state)
+            if plan['scratch_revision'] is not None:
+                summary.append('Permanently delete the scratch VM and its disk.' if action == 'delete'
+                               else 'Stop the scratch VM and keep its disk.')
+        if scratch_review:
+            plan['scratch'] = manager_scratch.review(state, body)
+            summary = plan['scratch']['summary']
         if action == 'repair':
             summary = ['Check the gateway and model service again. Restore missing services and saved local ports.',
                        'Active network requests may be interrupted. The workspace and editor stay open.']
@@ -234,6 +247,7 @@ def apply(application, name, body, session):
                 raise ValueError('The saved lifecycle review changed. Review the current action again.')
             manager_maintenance.check(plan, config, state)
             manager_service_data.check(application.store, plan, config)
+            manager_scratch.check(state, plan)
             if containers(config) != plan['containers']:
                 raise ValueError('The sandbox containers changed after review. Review their current identities and state again; no operation was started.')
             fd = ownership.enter_context(claim(application.store, body['review']))
@@ -286,6 +300,7 @@ def execute(root, key, fd):
                 validate_config(config, job['name'])
                 manager_maintenance.check(saved['plan'], config, state)
                 manager_service_data.check(store, saved['plan'], config)
+                manager_scratch.check(state, saved['plan'])
                 if containers(config) != saved['plan']['containers']:
                     raise ValueError('The reviewed containers changed before the lifecycle worker began. No effects were started; review current state.')
                 action = saved['plan']['action']
@@ -331,6 +346,9 @@ def execute(root, key, fd):
                     manager_maintenance.execute(saved['plan'], service, job['name'], lambda line: print(diagnostic(line), flush=True))
                 elif action in manager_service_data.ACTIONS:
                     manager_service_data.execute(saved['plan'], service, job['name'], lambda line: print(diagnostic(line), flush=True))
+                elif action in manager_scratch.ACTIONS:
+                    from . import scratch
+                    scratch.execute(state, saved['plan']['scratch'])
                 else:
                     raise ValueError(f'The lifecycle action {action!r} is not supported. No operation was started.')
                 steps[-1]['status'] = 'completed'

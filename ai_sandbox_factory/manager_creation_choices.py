@@ -25,7 +25,8 @@ def controls(draft, profile):
     from . import gpu_access
     gpu = control('gpu-access', 'resources', 'GPU access', [gpu_access.field(draft)])
     gpu['groups'] = [{'id': 'gpu-access', 'label': 'GPU access', 'collapsed': True, 'state_field': 'gpus'}]
-    result = [network, gpu]
+    vm = settings_controls.SCRATCH_VM
+    result = [network, gpu, control('scratch-vm', 'resources', vm.label, [vm.describe(draft, None)])]
     if agent == 'opencode':
         return result
     specs = settings_controls.groups(draft)
@@ -86,6 +87,7 @@ def public_sections(rows):
     field_types = {
         'destinations': {'allowlist': str, 'website_groups': list},
         'gpu-access': {'gpus': list},
+        'scratch-vm': {'scratch_vm': dict},
         'approval-settings': {s.key: (bool if s.kind == 'checkbox' else str) for s in settings_controls.PI_APPROVALS} | {'approval_model': str},
         'primary-approvals': {'native_approval': str},
         'features': {s.key: (bool if s.kind == 'checkbox' else str) for s in settings_controls.FEATURES if s.key != 'browser'},
@@ -113,6 +115,9 @@ def public_sections(rows):
         if key in seen or key not in field_types or not isinstance(values, dict) or values.keys() - field_types[key].keys():
             raise ValueError('Each creation section accepts only its displayed public fields.')
         seen.add(key)
+        if key == 'scratch-vm':
+            from . import manager_scratch
+            manager_scratch.draft(values.get('scratch_vm'))
         for name, value in values.items():
             if type(value) is not field_types[key][name] or isinstance(value, list) and not all(isinstance(item, str) for item in value):
                 raise ValueError('Use the displayed type for each creation choice.')
@@ -154,7 +159,10 @@ def apply_sections(draft, profile, sections, entered, *, require_private=True):
                 allowed = {v for _, v in fields[key]['choices']}
                 if any(item not in allowed for item in (value if isinstance(value, list) else [value])):
                     raise ValueError(f'Choose a displayed value for {fields[key]["label"]}.')
-        if section == 'gpu-access':
+        if section == 'scratch-vm':
+            from . import manager_scratch
+            draft['scratch_vm'] = manager_scratch.policy(values['scratch_vm'])
+        elif section == 'gpu-access':
             from . import gpu_access
             draft['gpus'] = gpu_access.validate({**draft, 'gpus': values.get('gpus', draft.get('gpus', []))})
         elif section == 'destinations':

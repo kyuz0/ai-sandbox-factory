@@ -461,6 +461,9 @@ def apply(original, updated, state, *, text=None, allow_service_changes=False, r
     browser = (json.loads(journal.read_text()).get('browser_editor') if retain_previous and journal.is_file()
                else browser_editor.replacement_connection(original,state))
     moved = {}
+    from . import scratch, scratch_dispatch
+    scratch_dispatch.pause(original, state)
+    scratch.disconnect(state)
     try:
         if browser:
             browser_editor.stop(state)
@@ -488,6 +491,7 @@ def apply(original, updated, state, *, text=None, allow_service_changes=False, r
                                  'Inspect the engine image and retry the update.')
         # Validation may start a stopped sandbox, but never changes its saved state.
         if prior[workspace] and not prior[workspace]['State']['Running']:
+            scratch_dispatch.pause(updated, state)
             for name in names:
                 if sandbox.inspect(updated, name):
                     sandbox.run([engine, 'stop', name])
@@ -542,6 +546,8 @@ def apply(original, updated, state, *, text=None, allow_service_changes=False, r
         for name, info in {**prior, **services}.items():
             if info and not info['State']['Running']:
                 restore(f'stopped state {name}', lambda info=info: sandbox.run([engine, 'stop', info['Id']]))
+        if prior[workspace] and prior[workspace]['State']['Running']:
+            restore('previous scratch VM connections', lambda: scratch.started(original, state))
         if browser:
             restore('previous browser editor',lambda: browser_editor.resume_connection(original,state,browser))
         if failures:

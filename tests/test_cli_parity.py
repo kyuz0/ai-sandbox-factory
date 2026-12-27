@@ -21,6 +21,7 @@ ACTIONS = {
     'stop': ('down', 'create-and-open'),
     'rebuild': ('recreate', 'copies-and-profiles'),
     'install-system-packages': ('install-system-packages', 'inspect-and-change-settings'),
+    'scratch-vm': ('scratch', 'inspect-and-change-settings'),
     'stop-editor': ('browser-editor', 'inspect-and-change-settings'),
     'profile-information': ('show', 'copies-and-profiles'),
     'profile-guide': ('show', 'copies-and-profiles'),
@@ -73,7 +74,7 @@ class CliParity(unittest.TestCase):
                           'creation': creation, 'ssh_key_state': 'locked',
                           'config': {'name': 'example', 'engine': 'podman', 'primary_agent': agent,
                                      'profile': {'path': str(path), 'name': 'example', 'digest': 'abc'}}}
-                menu = MoreActions(record, browser_running=editor)
+                menu = MoreActions(record, browser_running=editor, vm_present=running)
                 actions = {action for _, action in menu.actions}
                 actions.update(action for _, rows in menu.pages.values() for _, action in rows)
                 self.assertFalse(actions - ACTIONS.keys() - NAVIGATION.keys(),

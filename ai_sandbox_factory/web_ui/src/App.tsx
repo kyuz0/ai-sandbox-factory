@@ -46,6 +46,7 @@ import { ModelsView } from "./ModelsView";
 import { PackageInstallView } from "./PackageInstallView";
 import { RequestView } from "./RequestView";
 import { SavedServiceDataView } from "./SavedServiceDataView";
+import { ScratchView } from "./ScratchView";
 import { ServiceSetupView, type ServiceTab } from "./ServiceSetupView";
 import { SettingsView } from "./SettingsView";
 import { TransfersView } from "./TransfersView";
@@ -62,7 +63,7 @@ type View =
 	| { kind: "diagnostics"; name: string }
 	| { kind: "transfers" | "chat-copy"; name: string; instance: string }
 	| {
-			kind: "packages" | "cli-recipe" | "service-data";
+			kind: "packages" | "cli-recipe" | "service-data" | "scratch";
 			name: string;
 			instance: string;
 	  }
@@ -772,6 +773,14 @@ export function App() {
 						}
 						onJob={() => void navigate("jobs")}
 					/>
+				) : view.kind === "scratch" ? (
+					<ScratchView
+						key={`${view.name}:${view.instance}`}
+						name={view.name}
+						instance={view.instance}
+						onJob={showJob}
+						onBack={() => void navigate("sandboxes")}
+					/>
 				) : view.kind === "service-data" ? (
 					<SavedServiceDataView
 						key={`${view.name}:${view.instance}`}
@@ -893,6 +902,13 @@ export function App() {
 						onJob={showJob}
 						key={`${selected.name}-${selected.instance}`}
 						data={selected}
+						onScratch={() =>
+							void transition({
+								kind: "scratch",
+								name: selected.name,
+								instance: selected.instance,
+							})
+						}
 						onModels={() => void openModels(selected.name)}
 						onConnections={() => void openConnections(selected.name)}
 						onCopySignIn={() =>
@@ -1162,6 +1178,21 @@ export function App() {
 																					void openCreation(row.name);
 																				},
 																			},
+																			...(row.instance && row.scratch_vm
+																				? [
+																						{
+																							label: "Scratch VM…",
+																							onSelect: () => {
+																								if (row.instance)
+																									void transition({
+																										kind: "scratch",
+																										name: row.name,
+																										instance: row.instance,
+																									});
+																							},
+																						},
+																					]
+																				: []),
 																			...(row.instance
 																				? [
 																						{

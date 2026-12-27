@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import secrets
+import sys
 import tempfile
 import unittest
 
@@ -86,6 +87,31 @@ class RequestReceiver(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(schema['schema'], contract.schema(capabilities))
                 pending = (await self.call('status'))['result']
                 self.assertEqual((pending['id'], pending['state']), (current['id'], 'pending'))
+
+    async def test_status_returns_only_the_host_scratch_snapshot_and_cannot_operate_the_vm(self):
+        helper = Path(__file__).parents[1] / 'ai_sandbox_factory/containers/dev'
+        (self.root / 'settings-request.json').write_text(json.dumps(dict(version=1, token=self.token)))
+        public = dict(state='absent', ready=False, revision='f' * 64)
+        (self.root / 'scratch-status.json').write_text(json.dumps(public))
+        script = """
+import sys
+from pathlib import Path
+sys.path[:0] = sys.argv[1:3]
+import request_client
+request_client.CONFIGURATIONS = (Path('settings-request.json'),)
+request_client.SOCKET = sys.argv[3]
+sys.argv = ['sandbox-request', 'status']
+request_client.main()
+"""
+        child = await asyncio.create_subprocess_exec(sys.executable, '-I', '-c', script,
+            str(helper / 'cli-tools'), str(helper / 'shared'), str(self.public),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, cwd=self.root)
+        out, err = await child.communicate()
+        self.assertEqual(child.returncode, 0, err)
+        self.assertEqual(json.loads(out), {'state': 'none', 'scratch': public})
+        self.assertFalse((await self.call('scratch', {'action': 'create'}))['ok'])
+        self.assertFalse((await self.call('status', {'scratch': {'approved': True}}))['ok'])
+        self.assertIsNone(self.store.get(self.instance))
 
     def test_lifecycle_assertion_details_exclude_request_tokens(self):
         from container_updates_lifecycle import enrollment_details

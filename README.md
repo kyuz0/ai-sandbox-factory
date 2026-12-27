@@ -108,6 +108,7 @@ pick a workspace and review the setup. In the browser editor, open **Settings â†
 
 ## What the sandbox can access
 
+- **[Scratch VM](docs/scratch-vm.md)** â€” On Linux, give the agent root in a disposable VM with Docker and Compose. Review each request or delegate selected actions under **Resources & environment**.
 - **Files:** `/workspace` is your project folder. Edits change the host files.
   Extra folders are read-only until you give them write access. [Folder setup](docs/usage.md#workspace-and-additional-folders)
 - **Network:** In **Restricted** mode, the sandbox has no direct external network

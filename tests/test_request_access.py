@@ -115,6 +115,28 @@ class RequestAccess(unittest.TestCase):
         self.assertEqual(set(json.loads(manifest.read_text())), {'version', 'token'})
         self.assertNotIn(pending['token'], json.dumps(json.loads((request_access.directory(self.state) / 'availability.json').read_text())))
 
+    def test_scratch_epoch_survives_refresh_but_not_failed_or_replaced_registration(self):
+        running = {**self.mounted, 'State': {'Running': True}}
+
+        def epoch(workspace):
+            request_access.prepare(self.config, self.state, workspace, 'fixture-image')
+            return request_access.enrollment(self.config, self.state).get('scratch_epoch')
+
+        with patch.object(sandbox, 'run', side_effect=self.engine), patch.object(request_access, 'ensure'), \
+                patch.object(request_access, 'control') as register, redirect_stdout(io.StringIO()):
+            first = epoch(None)
+            self.assertTrue(first)
+            self.assertEqual(epoch(running), first)
+            register.side_effect = ValueError('Receiver reply lost')
+            self.assertIsNone(epoch(running))
+            self.assertFalse(request_access.registration_confirmed(self.state))
+            register.side_effect = None
+            second = epoch(running)
+            self.assertTrue(second)
+            self.assertNotEqual(second, first)
+            self.assertTrue(request_access.registration_confirmed(self.state))
+            self.assertNotEqual(epoch(None), second)
+
     def test_opencode_registers_only_supported_requests_and_exports_the_same_schema(self):
         config = {**self.config, 'primary_agent': 'opencode'}
         with patch.object(sandbox, 'run', side_effect=self.engine), patch.object(request_access, 'ensure'), \
