@@ -15,6 +15,7 @@ export interface SavedSetup {
 	approval: string;
 }
 export interface Simple {
+	scratch?: { actions: string[]; supported: boolean; hint: string };
 	prompt?: Control;
 	values: Values;
 	controls: Control[];

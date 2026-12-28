@@ -1,10 +1,16 @@
 import { ArrowLeft, ChevronDown, LoaderCircle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { APIError, api, newID } from "./api";
+import type { ScratchNetwork } from "./ScratchFields";
 import type { Job } from "./types";
 import { useActionError } from "./useActionError";
 
+export type ScratchAction =
+	`scratch-${"create" | "start" | "stop" | "reset" | "delete" | "resize" | "recover" | "network"}`;
+export type ScratchParams =
+	ScratchNetwork | { cpus: number; memory_gib: number; disk_gib: number };
 export type LifecycleAction =
+	| ScratchAction
 	| "start"
 	| "repair"
 	| "stop"
@@ -30,18 +36,23 @@ export function LifecycleView({
 	name,
 	action,
 	instance,
+	revision,
+	params,
 	onBack,
 	onJob,
 }: {
 	name: string;
 	action: LifecycleAction;
 	instance?: string;
+	revision?: string;
+	params?: ScratchParams;
 	onBack: () => void;
 	onJob: (job: Job) => void;
 }) {
 	const [review, setReview] = useState<Review | null>(null);
 	const [error, setError, errorRef] = useActionError<HTMLDivElement>();
 	const deleting = action === "delete";
+	const back = useRef<HTMLButtonElement>(null);
 	const [confirmation, setConfirmation] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [unconfirmed, setUnconfirmed] = useState(false);
@@ -49,6 +60,13 @@ export function LifecycleView({
 	const [refused, setRefused] = useState(false);
 	const invocation = useRef(newID());
 	const live = useRef(true);
+	const scratch = action.startsWith("scratch-");
+	useEffect(() => {
+		if (scratch) {
+			back.current?.focus();
+			back.current?.closest(".lifecycle-detail")?.scrollIntoView();
+		}
+	}, [scratch]);
 	useEffect(() => {
 		let active = true;
 		live.current = true;
@@ -61,7 +79,12 @@ export function LifecycleView({
 		}
 		void api<Review>(
 			`/api/sandboxes/${encodeURIComponent(name)}/lifecycle-review`,
-			{ action, ...(instance ? { instance } : {}) },
+			{
+				action,
+				...(instance ? { instance } : {}),
+				...(revision ? { revision } : {}),
+				...(params ? { params } : {}),
+			},
 		)
 			.then((value) => {
 				if (active) setReview(value);
@@ -74,7 +97,7 @@ export function LifecycleView({
 			active = false;
 			live.current = false;
 		};
-	}, [name, action, instance, version, setError]);
+	}, [name, action, instance, version, revision, params, setError]);
 	async function apply() {
 		if (!review || busy) return;
 		setBusy(true);
@@ -129,7 +152,7 @@ export function LifecycleView({
 			<h1>{review?.title || "Review sandbox action"}</h1>
 			{!deleting && <p className="subtitle">{name}</p>}
 			<div className="review-actions">
-				<button type="button" onClick={onBack}>
+				<button type="button" ref={back} onClick={onBack}>
 					<ArrowLeft size={18} /> Back
 				</button>
 				{review?.confirmation ? (
@@ -151,7 +174,11 @@ export function LifecycleView({
 				) : null}
 				<button
 					type="button"
-					className={action === "delete" ? "danger" : "primary"}
+					className={
+						["delete", "scratch-reset", "scratch-delete"].includes(action)
+							? "danger"
+							: "primary"
+					}
 					onClick={() => void apply()}
 					disabled={
 						busy || refused || !review || confirmation !== review.confirmation
@@ -169,9 +196,11 @@ export function LifecycleView({
 					{refused || !review ? (
 						<button
 							type="button"
-							onClick={() => setVersion((value) => value + 1)}
+							onClick={
+								scratch ? onBack : () => setVersion((value) => value + 1)
+							}
 						>
-							Review current state
+							{scratch ? "Refresh VM status" : "Review current state"}
 						</button>
 					) : null}
 				</div>
@@ -219,10 +248,12 @@ export function LifecycleView({
 							))}
 						</ul>
 					</section>
-					<section className="form-section">
-						<h2>Current containers</h2>
-						{containers}
-					</section>
+					{!scratch && (
+						<section className="form-section">
+							<h2>Current containers</h2>
+							{containers}
+						</section>
+					)}
 				</>
 			) : null}
 		</div>

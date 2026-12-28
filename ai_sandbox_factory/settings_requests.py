@@ -60,6 +60,13 @@ def request_groups(request):
             lines = [f'Turn Web Search {"on" if intent["enabled"] else "off"}']
         elif kind == contract.GPU:
             lines = ['Allow ' + identifier for identifier in intent['gpus']]
+        elif kind == contract.SCRATCH_VM:
+            lines = [intent['action'].capitalize() + ' this sandbox’s scratch VM']
+        elif kind == contract.SCRATCH_NETWORK:
+            lines = ['Web through sandbox gateway' if intent['internet'] else 'Web off',
+                     'Workspace ports: ' + (', '.join(map(str, intent['ports'])) or 'none')]
+        elif kind == contract.SCRATCH_SIZE:
+            lines = [f'{intent["cpus"]} vCPUs · {intent["memory_gib"]} GiB RAM · {intent["disk_gib"]} GiB disk']
         else:
             lines = list(intent['packages'])
         groups.append({'label': contract.INTENTS[kind]['title'], 'summary': lines})
@@ -213,6 +220,12 @@ def execution(plan):
             or any(row == 'prompt' or isinstance(row, dict) and row.get('id') == 'prompt' for row in plan.get('steps', []))):
         raise ValueError('Settings requests cannot change prompt add-ons. Use manual Factory settings for those instructions.')
     operation = plan.get('operation', 'update')
+    if isinstance(changes, dict) and 'scratch_vm' in changes:
+        raise ValueError('Settings requests cannot grant scratch VM permissions. Use Factory settings.')
+    if operation == 'scratch':
+        if changes or not isinstance(plan.get('scratch'), dict):
+            raise ValueError('A scratch VM request must contain only its reviewed VM operation.')
+        return {'operation': operation, 'scratch': plan['scratch']}
     if operation == 'update':
         return plan['changes']
     if operation == 'install-system-packages':
@@ -289,6 +302,15 @@ class Requests:
 
     def _plan(self, name, config, state, request, *, enrollment):
         request = contract.validate(request)
+        first = contract.intents(request)[0]
+        if first['type'] in contract.SCRATCH:
+            from . import scratch_dispatch
+            vm = scratch_dispatch.plan(state, enrollment, first)
+            groups = request_groups(request)
+            plan = {'operation': 'scratch', 'scratch': vm, 'revision': settings_plan.revision(state),
+                    'runtime_effect': 'scratch', 'request_groups': groups,
+                    'completion': 'Scratch VM request applied. Check scratch in status before connecting.'}
+            return plan, groups[0]['summary'], vm['summary'], True
         required = []
         if any(intent['type'] == contract.PACKAGES for intent in contract.intents(request)):
             required = system_packages.missing_destinations(config, state)
@@ -501,10 +523,28 @@ class Requests:
             return {'name': name, **review, 'ready': True, 'reason': contract.visible_text(current['request']['reason'])}
 
     def approve(self, name, review_id, *, on_admitted=None):
+        return self._decide(name, review_id, on_admitted=on_admitted)
+
+    def dispatch(self, name, instance, request_id):
+        """Only the host watcher supplies this identity, never an agent frame."""
+        from . import scratch_dispatch
+        # Don't contend with Review or Cancel for requests the host cannot
+        # delegate. This read grants no authority. Admission repeats the check.
+        state, _, value, current = self._current(name, recover=False)
+        if (not current or current['state'] != 'pending' or value['instance'] != instance
+                or current['id'] != request_id):
+            return
+        first = contract.intents(current['request'])[0]
+        if (first['type'] not in (contract.SCRATCH_VM, contract.SCRATCH_NETWORK)
+                or not scratch_dispatch.plan(state, value, first)['automatic']):
+            return
+        return self._decide(name, None, delegated=(instance, request_id))
+
+    def _decide(self, name, review_id, *, on_admitted=None, delegated=None):
         terminal = []
         failure = None
         try:
-            return self._approve(name, review_id, terminal, on_admitted=on_admitted)
+            return self._approve(name, review_id, terminal, on_admitted=on_admitted, delegated=delegated)
         except Exception as error:
             failure = error
             raise
@@ -521,21 +561,32 @@ class Requests:
                         raise ValueError(f'{failure}. Its saved result could not be delivered: {delivery}') from failure
                     raise
 
-    def _approve(self, name, review_id, terminal, *, on_admitted=None):
-        if (not isinstance(review_id, str) or len(review_id) != 64
+    def _approve(self, name, review_id, terminal, *, on_admitted=None, delegated=None):
+        if delegated is None and (not isinstance(review_id, str) or len(review_id) != 64
                 or any(char not in '0123456789abcdef' for char in review_id)):
             raise ValueError('Review ID must be the 64-character hexadecimal review_id returned by requests review.')
         with operation_locks.sandbox(name, 'approve the settings request for'):
             state, config, value, current = self._current(name, recover=False)
             review_path = request_access.directory(state) / 'review.json'
-            review = _read(review_path)
-            if (not review or not hmac.compare_digest(review['review_id'], review_id)
-                    or review['instance'] != value['instance'] or not current
-                    or current['id'] != review['id'] or current['hash'] != review['hash'] or current['state'] != 'pending'):
-                raise ValueError('This settings-request review is no longer current. Review the pending request again before approving.')
-            settings_plan.check(state, review['revision'])
+            if delegated is None:
+                review = _read(review_path)
+                if (not review or not hmac.compare_digest(review['review_id'], review_id)
+                        or review['instance'] != value['instance'] or not current
+                        or current['id'] != review['id'] or current['hash'] != review['hash'] or current['state'] != 'pending'):
+                    raise ValueError('This settings-request review is no longer current. Review the pending request again before approving.')
+                settings_plan.check(state, review['revision'])
+            elif (not current or current['state'] != 'pending' or (value['instance'], current['id']) != delegated
+                  or contract.intents(current['request'])[0]['type'] not in contract.SCRATCH):
+                return
             plan, summary, notes, needed = self._plan(name, config, state, current['request'], enrollment=value)
-            if (summary != review['summary'] or plan['runtime_effect'] != review['runtime_effect']
+            if delegated is not None:
+                from . import scratch_dispatch
+                if not scratch_dispatch.allowed(config, state, value, plan['scratch']):
+                    return
+                review = {'revision': plan['revision'], 'operation_digest': operation_digest(execution(plan)),
+                          'delegated': True, 'groups': plan['request_groups'], 'summary': summary,
+                          'completion': plan['completion'], **intent_fields(current['request'])}
+            elif (summary != review['summary'] or plan['runtime_effect'] != review['runtime_effect']
                     or operation_digest(execution(plan)) != review['operation_digest']
                     or plan.get('request_groups', []) != review.get('groups', [])
                     or notes != review['notes'] or plan.get('information', []) != review.get('information', [])):
@@ -546,7 +597,7 @@ class Requests:
                 job = secrets.token_hex(16)
                 binding = _binding(value['instance'], current, job)
                 receipt = {'binding': binding, 'state': 'prepared', 'revision': review['revision'],
-                           **{key:review[key] for key in ('intent', 'intents', 'groups') if key in review}, 'summary': review['summary'],
+                           **{key:review[key] for key in ('intent', 'intents', 'groups', 'delegated') if key in review}, 'summary': review['summary'],
                            'operation_digest': review['operation_digest']}
                 if on_admitted is not None:
                     on_admitted(plan, binding, review)
@@ -559,7 +610,8 @@ class Requests:
                     write_receipt(state, receipt)
                     raise
                 # Remove the single-use review only after winning the CAS.
-                review_path.unlink()
+                if delegated is None:
+                    review_path.unlink()
                 if not needed:
                     receipt.update(state='already_satisfied', message=' '.join(notes))
                     write_receipt(state, receipt)

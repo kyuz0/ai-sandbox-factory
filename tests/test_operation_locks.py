@@ -51,6 +51,33 @@ class OperationLockTests(unittest.TestCase):
             self.assert_busy()
         self.assertEqual(operation_locks.factory_child('demo'), {})
 
+    def test_detached_engine_waiter_owns_lock_but_monitor_cannot_inherit_it(self):
+        # A detached Podman run can keep every inherited FD in its monitor.
+        # Simulate the worker exiting while the launch is still in progress.
+        probe = """import os, sys
+try:
+    os.fstat(int(sys.argv[1]))
+except OSError:
+    print('closed', flush=True)
+else:
+    print('inherited', flush=True)
+sys.stdin.read()
+sys.exit(17)
+"""
+        with operation_locks.sandbox('demo', 'start'):
+            child = operation_locks.engine_child('demo')
+            command = [sys.executable, '-c', probe, str(child['pass_fds'][0])]
+            waiter = subprocess.Popen(operation_locks.daemon_launcher(command), text=True,
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, **child)
+        with waiter:
+            try:
+                self.assertEqual(waiter.stdout.readline().strip(), 'closed')
+                self.assert_busy()
+            finally:
+                waiter.communicate(timeout=30)
+            self.assertEqual(waiter.returncode, 17)
+        self.assertFalse(operation_locks.in_use('demo'))
+
     def test_worker_can_forward_to_cli_but_ordinary_children_do_not_receive_fd(self):
         cli = ('from pathlib import Path\n'
                'from ai_sandbox_factory import operation_locks as locks\n'

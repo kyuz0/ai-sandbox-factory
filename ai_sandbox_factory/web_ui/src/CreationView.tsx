@@ -1591,6 +1591,17 @@ export function CreationView({
 		if (row.step === "access") setShortcut(null);
 		go(row.step);
 		requestAnimationFrame(() => {
+			if (row.label === "Scratch VM") {
+				const vm = title.current
+					?.closest(".creation-detail")
+					?.querySelector<HTMLDetailsElement>(".guided-scratch");
+				if (vm) {
+					vm.open = true;
+					vm.querySelector("summary")?.focus();
+					vm.scrollIntoView({ block: "center" });
+					return;
+				}
+			}
 			const target =
 				row.label === "Workspace"
 					? '[data-field="workspace"] input'

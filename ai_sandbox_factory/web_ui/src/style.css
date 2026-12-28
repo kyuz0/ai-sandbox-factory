@@ -1515,7 +1515,7 @@
 	grid-column: 1 / -1;
 }
 
-:where(.request-detail > button + .form-section) {
+:where(.request-actions + .form-section) {
 	margin-top: var(--space-section);
 }
 :where(.request-detail .form-section) {
@@ -1532,20 +1532,13 @@
 	overflow-wrap: anywhere;
 	line-height: 1.7;
 }
-:where(.request-actions > span) {
-	display: block;
-	flex: 1;
-	line-height: 1.5;
+:where(.request-actions) {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-control);
 }
-
-@media (max-width: 780px) {
-	:where(.request-actions) {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-	}
-	:where(.request-actions > span) {
-		grid-column: 1 / -1;
-	}
+:where(.request-detail :is(.error, button, summary)) {
+	scroll-margin-top: 7rem;
 }
 
 :where(.breadcrumb) {
@@ -1553,10 +1546,6 @@
 	white-space: normal;
 	overflow-wrap: anywhere;
 	text-align: left;
-}
-:where(.request-detail > button) {
-	max-width: 100%;
-	white-space: normal;
 }
 :where(.request-actions > button) {
 	min-width: 0;

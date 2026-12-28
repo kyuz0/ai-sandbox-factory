@@ -253,6 +253,8 @@ class Shell:
     def prepare_preview(self, body):
         import tempfile
         forms = body.get('sections', [body])
+        if any('scratch_vm' in row['values'] for row in forms):
+            raise ValueError('Scratch VM permissions must be changed in the host Factory manager.')
         if any(row.get('section') in ('editor','environment','advisors','document-search','communications') for row in forms):
             raise ValueError('Editor connections, host environment files, advisor permissions, channel permissions and embedding setup must be changed in the host Factory manager. The sandbox toolbar cannot read or change those settings.')
         # Translating a partial form and reviewing its merged options is one

@@ -48,10 +48,17 @@ the network rules. Pi starts with automatic review. Choose interactive review or
 manual approval if you want to participate in decisions. Other agents show their
 own approval behaviour.
 
+On Linux, **Access → Scratch VM** lets the agent request a separate machine
+with root access and Docker Compose. Factory asks you before each VM action
+by default. You can let it handle create, start and stop requests automatically
+and turn off web access for the VM independently. For sizes, workspace ports
+and individual permissions, use **Expert → Resources & environment**.
+[Set up the host and manage the VM](scratch-vm.md).
+
 **Use saved setup…** suggests the agent, local ports, website lists and approval
 setting from a compatible restricted sandbox. Pick a fresh workspace and confirm
 the model or sign-in, then check Review. Credentials, extra folders, search,
-custom destinations and other grants are excluded. Use [Copy settings](#copy-a-setup-to-a-new-sandbox)
+custom destinations, VM permissions and other grants are excluded. Use [Copy settings](#copy-a-setup-to-a-new-sandbox)
 for the full configuration. Choose **Expert** from the start to use workstation
 defaults. When a draft has advanced choices Simple cannot represent, keep
 editing in Expert.

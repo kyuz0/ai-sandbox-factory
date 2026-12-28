@@ -85,7 +85,8 @@ export function ActionMenu({
 			panel.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]");
 		const item =
 			edge.current === "last" ? items?.[items.length - 1] : items?.[0];
-		item?.focus({ preventScroll: true });
+		// In short windows the menu itself scrolls. Keep keyboard focus visible.
+		item?.focus();
 	}, [open, position]);
 	useEffect(() => {
 		if (!open) return;
@@ -173,7 +174,7 @@ export function ActionMenu({
 								if (event.key === "End") next = items.length - 1;
 								if (next !== undefined) {
 									event.preventDefault();
-									items[next]?.focus({ preventScroll: true });
+									items[next]?.focus();
 								}
 								if (event.key === "Tab") close(true);
 							}}

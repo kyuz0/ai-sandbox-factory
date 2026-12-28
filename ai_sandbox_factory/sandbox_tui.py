@@ -45,6 +45,7 @@ from .folders_ui import FolderFields
 from . import creation_workspace, simple_setup
 from .guided_ui import GuidedSetup, SavedSetup
 from .gpu_ui import GPUChoices
+from .scratch_ui import ScratchFields, ScratchManager, show_vm_controls
 from .file_browser import FolderPicker, PathField
 from .communications_ui import CommunicationsForm, communications_summary
 from .connector_dialogs import ConnectorSettings, ExternalConnectorDialog
@@ -1165,7 +1166,7 @@ class ProfileServicesHelp(ModalScreen[None]):
 class MoreActions(ChoiceMenu[Optional[str]]):
     BINDINGS = [('escape', 'cancel', 'Back')]
 
-    def __init__(self, record, *, browser_running=False, on_choice=None):
+    def __init__(self, record, *, browser_running=False, vm_present=False, on_choice=None):
         super().__init__(on_choice=on_choice)
         running = record['dev'] == 'running'
         self.sandbox_name = record['name']
@@ -1183,6 +1184,8 @@ class MoreActions(ChoiceMenu[Optional[str]]):
         lifecycle = [('Stop sandbox' if running else 'Start sandbox', 'stop' if running else 'start'),
                      ('Rebuild sandbox…' if use_saved_profile else 'Update sources and recreate…', 'rebuild')]
         lifecycle.append(('Container updates…', 'container-updates'))
+        if vm_present or record.get('config', {}).get('scratch_vm'):
+            lifecycle.append(('Scratch VM…', 'scratch-vm'))
         if record.get('config', {}).get('engine'):
             lifecycle.append((INSTALL_SYSTEM_PACKAGES, 'install-system-packages'))
         if browser_running:
@@ -3910,6 +3913,13 @@ class SettingsForm(Screen):
                     yield PathField('pi-config', value.get('pi_config') or '', title='Choose Pi agent folder', disabled=self.editing)
             if not self.defaults_mode:
                 yield GPUChoices(value, inventory_result=self.app.service.gpus())
+                if not self.editing:
+                    yield ScratchFields(value)
+
+    def collect_scratch(self, draft):
+        for fields in self.query(ScratchFields):
+            if fields.policy != fields.initial or 'scratch_vm' in self.draft:
+                draft['scratch_vm'] = fields.policy
 
     def compose_system_prompt(self, category, value, selected):
         if not self.editing and not self.defaults_mode:
@@ -4260,6 +4270,7 @@ class SettingsForm(Screen):
         if self.setting in (None, 'primary-browser'):
             selected['browser'] = self.query_one('#primary-browser', Checkbox).value
         if not self.editing:
+            self.collect_scratch(draft)
             fields = next(iter(self.query(EditorFields)), None)
             draft['editor'] = fields.collect() if fields else {'mode': 'pi'}
             if draft['editor']['mode'] == 'browser' and editor_settings.default_mode(draft['engine']) != 'browser':
@@ -4373,6 +4384,7 @@ class SettingsForm(Screen):
                      skill_repo='', skill_path='')
         if self.query(GPUChoices):
             draft['gpus'] = self.query_one(GPUChoices).selected()
+        self.collect_scratch(draft)
         draft.update(self.query_one(SkillSelection).collect())
         if not self.editing and not self.defaults_mode:
             from . import sandbox_advisors
@@ -4794,6 +4806,7 @@ class SettingsForm(Screen):
                                                            'aws_access', 'connector_ids', 'connector_operations',
                                                            '_connector_routes', '_connector_instructions') if key in self.draft}
             selections['git_identity'] = self.draft.get('options', {}).get('git_identity')
+            self.collect_scratch(selections)
             self.dismiss(selections)
         else:
             self.app.pop_screen()
@@ -4983,6 +4996,7 @@ class Cockpit(App):
     Button.-primary { background: #f2b544; color: #171a1d; }
     Button:focus { text-style: bold; background: #f2b544; color: #171a1d; }
     #settings-cli:focus, #editor-cli:focus, #editor-back:focus, SettingsForm #back:focus,
+    ScratchFields Button:focus, ScratchEditor Button:focus, ScratchManager Button:focus,
     JobDetails Button:focus, CLICommands Button:focus, SettingsRequest Button:focus {
         background: #d4e0e7; color: #171a1d; text-style: bold underline;
     }
@@ -5040,6 +5054,8 @@ class Cockpit(App):
     NewSandbox.simple #sandbox-name-setting { margin-bottom: 1; }
     GuidedSetup #guided-ports { margin: 0 1 0 0; }
     GuidedSetup #guided-groups Checkbox { width: auto; margin: 0 3 0 0; }
+    GuidedSetup #guided-vm Checkbox { margin: 1 0 0 0; }
+    GuidedSetup #guided-vm .setting-help { margin-top: 0; }
     #switch-mode, #setup-mode, #saved-setup { margin-left: 1; }
     .simple #workspace-help { margin-top: 1; }
     NewSandbox #new-error { margin: 1 0; }
@@ -5236,7 +5252,27 @@ class Cockpit(App):
     #operation-status.failed { color: #ef9a91; }
     #operation-log { height: 1fr; min-height: 5; border: round #707780; border-title-color: #b8bdc3; padding: 0 1; overflow-y: auto; scrollbar-gutter: stable; }
     Confirm, AWSAccessDialog, AWSProfilePicker, AWSProfileTargets, DocumentSearchDialog, DocumentSearchHelp, FactoryUpdateDetails, ApprovalHelp, BrowserVaultHelp, ProfileServicesHelp, CopySandboxHelp, FolderPicker, PickerErrors, MoreActions, SettingsMenu, PrimarySignIn, ProviderDialog, SandboxAlerts, ProfileDetails, ProfileGuide, EditPrompt,
-    ChatTransfer, DeleteSandbox, InstallSystemPackages, JobsMenu { align: center middle; background: #000000 70%; }
+    ScratchEditor, ScratchManager, ChatTransfer, DeleteSandbox, InstallSystemPackages, JobsMenu { align: center middle; background: #000000 70%; }
+    .scratch-body { height: auto; max-height: 51vh; padding: 0 1 0 0; scrollbar-size-vertical: 1; }
+    #scratch-vm .scratch-option Button { padding: 0 1; }
+    ScratchEditor.invalid-entry #confirm-box { max-height: 100%; }
+    ScratchEditor #scratch-error { margin-top: 1; }
+    ScratchEditor Feedback.error, ScratchManager Feedback.error { color: #ff9184; text-style: bold; }
+    ScratchManager ReviewError:focus { text-style: bold underline; }
+    ScratchEditor:nocolor Feedback.error, ScratchManager:nocolor Feedback.error { color: white; text-style: bold reverse; }
+    ScratchEditor .scratch-body .setting:last-child { margin-bottom: 0; }
+    ScratchEditor .scratch-body .setting > Input { max-width: 10; }
+    ScratchEditor .scratch-body .setting > Button { margin-right: 1; }
+    ScratchEditor .scratch-body .setting > #ports { max-width: 46; }
+    ScratchEditor .scratch-body .setting > Select { max-width: 42; }
+    ScratchEditor #auto-network SelectOverlay { offset: 0 -5; }
+    ScratchEditor .scratch-action-row { height: 1; }
+    ScratchEditor .scratch-action-row Checkbox { width: 18; margin: 0; }
+    ScratchEditor .scratch-action-row .scratch-verdict { width: 1fr; }
+    ScratchEditor .scratch-body > .setting-help { margin-top: 1; }
+    ScratchManager .scratch-controls, ScratchManager .scratch-danger { height: 1; margin: 1 0 0 0; }
+    ScratchManager .scratch-danger Button, ScratchManager #scratch-apply.-error { color: #ffd1cd; background: #573638; }
+    ScratchManager .scratch-danger Button:focus, ScratchManager #scratch-apply.-error:focus { color: #442529; background: #ffd1cd; }
     ConfirmCreationConflicts #confirm-box { width: 88; height: auto; max-height: 90%; overflow: hidden; }
     ConfirmCreationConflicts VerticalScroll { height: auto; max-height: 55vh; margin: 0 0 1 0; }
     SSHAccessHelp #confirm-box { width: 78; height: 90%; max-height: 34; }
@@ -5696,6 +5732,7 @@ class Cockpit(App):
         record = next((row for row in self.records if row['name'] == name), None)
         if record is not None:
             self.push_screen(MoreActions(record, browser_running=bool(runtime(self.state_root / name)),
+                                         vm_present=show_vm_controls(self.state_root / name),
                                          on_choice=lambda choice: self.choose_sandbox_action(name, choice)))
 
     def choose_sandbox_action(self, name, choice):
@@ -6215,6 +6252,8 @@ class Cockpit(App):
             self.operation('Stopping browser editor', ['browser-editor', name, '--stop'])
         elif action == 'more':
             self.show_sandbox_actions(name)
+        elif action == 'scratch-vm':
+            self.push_screen(ScratchManager(name))
         elif action == 'diagnose':
             def show_report(report):
                 repair = bool(report['repair'])
@@ -6324,10 +6363,9 @@ class Cockpit(App):
             from .session_transfer_ui import ContinueChat
             self.push_screen(ContinueChat(name))
         elif action == 'delete':
-            self.push_screen(DeleteSandbox(name, has_config=bool(config.get('engine')), agent=coding_agent(config),
-                                           services=list(profile_services.selected(config)),
-                                           retained_volumes=config.get('profile_service_retained_volumes', []),
-                                           on_choice=lambda yes: self.operation('Deleting ' + name, ['delete', name]) if yes else None))
+            DeleteSandbox.review(self, name, has_config=bool(config.get('engine')), agent=coding_agent(config),
+                                 services=list(profile_services.selected(config)),
+                                 retained_volumes=config.get('profile_service_retained_volumes', []))
         elif action == 'pi':
             self.launch_client(name, 'pi')
         elif action == 'shell':
@@ -6392,7 +6430,13 @@ class Cockpit(App):
         elif action == 'start':
             self.start_task(name, 'Start sandbox · ' + name, lambda log: self.service.start(name, log), working='Starting sandbox')
         elif action == 'stop':
-            self.operation('Stopping ' + name, ['down', name])
+            if show_vm_controls(self.state_root / name):
+                self.push_screen(Confirm('Stopping this sandbox also stops its scratch VM. Its files are kept. '
+                    'Start the VM separately when you need it again.', 'Stop sandbox', confirm_by_default=False,
+                    title='Stop sandbox · ' + name,
+                    on_choice=lambda yes: self.operation('Stopping ' + name, ['down', name]) if yes else None))
+            else:
+                self.operation('Stopping ' + name, ['down', name])
 
     def launch_client(self, name, mode):
         if job := self.pending_model_choice(name):

@@ -1094,7 +1094,7 @@ class TUITests(unittest.TestCase):
             self.assertEqual(app.screen.sandbox_name, 'beta')
             await pilot.press('enter');await pilot.pause();self.assertFalse(service.calls)
             await self.delete_menu(app,pilot);await pilot.click('#yes');await self.ready(app,pilot)
-            self.assertEqual(service.calls,[['delete','beta']])
+            self.assertEqual(service.calls,[['delete','beta','--scratch-revision','absent']])
             await pilot.click('#job-hide');await self.ready(app,pilot)
             self.assertEqual([r['name'] for r in app.records],['alpha'])
             await pilot.press('q')

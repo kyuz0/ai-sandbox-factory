@@ -112,6 +112,44 @@ class GuidedUI(unittest.TestCase):
         self.assertEqual(self.widget('#guided-sites').display, news or developer)
         self.assertEqual(self.widget('#guided-search', Checkbox).disabled, not (news or developer))
 
+    async def test_scratch_permissions_follow_the_draft_through_expert_and_review(self):
+        from ai_sandbox_factory.scratch_ui import ScratchFields
+        async with self.open_new():
+            await self.continue_to_model()
+            await self.select_local()
+            await self.click('#apply')
+            await self.check_step('access')
+            vm = self.widget('#guided-vm')
+            self.assertTrue(vm.collapsed)
+            vm.query_one('CollapsibleTitle').focus()
+            await self.pilot.press('enter')
+            await self.pilot.pause()
+            self.assertFalse(vm.collapsed)
+            for key, initial in [('auto', False), ('web', True)]:
+                box = self.widget('#guided-vm-' + key, Checkbox)
+                self.assertEqual(box.value, initial)
+                box.focus()
+                await self.pilot.press('space')
+            await self.check_step('access')
+            await self.click('#apply')
+            await self.check_step('review')
+            policy = self.app.screen.guidance.reviewed[0]['scratch_vm']
+            self.assertEqual(policy['allow'], ['create', 'start', 'stop'])
+            self.assertFalse(policy['internet'] or policy['auto_network'] or policy['ports'])
+            self.assertIn('Agent may create, start and stop', str(self.widget('#guided-summary').render()))
+            await self.click('#edit-access')
+            await self.click('#switch-mode')
+            fields = self.app.screen.query_one(ScratchFields)
+            self.assertEqual(fields.policy, policy)
+            fields.update_policy(dict(policy, allow=['reset'], ports=[3000], auto_network=True))
+            await self.click('#switch-mode')
+            await self.check_step('access')
+            self.assertFalse(self.widget('#guided-vm-auto').display)
+            await self.click('#apply')
+            await self.check_step('review')
+            self.assertEqual(self.app.screen.guidance.reviewed[0]['scratch_vm'], fields.policy)
+            self.assertIn('erase VM files', str(self.widget('#guided-summary').render()))
+
     async def test_independent_website_groups_review_and_restore(self):
         async with self.open_new():
             await self.click('#continue')

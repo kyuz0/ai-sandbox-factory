@@ -16,7 +16,7 @@ import errno
 import fcntl
 import hashlib
 import json
-from . import web_access, network_groups, communications
+from . import web_access, network_groups, communications, scratch
 import os
 from pathlib import Path
 import re
@@ -36,6 +36,7 @@ from .sandbox_options import (MAIN_AGENT_SANDBOX, RESOURCE_PREFIX, SANDBOX_NAME,
 ROOT = Path(__file__).resolve().parent
 LABEL = 'io.pi-sandbox-factory.name'
 EDITABLE_SETTINGS = frozenset({'gpus', 'image_source', 'repositories', 'aws_access', 'working_directory', 'extra_folders', 'ssh', 'advisors', 'network', 'allowlist', 'memory', 'subagents', 'env_file', 'options', 'skill_source', 'skill_path', 'remove_skills', 'library_skills', 'local_model_ports', 'model_providers', 'curlie_list'})
+EDITABLE_SETTINGS |= {'scratch_vm'}
 PI_VERSION = '1.11.0'
 LIFECYCLE_COMMANDS = ('update-containers', 'service-data-export', 'service-data-restore', 'profile-fork', 'profile-review', 'profile-apply', 'create', 'build', 'up', 'down',
                       'delete', 'update', 'recreate', 'network', 'policy', 'install-system-packages',
@@ -1097,6 +1098,7 @@ def _up(config, state, *, prepare_sign_in=True, workspace_only=False):
                 args += ['--label', gpu_access.BINDING_LABEL + '=' + gpu_binding]
             args += folders.mounts(config)
             args += request_mounts
+            args += scratch.mounts(config, state)
             args += profile_runtime.mounts(state)
             args += profile_edit.mounts(config)
             args += profile_services.mounts(config, state)
@@ -1208,6 +1210,7 @@ def _up(config, state, *, prepare_sign_in=True, workspace_only=False):
                 activity.record(state, 'started')
             from . import container_updates
             container_updates.record_applied(config, state)
+            scratch.started(config, state)
             print(f'Ready: {dev}; workspace /workspace; engine {engine}; network {network_mode(config)}')
             return
         time.sleep(0.25)
@@ -1283,6 +1286,7 @@ def _delete(config, state):
     # A checked listing also prevents discarding state when the engine is unavailable.
     volumes = set(run([config['engine'], 'volume', 'ls', '--format', '{{.Name}}'],
                       capture=True).stdout.splitlines())
+    scratch.parent_stop(config, state, delete=True)
     request_access.disable(config, state)
     from . import browser_shell
     browser_shell.stop(state)
@@ -1512,6 +1516,9 @@ def _create(args, state):
     config['image_source'] = image_sources.choice(getattr(args, 'image_source', None) or image_sources.DEFAULT)
     from . import gpu_access
     config['gpus'] = gpu_access.selection(getattr(args, 'gpu', None))
+    if getattr(args, 'scratch_lifecycle', None) or getattr(args, 'scratch_vm', None):
+        from .cli_scratch import creation_policy
+        config['scratch_vm'] = creation_policy(args)
     gpu_access.validate(config)
     config['image_refs'] = {}
     if connection:
@@ -2100,6 +2107,10 @@ def apply_settings(config, state, changes, *, apply_gate=None, revision=None):
     allowed = EDITABLE_SETTINGS | {'expected_library_skills', 'expected_extra_folders', 'expected_model_providers'}
     if not isinstance(changes, dict) or set(changes) - allowed:
         raise ValueError('Unknown editable sandbox setting')
+    if set(changes) == {'scratch_vm'}:
+        if updating.begin_apply(apply_gate):
+            scratch.save_policy(state, config, changes['scratch_vm'])
+        return
     if 'aws_access' in changes:
         changes = {**changes, 'aws_access': aws_access.settings(changes['aws_access'])}
         if set(changes) == {'aws_access'}:
@@ -2158,6 +2169,8 @@ def prepare_settings(config, state, changes):
     updated['memory'] = memory_limit(updated.get('memory'))
     from . import gpu_access
     updated['gpus'] = gpu_access.selection(updated.get('gpus'))
+    if 'scratch_vm' in changes:
+        updated['scratch_vm'] = scratch.validate_change(state, changes['scratch_vm'])
     if type(updated.get('subagents', False)) is not bool:
         raise ValueError('subagents must be a boolean')
     validate_env(updated.get('env_file'), state_root=Path(state).parent)
@@ -2233,7 +2246,10 @@ def update_network(config, state, text, groups=None, *, download_curlie=True, cu
             config.get('website_groups'), download_curlie=download_curlie, curlie_revision=curlie_revision)
     policy = network_policy(updated, rules)
     changed = policy != old_policy
+    scratch_changed = changed or old_text != text or updated.get('website_groups') != config.get('website_groups')
     try:
+        if scratch_changed:
+            scratch.disconnect(state)
         # Preserve the inode of the bind-mounted policy file.
         (state / 'squid.conf').write_text(policy)
         if changed and current and current['State']['Running']:
@@ -2243,6 +2259,8 @@ def update_network(config, state, text, groups=None, *, download_curlie=True, cu
         profile_services.update_policy(updated, state, text, updated.get('website_groups', {}))
         refresh_shell_network(updated, state)
         activity.save_config(state, updated)
+        if scratch_changed:
+            scratch.started(updated, state)
         if old_text != text:
             activity.record(state, 'edited')
     except Exception:
@@ -2250,6 +2268,10 @@ def update_network(config, state, text, groups=None, *, download_curlie=True, cu
         (state / 'allowlist.txt').write_text(old_text)
         profile_services.update_policy(config, state, old_text, config.get('website_groups', {}))
         refresh_shell_network(config, state)
+        if scratch_changed:
+            scratch.disconnect(state)
+            activity.save_config(state, config)
+            scratch.started(config, state)
         if current and current['State']['Running']:
             restart_existing(config, proxy)
             ensure_gateway(config)
@@ -2470,6 +2492,8 @@ def main(*, startup_notice=''):
     new.add_argument('--image-source', choices=['prebuilt', 'local'], help='Use tested prebuilt Factory images or build locally with the normal cache')
     new.add_argument('--memory', default=None, help='Optional memory limit, e.g. 8g; default: no explicit limit')
     new.add_argument('--gpu', action='append', default=None, help='Grant one GPU identifier from gpu list; repeat for several. Default: off')
+    new.add_argument('--scratch-lifecycle', help='Scratch VM actions allowed without review: all, none or comma-separated actions')
+    new.add_argument('--scratch-vm', help='Scratch VM policy as a JSON object')
     new.add_argument('--skill', action='append', default=[], help='Skill library identifier; repeat to select several')
     new.add_argument('--skill-source', help='Additional skill Git repository URL')
     new.add_argument('--skill-path', default='.', help='Skill folder in the additional repository')
@@ -2512,6 +2536,8 @@ def main(*, startup_notice=''):
     for command in ('update-containers', 'service-data-list', 'service-data-export', 'service-data-restore', 'profile-fork', 'profile-review', 'profile-apply', 'update', 'install-system-packages', 'build', 'up', 'down', 'delete', 'recreate', 'open', 'configure', 'shell', 'pi', 'exec', 'check', 'policy', 'network', 'web-key', 'communication-key', 'advisor-login', 'advisor-import', 'advisor-check', 'primary-login', 'primary-import', 'ssh-import-key', 'ssh-unlock', 'ssh-generate-key', 'ssh-public-key', 'repository-login', 'repository-tokens', 'browser-editor'):
         cmd = sub.add_parser(command, **({'help': descriptions[command]} if command in descriptions else {}))
         cmd.add_argument('name')
+        if command == 'delete':
+            cmd.add_argument('--scratch-revision', help=argparse.SUPPRESS)
         if command in ('build', 'recreate'):
             cmd.add_argument('--image-source', choices=['prebuilt', 'local'], help='Override image setup for this build only')
         if command in ('update-containers', 'update', 'recreate', 'install-system-packages', 'profile-fork', 'profile-apply', 'service-data-export', 'service-data-restore'):
@@ -2609,6 +2635,8 @@ def main(*, startup_notice=''):
     from . import cli_lifecycle, cli_management
     cli_lifecycle.register(sub)
     cli_management.register(sub)
+    from . import cli_scratch
+    cli_scratch.register(sub)
     from . import cli_models
     cli_models.register(sub)
     args = parser.parse_args()
@@ -2819,6 +2847,11 @@ def sandbox_command(args, state, parser):
         return
     if args.command == 'delete':
         from . import creation
+        # The lifecycle lock must cover the comparison and every deletion path.
+        revision = getattr(args, 'scratch_revision', None)
+        if revision is not None:
+            from . import manager_scratch
+            manager_scratch.check(state, {'scratch_revision': None if revision == 'absent' else revision})
         reservation = creation.saved_reservation(state)
         if reservation and not os.path.lexists(state / creation.READY):
             creation.remove_partial_state(state, reservation)
@@ -2924,6 +2957,7 @@ def sandbox_command(args, state, parser):
         start_mobile(config, state)
     elif args.command == 'down':
         from . import browser_shell
+        scratch.parent_stop(config, state)
         browser_shell.stop(state)
         down(config)
     elif args.command == 'delete':

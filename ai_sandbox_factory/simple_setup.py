@@ -13,6 +13,38 @@ _DEVELOPER = ('dev-github', 'dev-python', 'dev-npmjs', 'dev-rust', 'dev-readthed
 _ALL_GROUPS = _NEWS + _DEVELOPER
 
 
+# Only these non-destructive requests can be delegated from Simple.
+VM_ACTIONS = ['create', 'start', 'stop']
+
+
+def scratch_choices():
+    from . import host_platform
+    return dict(actions=VM_ACTIONS, supported=host_platform.scratch_supported(),
+                hint=host_platform.scratch_setup_hint())
+
+
+def scratch_label(policy):
+    if not policy['allow']:
+        return 'Ask each time'
+    if policy['allow'] == VM_ACTIONS:
+        return 'Agent may create, start and stop'
+    return 'Custom actions in Expert'
+
+
+def scratch_review(policy):
+    from .scratch_policy import dimensions
+    automatic = policy['allow']
+    parts = [scratch_label(policy) if not automatic or automatic == VM_ACTIONS else 'Auto ' + ', '.join(automatic)]
+    if {'reset', 'delete'}.intersection(automatic):
+        parts.append('Agent can erase VM files without asking')
+    parts += ['Sandbox web rules' if policy['internet'] else 'Web off', dimensions(policy)]
+    if policy['ports']:
+        parts.append('Workspace ports ' + ', '.join(map(str, policy['ports'])))
+    if policy['auto_network']:
+        parts.append('Agent can change connections within limits')
+    return ' · '.join(parts)
+
+
 def presets():
     # Saved sandboxes and drafts store the actual groups. The old Developer
     # choice therefore reopens with both lists enabled.
@@ -188,6 +220,10 @@ def review(draft):
     add('Model' if primary_workspace.uses_inference(agent) else 'Sign-in', _model(draft, agent), 'model')
     add('Web access', _access(draft, agent, selected), 'access')
     add('Approvals', approvals.get(agent, native), None if agent in ('hermes', 'opencode') else 'access')
+    if draft.get('scratch_vm'):
+        from .scratch_policy import policy
+        vm = policy(draft)
+        add('Scratch VM', scratch_review(vm), 'access')
     for folder in draft.get('extra_folders', []):
         add('Additional folder', folder['source'] + (' · Read only' if folder.get('read_only', True) else ' · Editable'))
     if draft.get('network') == 'allowlist':

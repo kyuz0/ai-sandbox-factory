@@ -404,6 +404,8 @@ class HTTP:
                             value = await self.diagnostic_read(self.application.diagnose, name, body)
                         elif request.method == 'POST' and action == 'maintenance':
                             value = await self.diagnostic_read(self.application.maintenance, name, body)
+                        elif request.method == 'POST' and action == 'scratch-status':
+                            value = await self.diagnostic_read(self.application.scratch_status, name, body)
                         elif request.method == 'POST' and action == 'terminal-handoff':
                             value = await asyncio.to_thread(self.application.terminal_handoff, name, body)
                         elif request.method == 'POST' and action == 'maintenance-status':

@@ -12,6 +12,7 @@ dependencies = ["textual[syntax]==8.2.8", "textual-fspicker==1.1.0", "pyfiglet>=
 
 [project.optional-dependencies]
 test = ["httpx>=0.29,<1"]
+scratch = ["microsandbox==0.8.7; sys_platform == 'linux'"]
 
 [project.urls]
 Homepage = "https://github.com/kyuz0/ai-sandbox-factory"

@@ -293,3 +293,21 @@
 .guided-select :where(label) {
 	margin: 0;
 }
+.guided-scratch {
+	margin-top: var(--space-section);
+}
+.guided-scratch > summary {
+	flex-wrap: wrap;
+}
+.guided-scratch > summary > span {
+	margin-left: auto;
+	font-size: 14px;
+	font-weight: 400;
+	color: var(--brand-text-soft);
+}
+.guided-scratch .toggle-label {
+	margin-top: 16px;
+}
+.guided-scratch .field-help {
+	margin-block: 4px 0;
+}

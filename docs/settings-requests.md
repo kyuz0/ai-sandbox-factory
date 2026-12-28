@@ -1,9 +1,8 @@
 # Sandbox settings requests
 
-An agent can request additional network destinations, turn Web Search on or off,
-or ask you to install Debian packages in its sandbox.
-You review the exact change and its effect before approving it. Applied settings
-remain in place until you change them again.
+An agent can request additional network destinations, Web Search, Debian
+packages, GPU access or a scratch VM. You review each change and its effect
+before approving it unless you have delegated that specific scratch VM action.
 
 Each sandbox has one pending or applying request, shared by its sessions and
 subagents. The agent can check its status and cancel it while pending.
@@ -155,10 +154,36 @@ For an older built-in sandbox, review **Container updates…** to install the ma
 connection. Custom profiles need a compatible Factory base image containing the
 request helper. An unavailable request service leaves the editor and agent running.
 
+### Scratch VM requests
+
+Read `scratch.revision` from `{"action":"status"}` and replace `REVISION` below.
+Submit one change per request. A pending scratch VM request expires after an hour.
+
+```json
+{"action":"submit","request":{"version":2,"changes":[
+  {"type":"scratch_vm","action":"create","revision":"REVISION"}
+],"reason":"Test the project in Docker Compose."}}
+```
+
+Factory runs the VM on the host. Once `scratch.ready` is true, use `ssh scratch`
+from the sandbox for root access to the guest. Copy files explicitly.
+`stop` keeps the disk for the next `start`. Both `reset` and `delete` erase
+the guest disk. An action runs without a new review only when the owner
+has allowed it for this sandbox.
+
+Use the latest revision for each subsequent change. A `scratch_network` request
+supplies `internet` (true for the sandbox gateway, false for offline) and the
+complete list of workspace TCP `ports`, within the owner's limits. A
+`scratch_size` request supplies `cpus`, `memory_gib` and `disk_gib` for a stopped
+VM and always requires approval. To change the limits, open **Scratch VM**
+in Factory settings.
+
 ## Maintenance
 
 `containers/dev/shared/request_contract.py` defines the public intents and schema.
-`settings_requests` converts them to existing Factory settings or package-install operations.
+`settings_requests` converts them to reviewed operations. `scratch_dispatch`
+subscribes to the same receiver on delegated hosts and uses the same approval
+receipt and settings worker.
 To add an intent, update the contract, host translation/presentation and
 `request_access.guidance`, then test its validation, exact reviewed operation, runtime effect and agent-visible result.
 Rebuild the workspace and connector images together. Enrollment checks the installed

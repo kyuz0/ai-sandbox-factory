@@ -172,6 +172,10 @@ async def check(output, port=None):
                     await capture('model-80x24')
                     await click('#apply')
                     await capture('access-80x24')
+                    await click('#guided-vm > CollapsibleTitle')
+                    await click('#guided-vm-auto')
+                    await click('#guided-vm-web')
+                    await capture('scratch-80x24')
                     await click('#apply')
                     assert app.screen.guidance.step == 'review'
                     await click('#edit-model')
@@ -191,6 +195,12 @@ async def check(output, port=None):
                 config = json.loads((state / 'config.json').read_text())
                 if port:
                     assert config['local_model_ports'] == str(port)
+                    vm = config['scratch_vm']
+                    assert vm['allow'] == ['create', 'start', 'stop'] and not vm['internet']
+                    assert not vm['auto_network'] and not vm['ports']
+                    from ai_sandbox_factory import scratch
+                    assert not scratch.present(state)
+                    passed('Simple saved the reviewed scratch permissions without booting a VM')
                     selected = await asyncio.to_thread(app.service.current_model, name)
                     assert selected['model'] == 'qwen/coder', selected
                     passed('Guided setup discovered two local models and selected the reviewed model in Pi')
