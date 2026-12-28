@@ -31,7 +31,7 @@ def publish(config, state):
         enrollment = request_access.enrollment(config, state)
     except (OSError, ValueError):
         enrollment = None
-    if not _eligible(state, enrollment):
+    if not scratch_policy.enabled(config) or not _eligible(state, enrollment):
         pause(config, state)
         return
     status = scratch.status(state)
@@ -83,7 +83,7 @@ def allowed(config, state, enrollment, vm):
     """Revalidate delegation and the actual workspace under lifecycle ownership."""
     from . import sandbox
     policy = scratch_policy.policy(config)
-    if (not vm['automatic'] or not _eligible(state, enrollment) or not _marker(state).is_file()
+    if (not policy['enabled'] or not vm['automatic'] or not _eligible(state, enrollment) or not _marker(state).is_file()
             or not (vm['action'] in policy['allow'] or vm['action'] == 'network' and policy['auto_network'])):
         return False
     marker = contract.loads(_marker(state).read_bytes())

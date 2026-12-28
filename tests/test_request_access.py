@@ -115,7 +115,21 @@ class RequestAccess(unittest.TestCase):
         self.assertEqual(set(json.loads(manifest.read_text())), {'version', 'token'})
         self.assertNotIn(pending['token'], json.dumps(json.loads((request_access.directory(self.state) / 'availability.json').read_text())))
 
+    def test_vm_requires_explicit_opt_in_and_registered_host(self):
+        with patch.object(sandbox, 'run', side_effect=self.engine), patch.object(request_access, 'ensure'), \
+                patch.object(request_access, 'control') as control:
+            for policy, supported in ((None, True), ({'enabled': False, 'allow': ['create']}, True),
+                                      ({'enabled': True}, False)):
+                config = self.config if policy is None else {**self.config, 'scratch_vm': policy}
+                with patch.object(request_access.host_platform, 'scratch_supported', return_value=supported):
+                    request_access.prepare(config, self.state, self.mounted, None)
+                capabilities = control.call_args.args[2]['capabilities']
+                self.assertEqual(set(capabilities), set(contract.INTENTS) - set(contract.SCRATCH))
+                self.assertNotIn('scratch_epoch', request_access.enrollment(config, self.state))
+
     def test_scratch_epoch_survives_refresh_but_not_failed_or_replaced_registration(self):
+        self.config['scratch_vm'] = {'enabled': True}
+        self.enterContext(patch.object(request_access.host_platform, 'scratch_supported', return_value=True))
         running = {**self.mounted, 'State': {'Running': True}}
 
         def epoch(workspace):
@@ -138,7 +152,8 @@ class RequestAccess(unittest.TestCase):
             self.assertNotEqual(epoch(None), second)
 
     def test_opencode_registers_only_supported_requests_and_exports_the_same_schema(self):
-        config = {**self.config, 'primary_agent': 'opencode'}
+        config = {**self.config, 'primary_agent': 'opencode', 'scratch_vm': {'enabled': True}}
+        self.enterContext(patch.object(request_access.host_platform, 'scratch_supported', return_value=True))
         with patch.object(sandbox, 'run', side_effect=self.engine), patch.object(request_access, 'ensure'), \
              patch.object(request_access, 'control') as control:
             request_access.prepare(config, self.state, self.mounted, None)
@@ -149,6 +164,8 @@ class RequestAccess(unittest.TestCase):
         self.assertEqual(json.loads(schema.read_text()), contract.tool_schema(expected))
 
     def test_existing_older_helper_keeps_its_capabilities_until_updated(self):
+        self.config['scratch_vm'] = {'enabled': True}
+        self.enterContext(patch.object(request_access.host_platform, 'scratch_supported', return_value=True))
         older = [contract.DESTINATIONS, contract.SEARCH]
         for version, capabilities in ((contract.VERSION, older), (contract.REQUEST_VERSION, older),
                                       (contract.REQUEST_VERSION, list(contract.INTENTS))):

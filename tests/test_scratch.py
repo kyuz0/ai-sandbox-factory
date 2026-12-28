@@ -24,6 +24,7 @@ class Host(unittest.TestCase):
         self.capacity = self.enterContext(patch.object(host_platform, 'scratch_capacity', return_value=(8, 24, 16)))
         self.disk = self.enterContext(patch.object(rules.shutil, 'disk_usage'))
         self.disk.return_value.free = 72 * rules.GIB
+        self.enterContext(patch.object(host_platform, 'require_scratch'))
         self.driver = create_autospec(scratch.Driver, instance=True, spec_set=True)
         self.enterContext(patch.object(host_platform, 'scratch_driver', return_value=self.driver))
         self.published = self.enterContext(patch.object(scratch_dispatch, 'publish', autospec=True))

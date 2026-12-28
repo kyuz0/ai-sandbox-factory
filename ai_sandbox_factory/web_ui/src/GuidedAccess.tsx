@@ -167,11 +167,12 @@ function GuidedScratch({
 		config.actions.every((a) => allow.includes(a));
 	const custom = !!allow.length && !delegated;
 	const erase = allow.includes("reset") || allow.includes("delete");
-	const summary = delegated
-		? "Agent may create, start and stop"
-		: permitted(allow);
-	if (!config.supported && !allow.length && !auto_network && !ports.length)
-		return <p className="field-help">Scratch VM · {config.hint}</p>;
+	const summary = !policy.enabled
+		? "Off"
+		: delegated
+			? "Agent may create, start and stop"
+			: permitted(allow);
+
 	return (
 		<details className="expand-group guided-scratch">
 			<summary>
@@ -179,8 +180,8 @@ function GuidedScratch({
 				Scratch VM
 				<span>
 					{summary}
-					{!internet && " · Web off"}
-					{auto_network && " · Auto network"}
+					{policy.enabled && !internet && " · Web off"}
+					{policy.enabled && auto_network && " · Auto network"}
 				</span>
 			</summary>
 			<div className="accordion-body">
@@ -189,50 +190,66 @@ function GuidedScratch({
 					request. Project files stay separate.
 				</p>
 				{config.hint && <p className="field-help">{config.hint}</p>}
-				{custom ? (
-					<p>
-						{erase && (
-							<strong>The agent can erase VM files without asking. </strong>
-						)}
-						Change custom actions in Expert.
-					</p>
-				) : (
-					<label className="toggle-label">
-						<input
-							type="checkbox"
-							checked={delegated}
-							onChange={(e) =>
-								change({
-									...policy,
-									allow: e.target.checked ? config.actions : [],
-								})
-							}
-						/>
-						<span>Allow create, start and stop without asking</span>
-					</label>
-				)}
-				{!custom && (
-					<p className="field-help">
-						Reset and delete still need your approval.
-					</p>
-				)}
 				<label className="toggle-label">
 					<input
 						type="checkbox"
-						checked={internet}
-						onChange={(e) => change({ ...policy, internet: e.target.checked })}
+						role="switch"
+						checked={policy.enabled}
+						aria-checked={policy.enabled}
+						onChange={(e) => change({ ...policy, enabled: e.target.checked })}
 					/>
-					<span>Allow public websites under sandbox rules</span>
+					<span>Enable Scratch VM</span>
 				</label>
-				<p className="field-help">
-					{limits(policy)} ·{" "}
-					{ports.length
-						? "Workspace ports " +
-							(Array.isArray(ports) ? ports.join(", ") : ports)
-						: "SSH from sandbox"}
-					{auto_network && " · Agent can change connections within limits"}.
-					Edit limits and connections in Expert.
-				</p>
+				{policy.enabled && (
+					<>
+						{custom ? (
+							<p>
+								{erase && (
+									<strong>The agent can erase VM files without asking. </strong>
+								)}
+								Change custom actions in Expert.
+							</p>
+						) : (
+							<label className="toggle-label">
+								<input
+									type="checkbox"
+									checked={delegated}
+									onChange={(e) =>
+										change({
+											...policy,
+											allow: e.target.checked ? config.actions : [],
+										})
+									}
+								/>
+								<span>Allow create, start and stop without asking</span>
+							</label>
+						)}
+						{!custom && (
+							<p className="field-help">
+								Reset and delete still need your approval.
+							</p>
+						)}
+						<label className="toggle-label">
+							<input
+								type="checkbox"
+								checked={internet}
+								onChange={(e) =>
+									change({ ...policy, internet: e.target.checked })
+								}
+							/>
+							<span>Allow public websites under sandbox rules</span>
+						</label>
+						<p className="field-help">
+							{limits(policy)} ·{" "}
+							{ports.length
+								? "Workspace ports " +
+									(Array.isArray(ports) ? ports.join(", ") : ports)
+								: "SSH from sandbox"}
+							{auto_network && " · Agent can change connections within limits"}.
+							Edit limits and connections in Expert.
+						</p>
+					</>
+				)}
 			</div>
 		</details>
 	);

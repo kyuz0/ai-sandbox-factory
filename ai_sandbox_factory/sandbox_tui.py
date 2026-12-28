@@ -45,6 +45,7 @@ from .folders_ui import FolderFields
 from . import creation_workspace, simple_setup
 from .guided_ui import GuidedSetup, SavedSetup
 from .gpu_ui import GPUChoices
+from . import scratch_policy
 from .scratch_ui import ScratchFields, ScratchManager, show_vm_controls
 from .file_browser import FolderPicker, PathField
 from .communications_ui import CommunicationsForm, communications_summary
@@ -1184,7 +1185,7 @@ class MoreActions(ChoiceMenu[Optional[str]]):
         lifecycle = [('Stop sandbox' if running else 'Start sandbox', 'stop' if running else 'start'),
                      ('Rebuild sandbox…' if use_saved_profile else 'Update sources and recreate…', 'rebuild')]
         lifecycle.append(('Container updates…', 'container-updates'))
-        if vm_present or record.get('config', {}).get('scratch_vm'):
+        if vm_present or scratch_policy.enabled(record.get('config', {})):
             lifecycle.append(('Scratch VM…', 'scratch-vm'))
         if record.get('config', {}).get('engine'):
             lifecycle.append((INSTALL_SYSTEM_PACKAGES, 'install-system-packages'))

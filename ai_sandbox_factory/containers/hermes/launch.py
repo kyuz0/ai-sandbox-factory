@@ -2,6 +2,7 @@
 """Start Hermes with an inference-companion route and a persistent private home."""
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -27,18 +28,88 @@ def model(runtime, settings, providers):
     raise SystemExit('Choose a connected chat model in Factory → Models, then reopen Hermes.')
 
 
-def vision_settings(selected, providers):
-    """Describe only the selected local model, leaving Hermes's image mode automatic."""
+def _metadata(row):
+    fields = {}
+    context = row.get('contextWindow')
+    if type(context) is int and context > 0:
+        fields['context_length'] = context
+    if isinstance(row.get('input'), list) and 'image' in row['input']:
+        fields['supports_vision'] = True
+    if row.get('reasoning') is True:
+        fields['supports_reasoning'] = True
+    return fields
+
+
+def local_providers(runtime, selected, providers, preferences):
+    """Expose the current port catalogue, keeping separate endpoints even for identical model IDs."""
+    saved = preferences.get('providers')
+    saved = saved if isinstance(saved, dict) else {}
+    legacy = preferences.get('custom_providers')
+    existing = [*saved.values(), *(legacy if isinstance(legacy, list) else [])]
+    claimed = {value.rstrip('/') for entry in existing if isinstance(entry, dict)
+               for key in ('api', 'base_url', 'url') if isinstance(value := entry.get(key), str)}
+    occupied = {str(key).lower().removeprefix('custom:') for key in saved}
+    occupied.update(entry['name'].lower().replace(' ', '-') for entry in existing
+                    if isinstance(entry, dict) and isinstance(entry.get('name'), str))
+    discovered = set()
+    endpoints = {}
+    for provider in providers.values():
+        url = provider.get('baseUrl', '')
+        if not isinstance(url, str) or url not in runtime['endpoints']:
+            continue
+        match = re.fullmatch(r'http://127[.]0[.]0[.]1:19431/r/local-([0-9]+)/v1', url)
+        if not match:
+            continue
+        models = {row['id']: _metadata(row) for row in provider.get('models', []) if row.get('id')}
+        discovered.update(models)
+        if not models or url in claimed:
+            continue
+        if url in endpoints:
+            endpoints[url]['models'].update(models)
+            continue
+        port = match[1]
+        endpoints[url] = {
+            'name': f'Local {port}', 'api': url, 'transport': runtime['endpoints'][url],
+            'api_key': 'not-needed', 'discover_models': False, 'models': models,
+            'default_model': selected['default'] if selected['base_url'] == url else next(iter(models)),
+        }
+
+    result = {}
+    for entry in endpoints.values():
+        label = entry['name']
+        key = label.lower().replace(' ', '-')
+        suffix = 1
+        while key in occupied:
+            suffix += 1
+            entry['name'] = f'{label} ({suffix})'
+            key = f'{label.lower().replace(" ", "-")}-{suffix}'
+        result[key] = entry
+
+    # Legacy vision-only metadata has no address. Hermes otherwise attaches
+    # every ID on that row to whichever endpoint happens to be selected.
+    # Hide only the redundant row in the overlay, never edit the user's file.
+    custom = saved.get('custom')
+    if (isinstance(custom, dict) and set(custom) == {'models'} and isinstance(custom['models'], dict)
+            and custom['models'] and custom['models'].keys() <= discovered and selected['base_url'] in runtime['endpoints']
+            and selected['base_url'].startswith('http://127.0.0.1:19431/r/local-')):
+        result['custom'] = {'enabled': False}
+    return result
+
+
+def local_default(selected, local, preferences):
+    """Use the same provider ID as the picker, or Webapp adds a duplicate Custom row."""
     url = selected['base_url']
     if url.startswith('http://127.0.0.1:19431/r/local-'):
-        for provider in providers.values():
-            if provider.get('baseUrl') != url:
+        saved = preferences.get('providers')
+        saved = saved if isinstance(saved, dict) else {}
+        for key, entry in {**saved, **local}.items():
+            if not isinstance(entry, dict) or entry.get('enabled') is False:
                 continue
-            for row in provider.get('models', []):
-                inputs = row.get('input')
-                if row.get('id') == selected['default'] and isinstance(inputs, list) and 'image' in inputs:
-                    return {'custom': {'models': {selected['default']: {'supports_vision': True}}}}
-    return {}
+            endpoint = entry.get('api') or entry.get('base_url') or entry.get('url')
+            if (isinstance(endpoint, str) and endpoint.rstrip('/') == url
+                    and selected['default'] in (entry.get('models') or {})):
+                return {**selected, 'provider': key}
+    return selected
 
 
 def voice_chat(selected, providers, preferences=None):
@@ -128,8 +199,9 @@ def main():
         plugins = [plugins]
     providers = load(agent / 'models.json').get('providers', {})
     selected = model(runtime, load(agent / 'settings.json'), providers)
+    local = local_providers(runtime, selected, providers, preferences)
     config = {
-        'model': selected,
+        'model': local_default(selected, local, preferences),
         'stt': runtime['speech'],
         'model_catalog': {'enabled': False},
         'tools': {'connectors': {'enabled': runtime.get('hosted_connectors') is True}},
@@ -137,8 +209,8 @@ def main():
         'auxiliary': voice_chat(selected, providers, preferences),
     }
     config.update(container_settings(runtime['working_directory'], preferences, podman=Path('/run/.containerenv').exists()))
-    if vision := vision_settings(selected, providers):
-        config['providers'] = vision
+    if local:
+        config['providers'] = local
     # Keep Hermes's platform defaults and the user's tool choices. The Factory
     # plugin contributes the request tool alongside the native toolsets.
     search = load(Path('/opt/pi-security/config/web-providers.json'))

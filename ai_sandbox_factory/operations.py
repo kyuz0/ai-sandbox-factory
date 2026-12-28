@@ -558,7 +558,8 @@ class Service:
                  'Keeps project files, private home and saved chats.']
         if not changes:
             effect, notes = 'none', ['No settings were supplied.']
-        elif set(changes) == {'scratch_vm'}:
+        elif (set(changes) == {'scratch_vm'} and
+              scratch.rules.enabled(config) == scratch.rules.enabled(candidate)):
             effect, notes = 'ready', ['Updates scratch permissions without replacing the main sandbox.']
         elif settings_plan.network_rules_only(config, changes):
             effect, notes = 'live-network', ['Updates the network gateway rules. The main agent sandbox stays running.']

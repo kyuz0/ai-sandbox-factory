@@ -493,6 +493,7 @@ export function ControlFields({
 	const renderInput = (field: Field) =>
 		field.type === "scratch_vm" ? (
 			<ScratchFields
+				hint={field.help}
 				provisioned={field.provisioned}
 				value={values[field.key] as ScratchPolicy}
 				onChange={(v) => onChange(control.id, field.key, v)}

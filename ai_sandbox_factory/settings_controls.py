@@ -27,7 +27,9 @@ class Field:
     def describe(self, config, state, *, discover_gpus=True):
         if self.key == 'scratch_vm':
             from . import scratch
-            return {'key': self.key, 'type': self.kind, 'label': self.label, 'value': scratch.policy(config)}
+            from . import host_platform
+            return {'key': self.key, 'type': self.kind, 'label': self.label, 'value': scratch.policy(config),
+                    'help': host_platform.scratch_setup_hint()}
         if self.key == 'gpus':
             from . import gpu_access
             saved = [{'id': value, 'label': value} for value in gpu_access.selection(config.get('gpus'))]

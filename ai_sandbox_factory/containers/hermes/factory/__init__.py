@@ -36,6 +36,8 @@ def register(ctx):
     from .mobile_images import install
     from .mobile_voice import install as install_voice
     from .search import Search
+    from .search_budget import install as install_search_budget
+    install_search_budget()
     install()
     install_voice()
     ctx.register_web_search_provider(Search())

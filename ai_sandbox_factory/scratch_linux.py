@@ -236,6 +236,34 @@ class Machine:
 
 
 class Microsandbox:
+    def capacity(self):
+        return host_platform.linux_scratch_capacity()
+
+    def doctor(self, *, probe):
+        issues = []
+        if not os.access('/dev/kvm', os.R_OK | os.W_OK):
+            issues.append('Enable KVM and grant your account read and write access to /dev/kvm.')
+        for tool, package in (('ip', 'iproute2'), ('taskset', 'util-linux'),
+                              ('ssh', 'OpenSSH client'), ('ssh-keygen', 'OpenSSH client')):
+            if not shutil.which(tool):
+                issues.append(f'Install {package} for {tool}.')
+        if probe:
+            cpu, memory, _ = self.capacity()
+            if cpu < 2 or memory < 8:
+                issues.append('Provide at least two CPUs and 8 GiB of host memory.')
+        cli = host_platform.scratch_cli()
+        if not cli or not Path(cli).is_file() or not os.access(cli, os.X_OK):
+            issues.append('Install Microsandbox with pipx install microsandbox==0.8.7 and reopen Factory.')
+        elif probe:
+            try:
+                version = _run(cli, '--version', timeout=5)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                issues.append('Check that msb --version runs and reports msb 0.8.7.')
+            else:
+                if version != 'msb 0.8.7':
+                    issues.append('Select Microsandbox 0.8.7 on PATH and check msb --version.')
+        return issues
+
     def inspect(self, state, generation):
         return Machine(state, generation).inspect()
 

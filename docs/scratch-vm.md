@@ -1,10 +1,22 @@
 # Scratch VM
 
 Use a scratch VM when a build needs root, its own Docker daemon, or a clean machine.
+Scratch VM is off by default. Ordinary installation, upgrades and sandbox creation
+need no VM tools. When off, Factory skips the VM’s SSH mounts and agent permissions.
 Each sandbox can have one VM. Nothing boots until you or the agent explicitly
 request it. Factory runs the VM on the host. The agent gets root **inside the guest**.
 
 ## Set up the Linux host
+
+Run `ai-sandbox-factory scratch doctor` on the Factory host. It checks the
+registered provider without installing anything. Use `--json` for automation.
+An unsupported host has no matching provider. A provider marked `not_ready`
+lists the prerequisites to fix. Run the check again after making changes.
+A ready result covers host prerequisites. Factory checks available disk,
+memory and the running parent sandbox when you request the VM.
+
+The bundled Microsandbox provider supports native Linux on x86_64 and aarch64.
+There is no bundled provider for macOS, Windows or WSL.
 
 Use native Linux with KVM, a working Factory engine, OpenSSH, `ip` and `taskset`.
 Your user needs read and write access to `/dev/kvm`. Install the optional
@@ -25,7 +37,8 @@ to install the private SSH link and request helper.
 
 ## Simple setup
 
-Expand **Access → Scratch VM**. Leave the first switch off to review every
+Expand **Access → Scratch VM** and turn on **Enable Scratch VM**.
+Leave **Allow create, start and stop without asking** off to review every
 request, or allow the agent to create, start and stop its VM without asking.
 Reset, delete, resizing and network changes still need approval with this preset.
 The web switch lets you restrict the guest further. Turning it on never adds a
@@ -37,8 +50,8 @@ VM permissions and never reuses a disk.
 
 ## Start with owner approval
 
-1. Open **Settings → Resources & environment → Scratch VM**. Leave **Allow agent-managed lifecycle** off to review every request. You can also set the permissions during creation.
-2. Save your changes. Choose **Create or manage VM…** and review **Create VM**. The parent sandbox must be running.
+1. Open **Settings → Resources & environment → Scratch VM** and turn on **Enable Scratch VM**. Leave **Allow agent-managed lifecycle** off to review every request. You can also set the permissions during creation.
+2. Review and save. Adding or removing the SSH link replaces the main container and interrupts active tasks. Changing VM permissions alone keeps it running. Choose **Create or manage VM…** and review **Create VM**. The parent sandbox must be running.
 3. In a sandbox terminal, run `ssh scratch`. Use `/work` for builds. Transfer files explicitly, for example `scp -O main.py scratch:/work/`. Copy valuable outputs back before a reset.
 
 The VM has no mount of the project, host home or credentials. Microsandbox provides a private runtime mount for its own services. Use existing Git or SSH grants in the main sandbox. The guest does not inherit them.
@@ -69,6 +82,11 @@ Deleting the parent sandbox also deletes its VM. A copy or export excludes the V
 
 ## CLI
 
+Use `--scratch-lifecycle none` at sandbox creation for a VM that requires approval
+for every action. Omit the Scratch flags to leave it off. For an existing sandbox,
+`scratch configure` enables the link after review. Use `--enabled off` to remove it
+after deleting the guest. Turning the link off never deletes an existing disk.
+
 ```sh
 ai-sandbox-factory scratch status dev
 ai-sandbox-factory scratch configure dev --allow create,start,stop --service workspace:3000
@@ -86,4 +104,4 @@ If Factory reports an interrupted operation, check `scratch status` first. Use `
 
 ## Host adapters
 
-`scratch.Driver` defines the host operations. `host_platform.scratch_driver()` selects the native Linux adapter. New platform adapters must enforce the same limits, private links, storage ownership, disconnection and recovery semantics. The CLI, managers and request receiver never select an executable, guest image or host path on an agent's behalf. macOS and Windows currently have no scratch driver.
+`scratch.Driver` defines the host operations. Register a trusted adapter in `host_platform.SCRATCH_PROVIDERS` with its system, architectures, driver and setup link. The adapter supplies a host capacity check, a passive setup hint and an explicit readiness probe. Factory selects it by host and loads it lazily. New platform adapters must enforce the same limits, private links, storage ownership, disconnection and recovery semantics. The CLI, managers and request receiver never select an executable, guest image or host path on an agent's behalf. macOS and Windows currently have no scratch driver.

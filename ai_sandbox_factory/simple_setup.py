@@ -6,6 +6,7 @@ from pathlib import Path
 
 from . import (curlie_catalog, editor_settings, hosted_models, local_chat, network_groups,
                operations, primary_workspace, sandbox, web_access)
+from . import scratch_policy
 from .sandbox_options import APPROVAL_MODES, SANDBOX_NAME, SANDBOX_NAME_LIMIT, options
 
 _NEWS = ('ut1-press', 'curlie-reference', 'curlie-science')
@@ -24,6 +25,8 @@ def scratch_choices():
 
 
 def scratch_label(policy):
+    if not policy['enabled']:
+        return 'Off'
     if not policy['allow']:
         return 'Ask each time'
     if policy['allow'] == VM_ACTIONS:
@@ -220,7 +223,7 @@ def review(draft):
     add('Model' if primary_workspace.uses_inference(agent) else 'Sign-in', _model(draft, agent), 'model')
     add('Web access', _access(draft, agent, selected), 'access')
     add('Approvals', approvals.get(agent, native), None if agent in ('hermes', 'opencode') else 'access')
-    if draft.get('scratch_vm'):
+    if scratch_policy.enabled(draft):
         from .scratch_policy import policy
         vm = policy(draft)
         add('Scratch VM', scratch_review(vm), 'access')

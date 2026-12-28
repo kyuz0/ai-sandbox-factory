@@ -95,7 +95,8 @@ class RequestUI(unittest.IsolatedAsyncioTestCase):
         request = {'version': 2, 'changes': [{'type': 'scratch_vm', 'action': 'reset', 'revision': 'a' * 64}],
                    'reason': '[bold]Reset[/bold] the guest after the experiment.'}
         manager.current = settings_requests.presentation({**manager.current, 'request': request})
-        policy = scratch.policy({})
+        self.enterContext(patch('ai_sandbox_factory.host_platform.require_scratch'))
+        policy = scratch.normalize({})
         status = dict(state='stopped', revision='a' * 64, policy=policy, size=policy, internet=False, ports=[])
         state = self.root / 'example'
         state.mkdir()

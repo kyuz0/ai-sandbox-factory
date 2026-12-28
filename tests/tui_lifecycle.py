@@ -173,6 +173,7 @@ async def check(output, port=None):
                     await click('#apply')
                     await capture('access-80x24')
                     await click('#guided-vm > CollapsibleTitle')
+                    await click('#guided-vm-enabled')
                     await click('#guided-vm-auto')
                     await click('#guided-vm-web')
                     await capture('scratch-80x24')

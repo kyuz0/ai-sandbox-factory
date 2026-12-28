@@ -112,6 +112,7 @@ export function NetworkFields({
 }
 
 export function ScratchFields({
+	hint,
 	value,
 	provisioned,
 	dirty,
@@ -119,6 +120,7 @@ export function ScratchFields({
 	onManage,
 }: {
 	value: ScratchPolicy;
+	hint?: string;
 	provisioned?: boolean;
 	dirty: boolean;
 	onChange: (value: ScratchPolicy) => void;
@@ -137,135 +139,161 @@ export function ScratchFields({
 		<details className="expand-group scratch-options" data-field="scratch_vm">
 			<summary>
 				<ChevronDown size={18} />
-				Scratch VM<span>{permitted(allow)}</span>
+				Scratch VM<span>{value.enabled ? permitted(allow) : "Off"}</span>
 			</summary>
 			<div className="accordion-body">
 				<label className="scratch-toggle toggle-label">
 					<input
 						type="checkbox"
 						role="switch"
-						aria-checked={allow.length > 0}
-						checked={allow.length > 0}
-						onChange={({ target }) =>
-							choose(target.checked ? previous.current : [])
-						}
+						checked={value.enabled}
+						aria-checked={value.enabled}
+						disabled={provisioned}
+						onChange={(e) => set({ enabled: e.target.checked })}
 					/>
-					<span>Allow agent-managed lifecycle</span>
+					<span>Enable Scratch VM</span>
 				</label>
-				<p className="field-help">
-					Factory runs one private Linux VM on request. The agent gets root
-					access over SSH.
-				</p>
-				{allow.includes("reset") || allow.includes("delete") ? (
-					<p className="scratch-warning">
-						The agent can erase the VM disk without asking. Your workspace and
-						chats stay intact.
+				{hint && <p className="field-help">{hint}</p>}
+				{provisioned && (
+					<p className="field-help">
+						Delete the VM in VM status and actions before turning this off.
 					</p>
-				) : null}
-				<details className="expand-group">
-					<summary>
-						<ChevronDown size={18} />
-						Choose actions<span>{allow.length} of 5 allowed</span>
-					</summary>
-					<div className="accordion-body">
-						<div className="group-actions">
-							<button type="button" onClick={() => choose(actions)}>
-								Allow all
-							</button>
-							<button type="button" onClick={() => choose([])}>
-								Ask for all
-							</button>
-						</div>
-						<table className="scratch-actions" aria-label="Agent permissions">
-							<thead>
-								<tr>
-									<th scope="col">Action</th>
-									<th scope="col">Allow</th>
-									<th scope="col">Ask first</th>
-								</tr>
-							</thead>
-							<tbody>
-								{actions.map((action) => (
-									<tr key={action}>
-										<th scope="row">{title(action)}</th>
-										{[true, false].map((grant) => (
-											<td key={String(grant)}>
-												<label>
-													<input
-														type="radio"
-														name={`${id}-${action}`}
-														aria-label={`${title(action)} · ${grant ? "Allow" : "Ask first"}`}
-														checked={allow.includes(action) === grant}
-														onChange={() =>
-															choose(
-																actions.filter((item) =>
-																	item === action
-																		? grant
-																		: allow.includes(item),
-																),
-															)
-														}
-													/>
-												</label>
-											</td>
-										))}
-									</tr>
-								))}
-							</tbody>
-						</table>
-					</div>
-				</details>
-				<details className="expand-group">
-					<summary>
-						<ChevronDown size={18} />
-						VM limits<span>{limits(value)}</span>
-					</summary>
-					<div className="accordion-body">
-						{provisioned ? (
-							<p className="field-help">
-								Stop the VM in VM status and actions to resize it.
-							</p>
-						) : (
-							<>
-								<SizeFields value={value} set={set} />
-								<p className="field-help">
-									Minimum 1 vCPU, 2 GiB RAM and 12 GiB disk. Factory checks
-									available resources before starting the VM.
-								</p>
-							</>
-						)}
-					</div>
-				</details>
-				<details className="expand-group">
-					<summary>
-						<ChevronDown size={18} />
-						Network<span>{network(value)}</span>
-					</summary>
-					<div className="accordion-body scratch-network">
-						<NetworkFields value={value} set={set} />
-						<label className="field">
-							<span>Agent network requests</span>
-							<select
-								value={value.auto_network ? "allow" : "ask"}
-								onChange={({ target }) =>
-									set({ auto_network: target.value === "allow" })
-								}
-							>
-								<option value="ask">Ask first</option>
-								<option value="allow">Within approved limits</option>
-							</select>
-						</label>
-					</div>
-				</details>
-				{onManage && (
+				)}
+				{value.enabled && (
 					<>
-						<button type="button" disabled={dirty} onClick={onManage}>
-							{provisioned ? "VM status and actions…" : "Create or manage VM…"}
-						</button>
-						{dirty && (
-							<p className="field-help">
-								Save these changes before managing the VM.
+						<label className="scratch-toggle toggle-label">
+							<input
+								type="checkbox"
+								role="switch"
+								aria-checked={allow.length > 0}
+								checked={allow.length > 0}
+								onChange={({ target }) =>
+									choose(target.checked ? previous.current : [])
+								}
+							/>
+							<span>Allow agent-managed lifecycle</span>
+						</label>
+						<p className="field-help">
+							Factory runs one private Linux VM on request. The agent gets root
+							access over SSH.
+						</p>
+						{allow.includes("reset") || allow.includes("delete") ? (
+							<p className="scratch-warning">
+								The agent can erase the VM disk without asking. Your workspace
+								and chats stay intact.
 							</p>
+						) : null}
+						<details className="expand-group">
+							<summary>
+								<ChevronDown size={18} />
+								Choose actions<span>{allow.length} of 5 allowed</span>
+							</summary>
+							<div className="accordion-body">
+								<div className="group-actions">
+									<button type="button" onClick={() => choose(actions)}>
+										Allow all
+									</button>
+									<button type="button" onClick={() => choose([])}>
+										Ask for all
+									</button>
+								</div>
+								<table
+									className="scratch-actions"
+									aria-label="Agent permissions"
+								>
+									<thead>
+										<tr>
+											<th scope="col">Action</th>
+											<th scope="col">Allow</th>
+											<th scope="col">Ask first</th>
+										</tr>
+									</thead>
+									<tbody>
+										{actions.map((action) => (
+											<tr key={action}>
+												<th scope="row">{title(action)}</th>
+												{[true, false].map((grant) => (
+													<td key={String(grant)}>
+														<label>
+															<input
+																type="radio"
+																name={`${id}-${action}`}
+																aria-label={`${title(action)} · ${grant ? "Allow" : "Ask first"}`}
+																checked={allow.includes(action) === grant}
+																onChange={() =>
+																	choose(
+																		actions.filter((item) =>
+																			item === action
+																				? grant
+																				: allow.includes(item),
+																		),
+																	)
+																}
+															/>
+														</label>
+													</td>
+												))}
+											</tr>
+										))}
+									</tbody>
+								</table>
+							</div>
+						</details>
+						<details className="expand-group">
+							<summary>
+								<ChevronDown size={18} />
+								VM limits<span>{limits(value)}</span>
+							</summary>
+							<div className="accordion-body">
+								{provisioned ? (
+									<p className="field-help">
+										Stop the VM in VM status and actions to resize it.
+									</p>
+								) : (
+									<>
+										<SizeFields value={value} set={set} />
+										<p className="field-help">
+											Minimum 1 vCPU, 2 GiB RAM and 12 GiB disk. Factory checks
+											available resources before starting the VM.
+										</p>
+									</>
+								)}
+							</div>
+						</details>
+						<details className="expand-group">
+							<summary>
+								<ChevronDown size={18} />
+								Network<span>{network(value)}</span>
+							</summary>
+							<div className="accordion-body scratch-network">
+								<NetworkFields value={value} set={set} />
+								<label className="field">
+									<span>Agent network requests</span>
+									<select
+										value={value.auto_network ? "allow" : "ask"}
+										onChange={({ target }) =>
+											set({ auto_network: target.value === "allow" })
+										}
+									>
+										<option value="ask">Ask first</option>
+										<option value="allow">Within approved limits</option>
+									</select>
+								</label>
+							</div>
+						</details>
+						{onManage && (
+							<>
+								<button type="button" disabled={dirty} onClick={onManage}>
+									{provisioned
+										? "VM status and actions…"
+										: "Create or manage VM…"}
+								</button>
+								{dirty && (
+									<p className="field-help">
+										Save these changes before managing the VM.
+									</p>
+								)}
+							</>
 						)}
 					</>
 				)}

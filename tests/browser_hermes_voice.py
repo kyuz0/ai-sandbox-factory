@@ -135,6 +135,7 @@ def check(cli, output):
 
     with ExitStack() as stack:
         chat = stack.enter_context(model_server('fixture-chat', None))
+        second = stack.enter_context(model_server('fixture-second', None, vision=True))
         turns, titles = [], []
 
         def observe_chat(request):
@@ -161,7 +162,7 @@ def check(cli, output):
         page.locator('[data-field="workspace"] input').fill(str(workspace))
         page.locator('[data-field="primary_agent"] select').select_option('hermes')
         page.get_by_role('button', name='Continue to settings').click()
-        page.get_by_label('Local model ports', exact=True).fill(str(chat.server_port))
+        page.get_by_label('Local model ports', exact=True).fill(f'{chat.server_port},{second.server_port}')
         page.locator('details[data-category-id="network-settings"] > summary').press('Enter')
         hosted = page.get_by_role('switch', name='Allow Nous-hosted connectors', exact=True)
         expect(hosted).not_to_be_checked()
@@ -294,12 +295,29 @@ def check(cli, output):
         assert json.loads(config)['options']['hermes_read_pages']
         page.get_by_role('button', name='Sandboxes', exact=True).click()
         row = page.get_by_role('row').filter(has=page.get_by_text(name, exact=True))
+        choose = row.get_by_role('button', name='Choose a model', exact=True)
+        choose.click(timeout=90000)
+        page.get_by_role('radio', name=re.compile('fixture-chat')).check(timeout=90000)
+        page.get_by_role('button', name='Review model choice').click()
+        with page.expect_response('**/models/apply') as chosen:
+            page.get_by_role('button', name='Apply model operation').click()
+        assert chosen.value.ok
+        status = page.locator(f'[data-job-id="{chosen.value.json()["id"]}"] .job-status')
+        expect(status).to_have_attribute('data-status', 'succeeded', timeout=120000)
+        page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Sandboxes').click()
         with page.expect_popup() as opened:
             row.get_by_role('button', name='Open', exact=True).click()
         editor = opened.value
         app = editor.frame_locator('#editor')
         app.get_by_role('button', name='Make it yours', exact=True).click(timeout=180000)
         app.get_by_role('button', name=re.compile('get to work', re.I)).click()
+        picker = app.get_by_role('button', name=re.compile('^Model ·'))
+        expect(picker).to_have_attribute('aria-label', re.compile(f'local-{chat.server_port}: fixture-chat'))
+        picker.click()
+        for server in (chat, second):
+            expect(app.get_by_text(f'Local {server.server_port}', exact=True)).to_have_count(1)
+        expect(app.get_by_text('Custom', exact=True)).to_have_count(0)
+        editor.keyboard.press('Escape')
         app.get_by_role('button', name='Dictate', exact=True).click()
         stop = app.get_by_role('button', name='Turn off dictation', exact=True)
         expect(stop).to_be_visible()
@@ -332,6 +350,14 @@ def check(cli, output):
         assert replies[0]['model'] == 'fixture-tts' and replies[0]['voice'] == 'voice-9'
         assert replies[0]['response_format'] == 'pcm' and 'fixture-chat' in replies[0]['input']
         native_actions(chat, app, draft, workspace)
+        chat.observe_chat = None
+        for server, label, count in ((second, 'Fixture Second', 1), (chat, 'Fixture Chat', 3)):
+            picker.click()
+            app.get_by_text(label, exact=True).last.click()
+            expect(picker).to_have_attribute('aria-label', re.compile(f'local-{server.server_port}: {server.model}'))
+            draft.fill('Test the selected model.')
+            draft.press('Enter')
+            expect(app.get_by_text('LOCAL_MODEL_KEY_OK_' + server.model, exact=True)).to_have_count(count, timeout=90000)
         chat.observe_chat = observe_chat
         # A visible locale alone does not prove that the private home can save preferences.
         app.get_by_role('button', name='Settings', exact=True).first.click()

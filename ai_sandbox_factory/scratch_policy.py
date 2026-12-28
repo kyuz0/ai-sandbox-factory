@@ -12,7 +12,7 @@ GIB = 1024 ** 3
 def defaults():
     cpu, ram, _ = host_platform.scratch_capacity()
     small = cpu < 4 or ram < 16
-    return dict(allow=[], cpus=1 if small else 2, memory_gib=2, disk_gib=12 if small else 16,
+    return dict(enabled=False, allow=[], cpus=1 if small else 2, memory_gib=2, disk_gib=12 if small else 16,
                 internet=True, ports=[], auto_network=False)
 
 
@@ -20,13 +20,14 @@ def normalize(value):
     result = defaults()
     if not isinstance(value, dict) or set(value) - result.keys():
         raise ValueError('Unknown scratch VM setting. Use the supported lifecycle, size and network controls.')
-    result.update(value)
+    # Policies saved before the on/off switch were explicit grants.
+    result.update({'enabled': True, **value})
     allow = result['allow']
     if (not isinstance(allow, list) or any(action not in ACTIONS for action in allow)
             or len(allow) != len(set(allow))):
         raise ValueError('Choose each scratch VM action at most once from ' + ', '.join(ACTIONS) + '.')
     result['allow'] = [a for a in ACTIONS if a in allow]
-    for key in ('internet', 'auto_network'):
+    for key in ('enabled', 'internet', 'auto_network'):
         if type(result[key]) is not bool:
             raise ValueError(f'Scratch VM {key} must be a boolean.')
     result['ports'] = ports(result['ports'])
@@ -34,8 +35,13 @@ def normalize(value):
     return result
 
 
+def enabled(config):
+    value = config.get('scratch_vm')
+    return isinstance(value, dict) and value.get('enabled', True) is True
+
+
 def policy(config):
-    return normalize(config.get('scratch_vm', {}))
+    return normalize(config['scratch_vm']) if 'scratch_vm' in config else defaults()
 
 
 def shape(value):
@@ -54,6 +60,8 @@ def connectivity(value):
 
 def summary(value):
     p = normalize(value)
+    if not p['enabled']:
+        return ['Scratch VM off. No agent requests or private SSH link.']
     lines = ['Allowed without review: ' + ', '.join(p['allow']) if p['allow'] else 'Ask first for every VM action.',
              dimensions(p), connectivity(p),
              'Agent network changes: ' + ('Within approved limits.' if p['auto_network'] else 'Ask first.')]

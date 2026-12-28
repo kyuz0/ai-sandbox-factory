@@ -6,7 +6,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.message import Message
 from textual.widgets import Button, Input, Label, Select, Static
 
-from . import scratch, scratch_policy
+from . import host_platform, scratch, scratch_policy
 from .scratch_policy import ACTIONS, dimensions
 from .tui_widgets import (Bullet, Checkbox, ChoiceDialog, Command, Details, Feedback,
                           WrappingCollapsible, active_ui_owner, live_event_control, live_ui_owner)
@@ -25,6 +25,8 @@ def show_vm_controls(state):
 
 
 def delegation(policy):
+    if not policy['enabled']:
+        return 'Off'
     allowed = policy['allow']
     if not allowed:
         return 'Ask each time'
@@ -206,7 +208,13 @@ class ScratchFields(Vertical):
     def compose(self):
         with WrappingCollapsible(title='Scratch VM · ' + delegation(self.policy),
                                  collapsed=self.policy == self.initial, id='scratch-vm'):
-            with Vertical(classes='setting'):
+            if hint := host_platform.scratch_setup_hint():
+                yield Static(hint, classes='setting-help', markup=False)
+            if self.provisioned:
+                yield Static('Delete the VM in VM status and actions before turning this off.', classes='setting-help')
+            yield Checkbox('Enable Scratch VM', id='scratch-enabled', value=self.policy['enabled'],
+                           disabled=self.provisioned)
+            with Vertical(classes='setting scratch-delegation'):
                 yield Checkbox('Allow agent-managed lifecycle', value=bool(self.policy['allow']), id='scratch-allow')
                 yield Static('Allow selected actions without asking. Reset and delete erase VM files. '
                              'The agent has root access in the VM.',
@@ -220,6 +228,19 @@ class ScratchFields(Vertical):
                 yield Button('VM status and actions…' if self.provisioned else 'Create or manage VM…',
                              id='scratch-manage', disabled=self.policy != self.initial)
                 yield Static(self.manage_help(), id='scratch-saved', classes='setting-help')
+
+    def on_mount(self):
+        self.show_options()
+
+    def show_options(self):
+        for control in self.query('.scratch-delegation, .scratch-option, #scratch-manage, #scratch-saved'):
+            control.display = self.policy['enabled']
+
+    @on(Checkbox.Changed, '#scratch-enabled')
+    def enable(self, event):
+        event.stop()
+        if live_event_control(self, event.checkbox):
+            self.update_policy({**self.policy, 'enabled': event.value})
 
     def manage_help(self):
         if self.policy != self.initial:
@@ -235,6 +256,10 @@ class ScratchFields(Vertical):
         if not live_ui_owner(self):
             return
         self.policy = policy
+        enabled = self.query_one('#scratch-enabled', Checkbox)
+        with enabled.prevent(Checkbox.Changed):
+            enabled.value = policy['enabled']
+        self.show_options()
         if policy['allow']:
             self.remembered[:] = policy['allow']
         control = self.query_one('#scratch-allow', Checkbox)

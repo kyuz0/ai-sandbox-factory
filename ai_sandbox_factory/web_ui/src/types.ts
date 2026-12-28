@@ -6,6 +6,7 @@ export interface FolderGrant {
 export type RowScalar = string | boolean | number;
 export type SettingsRow = Record<string, RowScalar>;
 export interface ScratchPolicy {
+	enabled: boolean;
 	allow: string[];
 	cpus: string | number;
 	memory_gib: string | number;

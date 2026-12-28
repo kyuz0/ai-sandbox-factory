@@ -70,10 +70,8 @@ export function groupSummary(fields: Field[], values: Values): string {
 			.map((field) => {
 				const value = values[field.key] ?? field.value;
 				if (field.type === "scratch_vm")
-					return typeof value === "object" &&
-						"allow" in value &&
-						value.allow.length
-						? `Scratch VM: ${value.allow.join(", ")}`
+					return typeof value === "object" && "allow" in value && value.enabled
+						? `Scratch VM: ${value.allow.join(", ") || "Ask each time"}`
 						: "";
 				if (field.type === "checkbox")
 					return `${field.label}: ${value ? "On" : "Off"}`;
@@ -106,6 +104,7 @@ export function equal(a: Value, b: Value): boolean {
 	const normalized = (value: Value) =>
 		typeof value === "object" && "allow" in value
 			? [
+					value.enabled,
 					value.allow,
 					String(value.cpus),
 					String(value.memory_gib),

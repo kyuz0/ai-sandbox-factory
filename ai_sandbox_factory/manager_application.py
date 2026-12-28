@@ -169,7 +169,7 @@ class Application:
                     with operation_locks.sandbox(name, 'read the selected client for'):
                         state = self.state(name)
                         client = {'default_client': editor_settings.load(state)['mode'], 'instance': self.instance(state)}
-                        if config.get('scratch_vm') or scratch.present(state):
+                        if scratch.rules.enabled(config) or scratch.present(state):
                             client['scratch_vm'] = True
                 except operation_locks.LockBusy:
                     client = {'client_busy': True}

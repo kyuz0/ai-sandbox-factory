@@ -37,6 +37,7 @@ class ScratchTerminal(unittest.TestCase):
         self.runner.run(method())
 
     def setUp(self):
+        self.enterContext(patch('ai_sandbox_factory.host_platform.require_scratch'))
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
@@ -76,10 +77,15 @@ class ScratchTerminal(unittest.TestCase):
     async def expand(self, pilot, screen):
         section = screen.query_one('#scratch-vm', Collapsible)
         self.assertTrue(section.collapsed)
-        self.assertEqual(section.title, 'Scratch VM · Ask each time')
+        enabled = screen.query_one('#scratch-enabled', Checkbox)
+        self.assertEqual(section.title, 'Scratch VM · Ask each time' if enabled.value else 'Scratch VM · Off')
         await self.press(pilot, '#scratch-vm > CollapsibleTitle')
         await settle_scroll(pilot, section, screen.query_one(VerticalScroll))
         self.assertFalse(section.collapsed)
+        if not enabled.value:
+            self.assertFalse(screen.query_one('#scratch-allow').is_on_screen)
+            await self.press(pilot, '#scratch-enabled', 'space')
+            self.assertEqual(section.title, 'Scratch VM · Ask each time')
 
     def check_footer(self):
         screen = self.app.screen
@@ -122,6 +128,8 @@ class ScratchTerminal(unittest.TestCase):
                 self.assertEqual(saved[0]['scratch_vm']['allow'], list(scratch.ACTIONS))
 
     async def test_scratch_draft_settings_navigation_validation_and_review(self):
+        self.record['config']['scratch_vm'] = scratch.normalize({})
+        (self.state / 'config.json').write_text(json.dumps(self.record['config']))
         async with self.app.run_test(size=(80, 24)) as pilot:
             screen = SettingsWorkspace(self.name, initial='resources')
             await self.app.push_screen(screen)
@@ -190,7 +198,7 @@ class ScratchTerminal(unittest.TestCase):
             await screen.show_section('directory')
             await screen.show_section('resources')
             await pilot.pause()
-            expected = dict(scratch.policy({}), allow=['start'], cpus=3, internet=False,
+            expected = dict(scratch.normalize({}), allow=['start'], cpus=3, internet=False,
                             auto_network=True, ports=[3000, 4567])
             self.assertEqual(screen.query_one(ScratchFields).policy, expected)
             self.assertEqual(screen.model.forms(), [{'section': 'resources', 'values': {'scratch_vm': expected}}])
@@ -208,7 +216,7 @@ class ScratchTerminal(unittest.TestCase):
 
     async def test_actions_review_destructive_choice_and_stale_status(self):
         self.assertNotIn('scratch-vm', dict(MoreActions(self.record).actions).values())
-        self.record['config']['scratch_vm'] = policy = scratch.policy({})
+        self.record['config']['scratch_vm'] = policy = scratch.normalize({})
         self.assertIn('scratch-vm', dict(MoreActions(self.record).actions).values())
         status = dict(state='running', revision='one', policy=policy, error='', ready=True, dispatcher=False,
                       internet=True, ports=[], size=policy)
@@ -246,6 +254,8 @@ class ScratchTerminal(unittest.TestCase):
 
     async def test_unprovisioned_management_recovery_network_and_resize(self):
         policy = scratch.policy({'scratch_vm': {'ports': [3000]}})
+        self.record['config']['scratch_vm'] = policy
+        (self.state / 'config.json').write_text(json.dumps(self.record['config']))
         status = dict(state='absent', revision='one', policy=policy, error='', ready=False, dispatcher=False,
                       internet=False, ports=[], size=policy)
         with patch.object(scratch, 'status', side_effect=lambda state: status.copy()), \

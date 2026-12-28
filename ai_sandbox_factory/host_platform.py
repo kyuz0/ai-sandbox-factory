@@ -1,5 +1,7 @@
 """Host differences; sandbox processes always run in Linux containers."""
+from dataclasses import dataclass
 import hashlib
+from importlib import import_module
 import json
 import os
 from pathlib import Path
@@ -19,6 +21,17 @@ def is_mac():
 
 
 def scratch_capacity():
+    """Unconfigured and broken adapters can still display conservative defaults."""
+    provider = scratch_provider()
+    if provider:
+        try:
+            return provider.load().capacity()
+        except Exception:
+            pass
+    return 0, 0, 0
+
+
+def linux_scratch_capacity():
     """Effective CPUs, total GiB and currently available GiB for VM admission."""
     cpus = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1
     gib = 1024 ** 3
@@ -59,8 +72,38 @@ def scratch_host_addresses():
     return sorted(str(a) for a in addresses if a.is_global)
 
 
+@dataclass(frozen=True)
+class ScratchProvider:
+    name: str
+    system: str
+    architectures: tuple[str, ...]
+    module: str
+    driver: str
+    docs: str
+
+    def load(self):
+        return getattr(import_module(self.module, __package__), self.driver)()
+
+
+SCRATCH_DOCS = 'https://github.com/kyuz0/ai-sandbox-factory/blob/main/docs/scratch-vm.md'
+# Trusted, lazy host adapters. Never accept import paths from a sandbox or draft.
+SCRATCH_PROVIDERS = (
+    ScratchProvider('Microsandbox', 'Linux', ('x86_64', 'aarch64'), '.scratch_linux',
+                    'Microsandbox', SCRATCH_DOCS + '#set-up-the-linux-host'),
+)
+
+
+def scratch_host():
+    return 'WSL' if is_wsl() else platform.system()
+
+
+def scratch_provider():
+    system, arch = scratch_host(), platform.machine()
+    return next((p for p in SCRATCH_PROVIDERS if p.system == system and arch in p.architectures), None)
+
+
 def scratch_supported():
-    return platform.system() == 'Linux' and not is_wsl() and platform.machine() in ('x86_64', 'aarch64')
+    return scratch_provider() is not None
 
 
 def scratch_cli():
@@ -68,23 +111,43 @@ def scratch_cli():
     return str(sibling) if sibling.is_file() else shutil.which('msb')
 
 
+def scratch_doctor(*, probe=True):
+    """Only explicit checks run a provider executable. Setup hints are passive."""
+    provider = scratch_provider()
+    system, arch = scratch_host(), platform.machine()
+    result = dict(system=system, architecture=arch, provider=provider.name if provider else None,
+                  docs=provider.docs if provider else SCRATCH_DOCS, ready=False)
+    if provider is None:
+        return dict(result, status='unsupported', issues=[
+            f'No Scratch VM provider for {system} ({arch}). Leave Scratch VM off or use a supported host.'])
+    try:
+        issues = provider.load().doctor(probe=probe)
+    except Exception as exc:
+        # Optional adapter failures must not break ordinary setup or inventory.
+        issues = [f'Check the {provider.name} installation ({type(exc).__name__}).']
+    status = 'not_ready' if issues else 'ready' if probe else 'unchecked'
+    return {**result, 'ready': status == 'ready', 'status': status, 'issues': issues}
+
+
 def scratch_setup_hint():
-    """Cheap guidance only. The driver checks actual readiness on request."""
-    if not scratch_supported():
-        return 'Requires a native Linux host with KVM.'
-    if not os.access('/dev/kvm', os.R_OK | os.W_OK):
-        return 'The host needs read and write access to /dev/kvm before a VM can start.'
-    if not scratch_cli():
-        return 'Before first use, install Microsandbox on the host with pipx install microsandbox==0.8.7.'
-    return ''
+    report = scratch_doctor(probe=False)
+    return ' '.join(report['issues'] + ['Run ai-sandbox-factory scratch doctor for setup.']) if report['issues'] else ''
 
 
 def scratch_driver():
-    """Load a trusted host adapter only on explicit VM operations."""
-    if not scratch_supported():
-        raise ValueError('Scratch VMs currently require native Linux with KVM.')
-    from .scratch_linux import Microsandbox
-    return Microsandbox()
+    provider = scratch_provider()
+    if provider is None:
+        raise ValueError(scratch_setup_hint())
+    try:
+        return provider.load()
+    except Exception as exc:
+        raise ValueError(f'Check the {provider.name} installation. See {provider.docs}') from exc
+
+
+def require_scratch():
+    report = scratch_doctor()
+    if not report['ready']:
+        raise ValueError(' '.join([*report['issues'], 'Run ai-sandbox-factory scratch doctor.', report['docs']]))
 
 
 def gpu_inventory():

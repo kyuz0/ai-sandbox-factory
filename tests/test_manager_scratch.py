@@ -14,6 +14,8 @@ class ManagerScratch(TestCase):
         self.name = 'manager-vm-' + secrets.token_hex(6)
         self.state = self.state.rename(self.root / self.name)
         self.config['name'] = self.name
+        self.config['scratch_vm'] = scratch.normalize({})
+        self.enterContext(patch('ai_sandbox_factory.host_platform.require_scratch'))
         self.values['name'] = 'new-vm-' + secrets.token_hex(6)
         (self.state / 'config.json').write_text(json.dumps(self.config))
         self.enterContext(patch.object(manager_lifecycle, 'containers', return_value=[]))

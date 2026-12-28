@@ -459,7 +459,8 @@ def _prepare(config, state, workspace, image):
     if config.get('primary_agent') == 'opencode':
         # The native websearch picker belongs to OpenCode, not Pi Web Search.
         capabilities = [key for key in capabilities if key != contract.SEARCH]
-    if not host_platform.scratch_supported():
+    from . import scratch_policy
+    if not scratch_policy.enabled(config) or not host_platform.scratch_supported():
         capabilities = [key for key in capabilities if key not in contract.SCRATCH]
     value = enrollment(config, state)
     if value is None:

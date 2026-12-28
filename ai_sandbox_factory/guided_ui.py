@@ -239,12 +239,13 @@ class GuidedSetup(Vertical):
                                [(NATIVE_APPROVAL_LABELS[self.agent], 'automatic'), ('Ask for approval', 'manual')])
                     yield Select(choices, value='automatic', allow_blank=False, id='guided-approval')
             vm = simple_setup.scratch_choices()
-            with WrappingCollapsible(title='Scratch VM · Ask each time', id='guided-vm'):
+            with WrappingCollapsible(title='Scratch VM · Off', id='guided-vm'):
                 yield Static('Root access inside a Linux VM with Docker and Compose. Starts only on request. '
                              'Project files stay separate.',
                              classes='setting-help')
                 if vm['hint']:
                     yield Static(vm['hint'], classes='setting-help')
+                yield Checkbox('Enable Scratch VM', id='guided-vm-enabled')
                 yield Checkbox('Allow create, start and stop without asking', id='guided-vm-auto')
                 yield Static('', id='guided-vm-help', classes='setting-help')
                 yield Checkbox('Allow public websites under sandbox rules', id='guided-vm-web')
@@ -307,7 +308,13 @@ class GuidedSetup(Vertical):
         custom = bool(vm['allow']) and vm['allow'] != simple_setup.VM_ACTIONS
         auto = self.query_one('#guided-vm-auto', Checkbox)
         web = self.query_one('#guided-vm-web', Checkbox)
-        auto.display = not custom
+        enable = self.query_one('#guided-vm-enabled', Checkbox)
+        with enable.prevent(Checkbox.Changed):
+            enable.value = vm['enabled']
+        auto.display = vm['enabled'] and not custom
+        web.display = vm['enabled']
+        for selector in ('#guided-vm-help', '#guided-vm-limits'):
+            self.query_one(selector).display = vm['enabled']
         with auto.prevent(Checkbox.Changed), web.prevent(Checkbox.Changed):
             auto.value = bool(vm['allow'])
             web.value = vm['internet']
@@ -318,19 +325,20 @@ class GuidedSetup(Vertical):
                 help_text += ' The agent can erase VM files without asking.'
         self.query_one('#guided-vm-help', Static).update(help_text)
         limits = dimensions(vm) + ' · ' + (workspace_access(vm) if vm['ports'] else 'SSH from sandbox')
-        if vm['auto_network']:
+        if vm['enabled'] and vm['auto_network']:
             limits += ' · Agent can change connections within limits'
         self.query_one('#guided-vm-limits', Static).update(limits + '. Edit limits and connections in Expert.')
         self.vm_title(vm)
 
     def vm_title(self, vm):
         label = 'Scratch VM · ' + simple_setup.scratch_label(vm)
-        if not vm['internet']:
+        if vm['enabled'] and not vm['internet']:
             label += ' · Web off'
-        if vm['auto_network']:
+        if vm['enabled'] and vm['auto_network']:
             label += ' · Auto network'
         self.query_one('#guided-vm', WrappingCollapsible).title = label
 
+    @on(Checkbox.Changed, '#guided-vm-enabled')
     @on(Checkbox.Changed, '#guided-vm-auto')
     @on(Checkbox.Changed, '#guided-vm-web')
     def vm_changed(self, event):
@@ -341,12 +349,13 @@ class GuidedSetup(Vertical):
     def sync_vm(self):
         fields = self.screen.query_one(ScratchFields)
         auto = self.query_one('#guided-vm-auto', Checkbox)
-        vm = dict(fields.policy, internet=self.query_one('#guided-vm-web', Checkbox).value)
+        vm = dict(fields.policy, enabled=self.query_one('#guided-vm-enabled', Checkbox).value,
+                  internet=self.query_one('#guided-vm-web', Checkbox).value)
         if not vm['allow'] or vm['allow'] == simple_setup.VM_ACTIONS:
             vm['allow'] = list(simple_setup.VM_ACTIONS) if auto.value else []
         if vm != fields.policy:
             fields.update_policy(vm)
-            self.vm_title(vm)
+            self.read_vm()
 
     def read_expert(self):
         """Project the current fields. Keep custom Expert grants intact."""

@@ -83,3 +83,35 @@ with tempfile.TemporaryDirectory() as folder:
     settings.write_text(json.dumps(policy))
     assert plugin.check_web('web_search')['action'] == 'block'
     assert not backend.search('disabled')['success'] and not calls
+
+
+def search_allowance():
+    from concurrent.futures import ThreadPoolExecutor
+    from agent.tool_guardrails import ToolCallGuardrailConfig, ToolCallGuardrailController
+
+    config = ToolCallGuardrailConfig.from_mapping(load_config().get('tool_loop_guardrails', {}))
+    assert config.loop_caps.max_web_searches == ToolCallGuardrailConfig.from_mapping({}).loop_caps.max_web_searches
+    controllers = {}
+    for saved in (0, 6, 10, 12):
+        selected = ToolCallGuardrailConfig.from_mapping({'loop_caps': {'max_web_searches': saved}})
+        assert selected.loop_caps.max_web_searches == saved
+        controllers[saved] = ToolCallGuardrailController(selected)
+
+    def attempt(item):
+        saved, number = item
+        return controllers[saved].before_call('web_search', {'query': f'synthetic route {number}'})
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        for turn in range(2):
+            decisions = list(pool.map(attempt, [(cap, n) for n in range(12) for cap in (6, 10)]))
+            for i, cap in enumerate((6, 10)):
+                batch = decisions[i::2]
+                assert sum(d.allows_execution for d in batch) == cap
+                assert sum(d.action == 'steer' and d.code == 'loop_web_search_cap' for d in batch) == 12 - cap
+                assert controllers[cap].halt_decision is None
+                controllers[cap].reset_for_turn()
+                assert controllers[cap]._turn_web_search_count == 0
+    print('Native Hermes default', config.loop_caps.max_web_searches, 'and independent six/ten limits passed.')
+
+
+search_allowance()

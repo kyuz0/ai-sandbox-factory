@@ -14,6 +14,8 @@ from .scratch_policy import ACTIONS, normalize, policy, summary
 class Driver(Protocol):
     """Trusted host boundary. Only Factory chooses the image, paths and generation."""
 
+    def capacity(self): ...
+    def doctor(self, *, probe): ...
     def inspect(self, state, generation): ...
     def prepare(self, state, config, generation, size): ...
     def boot(self, state, config, generation, size, network, *, fresh): ...
@@ -53,7 +55,7 @@ def present(state):
 
 def mounts(config, state):
     """Prepare a stable SSH-only endpoint. Creating a workspace never boots a VM."""
-    if not host_platform.scratch_supported():
+    if not rules.enabled(config) or not host_platform.scratch_supported():
         return []
     client = manager_store.private_directory(state / 'scratch-client')
     include = state / 'scratch-ssh.conf'
@@ -64,6 +66,8 @@ def mounts(config, state):
 
 
 def started(config, state):
+    if not rules.enabled(config) and not present(state):
+        return
     from . import scratch_dispatch
     reconnect(config, state)
     if (state / 'settings-requests/enrollment.json').is_file():
@@ -115,7 +119,7 @@ def status(state):
     p = policy(config)
     result = dict(state='absent', ready=False, ssh='scratch', policy=p, size=record.get('size', rules.shape(p)),
                   revision=_version(state, record, config), error='', dispatcher=False, **_paths(record, p))
-    if p['allow'] or p['auto_network']:
+    if p['enabled'] and (p['allow'] or p['auto_network']):
         from . import scratch_dispatch
         result['dispatcher'] = scratch_dispatch.running(config, state)
     if record.get('generation'):
@@ -161,6 +165,8 @@ def validate_change(state, value):
     record = _slot(Path(state))
     if record.get('pending'):
         raise ValueError('Resolve the interrupted scratch VM operation first.')
+    if record.get('generation') and not p['enabled']:
+        raise ValueError('Delete the scratch VM in VM status and actions before turning it off. Its disk was kept.')
     if record.get('generation') and rules.shape(p) != record['size']:
         raise ValueError('Change an existing VM’s size with a reviewed scratch resize after stopping it.')
     return p
@@ -178,16 +184,22 @@ def plan(state, action, *, revision=None, **params):
                'configure': ('running', 'stopped', 'absent'), 'recover': ('uncertain',)}
     if action not in allowed or current['state'] not in allowed[action]:
         raise ValueError(f"Cannot {action} a scratch VM in state {current['state']}. Check status first.")
-    automatic = action in p['allow']
+    if action in ('create', 'start', 'reset', 'resize'):
+        host_platform.require_scratch()
+    if not p['enabled'] and action != 'configure' and current['state'] == 'absent':
+        raise ValueError('Enable Scratch VM in Settings → Resources & environment and save before requesting a VM.')
+    automatic = p['enabled'] and action in p['allow']
     lines = [action.capitalize() + ' scratch VM for ' + state.name]
     if action == 'configure':
         if set(params) != {'policy'}:
             raise ValueError('Provide only a scratch VM policy.')
         params = dict(policy=validate_change(state, params['policy']))
+        if params['policy']['enabled'] != p['enabled']:
+            lines.append('Replaces the main sandbox to change its SSH link. Active tasks will be interrupted.')
         lines.extend(summary(params['policy']))
     elif action == 'network':
         params = _network(params, p, current)
-        automatic = p['auto_network']
+        automatic = p['enabled'] and p['auto_network']
         lines.append(rules.connectivity(params))
     elif action == 'resize':
         params = _new_size(state, params, current['size'])
@@ -395,7 +407,12 @@ def execute(state, reviewed, *, delegated=False):
     action = canonical['action']
     config = _config(state)
     if action == 'configure':
-        save_policy(state, config, canonical['params']['policy'])
+        from . import sandbox
+        selected = canonical['params']['policy']
+        if selected['enabled'] != rules.enabled(config):
+            sandbox.apply_settings(config, state, {'scratch_vm': selected})
+        else:
+            save_policy(state, config, selected)
     else:
         record = _slot(state)
         record.pop('error', None)

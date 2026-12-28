@@ -2107,7 +2107,8 @@ def apply_settings(config, state, changes, *, apply_gate=None, revision=None):
     allowed = EDITABLE_SETTINGS | {'expected_library_skills', 'expected_extra_folders', 'expected_model_providers'}
     if not isinstance(changes, dict) or set(changes) - allowed:
         raise ValueError('Unknown editable sandbox setting')
-    if set(changes) == {'scratch_vm'}:
+    if (set(changes) == {'scratch_vm'} and
+            scratch.rules.enabled(config) == scratch.normalize(changes['scratch_vm'])['enabled']):
         if updating.begin_apply(apply_gate):
             scratch.save_policy(state, config, changes['scratch_vm'])
         return
@@ -2217,7 +2218,7 @@ def _apply_replacement_settings(config, state, changes, apply_gate):
                 and text == (state / 'allowlist.txt').read_text()
                 and {key: value for key, value in config.items() if key != 'gpus'}
                 == {key: value for key, value in updated.items() if key != 'gpus'})
-    if set(changes) == {'gpus'} or gpu_only:
+    if set(changes) in ({'gpus'}, {'scratch_vm'}) or gpu_only:
         profile_replacement.apply(config, updated, state, text=text, workspace_only=True)
     else:
         profile_replacement.apply(config, updated, state, text=text)

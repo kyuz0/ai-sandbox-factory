@@ -12,7 +12,8 @@ def draft(value):
     """Keep unfinished number fields editable, accepting only public policy keys."""
     numbers = scratch_policy.SIZE
     if (not isinstance(value, dict)
-            or value.keys() != {'allow', *numbers, 'internet', 'ports', 'auto_network'}
+            or value.keys() - {'enabled'} != {'allow', *numbers, 'internet', 'ports', 'auto_network'}
+            or type(value.get('enabled', True)) is not bool
             or any(type(value[key]) is not bool for key in ('internet', 'auto_network'))
             or not isinstance(value['allow'], list)
             or any(action not in scratch_policy.ACTIONS for action in value['allow'])

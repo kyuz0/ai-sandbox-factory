@@ -125,7 +125,8 @@ class GuidedUI(unittest.TestCase):
             await self.pilot.press('enter')
             await self.pilot.pause()
             self.assertFalse(vm.collapsed)
-            for key, initial in [('auto', False), ('web', True)]:
+            self.assertEqual(vm.title, 'Scratch VM · Off')
+            for key, initial in [('enabled', False), ('auto', False), ('web', True)]:
                 box = self.widget('#guided-vm-' + key, Checkbox)
                 self.assertEqual(box.value, initial)
                 box.focus()

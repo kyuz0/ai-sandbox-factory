@@ -1,7 +1,10 @@
 """Host-only CLI for the same scratch actions as the managers."""
+from contextlib import contextmanager, redirect_stdout
 import json
+import os
 from pathlib import Path
 import secrets
+import sys
 import time
 
 from . import manager_store, scratch
@@ -15,13 +18,16 @@ def _allow(value):
 def creation_policy(args, saved=None):
     value = json.loads(args.scratch_vm) if getattr(args, 'scratch_vm', None) else saved or {}
     if getattr(args, 'scratch_lifecycle', None):
-        value = {**scratch.normalize(value), 'allow': _allow(args.scratch_lifecycle)}
+        value = {**scratch.normalize(value), 'enabled': True, 'allow': _allow(args.scratch_lifecycle)}
     return scratch.normalize(value)
 
 
 def register(sub):
     actions = sub.add_parser('scratch', help='Manage the sandbox’s private scratch VM').add_subparsers(
         required=True, dest='action')
+    doctor = actions.add_parser('doctor', help='Check the host Scratch VM provider without installing anything')
+    doctor.add_argument('--json', action='store_true')
+    doctor.set_defaults(cli_handler=run)
     for action in ('status', 'configure', 'apply', 'resize', 'network', 'recover', *scratch.ACTIONS):
         p = actions.add_parser(action)
         p.set_defaults(cli_handler=run)
@@ -33,6 +39,7 @@ def register(sub):
             continue
         p.add_argument('--preview', action='store_true', help='Save the exact operation for review')
         if action == 'configure':
+            p.add_argument('--enabled', choices=('on', 'off'), help='Enable or disable the private VM link')
             p.add_argument('--allow', help='all, none, or comma-separated lifecycle actions')
             p.add_argument('--network-requests', choices=('within-limits', 'ask'))
         if action in ('configure', 'resize'):
@@ -56,6 +63,7 @@ def _params(args, state):
             raise ValueError('Use --service workspace:PORT.')
         fields['ports'] = [int(s[10:]) for s in args.service]
     if args.action == 'configure':
+        fields['enabled'] = args.enabled != 'off'
         if args.allow is not None:
             fields['allow'] = _allow(args.allow)
         if args.network_requests:
@@ -64,7 +72,32 @@ def _params(args, state):
     return fields
 
 
+@contextmanager
+def _progress():
+    """Keep engine subprocess output and Python progress off the JSON stream."""
+    sys.stdout.flush()
+    saved = os.dup(1)
+    try:
+        os.dup2(2, 1)
+        with redirect_stdout(sys.stderr):
+            yield
+    finally:
+        os.dup2(saved, 1)
+        os.close(saved)
+
+
 def run(args):
+    if args.action == 'doctor':
+        from . import host_platform
+        report = host_platform.scratch_doctor()
+        heading = report['provider'] or 'Scratch VM'
+        status = report['status'].replace('_', ' ')
+        message = '\n'.join([f"{heading} on {report['system']} ({report['architecture']}): {status}",
+                             *report['issues'], report['docs']])
+        emit(args, report if args.json else message)
+        if not report['ready']:
+            raise SystemExit(1)
+        return
     from .cli_management import service
     state = Path(service(args).state) / args.name
     if args.action == 'status':
@@ -83,4 +116,6 @@ def run(args):
             manager_store.atomic_json(path, dict(id=token, plan=reviewed, expires=time.time() + 900))
             return emit(args, dict(review=token, summary=reviewed['summary'],
                                    next=f'ai-sandbox-factory scratch apply {args.name} --review {token}'))
-    emit(args, scratch.apply(state, reviewed))
+    with _progress():
+        result = scratch.apply(state, reviewed)
+    emit(args, result)

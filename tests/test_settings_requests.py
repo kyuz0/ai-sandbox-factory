@@ -424,6 +424,7 @@ class HostRequests(unittest.TestCase):
         write_json(self.state / 'config.json', self.config)
 
     def scratch_fixture(self, **policy):
+        self.enterContext(patch.object(host_platform, 'require_scratch'))
         self.save_config(scratch_vm=policy)
         value = request_access.enrollment(self.config, self.state)
         value.update(committed=True, capabilities=list(contract.INTENTS), scratch_epoch=secrets.token_hex(16))
