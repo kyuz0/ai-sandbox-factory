@@ -1,31 +1,31 @@
 {
   "images": {
-    "0264ffc9a8115f337fae517b71bd619db66b15428f559fde7c5bd565ec4123f6": {
-      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-advisor@sha256:bba3d756764be0e2570a563ae920025de3bb9e411812a9722263b72c5e022e8d"
+    "2844253345261276127d1c26c9e12c92f2cbe2565fd3211eda0dcde2268717a1": {
+      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-native-common@sha256:7a15afccb68f30ff2dd4516e108776c07d9ec29d997db2efe74e126257e736ad"
     },
-    "1f5290aa3e74f4ef7874187978a9f73e8e30be91e281d06079b76556af46c047": {
-      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-controller-codex@sha256:f586723b88b1541e32d30199386aca1d1a9276c1a34876543d1c174bc90b513f"
+    "2cea3a9bcc63f051dfca5e625d8748bf4a9b1e240332964fe118c7c9d87a15da": {
+      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-controller-claude@sha256:af2a7ac7d04c37dedcedf0f1602eb01eec7b34e5774b9d88bae1a1a4cd150f63"
+    },
+    "498fae4fb84d8c61f29b8b5d7c0b2d1f64da3a3d2753dd6a90741f332a3919d6": {
+      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-inference@sha256:4ec16b92b3f4670db253c51b6125aa9202daec73afba6d91a4ba34ce88cc62d8"
     },
     "4a2184cbffbeeb19060e06c82fb04c70bb0952a1fdc9841a2faea750e4874cfa": {
       "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-ssh@sha256:804ec40994ef81ade78091126918bf3c52f3996ec669702f265f96616f2445d8"
     },
-    "6a8758f0a89ca5cc749dd269c34ae94db1660b97a3cb7fdd6b3c77d9f520de61": {
-      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-controller-claude@sha256:e20f78d9b3b052bc153b17d43d1b46c2fa00ce0fab6a95f4925b5ff7259670e2"
+    "4f0cacf26b6571d79146d86860b3d0bc1d832444cf55b6ecc9655daec829ce6d": {
+      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-advisor@sha256:a7904a0eac3584151a77eae3f0234291bb7854dfcccb478ec94ad83ee4a2b19a"
     },
-    "6dc92214b5a8e72a83a47d0b9334b391f07fc226f213235d82d29c7350c70767": {
-      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-pi-stock@sha256:68c57f2ab455784bd4b0f7065431a9703a3bbcd4a4e79c57585304a730a49aff"
+    "7ff119d49ca98230781398a396b823ebd3d01efcf54c989c79a5c6f1a63040fd": {
+      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-pi-stock@sha256:0716a02675052dbcac067944cbfc64ade4ea9c85f93ed9e5c2ece926943a8d8b"
     },
-    "7fdc9027186e013133a47c8a499798277cdf05cd314764e19322435cea4cb1f4": {
-      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-controller-agy@sha256:98993eaaa348a8f7e93699facebbde08cab4c96dfc172842e5f209ac683d8370"
+    "8476136234bb00fd23f021c3ee4f248f7676203b0dbbf33f8f7f7b777d8a3b37": {
+      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-controller-agy@sha256:927df705f45fa37a615ef852a05141b1293d885a854f6d1ed30e71ad96e79a66"
     },
     "8478f10a9b98da13845f29a6b4f0b43e19a8dccc780d3b94d72fe5c2918a5143": {
       "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-aws@sha256:fcd3a7bfbd37adc9aca568441f4ce9a2355ad6ab03ffad3c9628b1edbd82eaf0"
     },
-    "85a2b74fa2f05b9a7ae5f91108a599859c3b83f8fd10459bd87de199bc2c4a7c": {
-      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-inference@sha256:5020054fa74e731b4a61d924d4316d01f3a710de2571895604ea038e6f2620bf"
-    },
-    "8ae6981bfe47b77d0e8b613b642deb4e5460b18fff9669d84404448e888e880d": {
-      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-pi-common@sha256:a0e52388f2bed263a74dbef24f9ca5b99999d3a028c2cde43105e6b349a933af"
+    "988a95ab074df3a5e06ead93179f9e8ffbcb82cb1a43a17dc280be73b4b58ef8": {
+      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-controller-codex@sha256:687ddeee57736ef4437fd075f902ac65fc7b4ebe93d1877360df630086d0802b"
     },
     "ab5dad8a173cfde0cd0d36b3d4be8563cddcc6dc8e5a04fcd683cf7e6d8edac3": {
       "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-gateway@sha256:37543892268b2716b0d1157a5ee1d52de3b391630b9746a2490e54fd1c6e5ee7"
@@ -33,8 +33,8 @@
     "ada3228f203badee4b255b20f6c722842aaf0dd68cc53a90b804620896fc9b07": {
       "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-connector@sha256:9afbb31500f5f07808502bc05c30d2ea9f0f575c64cde45421408599fde712a3"
     },
-    "dbd12eec17d7454d188f3a0c3a69bc9a9b7e6171e83a3957c5cfcea1dd818534": {
-      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-native-common@sha256:3678f20c18c1a0af9187079e48be0f0ffa49b4a3455d1fcce7624d2c9129c8a7"
+    "b93221bf13713e21af83d13cf68748205bf09ea003afca409663c9d1b29afdec": {
+      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-pi-common@sha256:c755f703215ed6ed3bd078204f8a9bf9d43231ab584f8348c8c11f8b6261564f"
     }
   },
   "version": 1
