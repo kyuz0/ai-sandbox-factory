@@ -5,24 +5,29 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
-import time
 
 RELAY = Path('/run/factory-scratch/ssh.sock')
 
 
-def serve(listener, target, started):
+def relay_current(started):
     # A stopped, reset or replaced VM must invalidate old browser tabs.
-    deadline = time.monotonic() + 1800
+    try:
+        return RELAY.stat().st_ctime_ns == started
+    except FileNotFoundError:
+        return False
+
+
+def serve(listener, target, started):
     clients = set()
     listener.settimeout(1)
-    while time.monotonic() < deadline and RELAY.stat().st_ctime_ns == started:
+    while relay_current(started):
         clients = {child for child in clients if child.poll() is None}
         try:
             stream, _ = listener.accept()
         except TimeoutError:
             continue
         with stream:
-            if RELAY.stat().st_ctime_ns != started:
+            if not relay_current(started):
                 return
             if len(clients) < 24:
                 clients.add(subprocess.Popen(['ssh', '-T', '-W', f'127.0.0.1:{target}', 'scratch'],

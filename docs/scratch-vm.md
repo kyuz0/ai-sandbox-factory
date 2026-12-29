@@ -59,8 +59,10 @@ and cannot reach the sandbox’s loopback address.
 To preview a site from the sandbox,
 run `/run/factory-scratch/preview 8080` in the **main sandbox terminal**.
 Use the HTTP port where the app listens inside the VM. Open the returned
-address in the sandbox browser. The preview lasts up to 30 minutes and stays
-on the sandbox’s loopback interface. No workspace port or internet grant is
+address in the sandbox browser. The preview stays on the sandbox’s loopback
+interface and has no time limit. Stopping, resetting or deleting the VM closes
+the preview. After a restart, run the command again and open the new address.
+No workspace port or internet grant is
 needed. For Compose, publish the web service to the VM’s loopback interface
 (for example `127.0.0.1:8080:80`) and keep the database internal.
 

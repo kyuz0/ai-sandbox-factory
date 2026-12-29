@@ -2924,6 +2924,14 @@ podman run --rm --network none --security-opt label=disable --entrypoint node \
   FACTORY_IMAGE /opt/betterwright/local-check.mjs
 ```
 
+For browser lifetime changes, append `--check-idle` to leave a page untouched
+for 32 minutes and verify its unsaved state. Also use a fresh FrostPi sandbox
+with Developer sites and Scratch VM enabled. Ask Pi to run a Docker website
+in the VM and show it. Open the link in the reply, close the viewer tab and
+leave the chat idle for 32 minutes. Open the same link in a fresh browser
+context, reload the site and interact with it. Verify that stopping the VM
+closes the preview and that stopping the sandbox closes the viewer.
+
 The dependency's `browser-network.test.mjs` checks HTTP routing, CONNECT tunnels,
 exact loopback addresses and socket cleanup. `reviewer-scheduler.test.ts` and
 `conversation.test.ts` cover concurrent review bursts, queue cancellation, hung

@@ -6,10 +6,39 @@ from pathlib import Path
 import secrets
 import tempfile
 import unittest
-from unittest.mock import create_autospec, patch
+from unittest.mock import MagicMock, create_autospec, patch
 
 from ai_sandbox_factory import (host_platform, manager_store, scratch, scratch_bridge, scratch_dispatch,
-                                sandbox, scratch_policy as rules)
+                                sandbox, scratch_policy as rules, scratch_preview)
+
+
+class Preview(unittest.TestCase):
+    def test_idle_listener_survives_until_relay_removal_or_replacement(self):
+        for removed in (True, False):
+            with self.subTest(removed=removed), patch.object(scratch_preview, 'RELAY') as relay, \
+                    patch('time.monotonic', return_value=0) as clock, \
+                    patch.object(scratch_preview.subprocess, 'Popen') as ssh:
+                listener, stream = MagicMock(), MagicMock()
+                relay.stat.return_value.st_ctime_ns = 1
+
+                def accept():
+                    if listener.accept.call_count == 1:
+                        clock.return_value += 86400
+                        raise TimeoutError
+                    if listener.accept.call_count == 2:
+                        return stream, None
+                    self.assertEqual(listener.accept.call_count, 3)
+                    if removed:
+                        relay.stat.side_effect = FileNotFoundError
+                    else:
+                        relay.stat.return_value.st_ctime_ns = 2
+                    return stream, None
+
+                listener.accept.side_effect = accept
+                scratch_preview.serve(listener, 8080, 1)
+                self.assertEqual(listener.accept.call_count, 3)
+                ssh.assert_called_once_with(['ssh', '-T', '-W', '127.0.0.1:8080', 'scratch'],
+                                            stdin=stream, stdout=stream)
 
 
 class Relay(unittest.IsolatedAsyncioTestCase):

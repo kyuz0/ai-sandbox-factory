@@ -833,8 +833,8 @@ for Pi, or **Enable the browser** under **Browser** for the other agents. Add
 saved choices.
 Ask the agent to show its browser. Open the link shared in chat to access the live browser
 window, including the tab bar and popup windows. Type, click, navigate and switch tabs
-normally. When you have finished, tell the agent to continue; it keeps the same
-browser state.
+normally. Pausing the conversation leaves your tabs open. When you have
+finished, tell the agent to continue in the same browser session.
 
 Use **Observe** to stop sending mouse and keyboard input, **Paste text** or
 **Copy text** for explicit clipboard transfers, and **Reconnect** after a dropped
