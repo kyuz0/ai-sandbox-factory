@@ -214,6 +214,28 @@ class ScratchTerminal(unittest.TestCase):
             await self.press(pilot, '#settings-discard')
             self.assertFalse(screen.model.forms())
 
+    async def test_dashboard_scratch_list_filter_and_manage(self):
+        policy = scratch.normalize({})
+        status = dict(state='running', revision='one', policy=policy, error='', ready=True, dispatcher=False,
+                      internet=True, ports=[], size=policy)
+        with patch.object(scratch, 'status', return_value=status), patch.object(
+                scratch, 'inventory', return_value=[dict(name=self.name, **status)]):
+            async with self.app.run_test(size=(80, 24)) as pilot:
+                await pilot.pause()
+                await self.press(pilot, '#scratch-list')
+                await wait_for(pilot, lambda: bool(self.app.screen.query('#vm-filter')))
+                search = self.app.screen.query_one('#vm-filter', Input)
+                button = self.app.screen.query_one('#vm-manage')
+                await wait_for(pilot, lambda: not button.disabled)
+                search.value = 'unrelated'
+                await wait_for(pilot, lambda: button.disabled)
+                search.value = self.name
+                await wait_for(pilot, lambda: not button.disabled)
+                await self.press(pilot, '#vm-manage')
+                await wait_for(pilot, lambda: isinstance(self.app.screen, ScratchManager)
+                               and bool(self.app.screen.query('#scratch-ssh')))
+                self.assertEqual(self.app.screen.sandbox_name, self.name)
+
     async def test_actions_review_destructive_choice_and_stale_status(self):
         self.assertNotIn('scratch-vm', dict(MoreActions(self.record).actions).values())
         self.record['config']['scratch_vm'] = policy = scratch.normalize({})

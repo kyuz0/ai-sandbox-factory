@@ -365,6 +365,8 @@ class GuidedSetup(Vertical):
         self.extra_hosts = any(host != 'local-model.internal'
                                for host, _ in sandbox.parse_rules(self.screen.query_one('#allowlist', TextArea).text))
         preset = next((p['id'] for p in simple_setup.presets() if set(p['groups']) == set(grouped)), 'custom')
+        self.previous_sites = preset.endswith('-previous')
+        preset = preset.removesuffix('-previous')
         self.custom_sites = preset == 'custom' or (self.extra_hosts and preset == 'model')
         self.unrestricted = self.select('network').value == 'unrestricted'
         for key in ('news', 'developer'):
@@ -593,7 +595,8 @@ class GuidedSetup(Vertical):
         news = self.query_one('#guided-news', Checkbox).value
         developer = self.query_one('#guided-developer', Checkbox).value
         if developer:
-            return 'both' if news else 'developer'
+            key = 'both' if news else 'developer'
+            return key + '-previous' if self.previous_sites else key
         return 'news' if news else 'model'
 
     def set_unrestricted(self, unrestricted):
@@ -604,11 +607,13 @@ class GuidedSetup(Vertical):
     @on(Checkbox.Changed, '#guided-developer')
     def access_changed(self):
         preset = 'unrestricted' if self.unrestricted else self.site_preset
+        if preset in ('news', 'model'):
+            self.previous_sites = False
         restricted = preset == 'model'
         self.query_one('#guided-groups').display = not (self.custom_sites or self.unrestricted)
         self.query_one('#guided-unrestricted', Button).label = (
             'Restore restrictions' if self.unrestricted else 'Allow unrestricted access…')
-        self.query_one('#guided-sites').display = preset in ('news', 'developer', 'both')
+        self.query_one('#guided-sites').display = preset.removesuffix('-previous') in ('news', 'developer', 'both')
         if self.query('#guided-search'):
             search = self.query_one('#guided-search', Checkbox)
             search.disabled = restricted
@@ -620,7 +625,9 @@ class GuidedSetup(Vertical):
         hint = {
             'model': 'No website groups. Required model and sign-in services remain available.',
             'news': 'News and press, reference and science. Allowed sites can receive uploads.',
-            'developer': 'GitHub, Python, npm, Rust, Read the Docs. These sites can receive uploads.',
+            'developer': 'Docker Hub, GitHub, Python, npm, Rust and Read the Docs. Sites can receive uploads.',
+            'developer-previous': 'Developer sites without Docker Hub. Sites can receive uploads.',
+            'both-previous': 'Both groups without Docker Hub. Sites can receive uploads.',
             'both': 'Both groups are allowed. Sites in either group can receive uploads.',
             'custom': 'Custom sites set in Expert. Allowed sites can receive uploads.',
             'unrestricted': 'Unrestricted · Any reachable website or local service can receive data.',

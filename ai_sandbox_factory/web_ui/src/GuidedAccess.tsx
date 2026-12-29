@@ -313,7 +313,9 @@ export function GuidedAccess({
 		: "Sign-in and agent services only";
 	const descriptions: Record<string, string> = {
 		news: "Read news, reference and science sites on the allowed lists.",
-		developer: "Access GitHub, Python, npm, Rust and Read the Docs.",
+		developer: selected?.id.endsWith("-previous")
+			? "Saved list without Docker Hub. Clear and reselect to include it."
+			: "Access Docker Hub, GitHub, Python, npm, Rust and Read the Docs.",
 	};
 	function restrict(groups?: string[]) {
 		setConfirm(false);

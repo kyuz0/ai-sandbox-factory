@@ -214,8 +214,8 @@ export function LifecycleView({
 			{review && deleting ? (
 				<section id="delete-summary" className="delete-summary">
 					<h2>What will be permanently deleted</h2>
-					{review.summary.map((line) => (
-						<p key={line}>{line}</p>
+					{review.summary.map((line, index) => (
+						<p key={line}>{index === 0 ? line : <strong>{line}</strong>}</p>
 					))}
 					<h2>What is kept</h2>
 					<p>{review.kept.join(" ")}</p>

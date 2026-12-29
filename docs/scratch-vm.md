@@ -35,6 +35,33 @@ Engine, BuildKit, Compose and curl. Keep your normal host engine. The VM uses
 its own Docker socket. Use a fresh Factory sandbox or update the main agent sandbox
 to install the private SSH link and request helper.
 
+## Find a VM and open a shell
+
+Open **Scratch VMs** in the web or terminal manager. Filter by parent sandbox
+and choose **Manage** to check settings, start or stop a VM, or review changes.
+For a running VM, choose **SSH shell** in the terminal manager or **Copy SSH
+command** in the web manager and run it in a terminal on the Factory host.
+
+```sh
+ai-sandbox-factory scratch list
+ai-sandbox-factory scratch ssh dev
+```
+
+## Preview a website
+
+In FrostPi, ask the agent to show the site and open the live viewer link.
+In Hermes Webapp, ask for a screenshot in the preview pane. Its browser
+tools can interact with the live app, but the pane runs on your computer
+and cannot reach the sandbox’s loopback address.
+
+To preview a site from the sandbox,
+run `/run/factory-scratch/preview 8080` in the **main sandbox terminal**.
+Use the HTTP port where the app listens inside the VM. Open the returned
+address in the sandbox browser. The preview lasts up to 30 minutes and stays
+on the sandbox’s loopback interface. No workspace port or internet grant is
+needed. For Compose, publish the web service to the VM’s loopback interface
+(for example `127.0.0.1:8080:80`) and keep the database internal.
+
 ## Simple setup
 
 Expand **Access → Scratch VM** and turn on **Enable Scratch VM**.
@@ -68,16 +95,18 @@ The VM has no mount of the project, host home or credentials. Microsandbox provi
 | Reset | Replace the guest with a fresh one. **Erases the old disk.** |
 | Delete | **Erase the guest and its disk.** Keep the sandbox and its permissions. |
 
-Deleting the parent sandbox also deletes its VM. A copy or export excludes the VM, credentials and delegated permissions. Close active SSH sessions before stopping or replacing a guest. Root access allows the agent to change or remove files inside the guest even if Reset and Delete require review.
+Deleting the parent sandbox also deletes its VM. A copy or export excludes the VM, credentials and delegated permissions. Stopping, resetting or deleting the VM automatically closes its SSH sessions and site previews. Root access allows the agent to change or remove files inside the guest even if Reset and Delete require review.
 
-**VM limits** apply to every creation. The suggested size is 2 vCPUs, 2 GiB RAM and 16 GiB disk, or 1 vCPU, 2 GiB RAM and 12 GiB disk on smaller hosts. Factory checks CPU, available memory and real free storage before starting. It reserves disk space on the host. Leave room for both disks during reset and growth. To change an existing size, stop the VM, then open **VM status and actions… → Resize VM**. Growth requires review. Disks cannot shrink.
+**VM limits** apply to every creation. The suggested size is 2 vCPUs, 2 GiB RAM and 16 GiB disk, or 1 vCPU, 2 GiB RAM and 12 GiB disk on smaller hosts. Factory checks CPU, available memory and free disk space before starting. Leave room for both disks during reset and growth.
+
+The agent can request a different size when the workload calls for it. Size changes always require owner review. Before creation, approval only saves the size. It allocates no disk. To resize an existing VM, stop it first and open **VM status and actions… → Resize VM**. An existing disk can grow but cannot shrink.
 
 ## Network
 
 **Network** sets the maximum. Use **Connections** on a VM to temporarily narrow access. Changes stay in effect across Stop, Reset and Delete. If you delegate network changes, the agent can request restoration within those limits. Adding another destination to the sandbox still needs a separate grant.
 
-- **Internet** allows public web traffic through the sandbox gateway rules. HTTP uses port 80 and HTTPS uses CONNECT on port 443. Even with an unrestricted parent, the guest has no direct internet, DNS, LAN or host-network route. Select **Off** to close the web path.
-- **Workspace ports** lets the guest reach selected TCP services on the main sandbox, for example `http://workspace:3000`. Leave empty for SSH only. Each port grants access to whichever process listens there. A permitted application or an SSH user can relay data. For an offline task, restrict the parent and its services too.
+- **Internet** uses the same gateway and website list as the sandbox. Select **Developer sites** for Docker Hub and npm. HTTP uses port 80 and HTTPS uses CONNECT on port 443. Even with an unrestricted parent, the guest has no direct internet, DNS, LAN or host-network route. Select **Off** to close the web path.
+- **Workspace ports** lets the guest reach selected TCP services on the main sandbox, for example `http://workspace:3000`. Leave empty for SSH only. Web apps and databases running together inside the VM need no workspace ports. Each port grants access to whichever process listens there. A permitted application or an SSH user can relay data. For an offline task, restrict the parent and its services too.
 - Use proxy-aware clients. For Docker pulls, allow the registry, authentication and any blob hosts used by the registry. Package indexes can redirect to a separate mirror. Check [network settings](web-access.md#network-access) before adding a host.
 
 ## CLI
@@ -104,4 +133,8 @@ If Factory reports an interrupted operation, check `scratch status` first. Use `
 
 ## Host adapters
 
-`scratch.Driver` defines the host operations. Register a trusted adapter in `host_platform.SCRATCH_PROVIDERS` with its system, architectures, driver and setup link. The adapter supplies a host capacity check, a passive setup hint and an explicit readiness probe. Factory selects it by host and loads it lazily. New platform adapters must enforce the same limits, private links, storage ownership, disconnection and recovery semantics. The CLI, managers and request receiver never select an executable, guest image or host path on an agent's behalf. macOS and Windows currently have no scratch driver.
+`scratch.Driver` defines the host operations. Factory loads the registered provider for the host system and architecture on demand. Only Linux with Microsandbox ships today. macOS, Windows and WSL have no bundled provider.
+
+Register a trusted adapter in `host_platform.SCRATCH_PROVIDERS` with its system, architectures, driver, setup link and guest description. The driver reports CPU and memory capacity, free space on the VM storage volume and public host addresses to exclude from guest web access. It supplies both passive setup hints and an explicit readiness probe.
+
+The adapter owns the disk, boot, recovery and private connections. It must provide the sandbox's `ssh scratch` and preview commands, enforce the same network rules and close connections on stop or removal. The Microsandbox relay is specific to that driver. Reuse the shared lifecycle and interface tests and verify the actual hypervisor, storage, SSH, preview and network isolation on each supported host.

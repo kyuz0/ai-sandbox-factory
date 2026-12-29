@@ -39,6 +39,34 @@ def publish(config, state):
     public.update(revision=_revision(enrollment, status['revision']), policy=scratch_policy.policy(config))
     if public.get('ready'):
         public['ssh'] = 'scratch'
+    from . import primary_workspace
+    selected = config.get('options', {})
+    guidance = []
+    if public['state'] == 'absent':
+        guidance.append('When asked, submit scratch_vm create with this revision. Use defaults for routine tasks. '
+                        'If size or access looks insufficient, explain why and ask for the change. '
+                        'For a different size, request scratch_size before creation and recheck status after owner approval.')
+    elif public['state'] in ('running', 'stopped'):
+        guidance.append('If resources are insufficient, explain the need and request scratch_size for the stopped VM '
+                        'with a fresh revision. Owner review required. Disk can only grow.')
+    guidance.append('Ports: VM access to workspace services only. Web inherits sandbox rules.')
+    agent = primary_workspace.agent(config)
+    if agent == 'pi' and selected.get('inner_sandbox', True):
+        guidance.append('SSH needs an approval mode.' if selected.get('approval') == 'off' else
+                        'Use bash_escalate directly for SSH, transfers and preview.')
+    provider = host_platform.scratch_provider()
+    guest = f' ({provider.guest})' if provider and provider.guest else ''
+    guidance.append(f'When ready use ssh scratch{guest}. Transfer files with scp -O.')
+    if agent == 'hermes' or selected.get('browser', True):
+        guidance.append('Show site: run /run/factory-scratch/preview PORT in workspace (VM HTTP port). No manual tunnels.')
+        if agent == 'hermes':
+            guidance.append('Sandbox-only URL for browser_exec. If available, use desktop_preview open on a '
+                            'screenshot file labeled snapshot, never the URL.')
+        elif agent == 'pi':
+            guidance.append('Use browser to open the URL and focus the app tab, then share live viewer link via browser_viewer.')
+        else:
+            guidance.append('Open URL with the Factory browser and share its live viewer link.')
+    public['guidance'] = ' '.join(guidance)
     request_access._write(path, public)
     return enrollment
 

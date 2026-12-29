@@ -1,4 +1,4 @@
-"""One private SSH stream per client and fixed scratch-to-workspace services.
+"""Microsandbox's private SSH streams and fixed scratch-to-workspace services.
 
 This process never accepts a machine name, user, command or target from a
 sandbox. Only the host has the separate control socket.
@@ -66,7 +66,20 @@ async def _stream(reader, writer, command, env, clients):
         clients.discard(task)
 
 
+async def _disconnect(listeners, clients):
+    # wait_closed() also waits for connected clients on Python 3.12+.
+    for listener in listeners:
+        listener.close()
+    active = tuple(clients)
+    for task in active:
+        task.cancel()
+    await asyncio.gather(*active, return_exceptions=True)
+    for listener in listeners:
+        await listener.wait_closed()
+
+
 async def serve(state, generation, workspace):
+    from . import sandbox
     from .scratch_linux import Machine
     vm = Machine(state, generation)
     config = json.loads((state / 'config.json').read_text())
@@ -82,36 +95,37 @@ async def serve(state, generation, workspace):
 
     async def close_services():
         approved_ports.clear()
-        for listener in listeners:
-            listener.close()
-            await listener.wait_closed()
+        await _disconnect(listeners, connections)
         listeners.clear()
-        for task in list(connections):
-            task.cancel()
-        await asyncio.gather(*connections, return_exceptions=True)
+
+    async def listen(path, target, port):
+        path.unlink(missing_ok=True)
+        cmd = [config['engine'], 'exec', '-i', target, 'socat', '-', f'TCP:127.0.0.1:{port}']
+        listeners.append(await asyncio.start_unix_server(
+            partial(_stream, command=cmd, env=None, clients=connections), str(path)))
 
     async def control(reader, writer):
         try:
             action, ports = json.loads(await asyncio.wait_for(reader.readline(), timeout=3))
             async with lock:
                 if action == 'stop':
-                    if sessions:
-                        raise ValueError('Close active scratch SSH sessions before stopping or replacing the VM.')
-                    ssh.close()
+                    await _disconnect([ssh], sessions)
                     await close_services()
                     stopping.set()
-                elif action == 'services':
+                elif action in ('services', 'services-web'):
                     await close_services()
+                    if action == 'services-web':
+                        gateway = sandbox.inspect(config, sandbox.names(config)[1])
+                        if not gateway or not gateway['State']['Running']:
+                            raise ValueError('Start the sandbox gateway before enabling VM web access.')
+                        await listen(vm.run / 'web/proxy.sock', gateway['Id'], scratch_policy.WEB_PORT)
                     for i, port in enumerate(scratch_policy.ports(ports)):
-                        path = vm.run / f'app{i}'
-                        path.unlink(missing_ok=True)
-                        command = [config['engine'], 'exec', '-i', workspace, 'socat', '-', f'TCP:127.0.0.1:{port}']
-                        listeners.append(await asyncio.start_unix_server(
-                            partial(_stream, command=command, env=None, clients=connections), str(path)))
+                        await listen(vm.run / f'app{i}', workspace, port)
                         approved_ports.append(port)
                 elif action != 'status':
                     raise ValueError('Unknown scratch connection operation.')
-                result = dict(workspace=workspace, sessions=len(sessions), ports=approved_ports)
+                result = dict(workspace=workspace, sessions=len(sessions), ports=approved_ports,
+                              internet=len(listeners) > len(approved_ports))
         except (OSError, ValueError, TimeoutError) as error:
             result = dict(error=str(error))
         writer.write(json.dumps(result).encode() + b'\n')

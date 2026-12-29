@@ -11,6 +11,7 @@ import tempfile
 import time
 
 from playwright.sync_api import Error as PlaywrightError, expect, sync_playwright
+from scratch_linux_live import active_ssh
 from manager_geometry import assert_review_actions, expand_creation_sections
 
 
@@ -177,7 +178,8 @@ def check(cli, output):
                 apply('Change VM connections')
                 restricted = status('running')
                 assert not restricted['internet'] and restricted['ports'] == [3000]
-                vm('Stop', 'stopped')
+                with active_ssh(cli, state, name, env):
+                    vm('Stop', 'stopped')
                 menu('Scratch VM…')
                 page.locator('summary').filter(has_text='Resize VM').click()
                 page.get_by_label('RAM (GiB)', exact=True).fill('3')
@@ -186,11 +188,29 @@ def check(cli, output):
                 assert status('stopped')['size']['memory_gib'] == 3
                 assert not vm('Start', 'running')['internet']
                 assert not vm('Reset', 'running')['internet']
-                vm('Delete', 'absent')
+                with active_ssh(cli, state, name, env):
+                    vm('Delete', 'absent')
                 parent('Stop')
                 menu('Delete sandbox')
-                page.get_by_label(f'Type {name} to confirm', exact=True).fill(name)
-                apply('Delete sandbox')
+                expect(page.locator('#delete-summary')).not_to_contain_text('scratch VM')
+                button('Back').click()
+                parent('Start')
+                vm('Create', 'running')
+                with active_ssh(cli, state, name, env) as session:
+                    menu('Delete sandbox')
+                    warning = page.locator('#delete-summary > p > strong')
+                    expect(warning).to_contain_text('scratch VM and its disk')
+                    expect(warning).to_contain_text('SSH sessions will close')
+                    page.screenshot(path=str(output / 'delete-warning.png'))
+                    button('Back').click()
+                    assert status('running')['ready'] and session.poll() is None
+                    menu('Delete sandbox')
+                    page.get_by_label(f'Type {name} to confirm', exact=True).fill(name)
+                    assert_review_actions(page, 'delete-with-vm', output)
+                    assert session.poll() is None
+                    apply('Delete sandbox')
+                assert json.loads(run('scratch', 'list', '--json')) == []
+                record('Closed active SSH and removed the VM with its parent')
                 expect(row).to_have_count(0)
                 assert not (state / name).exists()
                 assert marker.read_text() == 'Preserve the project.'

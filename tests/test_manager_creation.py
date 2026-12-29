@@ -141,7 +141,7 @@ class Creation(unittest.TestCase):
     def test_simple_access_matches_review_and_saved_grants(self):
         from ai_sandbox_factory import simple_setup
         news = ['ut1-press', 'curlie-reference', 'curlie-science']
-        developer = ['dev-github', 'dev-python', 'dev-npmjs', 'dev-rust', 'dev-readthedocs']
+        developer = ['dev-github', 'dev-python', 'dev-npmjs', 'dev-rust', 'dev-readthedocs', 'dev-docker']
         cases = {
             'model': ([], 'Model connections only'),
             'news': (news, 'News & reference'),

@@ -222,6 +222,8 @@ class HTTP:
                     parts = path.strip('/').split('/')
                     if request.method == 'GET' and path == '/api/inventory':
                         value = await self.inventory(polling=request.query_params.get('poll') == '1')
+                    elif request.method == 'GET' and path == '/api/scratch-vms':
+                        value = await self.diagnostic_read(self.application.scratch_vms)
                     elif request.method == 'GET' and path == '/api/application-update':
                         value = await self.application_update()
                     elif request.method == 'POST' and path == '/api/folders/list':

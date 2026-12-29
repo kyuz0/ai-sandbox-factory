@@ -83,7 +83,10 @@ export function websiteLists(simple: Simple, selected: string[]) {
 	return simple.presets
 		.filter(({ id }) => id === "news" || id === "developer")
 		.map(({ id, label, groups }) => {
-			const checked = groups.every((group) => selected.includes(group));
+			const previous = simple.presets.find((p) => p.id === `${id}-previous`);
+			const checked =
+				groups.every((group) => selected.includes(group)) ||
+				!!previous?.groups.every((group) => selected.includes(group));
 			const next = checked
 				? selected.filter((group) => !groups.includes(group))
 				: [...new Set([...selected, ...groups])];

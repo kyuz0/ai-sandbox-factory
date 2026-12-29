@@ -322,7 +322,8 @@ class DeleteSandbox(ChoiceDialog[bool]):
             return
         notice = self.query_one('#delete-vm', Static)
         if revision is not None:
-            notice.update('This permanently deletes the scratch VM and all files on its disk. '
+            notice.styles.text_style = 'bold'
+            notice.update('This closes SSH sessions and permanently deletes the scratch VM and all files on its disk. '
                           'Chat history export does not include these files.')
         else:
             notice.display = False

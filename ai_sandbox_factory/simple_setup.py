@@ -10,7 +10,8 @@ from . import scratch_policy
 from .sandbox_options import APPROVAL_MODES, SANDBOX_NAME, SANDBOX_NAME_LIMIT, options
 
 _NEWS = ('ut1-press', 'curlie-reference', 'curlie-science')
-_DEVELOPER = ('dev-github', 'dev-python', 'dev-npmjs', 'dev-rust', 'dev-readthedocs')
+_PREVIOUS_DEVELOPER = ('dev-github', 'dev-python', 'dev-npmjs', 'dev-rust', 'dev-readthedocs')
+_DEVELOPER = _PREVIOUS_DEVELOPER + ('dev-docker',)
 _ALL_GROUPS = _NEWS + _DEVELOPER
 
 
@@ -54,7 +55,11 @@ def presets():
     return [{'id': 'model', 'label': 'Model connections only', 'groups': []},
             {'id': 'news', 'label': 'News & reference', 'groups': list(_NEWS)},
             {'id': 'developer', 'label': 'Developer sites', 'groups': list(_DEVELOPER)},
-            {'id': 'both', 'label': 'News & reference + Developer sites', 'groups': list(_ALL_GROUPS)}]
+            {'id': 'both', 'label': 'News & reference + Developer sites', 'groups': list(_ALL_GROUPS)},
+            {'id': 'developer-previous', 'label': 'Developer sites (without Docker Hub)',
+             'groups': list(_PREVIOUS_DEVELOPER)},
+            {'id': 'both-previous', 'label': 'News & reference + Developer sites (without Docker Hub)',
+             'groups': list(_NEWS + _PREVIOUS_DEVELOPER)}]
 
 
 @lru_cache(maxsize=3)

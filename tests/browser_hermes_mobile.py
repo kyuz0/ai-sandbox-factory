@@ -257,6 +257,8 @@ def mobile_image(port, ticket, jpeg, chat, change_network=None, *, resume=None, 
             messages = next(r['messages'] for r in requests if r['messages'][-1]['role'] == 'user'
                             and prompt in str(r['messages'][-1]['content']) and section in str(r['messages'][0]))
             assert messages[0]['role'] == 'system' and str(messages).count(section) == 1
+            assert str(messages).count('Never offer a loopback link') == 1
+            assert 'If desktop_preview is available' in str(messages[0])
             assert messages[:len(prefix)] == prefix, 'Previously sent messages changed'
             assert str(messages).count(notice) == int(i >= 2)
             assert ('changed.invalid:443' in str(messages[-1])) == (i == 2), (i, str(messages[-1])[-360:])
@@ -323,9 +325,16 @@ def check(cli, output):
             f'--host-resolver-rules=MAP factory.example.test:443 127.0.0.1:{https_port}', '--no-proxy-server'])
         stack.callback(browser.close)
         page = browser.new_page(ignore_https_errors=True)
-        page.goto(run('web', '--no-browser'))
         stack.callback(cleanup)
-        stack.callback(run, 'web', 'stop')
+        manager = stack.enter_context(ExitStack())
+
+        def open_manager():
+            url = run('web', '--no-browser')
+            manager.callback(run, 'web', 'stop')
+            page.goto(url)
+            manager.callback(page.goto, 'about:blank')
+
+        open_manager()
         page.get_by_role('button', name='New sandbox', exact=True).click()
         page.get_by_role('button', name='Expert', exact=True).click()
         page.get_by_label('Sandbox name', exact=True).fill(name)
@@ -370,6 +379,15 @@ def check(cli, output):
             assert status.get_attribute('data-status') == 'succeeded'
 
         apply('Create and start sandbox', '/api/creation/apply')
+        # Complete Expert setup before registering the mobile gateway.
+        page.get_by_role('button', name='Sandboxes', exact=True).click()
+        row = page.get_by_role('row').filter(has=page.get_by_text(name, exact=True))
+        row.get_by_role('button', name='Choose a model', exact=True).click(timeout=90000)
+        page.get_by_role('radio', name=re.compile('fixture-chat')).check(timeout=90000)
+        page.get_by_role('button', name='Review model choice').click()
+        apply('Apply model operation', '/models/apply')
+        # End inventory polling before the CLI takes lifecycle ownership.
+        manager.close()
         saved = state / name / 'editor.json'
         assert json.loads(saved.read_text())['hermes_mobile_port'] == str(port)
         closed(port)
@@ -417,8 +435,8 @@ def check(cli, output):
         mobile_image(port, native_sign_in(port, secret), jpeg, chat, resume=resume)
         assert secret not in saved.read_text()
         print('Denied anonymous session access, wrong Host and Origin', flush=True)
+        open_manager()
         page.get_by_role('button', name='Sandboxes', exact=True).click()
-        row = page.get_by_role('row').filter(has=page.get_by_text(name, exact=True))
         with page.expect_popup() as opened:
             row.get_by_role('button', name='Open', exact=True).click()
         shell = opened.value
@@ -456,6 +474,7 @@ def check(cli, output):
                exact=True)).to_be_visible(timeout=120000)
         closed(port)
         reopened.value.close()
+        manager.close()
         run('browser-editor', name, '--stop')
         print('Settings revocation closed the port and restored the private Webapp')
 

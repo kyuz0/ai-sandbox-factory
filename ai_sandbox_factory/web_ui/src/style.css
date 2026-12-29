@@ -378,6 +378,9 @@
 		border-bottom: 1px solid #50565c;
 		align-items: center;
 	}
+	:where(.vm-table tbody tr) {
+		grid-template-columns: max-content minmax(0, 1fr);
+	}
 	:where(.sandbox-table td) {
 		min-width: 0;
 		padding: 0;
@@ -1396,7 +1399,7 @@
 	}
 	:where(.global-rail nav) {
 		display: grid;
-		grid-template-columns: repeat(4, minmax(0, 1fr));
+		grid-template-columns: repeat(5, auto);
 		gap: 4px;
 	}
 	:where(.global-rail nav button) {
@@ -1641,6 +1644,11 @@
 .delete-summary p {
 	color: var(--brand-text-soft);
 	margin: 0;
+}
+.delete-summary > p > strong {
+	display: block;
+	margin-top: 8px;
+	color: var(--brand-text);
 }
 .delete-summary h2:not(:first-child) {
 	margin-top: 16px;

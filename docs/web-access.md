@@ -96,6 +96,8 @@ catalogue requests and downloads from Open VSX for the browser editor. An
 extension that downloads additional tools or data may need another allowed
 destination. [code-server FAQ](https://coder.com/docs/code-server/FAQ)
 
+The Docker Hub category uses the [Docker allowlist](https://docs.docker.com/desktop/enterprise/allow-list/)
+for authentication, registry access and image downloads over HTTPS.
 The other developer categories come from
 [V2Fly domain-list-community](https://github.com/v2fly/domain-list-community):
 Python, npm, Rust, GitHub, Hugging Face, Stack Exchange and Read the Docs.

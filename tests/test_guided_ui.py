@@ -22,7 +22,7 @@ from tui_geometry import check_checkbox_alignment, check_dropdown_layout, check_
 
 
 NEWS = {'ut1-press', 'curlie-reference', 'curlie-science'}
-DEVELOPER = {'dev-github', 'dev-python', 'dev-npmjs', 'dev-rust', 'dev-readthedocs'}
+DEVELOPER = {'dev-github', 'dev-python', 'dev-npmjs', 'dev-rust', 'dev-readthedocs', 'dev-docker'}
 
 
 class GuidedUI(unittest.TestCase):

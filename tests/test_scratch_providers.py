@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from ai_sandbox_factory import cli_scratch, host_platform as host, scratch, scratch_linux, simple_setup
+from ai_sandbox_factory import cli_scratch, host_platform as host, sandbox, scratch, scratch_linux, simple_setup
 
 
 class Providers(unittest.TestCase):
@@ -75,16 +75,27 @@ print('{}')
     def test_different_host_dispatches_its_registered_driver_and_capacity(self):
         self.system.return_value = 'ExampleOS'
         provider = host.ScratchProvider('Example', 'ExampleOS', ('x86_64',), '.example', 'Driver', host.SCRATCH_DOCS)
-        driver = SimpleNamespace(doctor=lambda *, probe: [], capacity=lambda: (4, 16, 10))
+        driver = SimpleNamespace(doctor=lambda *, probe: [], capacity=lambda: (4, 16, 10),
+                                 host_addresses=lambda: ['1.1.1.1'], free_disk_bytes=lambda state: 36 * 2**30)
         with patch.object(host, 'SCRATCH_PROVIDERS', (*host.SCRATCH_PROVIDERS, provider)), \
                 patch.object(host, 'import_module', return_value=SimpleNamespace(Driver=lambda: driver)):
             self.assertIs(host.scratch_driver(), driver)
             self.assertEqual(host.scratch_capacity(), (4, 16, 10))
             self.assertEqual(self.doctor(True)['provider'], 'Example')
+            with patch.object(scratch_linux, '_run', side_effect=AssertionError('unexpected Linux tool')):
+                policy = sandbox.network_policy({'scratch_vm': {'enabled': True}}, [('1.1.1.1', 443)])
+                self.assertIn('http_access allow ip_0 port_0 !scratch', policy)
+                size = scratch.rules.shape(scratch.rules.defaults())
+                scratch.rules.admit(self.state, size)
+                with self.assertRaisesRegex(ValueError, '37 GiB free'):
+                    scratch.rules.admit(self.state, dict(size, disk_gib=17))
 
     def test_optional_adapter_load_failure_leaves_setup_available(self):
         with patch.object(host, 'import_module', side_effect=ImportError):
             self.ordinary()
+            policy = sandbox.network_policy({'scratch_vm': {'enabled': True}}, [('example.org', 443)])
+            self.assertIn('example.org', policy)
+            self.assertNotIn('name=scratch', policy)
             self.assertEqual(self.doctor()['status'], 'not_ready')
             with self.assertRaisesRegex(ValueError, 'Microsandbox'):
                 host.require_scratch()

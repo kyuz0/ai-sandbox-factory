@@ -291,7 +291,7 @@ def directory(value):
     return path
 
 
-def squid_config(rules, groups=None):
+def squid_config(rules, groups=None, *, guest_addresses=None, unrestricted=False, services=()):
     lines = [
         'http_port 127.0.0.1:3128',
         'visible_hostname pi-sandbox-factory-gateway',
@@ -310,6 +310,19 @@ def squid_config(rules, groups=None):
         'http_access deny !sandbox_methods',
         # Reject unknown names before forwarding, so denied requests cause no DNS.
     ]
+    # One Squid, one destination list. Only the host relay can reach the
+    # guest port. Never trust a request header to identify a guest.
+    guest = guest_addresses is not None
+    if guest:
+        lines += [
+            f'http_port 127.0.0.1:{scratch.rules.WEB_PORT} name=scratch',
+            'acl scratch myportname scratch',
+            'acl scratch_connect method CONNECT', 'acl scratch_http port 80', 'acl scratch_tls port 443',
+            'acl scratch_internal dstdomain -n .internal .local .localhost',
+            'http_access deny scratch scratch_connect !scratch_tls',
+            'http_access deny scratch !scratch_connect !scratch_http',
+            'http_access deny scratch scratch_internal',
+        ]
     category = network_groups.acl(groups or {})
     declarations = [line for line in category if line.startswith('acl ')]
     category_access = [line for line in category if not line.startswith('acl ')]
@@ -317,14 +330,23 @@ def squid_config(rules, groups=None):
     # Match literal addresses without resolving a different hostname to the
     # same IP. Keep the hostname guard ahead of any DNS-based forwarding.
     names, allowed = [], []
+    workspace_only = set(services).difference(rules)
+    rules = rules + [pair for pair in dict.fromkeys(services) if pair in workspace_only]
     for i, (host, port) in enumerate(rules):
         address = literal_address(host)
         if address is None:
             names.append(host)
             allowed.append(i)
             continue
+        private = (not address.is_global or address.is_multicast or
+                   guest and str(address) in guest_addresses or (host, port) in workspace_only)
+        scope = ' !scratch' if guest and private else ''
         lines += [f'acl ip_{i} dst -n {address}/{address.max_prefixlen}', f'acl port_{i} port {port}',
-                  f'http_access allow ip_{i} port_{i}']
+                  f'http_access allow ip_{i} port_{i}{scope}']
+    if guest and (names or category or unrestricted):
+        lines.append('acl scratch_local dst ' + ' '.join([network_groups.PRIVATE_RANGES, *guest_addresses]))
+        if unrestricted:
+            lines += ['http_access deny scratch scratch_local', 'http_access allow scratch']
     if names:
         lines += ['acl sandbox_hosts dstdomain -n ' + ' '.join(sorted(set(names))),
                   'http_access deny !sandbox_hosts' + (' !category_hosts' if category else '')]
@@ -333,13 +355,21 @@ def squid_config(rules, groups=None):
     for i in allowed:
         host, port = rules[i]
         lines += [f'acl host_{i} dstdomain -n {host}', f'acl port_{i} port {port}']
+    if guest and not unrestricted and (names or category):
+        # Keep the no-DNS name check above the resolved-address check.
+        lines.append('http_access deny scratch scratch_local')
     for i in allowed:
-        lines.append(f'http_access allow host_{i} port_{i}')
+        scope = ' !scratch' if guest and rules[i] in workspace_only else ''
+        lines.append(f'http_access allow host_{i} port_{i}{scope}')
     return '\n'.join(lines + category_access + ['http_access deny all', ''])
 
 
+def guest_gateway_access(config):
+    return scratch.rules.enabled(config) and host_platform.scratch_supported()
+
+
 def needs_gateway(config):
-    return network_mode(config) == 'allowlist' or bool(config.get('local_model_gateway'))
+    return network_mode(config) == 'allowlist' or bool(config.get('local_model_gateway')) or guest_gateway_access(config)
 
 
 def local_gateway_rules(config):
@@ -350,10 +380,15 @@ def local_gateway_rules(config):
 
 
 def network_policy(config, rules):
-    # On a bridge only the inference companion uses this socket. The workspace
-    # keeps its own networking and no unrestricted destinations are proxied.
+    addresses = None
+    if guest_gateway_access(config):
+        try:
+            addresses = host_platform.scratch_driver().host_addresses()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            # Leave the guest port closed if host addresses cannot be excluded.
+            pass
     if network_mode(config) == 'unrestricted':
-        return squid_config(local_gateway_rules(config))
+        return squid_config([], services=local_gateway_rules(config), guest_addresses=addresses, unrestricted=True)
     from . import hosted_models
     selected = options(config.get('options'))
     destinations = [('aws-access.internal', 19432)] if config.get('aws_access') else []
@@ -361,8 +396,8 @@ def network_policy(config, rules):
         destinations += (web_access.destinations(selected['web_access'])
                          + communications.destinations(selected['communications'])
                          + hosted_models.destinations(config.get('hosted_connections', {})))
-    combined = list(dict.fromkeys(rules + destinations))
-    return squid_config(combined, config.get('website_groups', {}))
+    return squid_config(list(dict.fromkeys(rules)), config.get('website_groups', {}),
+                        guest_addresses=addresses, services=destinations)
 
 
 def validate_models(config, rules, strict=True):
@@ -906,9 +941,11 @@ def ensure_gateway(config):
 def local_policy_update(config, state):
     # Older launchers wrote the website policy even on unrestricted networks.
     # The bridge for a local model or speech server has a separate, finite scope.
-    if network_mode(config) != 'unrestricted' or not config.get('local_model_gateway'):
+    restricted = network_mode(config) == 'allowlist'
+    if not guest_gateway_access(config) and (restricted or not config.get('local_model_gateway')):
         return None
-    expected = network_policy(config, [])
+    rules = parse_rules((state / 'allowlist.txt').read_text()) if restricted else []
+    expected = network_policy(config, rules)
     path = state / 'squid.conf'
     if path.is_symlink():
         raise ValueError('Refusing to change a linked gateway configuration.')
@@ -2107,11 +2144,15 @@ def apply_settings(config, state, changes, *, apply_gate=None, revision=None):
     allowed = EDITABLE_SETTINGS | {'expected_library_skills', 'expected_extra_folders', 'expected_model_providers'}
     if not isinstance(changes, dict) or set(changes) - allowed:
         raise ValueError('Unknown editable sandbox setting')
-    if (set(changes) == {'scratch_vm'} and
-            scratch.rules.enabled(config) == scratch.normalize(changes['scratch_vm'])['enabled']):
-        if updating.begin_apply(apply_gate):
-            scratch.save_policy(state, config, changes['scratch_vm'])
-        return
+    if set(changes) == {'scratch_vm'}:
+        policy = scratch.validate_change(state, changes['scratch_vm'])
+        # Before first start there are no SSH mounts to replace. Starting just
+        # the workspace here would bypass setup of its companion volumes.
+        if (scratch.rules.enabled(config) == policy['enabled']
+                or all(inspect(config, name) is None for name in names(config)[:2])):
+            if updating.begin_apply(apply_gate):
+                scratch.save_policy(state, config, policy)
+            return
     if 'aws_access' in changes:
         changes = {**changes, 'aws_access': aws_access.settings(changes['aws_access'])}
         if set(changes) == {'aws_access'}:
@@ -2267,15 +2308,20 @@ def update_network(config, state, text, groups=None, *, download_curlie=True, cu
     except Exception:
         (state / 'squid.conf').write_text(old_policy)
         (state / 'allowlist.txt').write_text(old_text)
-        profile_services.update_policy(config, state, old_text, config.get('website_groups', {}))
-        refresh_shell_network(config, state)
+        try:
+            if scratch_changed:
+                activity.save_config(state, config)
+                scratch.disconnect(state)
+            profile_services.update_policy(config, state, old_text, config.get('website_groups', {}))
+            refresh_shell_network(config, state)
+        finally:
+            # Reload the old rules even if a relay failed. Reconnect the VM
+            # only after the gateway confirms readiness.
+            if current and current['State']['Running']:
+                restart_existing(config, proxy)
+                ensure_gateway(config)
         if scratch_changed:
-            scratch.disconnect(state)
-            activity.save_config(state, config)
             scratch.started(config, state)
-        if current and current['State']['Running']:
-            restart_existing(config, proxy)
-            ensure_gateway(config)
         raise
     print('Network rules updated. Main agent sandbox and terminals preserved; gateway connections may need to reconnect.')
     return updated

@@ -63,15 +63,6 @@ def linux_scratch_capacity():
     return cpus, total / gib, available / gib
 
 
-def scratch_host_addresses():
-    """Public interface addresses must also be out of bounds to the guest."""
-    import ipaddress
-    data = subprocess.run(['ip', '-j', 'address', 'show'], text=True, capture_output=True, check=True)
-    addresses = {ipaddress.ip_address(row['local']) for iface in json.loads(data.stdout)
-                 for row in iface.get('addr_info', []) if 'local' in row}
-    return sorted(str(a) for a in addresses if a.is_global)
-
-
 @dataclass(frozen=True)
 class ScratchProvider:
     name: str
@@ -80,6 +71,7 @@ class ScratchProvider:
     module: str
     driver: str
     docs: str
+    guest: str = ''
 
     def load(self):
         return getattr(import_module(self.module, __package__), self.driver)()
@@ -89,7 +81,7 @@ SCRATCH_DOCS = 'https://github.com/kyuz0/ai-sandbox-factory/blob/main/docs/scrat
 # Trusted, lazy host adapters. Never accept import paths from a sandbox or draft.
 SCRATCH_PROVIDERS = (
     ScratchProvider('Microsandbox', 'Linux', ('x86_64', 'aarch64'), '.scratch_linux',
-                    'Microsandbox', SCRATCH_DOCS + '#set-up-the-linux-host'),
+                    'Microsandbox', SCRATCH_DOCS + '#set-up-the-linux-host', guest='root, Alpine, Docker Compose'),
 )
 
 

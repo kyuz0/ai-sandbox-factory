@@ -129,6 +129,11 @@ def snapshot(config, state):
         instructions = access_guidance(mode, request_capabilities=capabilities, update_notice=agent != 'opencode')
         if agent == 'hermes':
             instructions.append('Use the native terminal and file tools in the workspace. Read the project instructions.')
+            instructions.append(
+                'Sandbox and Scratch VM servers are private. In a user’s browser or mobile app, localhost means '
+                'their device. Never offer a loopback link. Test servers with browser_exec. If desktop_preview '
+                'is available, open a self-contained HTML file or a labeled screenshot of a server app. '
+                'Otherwise report what you verified. Explain the limit when asked. Never publish without permission.')
         instructions.extend(request_access.guidance(config, state, request_capabilities=capabilities))
         if agent == 'opencode':
             instructions = [part.replace('sandbox_request', 'factory_sandbox_request') for part in instructions]

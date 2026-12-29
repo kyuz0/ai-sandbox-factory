@@ -9,6 +9,7 @@ import {
 	Plus,
 	RefreshCw,
 	Search,
+	Server,
 	Settings2,
 	X,
 } from "lucide-react";
@@ -46,6 +47,7 @@ import { ModelsView } from "./ModelsView";
 import { PackageInstallView } from "./PackageInstallView";
 import { RequestView } from "./RequestView";
 import { SavedServiceDataView } from "./SavedServiceDataView";
+import { ScratchInventory } from "./ScratchInventory";
 import { ScratchView } from "./ScratchView";
 import { ServiceSetupView, type ServiceTab } from "./ServiceSetupView";
 import { SettingsView } from "./SettingsView";
@@ -53,7 +55,7 @@ import { TransfersView } from "./TransfersView";
 import type { Inventory, Job, Sandbox, SettingsData } from "./types";
 import { useSandboxOpen } from "./useSandboxOpen";
 
-type Page = "sandboxes" | "library" | "defaults" | "jobs" | "requests";
+type Page = "vms" | "sandboxes" | "library" | "defaults" | "jobs" | "requests";
 type View =
 	| { kind: "page"; page: Page; skillDiscovery?: string; updatesFor?: string }
 	| { kind: "request"; name: string; id: string }
@@ -63,6 +65,7 @@ type View =
 	| { kind: "diagnostics"; name: string }
 	| { kind: "transfers" | "chat-copy"; name: string; instance: string }
 	| {
+			fromVMs?: boolean;
 			kind: "packages" | "cli-recipe" | "service-data" | "scratch";
 			name: string;
 			instance: string;
@@ -83,6 +86,7 @@ type View =
 
 const navigation = [
 	{ id: "sandboxes", label: "Sandboxes", icon: Boxes },
+	{ id: "vms", label: "Scratch VMs", icon: Server },
 	{ id: "library", label: "Library", icon: BookOpen },
 	{ id: "defaults", label: "Defaults", icon: Settings2 },
 	{ id: "jobs", label: "Jobs", icon: ListTodo },
@@ -113,9 +117,11 @@ export function App() {
 	const page: Page =
 		view.kind === "page"
 			? view.page
-			: view.kind === "request"
-				? "requests"
-				: "sandboxes";
+			: view.kind === "scratch" && view.fromVMs
+				? "vms"
+				: view.kind === "request"
+					? "requests"
+					: "sandboxes";
 	const activeRequest = view.kind === "request" ? view : null;
 	const selected = view.kind === "settings" ? view.data : null;
 	const creation = view.kind === "creation" ? view : null;
@@ -781,7 +787,7 @@ export function App() {
 						name={view.name}
 						instance={view.instance}
 						onJob={showJob}
-						onBack={() => void navigate("sandboxes")}
+						onBack={() => void navigate(view.fromVMs ? "vms" : "sandboxes")}
 					/>
 				) : view.kind === "service-data" ? (
 					<SavedServiceDataView
@@ -925,6 +931,17 @@ export function App() {
 						}
 						guard={guard}
 						onBack={() => navigate("sandboxes")}
+					/>
+				) : page === "vms" ? (
+					<ScratchInventory
+						manage={(name, instance) =>
+							void transition({
+								kind: "scratch",
+								name,
+								instance,
+								fromVMs: true,
+							})
+						}
 					/>
 				) : (
 					<>

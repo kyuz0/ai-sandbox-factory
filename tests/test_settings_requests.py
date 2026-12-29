@@ -447,12 +447,49 @@ class HostRequests(unittest.TestCase):
         self.assertNotIn(str(self.root), self.snapshot.read_text())
         self.assertNotIn('ssh', snapshot)
         self.assertEqual(snapshot['state'], 'absent')
+        self.assertIn('submit scratch_vm create', snapshot['guidance'])
+        self.assertIn('Use defaults for routine tasks', snapshot['guidance'])
+        self.assertIn('explain why and ask for the change', snapshot['guidance'])
+        self.assertIn('VM access to workspace services only', snapshot['guidance'])
         return snapshot['revision']
 
     def request_vm(self, revision, kind='scratch_vm', **params):
         request = dict(version=2, reason='Use an isolated guest for the task.',
                        changes=[dict(type=kind, revision=revision, **params)])
         return self.submit(request)
+
+    def test_scratch_status_identifies_the_actual_ssh_boundary(self):
+        self.scratch_fixture()
+        for inner, mode, detail in [(True, 'automatic', 'bash_escalate directly'),
+                                    (False, 'automatic', 'use ssh scratch'),
+                                    (True, 'off', 'needs an approval mode')]:
+            config = dict(self.config, options={'inner_sandbox': inner, 'approval': mode})
+            scratch_dispatch.publish(config, self.state)
+            hint = json.loads(self.snapshot.read_text())['guidance']
+            self.assertIn(detail, hint)
+            self.assertIn('/run/factory-scratch/preview', hint)
+            self.assertIn('share live viewer link', hint)
+            self.assertLess(hint.index('focus the app tab'), hint.index('browser_viewer'))
+            self.assertEqual('bash_escalate' in hint, inner and mode != 'off')
+        provider = host_platform.ScratchProvider('Example', 'ExampleOS', (), '.example', 'Driver', '', guest='Test OS')
+        with patch.object(host_platform, 'scratch_provider', return_value=provider):
+            scratch_dispatch.publish(config, self.state)
+        hint = json.loads(self.snapshot.read_text())['guidance']
+        self.assertIn('ssh scratch (Test OS)', hint)
+        self.assertNotIn('Alpine', hint)
+
+    def test_scratch_hermes_uses_native_preview_without_pi_tools(self):
+        self.scratch_fixture()
+        config = dict(self.config, primary_agent='hermes', options={'browser': False})
+        scratch_dispatch.publish(config, self.state)
+        hint = json.loads(self.snapshot.read_text())['guidance']
+        self.assertIn('/run/factory-scratch/preview', hint)
+        self.assertIn('desktop_preview', hint)
+        self.assertIn('browser_exec', hint)
+        self.assertIn('snapshot', hint)
+        self.assertIn('scp -O', hint)
+        self.assertNotIn('bash_escalate', hint)
+        self.assertNotIn('browser_viewer', hint)
 
     def test_scratch_owner_approval_is_specific_to_one_action_and_slot(self):
         revision = self.scratch_fixture()
@@ -528,13 +565,23 @@ class HostRequests(unittest.TestCase):
             self.assertFalse(self.snapshot.exists())
 
     def test_scratch_size_and_erase_need_separate_owner_decisions(self):
-        self.scratch_fixture(allow=['create', 'start', 'stop'], auto_network=True)
+        initial = self.scratch_fixture(allow=['create', 'start', 'stop'], auto_network=True)
+        self.assertIn('request scratch_size before creation', json.loads(self.snapshot.read_text())['guidance'])
+        first = self.request_vm(initial, 'scratch_size', cpus=2, memory_gib=2, disk_gib=24)
+        self.assertIsNone(self.requests.dispatch('example', self.instance, first))
+        notes = ' '.join(self.requests.review('example', first)['notes'])
+        self.assertIn('No VM will be created', notes)
+        self.assertIn('24 GiB disk', notes)
+        self.store.decide(self.instance, first, 'cancelled')
         with patch.object(host_platform, 'scratch_driver') as driver, patch.object(scratch_policy, 'admit'):
             driver.return_value.inspect.return_value = dict(state='stopped', ready=False)
             scratch._store(self.state, dict(generation=secrets.token_hex(16),
                                            size=dict(cpus=1, memory_gib=2, disk_gib=12)))
             scratch_dispatch.publish(self.config, self.state)
-            revision = json.loads(self.snapshot.read_text())['revision']
+            status = json.loads(self.snapshot.read_text())
+            self.assertIn('request scratch_size for the stopped VM', status['guidance'])
+            self.assertNotIn('submit scratch_vm create', status['guidance'])
+            revision = status['revision']
             size = self.request_vm(revision, 'scratch_size', cpus=2, memory_gib=4, disk_gib=16)
             self.assertIsNone(self.requests.dispatch('example', self.instance, size))
             self.assertIn('4 GiB RAM', ' '.join(self.requests.review('example', size)['notes']))

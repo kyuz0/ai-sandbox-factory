@@ -1,4 +1,6 @@
 """Host policy, generation ownership and recovery across the driver boundary."""
+import asyncio
+from functools import partial
 import json
 from pathlib import Path
 import secrets
@@ -6,8 +8,26 @@ import tempfile
 import unittest
 from unittest.mock import create_autospec, patch
 
-from ai_sandbox_factory import (host_platform, manager_store, scratch, scratch_dispatch,
-                                scratch_gateway, scratch_policy as rules)
+from ai_sandbox_factory import (host_platform, manager_store, scratch, scratch_bridge, scratch_dispatch,
+                                sandbox, scratch_policy as rules)
+
+
+class Relay(unittest.IsolatedAsyncioTestCase):
+    async def test_close_while_a_client_keeps_the_connection_open(self):
+        clients = set()
+        relay = partial(scratch_bridge._stream, command=['cat'], env=None, clients=clients)
+        async with await asyncio.start_server(relay, '127.0.0.1', 0) as listener:
+            reader, writer = await asyncio.open_connection(*listener.sockets[0].getsockname())
+            try:
+                writer.write(b'still connected\n')
+                self.assertEqual(await asyncio.wait_for(reader.readline(), 5), b'still connected\n')
+                await asyncio.wait_for(scratch_bridge._disconnect([listener], clients), 5)
+                self.assertEqual(await asyncio.wait_for(reader.read(), 5), b'')
+                self.assertFalse(clients)
+                self.assertFalse(listener.is_serving())
+            finally:
+                writer.close()
+                await writer.wait_closed()
 
 
 class Host(unittest.TestCase):
@@ -22,10 +42,10 @@ class Host(unittest.TestCase):
         (self.state / 'allowlist.txt').write_text('example.org:443\n')
         self.enterContext(patch.object(host_platform, 'private_runtime_dir', return_value=self.root))
         self.capacity = self.enterContext(patch.object(host_platform, 'scratch_capacity', return_value=(8, 24, 16)))
-        self.disk = self.enterContext(patch.object(rules.shutil, 'disk_usage'))
-        self.disk.return_value.free = 72 * rules.GIB
         self.enterContext(patch.object(host_platform, 'require_scratch'))
         self.driver = create_autospec(scratch.Driver, instance=True, spec_set=True)
+        self.driver.free_disk_bytes.return_value = 72 * rules.GIB
+        self.driver.host_addresses.return_value = []
         self.enterContext(patch.object(host_platform, 'scratch_driver', return_value=self.driver))
         self.published = self.enterContext(patch.object(scratch_dispatch, 'publish', autospec=True))
         self.enterContext(patch.object(scratch_dispatch, 'pause', autospec=True))
@@ -34,6 +54,66 @@ class Host(unittest.TestCase):
 
     def apply(self, action, **params):
         return scratch.apply(self.state, scratch.plan(self.state, action, **params))
+
+    def test_change_link_before_first_start_only_saves_settings(self):
+        self.enterContext(patch.object(host_platform, 'scratch_supported', return_value=True))
+        self.enterContext(patch.object(sandbox, 'inspect', return_value=None))
+        build = self.enterContext(patch.object(sandbox, 'build'))
+        up = self.enterContext(patch.object(sandbox, 'up'))
+        path = self.state / 'squid.conf'
+        path.write_text(sandbox.network_policy(self.config, [('example.org', 443)]))
+        self.apply('configure', policy={'enabled': False})
+        self.assertFalse(scratch.status(self.state)['policy']['enabled'])
+        self.assertNotIn('name=scratch', path.read_text())
+        before = path.read_text()
+        scratch_dispatch.ensure.side_effect = [OSError('publish failed'), None]
+        with self.assertRaisesRegex(OSError, 'publish failed'):
+            self.apply('configure', policy={'enabled': True})
+        self.assertEqual(path.read_text(), before)
+        self.assertFalse(scratch.status(self.state)['policy']['enabled'])
+        scratch_dispatch.ensure.side_effect = None
+        self.apply('configure', policy={'enabled': True})
+        self.assertTrue(scratch.status(self.state)['policy']['enabled'])
+        self.assertIn('name=scratch', path.read_text())
+        self.assertIn('example.org', path.read_text())
+        build.assert_not_called()
+        up.assert_not_called()
+
+    def test_review_first_vm_size_without_allocating_or_changing_grants(self):
+        before = scratch.status(self.state)
+        planned = scratch.plan(self.state, 'resize', disk_gib=24)
+        self.assertFalse(planned['automatic'])
+        self.assertIn('No VM will be created', planned['summary'][0])
+        with self.assertRaisesRegex(ValueError, 'changed'):
+            scratch.execute(self.state, planned, delegated=True)
+        self.assertEqual(scratch.status(self.state)['policy'], before['policy'])
+        reviewed = scratch.apply(self.state, planned)
+        self.assertEqual(reviewed['state'], 'absent')
+        self.assertEqual(reviewed['policy'], {**before['policy'], 'disk_gib': 24})
+        self.assertEqual(reviewed['size']['disk_gib'], 24)
+        self.assertNotEqual(reviewed['revision'], before['revision'])
+        with self.assertRaisesRegex(ValueError, 'changed'):
+            scratch.apply(self.state, planned)
+        self.driver.prepare.assert_not_called()
+        self.driver.resize.assert_not_called()
+        self.assertEqual(self.apply('resize', disk_gib=12)['size']['disk_gib'], 12)
+        self.apply('create')
+        self.assertEqual(self.driver.prepare.call_args.args[-1]['disk_gib'], 12)
+
+    def test_inventory_lists_only_provisioned_guests_and_isolates_errors(self):
+        self.assertEqual(scratch.inventory(self.root), [])
+        self.apply('create')
+        row, = scratch.inventory(self.root)
+        self.assertEqual((row['name'], row['ready'], row['state']), (self.state.name, True, 'running'))
+        other = self.root / ('broken-' + secrets.token_hex(6)) / 'scratch'
+        other.mkdir(parents=True)
+        (other / 'slot.json').write_text('invalid')
+        broken, healthy = scratch.inventory(self.root)
+        self.assertEqual(broken['state'], 'uncertain')
+        self.assertFalse(broken['ready'])
+        self.assertEqual(healthy, row)
+        self.apply('delete')
+        self.assertEqual(scratch.inventory(self.root), [broken])
 
     def test_strict_schema_and_host_limits(self):
         self.assertEqual(rules.defaults()['allow'], [])
@@ -47,7 +127,7 @@ class Host(unittest.TestCase):
         rules.admit(self.state, size)
         with self.assertRaisesRegex(ValueError, 'together'):
             rules.admit(self.state, size, [size])
-        self.disk.return_value.free = 31 * rules.GIB
+        self.driver.free_disk_bytes.return_value = 31 * rules.GIB
         with self.assertRaisesRegex(ValueError, '32 GiB'):
             rules.admit(self.state, size)
         rules.admit(self.state, size, allocate=False)
@@ -148,6 +228,41 @@ class Host(unittest.TestCase):
         scratch.started(self.config, self.state)
         self.assertEqual(self.driver.connect.call_args.args[-1], dict(internet=False, ports=[]))
 
+    def test_network_rollback_restores_live_gateway_before_guest_reconnect(self):
+        self.apply('create')
+        path = self.state / 'squid.conf'
+        old = sandbox.network_policy(self.config, [('example.org', 443)])
+        path.write_text(old)
+        current = {'State': {'Running': True}}
+        self.enterContext(patch.object(sandbox, 'inspect', return_value=current))
+        events = []
+        self.enterContext(patch.object(sandbox, 'restart_existing',
+                                       side_effect=lambda *_: events.append('restart')))
+
+        def ready(config):
+            events.append('ready')
+            if path.read_text() != old:
+                raise RuntimeError('gateway failed')
+
+        check = self.enterContext(patch.object(sandbox, 'ensure_gateway', side_effect=ready))
+        self.driver.connect.side_effect = lambda *_: events.append('connect')
+        with self.assertRaisesRegex(RuntimeError, 'gateway failed'):
+            sandbox.update_network(self.config, self.state, 'new.example.org:443')
+        self.assertEqual(events, ['restart', 'ready', 'restart', 'ready', 'connect'])
+        self.assertEqual(path.read_text(), old)
+        self.assertEqual((self.state / 'allowlist.txt').read_text(), 'example.org:443\n')
+
+        # A broken VM relay cannot strand the parent on the rejected rules.
+        events.clear()
+        check.side_effect = lambda *_: events.append('ready')
+        self.driver.connect.side_effect = RuntimeError('connect failed')
+        self.driver.disconnect.side_effect = [None, RuntimeError('relay failed')]
+        with self.assertRaisesRegex(RuntimeError, 'relay failed'):
+            sandbox.update_network(self.config, self.state, 'new.example.org:443')
+        self.assertEqual(events, ['restart', 'ready', 'restart', 'ready'])
+        self.assertEqual(path.read_text(), old)
+        self.assertEqual(json.loads((self.state / 'config.json').read_text()), self.config)
+
     def test_owner_revocation_and_disk_shrink(self):
         self.apply('create')
         self.driver.inspect.return_value.update(state='stopped', ready=False)
@@ -168,7 +283,7 @@ class Host(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'seconds'):
             scratch._check_churn(self.state)
         scratch._reserve(self.state, rules.shape(rules.defaults()), allocate=True)
-        self.disk.return_value.free = 44 * rules.GIB
+        self.driver.free_disk_bytes.return_value = 44 * rules.GIB
         with self.assertRaisesRegex(ValueError, 'free'):
             scratch._reserve(self.root / 'other', rules.shape(rules.defaults()), allocate=True)
 
@@ -179,24 +294,55 @@ class Host(unittest.TestCase):
             self.apply('delete')
         self.driver.remove.assert_not_called()
 
-    def test_web_subset_omits_internal_routes(self):
-        (self.state / 'allowlist.txt').write_text('example.org:443\n10.0.0.8:443\nlocal-model.internal:80\nexample.net:22\n')
+    def test_guest_shares_web_rules_but_not_private_or_service_routes(self):
+        self.enterContext(patch.object(host_platform, 'scratch_supported', return_value=True))
+        self.driver.host_addresses.return_value = ['1.1.1.1']
+        allow = [('example.org', 443), ('10.0.0.8', 443), ('local-model.internal', 80), ('example.net', 22)]
         for mode in ('allowlist', 'unrestricted'):
-            policy = scratch_gateway.policy({**self.config, 'network': mode}, self.state)
-            self.assertNotIn('10.0.0.8', policy)
-            self.assertNotIn('example.net', policy)
-            self.assertNotIn('local-model.internal', policy)
+            config = {**self.config, 'network': mode}
+            self.assertTrue(sandbox.needs_gateway(config))
+            policy = sandbox.network_policy(config, allow)
+            self.assertIn('acl scratch myportname scratch', policy)
+            self.assertIn('http_access deny scratch scratch_connect !scratch_tls', policy)
+            self.assertIn('http_access deny scratch !scratch_connect !scratch_http', policy)
+            self.assertIn('http_access deny scratch scratch_internal', policy)
             self.assertEqual('example.org' in policy, mode == 'allowlist')
-            self.assertLess(policy.index('http_access deny scratch_local'), policy.index('http_access allow'))
-            self.assertIn('http_access deny scratch_connect !scratch_tls', policy)
+            guard = policy.index('http_access deny scratch scratch_local')
+            if mode == 'allowlist':
+                self.assertIn('http_access allow ip_1 port_1 !scratch', policy)
+                self.assertLess(guard, policy.index('http_access allow host_0 port_0'))
+                self.assertLess(policy.index('http_access deny scratch scratch_internal'), guard)
+            else:
+                self.assertLess(guard, policy.index('http_access allow scratch'))
+        policy = sandbox.squid_config(allow, services=[('api.example.org', 443)], guest_addresses=[])
+        self.assertIn('http_access allow host_4 port_4 !scratch', policy)
 
     def test_no_resolution_before_authority_check_even_with_literal_rules(self):
-        allow = self.state / 'allowlist.txt'
-        allow.write_text('1.1.1.1:443\nexample.org:443\n')
-        text = scratch_gateway.policy(self.config, self.state)
-        self.assertLess(text.index('http_access deny !sandbox_hosts'), text.index('http_access deny scratch_local'))
+        allow = [('1.1.1.1', 443), ('example.org', 443)]
+        text = sandbox.squid_config(allow, guest_addresses=[])
+        self.assertLess(text.index('http_access deny !sandbox_hosts'), text.index('http_access deny scratch scratch_local'))
         self.assertIn('dst -n 1.1.1.1/32', text)
-        self.assertNotIn('dst -n 1.1.1.1/32', scratch_gateway.policy(self.config, self.state, ['1.1.1.1']))
-        for content in ('', '1.1.1.1:443\n'):
-            allow.write_text(content)
-            self.assertNotIn('acl scratch_local dst', scratch_gateway.policy(self.config, self.state))
+        self.assertIn('http_access allow ip_0 port_0 !scratch',
+                      sandbox.squid_config(allow, guest_addresses=['1.1.1.1']))
+        for ruleset in ([], allow[:1]):
+            self.assertNotIn('acl scratch_local dst', sandbox.squid_config(ruleset, guest_addresses=[]))
+
+    def test_existing_gateway_upgrade_preserves_destinations_and_skips_disabled_hosts(self):
+        old = sandbox.squid_config([('example.org', 443)])
+        (self.state / 'squid.conf').write_text(old)
+        supported = self.enterContext(patch.object(host_platform, 'scratch_supported', return_value=True))
+        lookup = self.driver.host_addresses
+        updated = sandbox.local_policy_update(self.config, self.state)
+        self.assertIn('name=scratch', updated)
+        self.assertIn('example.org', updated)
+        (self.state / 'squid.conf').write_text(updated)
+        self.assertIsNone(sandbox.local_policy_update(self.config, self.state))
+        lookup.side_effect = OSError('ip missing')
+        self.assertNotIn('name=scratch', sandbox.network_policy(self.config, []))
+        lookup.reset_mock()
+        unrestricted = dict(self.config, network='unrestricted')
+        self.assertFalse(sandbox.needs_gateway(dict(unrestricted, scratch_vm={'enabled': False})))
+        supported.return_value = False
+        self.assertFalse(sandbox.needs_gateway(unrestricted))
+        self.assertIsNone(sandbox.local_policy_update(self.config, self.state))
+        lookup.assert_not_called()

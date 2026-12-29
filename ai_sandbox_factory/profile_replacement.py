@@ -450,6 +450,8 @@ def apply(original, updated, state, *, text=None, allow_service_changes=False, r
     engine = original['engine']
     workspace = sandbox.names(original)[0]
     names = {workspace} if workspace_only else runtime_names(original) | runtime_names(updated)
+    if workspace_only and sandbox.guest_gateway_access(original) != sandbox.guest_gateway_access(updated):
+        names.add(sandbox.names(original)[1])
     prior = {name: sandbox.inspect(original, name) for name in sorted(names)}
     services = {name: sandbox.inspect(original, name)
                 for name in profile_services.resources(original)['container']}

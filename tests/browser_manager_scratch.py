@@ -266,12 +266,56 @@ def exercise_approval(page, output, fixture, effects, inventory, stack):
     assert vm['action'] == 'reset' and not vm['automatic']
     assert binding['id'] == key and binding['job'] == approval.value.json()['id']
     assert store.get(enrollment)['state'] == 'applying'
-    scratch_dispatch.execute(state, binding, vm)
-    assert effects == ['start', 'reset']
-    with operation_locks.sandbox(fixture.name, 'finish a synthetic VM request for'), settings_jobs.claim_slot(state):
+    # The browser can poll as soon as the approval reply arrives. Match the
+    # worker's continuous ownership from execution through the durable receipt.
+    with operation_locks.sandbox(fixture.name, 'run the synthetic VM request for', wait=True), settings_jobs.claim_slot(state):
+        scratch_dispatch.execute(state, binding, vm)
+        assert effects == ['start', 'reset']
         settings_requests.completed(state, binding, {'id': binding['job'], 'status': 'succeeded'})
     settings_requests.finish(state, binding, strict=True)
     assert store.get(enrollment)['state'] == 'applied'
+
+
+def exercise_inventory(page, output, fixture, status):
+    def button(name):
+        return page.get_by_role('button', name=name, exact=True)
+
+    def visit():
+        page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Scratch VMs').press('Enter')
+
+    entry = dict(status, name=fixture.name, instance=fixture.instance, ready=True, state='running',
+                 ports=[], internet=True)
+    records = [entry, *(dict(entry, name=f'dev-{i:02}-' + 'x'*28, ready=False, state='stopped')
+                        for i in range(20))]
+    with patch.object(scratch, 'inventory', return_value=records):
+        page.route('**/api/scratch-vms', lambda route: route.fulfill(status=503, json={'error':'busy'}), times=1)
+        visit()
+        expect(page.get_by_text('Choose Refresh to retry.', exact=False)).to_be_visible()
+        button('Refresh').press('Enter')
+        expect(page.get_by_text('1–20 of 21 VMs')).to_be_visible()
+        button('Next').press('Enter')
+        expect(page.get_by_text('21–21 of 21 VMs')).to_be_visible()
+        button('Previous').press('Enter')
+        search = page.get_by_role('searchbox', name='Find a parent sandbox')
+        search.fill('missing')
+        expect(page.get_by_text('No matching VMs.')).to_be_visible()
+        search.clear()
+        for width, height in WINDOWS:
+            page.set_viewport_size(dict(width=width, height=height))
+            settle_disclosures(page)
+            assert_page_width(page)
+            assert_action_groups(page, selector='.row-actions')
+            assert page.locator('.vm-table .sandbox-status, .global-rail nav button span').evaluate_all(
+                'labels => labels.length > 0 && labels.every(label => label.getBoundingClientRect().height < 30 '
+                '&& label.scrollWidth <= label.parentElement.clientWidth)')
+            page.screenshot(path=str(output / f'vm-list-{width}.png'))
+        page.set_viewport_size(dict(width=1440, height=900))
+        search.fill(fixture.name)
+        page.context.grant_permissions(['clipboard-read', 'clipboard-write'])
+        button('Copy SSH command').press('Enter')
+        expect(page.get_by_text('Copied.', exact=False)).to_be_visible()
+        assert page.evaluate('navigator.clipboard.readText()').endswith('scratch ssh ' + fixture.name)
+        page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Sandboxes').click()
 
 
 def check(output):
@@ -314,6 +358,7 @@ def check(output):
                     stub_application_update(page)
                     page.goto(http.pair())
                     try:
+                        exercise_inventory(page, output, fixture, status)
                         exercise(page, output, fixture, status, effects)
                         exercise_approval(page, output, fixture, effects, inventory, stack)
                     except BaseException:

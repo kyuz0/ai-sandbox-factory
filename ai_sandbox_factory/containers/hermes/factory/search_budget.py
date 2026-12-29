@@ -49,12 +49,20 @@ def _progress(messages, used, limit):
 def install():
     from agent import turn_api_request
     from agent.tool_guardrails import ToolCallGuardrailController
+    from hermes_cli import config
 
     check = ToolCallGuardrailController._check_loop_cap
     if getattr(check, '_factory_search_budget', False):
         return
     build = turn_api_request.build_planned_kwargs
     admission = Lock()
+
+    # Discovery has already read the merged defaults. Refresh that cache
+    # once, leaving raw preferences and last-known-good fallbacks intact.
+    # A managed key would prevent users saving an explicit limit (even 0).
+    with config._CONFIG_LOCK:
+        config.DEFAULT_CONFIG['tool_loop_guardrails']['loop_caps']['max_web_searches'] = 10
+        config._LOAD_CONFIG_CACHE.clear()
 
     @wraps(check)
     def check_cap(controller, tool_name, args, signature):

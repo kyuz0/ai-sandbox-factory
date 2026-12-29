@@ -32,8 +32,8 @@ checked. Clear it to give an agent access to developer sites alone.
 | --- | --- |
 | Neither list | Required model or sign-in services only. No additional websites or optional search. |
 | News & reference | Press, reference and science sites. |
-| Developer sites | GitHub, Python, npm, Rust and Read the Docs. |
-| Both lists | All eight categories from the two lists. |
+| Developer sites | Docker Hub, GitHub, Python, npm, Rust and Read the Docs. |
+| Both lists | All categories in News & reference and Developer sites. |
 
 Inspect the included categories to search the current local lists. A leading dot
 includes subdomains. Lists can refresh at creation. Allowed sites can receive
@@ -143,6 +143,13 @@ On supported rootless Podman hosts, **Open** launches the Hermes Webapp on this
 computer. Use **Editor → Hermes CLI** for a terminal session. Both use the
 sandbox’s private Hermes home. See [Voice input and output](voice-input.md) for dictation and **Read aloud**.
 
+For an interactive demo in the Hermes Webapp, ask for a self-contained HTML
+file in the preview pane. JavaScript in the file can handle interactions locally.
+For a site that needs a running server, ask Hermes to test it in its own browser
+and show a screenshot. In a browser or mobile app, `localhost` points to your
+device. Connecting to Hermes does not publish servers running inside the sandbox
+or its [Scratch VM](scratch-vm.md#preview-a-website).
+
 Hermes keeps memory, searchable chat history, skills and preferences in its
 private home. By default Hermes runs its own terminal, file tools and headless
 Chromium inside the container. On Podman, Chromium uses the same flags as
@@ -159,7 +166,7 @@ fails or returns no results. **Only Exa** and **Only Tavily** keep queries
 with one service. Enable **Read pages with the search provider** to send
 page URLs for extraction. Fallback sends only the URLs still missing.
 
-Factory keeps the Hermes per-turn search limit. Each search
+Factory defaults to 10 Hermes web searches per user turn. Each search
 in a batch counts separately. At the limit Hermes gets a chance to answer from
 its results and ask whether to continue. Reply to start a fresh turn. An explicit
 Hermes `tool_loop_guardrails.loop_caps.max_web_searches` setting takes precedence.

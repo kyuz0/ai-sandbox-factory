@@ -46,10 +46,10 @@ class SearchBudget(unittest.TestCase):
                      {'role': 'user', 'content': [{'type': 'text', 'text': 'Find routes'}]},
                      {'role': 'tool', 'content': 'Source A', 'tool_call_id': 'a'}]
 
-    def test_install_preserves_native_defaults_and_cached_settings(self):
+    def test_install_sets_factory_limit_and_refreshes_cached_settings(self):
         self.assertEqual(self.config.DEFAULT_CONFIG['tool_loop_guardrails']['loop_caps'],
-                         {'max_web_searches': 50, 'max_subagents': 5})
-        self.assertEqual(self.config._LOAD_CONFIG_CACHE, {'home': 'old'})
+                         {'max_web_searches': 10, 'max_subagents': 5})
+        self.assertEqual(self.config._LOAD_CONFIG_CACHE, {})
 
     def test_six_and_ten_are_independent_across_turns(self):
         agents = {}

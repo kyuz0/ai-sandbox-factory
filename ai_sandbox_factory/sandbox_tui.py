@@ -46,7 +46,7 @@ from . import creation_workspace, simple_setup
 from .guided_ui import GuidedSetup, SavedSetup
 from .gpu_ui import GPUChoices
 from . import scratch_policy
-from .scratch_ui import ScratchFields, ScratchManager, show_vm_controls
+from .scratch_ui import ScratchFields, ScratchInventory, ScratchManager, show_vm_controls
 from .file_browser import FolderPicker, PathField
 from .communications_ui import CommunicationsForm, communications_summary
 from .connector_dialogs import ConnectorSettings, ExternalConnectorDialog
@@ -5426,6 +5426,7 @@ class Cockpit(App):
             with Horizontal(classes='buttons', id='home-sandbox-actions'):
                 yield Button('Settings', id='settings')
                 yield Button('Actions…', id='more')
+                yield Button('Scratch VMs…', id='scratch-list')
                 yield Button('Jobs… (0)', id='jobs')
         yield Footer()
 
@@ -6205,6 +6206,9 @@ class Cockpit(App):
                     self.notify(safe_text(error), severity='warning')
                 else:
                     self.push_screen(screen, self.copied_sandbox)
+            return
+        if action == 'scratch-list':
+            self.push_screen(ScratchInventory(on_choice=lambda name: self.push_screen(ScratchManager(name))))
             return
         if action == 'packages':
             self.push_screen(PackagesScreen())

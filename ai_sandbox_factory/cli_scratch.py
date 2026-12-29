@@ -25,6 +25,12 @@ def creation_policy(args, saved=None):
 def register(sub):
     actions = sub.add_parser('scratch', help='Manage the sandbox’s private scratch VM').add_subparsers(
         required=True, dest='action')
+    listing = actions.add_parser('list', help='List scratch VMs by parent sandbox')
+    listing.add_argument('--json', action='store_true')
+    listing.set_defaults(cli_handler=run)
+    shell = actions.add_parser('ssh', help='Open a root shell in a running scratch VM')
+    shell.add_argument('name', help='Parent sandbox name')
+    shell.set_defaults(cli_handler=run)
     doctor = actions.add_parser('doctor', help='Check the host Scratch VM provider without installing anything')
     doctor.add_argument('--json', action='store_true')
     doctor.set_defaults(cli_handler=run)
@@ -99,7 +105,20 @@ def run(args):
             raise SystemExit(1)
         return
     from .cli_management import service
-    state = Path(service(args).state) / args.name
+    root = Path(service(args).state)
+    if args.action == 'list':
+        rows = scratch.inventory(root)
+        if args.json:
+            return emit(args, rows)
+        for row in rows:
+            detail = row.get('error') or scratch.rules.dimensions(row['size']) + ' · ' + scratch.rules.connectivity(row)
+            print(row['name'], row['state'], detail, sep='  ')
+        if not rows:
+            print('No scratch VMs.')
+        return
+    state = root / args.name
+    if args.action == 'ssh':
+        return scratch.ssh(state)
     if args.action == 'status':
         return emit(args, scratch.status(state))
     path = state / 'scratch' / 'cli-review.json'

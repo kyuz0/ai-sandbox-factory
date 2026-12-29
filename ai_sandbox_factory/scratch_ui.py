@@ -1,10 +1,11 @@
 """Optional scratch VM permissions and explicit owner actions."""
 import asyncio
+import subprocess
 
 from textual import on, work
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.message import Message
-from textual.widgets import Button, Input, Label, Select, Static
+from textual.widgets import Button, DataTable, Input, Label, Select, Static
 
 from . import host_platform, scratch, scratch_policy
 from .scratch_policy import ACTIONS, dimensions
@@ -387,6 +388,7 @@ class ScratchManager(ChoiceDialog):
         if status.get('error'):
             yield Feedback(status['error'], markup=False)
         if status['ready']:
+            yield Button('SSH shell', id='scratch-ssh')
             yield Label('From the sandbox', classes='command-label')
             yield Command('ssh scratch')
         action = {'absent': 'create', 'stopped': 'start', 'running': 'stop', 'uncertain': 'recover'}.get(state)
@@ -408,6 +410,13 @@ class ScratchManager(ChoiceDialog):
         action = event.button.id
         if action == 'scratch-close':
             self.action_cancel()
+        elif action == 'scratch-ssh':
+            try:
+                with self.app.suspend():
+                    scratch.ssh(self.state_path)
+            except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+                self.notify(str(error), severity='error')
+            self.check()
         elif action == 'scratch-refresh':
             self.check()
         elif action == 'scratch-apply' and self.plan:
@@ -430,3 +439,78 @@ class ScratchManager(ChoiceDialog):
                 approved=self.status['policy']))
         elif not self.plan and event.button.name in (*ACTIONS, 'recover'):
             self.check(event.button.name)
+
+
+class ScratchInventory(ChoiceDialog[str]):
+    """Inspect guests only while the owner is looking at the VM list."""
+    BINDINGS = [('escape', 'cancel', 'Close')]
+    DEFAULT_CSS = """
+    ScratchInventory #confirm-box { height: 90%; width: 96; }
+    ScratchInventory DataTable { height: 1fr; margin-top: 1; }
+    ScratchInventory Input { margin-top: 1; }
+    """
+
+    def compose(self):
+        with Vertical(id='confirm-box'):
+            yield Label('Scratch VMs', classes='title')
+            yield Input(placeholder='Find a parent sandbox', compact=True, id='vm-filter')
+            yield DataTable(cursor_type='row', zebra_stripes=True)
+            yield Static('Checking VMs…', id='vm-count', markup=False)
+            with Horizontal(classes='dialog-actions'):
+                yield Button('Close', id='vm-close')
+                yield Button('Refresh', id='vm-refresh')
+                yield Button('Manage…', id='vm-manage', disabled=True, variant='primary')
+
+    def on_mount(self):
+        self.rows = []
+        self.query_one(DataTable).add_columns('Sandbox', 'Status', 'CPU', 'RAM', 'Disk', 'Web')
+        self.query_one('#vm-filter').focus()
+        self.load()
+
+    @work(exit_on_error=False)
+    async def load(self):
+        button = self.query_one('#vm-refresh')
+        button.disabled = True
+        try:
+            self.rows = await asyncio.to_thread(scratch.inventory, self.app.state_root)
+            if live_ui_owner(self):
+                self.filter_rows()
+        except (OSError, ValueError) as error:
+            self.query_one('#vm-count', Static).update(str(error))
+        finally:
+            button.disabled = False
+
+    @on(Input.Changed)
+    def filter_rows(self):
+        if not self.is_mounted:
+            return
+        table = self.query_one(DataTable)
+        table.clear()
+        text = self.query_one(Input).value.casefold()
+        for row in self.rows:
+            if text not in row['name']:
+                continue
+            size = row.get('size', {})
+            table.add_row(row['name'], row['state'].capitalize(), str(size.get('cpus', '–')),
+                          *(f'{size[k]}G' if k in size else '–' for k in ('memory_gib', 'disk_gib')),
+                          '–' if 'internet' not in row else 'On' if row['internet'] else 'Off', key=row['name'])
+        self.query_one('#vm-count', Static).update(f'{table.row_count} of {len(self.rows)} VMs')
+        self.query_one('#vm-manage').disabled = not table.row_count
+
+    def action_cancel(self):
+        self.dismiss()
+
+    @on(DataTable.RowSelected)
+    @on(Button.Pressed, '#vm-manage')
+    def manage(self):
+        table = self.query_one(DataTable)
+        if table.row_count and active_ui_owner(self):
+            self.dismiss(table.get_row_at(table.cursor_row)[0])
+
+    @on(Button.Pressed, '#vm-close')
+    def close_list(self):
+        self.action_cancel()
+
+    @on(Button.Pressed, '#vm-refresh')
+    def reload_list(self):
+        self.load()

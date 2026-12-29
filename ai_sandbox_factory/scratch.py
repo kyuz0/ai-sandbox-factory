@@ -15,6 +15,8 @@ class Driver(Protocol):
     """Trusted host boundary. Only Factory chooses the image, paths and generation."""
 
     def capacity(self): ...
+    def free_disk_bytes(self, state: Path) -> int: ...
+    def host_addresses(self) -> list[str]: ...
     def doctor(self, *, probe): ...
     def inspect(self, state, generation): ...
     def prepare(self, state, config, generation, size): ...
@@ -80,7 +82,7 @@ def parent_stop(config, state, *, delete=False):
         raise ValueError('Recover the interrupted scratch VM operation before stopping or deleting this sandbox.')
     if present(state):
         if delete:
-            print('Deleting the scratch VM and its private disk.')
+            print('Deleting the scratch VM and its private disk.', flush=True)
             execute(state, plan(state, 'delete'))
         elif status(state)['state'] != 'stopped':
             execute(state, plan(state, 'stop'))
@@ -111,6 +113,42 @@ def _version(state, record, config):
     directory = state.stat()
     return _digest([str(state.resolve()), directory.st_dev, directory.st_ino, activity.load(state)['created'],
                     config['engine'], policy(config), config.get('network'), config.get('website_groups'), text, record])
+
+
+def inventory(root):
+    """Read only provisioned or interrupted slots, on explicit request."""
+    from .sandbox_options import SANDBOX_NAME
+    rows = []
+    for path in sorted(Path(root).glob('*/scratch/slot.json')):
+        state = path.parent.parent
+        name = state.name
+        if not SANDBOX_NAME.fullmatch(name) or state.is_symlink() or path.parent.is_symlink():
+            continue
+        try:
+            with operation_locks.sandbox(name, 'check the scratch VM for'):
+                info = status(state)
+                if info['state'] != 'absent':
+                    rows.append(dict(name=name, instance=manager_store.sandbox_instance(state), **info))
+        except (OSError, ValueError, RuntimeError) as error:
+            rows.append(dict(name=name, state='uncertain', ready=False, error=str(error)))
+    return rows
+
+
+def ssh(state):
+    """Use the same private alias and numeric user as the workspace terminal."""
+    import sys
+    from . import sandbox
+    if not sys.stdin.isatty():
+        raise ValueError('Open an interactive terminal to connect to the scratch VM.')
+    with operation_locks.sandbox(state.name, 'connect to the scratch VM for'):
+        config = _config(state)
+        if not status(state)['ready']:
+            raise ValueError('Start the scratch VM and check that SSH is ready before connecting.')
+        workspace = sandbox.inspect(config, sandbox.names(config)[0])
+        if not workspace or not workspace['State']['Running']:
+            raise ValueError('Start the parent sandbox before connecting.')
+        target = workspace['Id']
+    sandbox.run([config['engine'], 'exec', '-it', target, 'ssh', '-t', 'scratch'])
 
 
 def status(state):
@@ -150,10 +188,13 @@ def _network(params, p, current):
     return dict(internet=internet, ports=ports)
 
 
-def _new_size(state, params, before):
+def _new_size(state, params, before, *, existing):
     if not params or set(params) - set(rules.SIZE):
         raise ValueError('Choose CPU, memory or disk capacity for this size request.')
     size = rules.shape(normalize({**before, **params}))
+    if not existing:
+        # A first-use size is a preference. Capacity is checked on creation.
+        return size
     if size['disk_gib'] < before['disk_gib']:
         raise ValueError('A scratch disk cannot shrink. The existing disk has been kept.')
     rules.admit(state, size, running=False, allocate=False, growth=size['disk_gib'] > before['disk_gib'])
@@ -180,11 +221,11 @@ def plan(state, action, *, revision=None, **params):
     p = current['policy']
     allowed = {'create': ('absent',), 'start': ('stopped',), 'stop': ('running',),
                'reset': ('running', 'stopped'), 'delete': ('running', 'stopped'),
-               'network': ('running', 'stopped', 'absent'), 'resize': ('stopped',),
+               'network': ('running', 'stopped', 'absent'), 'resize': ('stopped', 'absent'),
                'configure': ('running', 'stopped', 'absent'), 'recover': ('uncertain',)}
     if action not in allowed or current['state'] not in allowed[action]:
         raise ValueError(f"Cannot {action} a scratch VM in state {current['state']}. Check status first.")
-    if action in ('create', 'start', 'reset', 'resize'):
+    if action in ('create', 'start', 'reset') or (action == 'resize' and current['state'] == 'stopped'):
         host_platform.require_scratch()
     if not p['enabled'] and action != 'configure' and current['state'] == 'absent':
         raise ValueError('Enable Scratch VM in Settings → Resources & environment and save before requesting a VM.')
@@ -195,14 +236,18 @@ def plan(state, action, *, revision=None, **params):
             raise ValueError('Provide only a scratch VM policy.')
         params = dict(policy=validate_change(state, params['policy']))
         if params['policy']['enabled'] != p['enabled']:
-            lines.append('Replaces the main sandbox to change its SSH link. Active tasks will be interrupted.')
+            lines.append('Changing the SSH link replaces an existing main container and interrupts active tasks. '
+                         'Before first start, only settings are saved.')
         lines.extend(summary(params['policy']))
     elif action == 'network':
         params = _network(params, p, current)
         automatic = p['enabled'] and p['auto_network']
         lines.append(rules.connectivity(params))
     elif action == 'resize':
-        params = _new_size(state, params, current['size'])
+        existing = current['state'] == 'stopped'
+        params = _new_size(state, params, current['size'], existing=existing)
+        if not existing:
+            lines[0] = f'Set the size for the first scratch VM in {state.name}. No VM will be created.'
         lines.extend(['Current: ' + rules.dimensions(current['size']), 'Requested: ' + rules.dimensions(params)])
     elif params:
         raise ValueError('This scratch VM action takes no additional settings.')
@@ -239,8 +284,17 @@ def save_policy(state, config, value):
         scratch_dispatch.ensure(config, state)
         return
     reroute = record.get('generation') and _paths(record, policy(config)) != _paths(record, p)
+    old_gateway = None
+    if rules.enabled(config) != p['enabled']:
+        from . import sandbox
+        # The first gateway must reflect the saved link, including removal.
+        gateway = state / 'squid.conf'
+        old_gateway = gateway.read_text()
+        new_gateway = sandbox.network_policy(updated, sandbox.parse_rules((state / 'allowlist.txt').read_text()))
     scratch_dispatch.pause(config, state)
     try:
+        if old_gateway is not None:
+            gateway.write_text(new_gateway)
         if reroute:
             disconnect(state)
         activity.save_config(state, updated)
@@ -249,6 +303,8 @@ def save_policy(state, config, value):
             reconnect(updated, state)
         scratch_dispatch.ensure(updated, state)
     except Exception:
+        if old_gateway is not None:
+            gateway.write_text(old_gateway)
         scratch_dispatch.pause(updated, state)
         activity.save_config(state, config)
         _store(state, record)
@@ -406,7 +462,9 @@ def execute(state, reviewed, *, delegated=False):
         raise ValueError('The approved scratch VM operation changed. Review it again.')
     action = canonical['action']
     config = _config(state)
-    if action == 'configure':
+    if action == 'resize' and not present(state):
+        save_policy(state, config, {**policy(config), **canonical['params']})
+    elif action == 'configure':
         from . import sandbox
         selected = canonical['params']['policy']
         if selected['enabled'] != rules.enabled(config):

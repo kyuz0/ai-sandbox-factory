@@ -1,5 +1,6 @@
 """Linux host driver. The local msb CLI owns all hypervisor operations."""
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -8,7 +9,7 @@ import shutil
 import subprocess
 import time
 
-from . import host_platform, manager_store, operation_locks, scratch_bridge, scratch_gateway, scratch_policy
+from . import host_platform, manager_store, operation_locks, scratch_bridge, scratch_policy
 
 IMAGE = Path(__file__).parent / 'containers/scratch'
 KEY = 'io.ai-sandbox-factory.scratch'
@@ -86,9 +87,6 @@ class Machine:
     def guest(self, script, *, background=False):
         return self.msb('exec', '-d' if background else '--no-stdin', self.name, '--', 'sh', '-ec', script)
 
-    def config(self):
-        return json.loads((self.state / 'config.json').read_text())
-
     def inspect(self):
         data = json.loads(self.msb('inspect', self.name, '--format', 'json'))
         config = data.get('active_config') or data['config']
@@ -108,7 +106,7 @@ class Machine:
             info = scratch_bridge.request(self.run, 'status')
             result.update(ready=bool(info and (self.client / 'ssh.sock').is_socket()),
                           connected=dict(ports=info['ports'] if info else [],
-                                         internet=(self.run / 'web/proxy.sock').is_socket()))
+                                         internet=bool(info and info.get('internet'))))
         return result
 
     def routes(self):
@@ -180,10 +178,16 @@ class Machine:
         self.guest('for i in $(seq 1 50); do grep -qi ":0C38 .* 0A " /proc/net/tcp && exit 0; sleep .1; done; exit 1')
 
     def open_ssh(self, workspace):
-        if info := scratch_bridge.request(self.run, 'status'):
-            if info['workspace'] == workspace:
-                return
+        info = scratch_bridge.request(self.run, 'status')
+        if info and info['workspace'] != workspace:
             self.close_ssh()
+            info = None
+        preview = self.client / 'preview.new'
+        shutil.copyfile(Path(__file__).with_name('scratch_preview.py'), preview)
+        preview.chmod(0o755)
+        preview.replace(self.client / 'preview')
+        if info:
+            return
         for filename in ('identity', 'known_hosts'):
             shutil.copyfile(self.root / filename, self.client / filename)
             (self.client / filename).chmod(0o600)
@@ -211,10 +215,10 @@ class Machine:
                 if not (self.run / 'control').exists():
                     break
                 time.sleep(.02)
-        for filename in ('config', 'identity', 'known_hosts', 'ssh.sock'):
+        for filename in ('config', 'identity', 'known_hosts', 'ssh.sock', 'preview'):
             (self.client / filename).unlink(missing_ok=True)
 
-    def services(self, ports):
+    def services(self, ports, internet):
         # Revoke the host targets first. Guest root has no authority over the
         # listener-to-workspace mapping, even if it changes its own relays.
         if scratch_bridge.request(self.run, 'services') is None:
@@ -230,7 +234,7 @@ class Machine:
             self.guest('for i in $(seq 1 50); do '
                        f'grep -qi "0200007F:{port:04X} .* 0A " /proc/net/tcp && '
                        'kill -0 "$(tail -1 /run/factory-apps)" && exit 0; sleep .1; done; exit 1')
-        info = scratch_bridge.request(self.run, 'services', ports)
+        info = scratch_bridge.request(self.run, 'services-web' if internet else 'services', ports)
         if not info or info.get('ports') != ports:
             raise ValueError('The scratch VM relay did not confirm the requested workspace services.')
 
@@ -238,6 +242,16 @@ class Machine:
 class Microsandbox:
     def capacity(self):
         return host_platform.linux_scratch_capacity()
+
+    def free_disk_bytes(self, state):
+        return shutil.disk_usage(state).free
+
+    def host_addresses(self):
+        """Public interface addresses must also be out of bounds to the guest."""
+        interfaces = json.loads(_run('ip', '-j', 'address', 'show'))
+        addresses = {ipaddress.ip_address(row['local']) for iface in interfaces
+                     for row in iface.get('addr_info', []) if 'local' in row}
+        return sorted(str(a) for a in addresses if a.is_global)
 
     def doctor(self, *, probe):
         issues = []
@@ -313,31 +327,34 @@ class Microsandbox:
     def connect(self, state, config, generation, network):
         vm = Machine(state, generation)
         workspace = _workspace(config, state)
+        if network['internet']:
+            from . import sandbox
+            gateway = sandbox.inspect(config, sandbox.names(config)[1])
+            if not gateway or not gateway['State']['Running']:
+                raise ValueError('Start the sandbox gateway before enabling VM web access.')
+            sandbox.restore_local_policy(config, state, gateway)
+            _run(config['engine'], 'exec', gateway['Id'], 'bash', '-c',
+                 f'echo >/dev/tcp/127.0.0.1/{scratch_policy.WEB_PORT}', owner=state.name)
         vm.open_ssh(workspace)
         try:
-            vm.services(network['ports'])
-            if network['internet']:
-                scratch_gateway.open_web(vm, config)
-            else:
-                scratch_gateway.close(vm, config)
+            vm.services(network['ports'], network['internet'])
         except Exception:
             self.disconnect(state, generation)
             raise
 
     def disconnect(self, state, generation):
         vm = Machine(state, generation)
-        scratch_gateway.close(vm, vm.config())
         scratch_bridge.request(vm.run, 'services')
 
     def stop(self, state, generation):
         vm = Machine(state, generation)
         info = vm.inspect()
-        vm.close_ssh()
-        self.disconnect(state, generation)
+        # Shut down the guest first so even older relays see SSH hang up.
         if info['state'] == 'running':
             vm.msb('stop', vm.name)
             if vm.inspect()['state'] != 'stopped':
                 raise ValueError('The scratch VM did not confirm shutdown.')
+        vm.close_ssh()
 
     def remove(self, state, generation, *, staged=False):
         if staged and not (state / 'scratch' / manager_store.identifier(generation)).exists():

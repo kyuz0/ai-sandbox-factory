@@ -137,8 +137,8 @@ def preview(application, name, body, session):
         if action in ('stop', 'delete'):
             plan['scratch_revision'] = manager_scratch.parent_revision(state)
             if plan['scratch_revision'] is not None:
-                summary.append('Permanently delete the scratch VM and its disk.' if action == 'delete'
-                               else 'Stop the scratch VM and keep its disk.')
+                summary.append('The scratch VM and its disk, including all files and databases. Active SSH sessions will close.' if action == 'delete'
+                               else 'Stop the scratch VM and keep its disk. Active SSH sessions will close.')
         if scratch_review:
             plan['scratch'] = manager_scratch.review(state, body)
             summary = plan['scratch']['summary']

@@ -193,6 +193,16 @@ class Application:
         return {'sandboxes': result, 'library': packages, 'root': self.store.identity, 'jobs': self.jobs(), **self._setup,
                 'capabilities': {'settings': True, 'apply': True, 'lifecycle': True, 'creation': True}}
 
+    def scratch_vms(self):
+        import shlex
+        from . import cli_recipes, scratch
+        rows = scratch.inventory(self.store.root)
+        for row in rows:
+            if row['ready']:
+                row['command'] = shlex.join([*cli_recipes.command(), '--state-dir', str(self.store.root),
+                                             'scratch', 'ssh', row['name']])
+        return rows
+
     def scratch_status(self, name, body):
         from . import scratch
         if set(body) != {'instance'}:

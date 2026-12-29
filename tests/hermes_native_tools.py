@@ -90,7 +90,7 @@ def search_allowance():
     from agent.tool_guardrails import ToolCallGuardrailConfig, ToolCallGuardrailController
 
     config = ToolCallGuardrailConfig.from_mapping(load_config().get('tool_loop_guardrails', {}))
-    assert config.loop_caps.max_web_searches == ToolCallGuardrailConfig.from_mapping({}).loop_caps.max_web_searches
+    assert config.loop_caps.max_web_searches == 10
     controllers = {}
     for saved in (0, 6, 10, 12):
         selected = ToolCallGuardrailConfig.from_mapping({'loop_caps': {'max_web_searches': saved}})
@@ -111,7 +111,7 @@ def search_allowance():
                 assert controllers[cap].halt_decision is None
                 controllers[cap].reset_for_turn()
                 assert controllers[cap]._turn_web_search_count == 0
-    print('Native Hermes default', config.loop_caps.max_web_searches, 'and independent six/ten limits passed.')
+    print('Factory Hermes default', config.loop_caps.max_web_searches, 'and independent six/ten limits passed.')
 
 
 search_allowance()

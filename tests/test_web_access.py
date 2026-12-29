@@ -396,6 +396,18 @@ class WebAccessTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             options({'website_groups': ['dev-python', 'dev-python']})
 
+    def test_docker_hub_is_an_opt_in_https_developer_service(self):
+        self.assertNotIn('dev-docker', options()['website_groups'])
+        with patch.object(groups, 'fetch', side_effect=AssertionError('Expected bundled rules')):
+            rules = groups.snapshots(['dev-docker'])
+        self.assertCountEqual(rules['dev-docker']['domains'], [
+            'auth.docker.io', 'registry-1.docker.io', 'production.cloudflare.docker.com',
+            'production.cloudfront.docker.com'])
+        policy = sandbox.squid_config([], rules)
+        self.assertLess(policy.index('http_access deny docker_hub !docker_tls'),
+                        policy.index('http_access allow category_hosts'))
+        self.assertIn('http_access deny category_hosts category_private', policy)
+
     def test_hermes_marketplaces_are_independent_bundled_host_lists(self):
         marketplace = 'hermes-marketplace'
         clawhub = 'hermes-clawhub'

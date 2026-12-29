@@ -1,12 +1,11 @@
 """Scratch VM settings and host resource admission. No hypervisor imports here."""
-import shutil
-
 from . import host_platform
 from .containers.dev.shared.request_contract import (LIFECYCLE as ACTIONS, MAX_PORTS, RESERVED,
     SCRATCH_MINIMUM, check_scratch_size, scratch_ports as ports)
 
 SIZE = tuple(SCRATCH_MINIMUM)
 GIB = 1024 ** 3
+WEB_PORT = 3129  # Loopback only, inside the sandbox gateway.
 
 
 def defaults():
@@ -86,5 +85,5 @@ def admit(path, size, others=(), *, allocate=True, running=True, growth=False):
     required = 16 + sum(row.get('staging', 0) for row in others)
     if allocate or growth:
         required += size['disk_gib'] + (4 if allocate else 0)
-    if shutil.disk_usage(path).free < required * GIB:
+    if host_platform.scratch_driver().free_disk_bytes(path) < required * GIB:
         raise ValueError(f'The scratch VM needs {required} GiB free including host reserves.')
