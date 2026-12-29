@@ -41,6 +41,8 @@ Open **Scratch VMs** in the web or terminal manager. Filter by parent sandbox
 and choose **Manage** to check settings, start or stop a VM, or review changes.
 For a running VM, choose **SSH shell** in the terminal manager or **Copy SSH
 command** in the web manager and run it in a terminal on the Factory host.
+The command uses the running VM’s private SSH connection. The terminal
+does not need Microsandbox on its search path to open a shell.
 
 ```sh
 ai-sandbox-factory scratch list

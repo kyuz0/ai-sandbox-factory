@@ -14,11 +14,11 @@ import time
 
 
 @contextmanager
-def active_ssh(cli, state, name, env):
+def active_ssh(cli, state, name, env, *, command=None):
     """Hold an actual terminal open through the operation, including its review."""
     master, slave = pty.openpty()
     try:
-        with subprocess.Popen([cli, '--state-dir', str(state), 'scratch', 'ssh', name],
+        with subprocess.Popen(command or [cli, '--state-dir', str(state), 'scratch', 'ssh', name],
                               env=env, cwd=state.parent, stdin=slave, stdout=slave, stderr=slave) as client:
             try:
                 os.write(master, b"echo session-$(id -u)-connected\n")

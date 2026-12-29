@@ -55,6 +55,24 @@ class Host(unittest.TestCase):
     def apply(self, action, **params):
         return scratch.apply(self.state, scratch.plan(self.state, action, **params))
 
+    def test_ssh_requires_a_provisioned_slot_and_no_pending_transition(self):
+        self.enterContext(patch('sys.stdin.isatty', return_value=True))
+        run = self.enterContext(patch.object(sandbox, 'run'))
+        with self.assertRaisesRegex(ValueError, 'create the scratch VM'):
+            scratch.ssh(self.state)
+        record = dict(generation='a' * 32, pending='reset')
+        scratch._store(self.state, record)
+        with self.assertRaisesRegex(ValueError, 'unfinished'):
+            scratch.ssh(self.state)
+        self.driver.ssh_target.assert_not_called()
+        run.assert_not_called()
+        del record['pending']
+        scratch._store(self.state, record)
+        self.driver.ssh_target.return_value = 'checked-workspace'
+        scratch.ssh(self.state)
+        self.driver.inspect.assert_not_called()
+        run.assert_called_once_with(['podman', 'exec', '-it', 'checked-workspace', 'ssh', '-t', 'scratch'])
+
     def test_change_link_before_first_start_only_saves_settings(self):
         self.enterContext(patch.object(host_platform, 'scratch_supported', return_value=True))
         self.enterContext(patch.object(sandbox, 'inspect', return_value=None))

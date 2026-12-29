@@ -19,6 +19,7 @@ class Driver(Protocol):
     def host_addresses(self) -> list[str]: ...
     def doctor(self, *, probe): ...
     def inspect(self, state, generation): ...
+    def ssh_target(self, state, config, generation, network) -> str: ...
     def prepare(self, state, config, generation, size): ...
     def boot(self, state, config, generation, size, network, *, fresh): ...
     def connect(self, state, config, generation, network): ...
@@ -142,12 +143,13 @@ def ssh(state):
         raise ValueError('Open an interactive terminal to connect to the scratch VM.')
     with operation_locks.sandbox(state.name, 'connect to the scratch VM for'):
         config = _config(state)
-        if not status(state)['ready']:
-            raise ValueError('Start the scratch VM and check that SSH is ready before connecting.')
-        workspace = sandbox.inspect(config, sandbox.names(config)[0])
-        if not workspace or not workspace['State']['Running']:
-            raise ValueError('Start the parent sandbox before connecting.')
-        target = workspace['Id']
+        record = _slot(state)
+        if record.get('pending'):
+            raise ValueError('Check the unfinished scratch VM operation before connecting.')
+        if not rules.enabled(config) or not record.get('generation'):
+            raise ValueError('Enable and create the scratch VM before connecting.')
+        target = host_platform.scratch_driver().ssh_target(
+            state, config, record['generation'], _paths(record, policy(config)))
     sandbox.run([config['engine'], 'exec', '-it', target, 'ssh', '-t', 'scratch'])
 
 

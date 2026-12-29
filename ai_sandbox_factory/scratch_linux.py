@@ -34,7 +34,7 @@ def _workspace(config, state):
     from . import sandbox
     data = sandbox.inspect(config, sandbox.names(config)[0]) or {}
     if not data.get('State', {}).get('Running'):
-        raise ValueError('Start the main sandbox before starting a scratch VM.')
+        raise ValueError('Start the main sandbox before using the scratch VM.')
     if not any(mount.get('Destination') == '/run/factory-scratch' and not mount['RW']
                and Path(mount['Source']).resolve() == (state / 'scratch-client').resolve()
                for mount in data.get('Mounts', ())):
@@ -240,6 +240,18 @@ class Machine:
 
 
 class Microsandbox:
+    def ssh_target(self, state, config, generation, network):
+        # The running relay already owns the msb executable. The terminal
+        # connecting to it need not have the manager's PATH.
+        workspace = _workspace(config, state)
+        run = host_platform.private_runtime_dir() / ('scratch-' + manager_store.identifier(generation))
+        info = scratch_bridge.request(run, 'status')
+        if not info or not (state / 'scratch-client/ssh.sock').is_socket():
+            raise ValueError('Start the scratch VM and wait for SSH to be ready before connecting.')
+        if info['workspace'] != workspace or any(info.get(k) != v for k, v in network.items()):
+            raise ValueError('The scratch VM connections have changed. Stop and start the VM to restore them.')
+        return workspace
+
     def capacity(self):
         return host_platform.linux_scratch_capacity()
 

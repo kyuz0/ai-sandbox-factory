@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -178,7 +179,16 @@ def check(cli, output):
                 apply('Change VM connections')
                 restricted = status('running')
                 assert not restricted['internet'] and restricted['ports'] == [3000]
-                with active_ssh(cli, state, name, env):
+                page.get_by_role('navigation', name='Main navigation').get_by_role('button', name='Scratch VMs').click()
+                page.context.grant_permissions(['clipboard-read', 'clipboard-write'])
+                button('Copy SSH command').click()
+                expect(page.get_by_text('Copied.', exact=False)).to_be_visible()
+                copied = shlex.split(page.evaluate('navigator.clipboard.readText()'))
+                assert copied == [str(cli), '--state-dir', str(state), 'scratch', 'ssh', name], copied
+                inventory()
+                # A new terminal does not inherit the manager's private provider PATH.
+                with active_ssh(cli, state, name, dict(env, PATH=os.defpath), command=copied):
+                    record('Opened the copied SSH command in a fresh terminal')
                     vm('Stop', 'stopped')
                 menu('Scratch VM…')
                 page.locator('summary').filter(has_text='Resize VM').click()

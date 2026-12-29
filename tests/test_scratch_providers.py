@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -99,6 +100,37 @@ print('{}')
             self.assertEqual(self.doctor()['status'], 'not_ready')
             with self.assertRaisesRegex(ValueError, 'Microsandbox'):
                 host.require_scratch()
+
+    def test_ssh_uses_the_current_private_relay_without_a_local_msb(self):
+        state = self.state
+        client = state / 'scratch-client'
+        client.mkdir()
+        generation = 'a' * 32
+        network = dict(ports=[3000], internet=False)
+        workspace = dict(Id='workspace', State=dict(Running=True), Mounts=[
+            dict(Source=str(client), Destination='/run/factory-scratch', RW=False)])
+        self.enterContext(patch.object(host, 'private_runtime_dir', return_value=state))
+        self.enterContext(patch.object(host, 'scratch_cli', side_effect=AssertionError('unexpected msb lookup')))
+        self.enterContext(patch.object(sandbox, 'inspect', return_value=workspace))
+        relay = self.enterContext(patch.object(scratch_linux.scratch_bridge, 'request', return_value=None))
+        def target():
+            return host.scratch_driver().ssh_target(state, dict(name='example'), generation, network)
+        with self.assertRaisesRegex(ValueError, 'Start the scratch VM'):
+            target()
+        relay.assert_called_once_with(state / ('scratch-' + generation), 'status')
+        relay.return_value = dict(workspace='workspace', **network)
+        with self.assertRaisesRegex(ValueError, 'wait for SSH'):
+            target()
+        listener = self.enterContext(socket.socket(socket.AF_UNIX))
+        listener.bind(str(client / 'ssh.sock'))
+        self.assertEqual(target(), 'workspace')
+        for change in (dict(workspace='other'), dict(internet=True), dict(ports=[])):
+            relay.return_value = dict(workspace='workspace', **network) | change
+            with self.assertRaisesRegex(ValueError, 'connections have changed'):
+                target()
+        workspace['State']['Running'] = False
+        with self.assertRaisesRegex(ValueError, 'Start the main sandbox'):
+            target()
 
     def test_linux_missing_prerequisites_then_recovery(self):
         with patch.object(host, 'scratch_cli', return_value=str(self.state / 'missing')) as cli, \
