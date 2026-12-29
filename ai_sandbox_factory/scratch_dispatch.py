@@ -58,12 +58,14 @@ def publish(config, state):
     guest = f' ({provider.guest})' if provider and provider.guest else ''
     guidance.append(f'When ready use ssh scratch{guest}. Transfer files with scp -O.')
     if agent == 'hermes' or selected.get('browser', True):
-        guidance.append('Show site: run /run/factory-scratch/preview PORT in workspace (VM HTTP port). No manual tunnels.')
+        guidance.append('To show a VM site, run /run/factory-scratch/preview 8080 in the main sandbox '
+                        '(use the site’s VM port). No manual tunnels.')
         if agent == 'hermes':
             guidance.append('Sandbox-only URL for browser_exec. If available, use desktop_preview open on a '
                             'screenshot file labeled snapshot, never the URL.')
         elif agent == 'pi':
-            guidance.append('Use browser to open the URL and focus the app tab, then share live viewer link via browser_viewer.')
+            guidance.append('Open the returned URL with browser, verify the site and focus the app tab. '
+                            'Share only the link from browser_viewer.')
         else:
             guidance.append('Open URL with the Factory browser and share its live viewer link.')
     public['guidance'] = ' '.join(guidance)

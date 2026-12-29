@@ -467,8 +467,11 @@ class HostRequests(unittest.TestCase):
             scratch_dispatch.publish(config, self.state)
             hint = json.loads(self.snapshot.read_text())['guidance']
             self.assertIn(detail, hint)
-            self.assertIn('/run/factory-scratch/preview', hint)
-            self.assertIn('share live viewer link', hint)
+            self.assertIn('/run/factory-scratch/preview 8080 in the main sandbox', hint)
+            self.assertIn('use the site’s VM port', hint)
+            self.assertIn('No manual tunnels', hint)
+            self.assertIn('Open the returned URL with browser, verify the site', hint)
+            self.assertIn('Share only the link from browser_viewer', hint)
             self.assertLess(hint.index('focus the app tab'), hint.index('browser_viewer'))
             self.assertEqual('bash_escalate' in hint, inner and mode != 'off')
         provider = host_platform.ScratchProvider('Example', 'ExampleOS', (), '.example', 'Driver', '', guest='Test OS')
