@@ -1,31 +1,31 @@
 {
   "codex": {
-    "version": "0.179.0"
+    "version": "0.180.0"
   },
   "claude": {
-    "version": "2.1.355",
+    "version": "2.1.358",
     "platforms": {
       "amd64": {
-        "url": "https://downloads.claude.ai/claude-code-releases/2.1.355/linux-x64/claude",
-        "sha256": "74c5538dddbdbacc701f55ada9b49f5b28790929678fcefe7e2e0c0331e48eb2"
+        "url": "https://downloads.claude.ai/claude-code-releases/2.1.358/linux-x64/claude",
+        "sha256": "b4867406bbf4053e627d466a46dde08b509962e4f0cd240deefc08ed440617d5"
       },
       "arm64": {
-        "url": "https://downloads.claude.ai/claude-code-releases/2.1.355/linux-arm64/claude",
-        "sha256": "9122e782be1afe2477fc686d38ef821670a92d5a9ae1b7a24835bf924b4d9947"
+        "url": "https://downloads.claude.ai/claude-code-releases/2.1.358/linux-arm64/claude",
+        "sha256": "8e28298e689f84b8fbe66f09ecf9acade601a50383a2bf4631bb33dd1c21c401"
       }
     }
   },
   "agy": {
     "platforms": {
       "amd64": {
-        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.2-5702762789470208/linux-x64/cli_linux_x64.tar.gz",
-        "sha512": "97ce6d696c04f8cc871a92097c043e0f9d092298963a7ec2af8d9b5f72d83dc2b62ebb067fbf2ab8d4d06bbabb91408504dbfd24f93f557fd39d40088cdae971"
+        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.6-5246849309868032/linux-x64/cli_linux_x64.tar.gz",
+        "sha512": "c094bc26f28e5fe1808ad9dc68362cb1e3d3baa02ddbc7431da85aee76a240887556cb34f412810cc953851b32e5cb9667013795d574b1bcfbb637c89f49c96a"
       },
       "arm64": {
-        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.2-5702762789470208/linux-arm/cli_linux_arm64.tar.gz",
-        "sha512": "5c5bdf9015fb5df32726e4e79d87ff19739288135281958f8c79291e2b14421283a454c3933600cc11dc0e4bc905bc62103d09df5b53046604afea968a35d05d"
+        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.6-5246849309868032/linux-arm/cli_linux_arm64.tar.gz",
+        "sha512": "cadbc20a94043e7fd7d0c5441bdb98f8545171e8f9aa4f6cd68656278e12d6a9b1853928e26e334133bd6f0ecf25aaa74622f2f76960ee92f308c342e648e900"
       }
     },
-    "version": "1.6.2"
+    "version": "1.6.6"
   }
 }
