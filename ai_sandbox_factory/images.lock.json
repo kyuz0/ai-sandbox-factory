@@ -9,17 +9,14 @@
     "153def153a5c41d7cbe2450847eb0b4f3d3cbaf38edfa0ad4989f2d247a6f5ce": {
       "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-inference@sha256:d65e4afc708fd96a279cc1b985a6ea2e0934885bfbd955ecee1f0d6e48aba36b"
     },
-    "1e75bd288d31d9f1786a003dd73a788d864fd6a883947777e001ce5c772cdc66": {
-      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-pi-common@sha256:ee08165ac2ec009d13d836e81984bfc9b596ef6a5ddc0f677422ede81fecfcf8"
-    },
     "1f5290aa3e74f4ef7874187978a9f73e8e30be91e281d06079b76556af46c047": {
       "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-controller-codex@sha256:f586723b88b1541e32d30199386aca1d1a9276c1a34876543d1c174bc90b513f"
     },
+    "38fb3712d269944865b1695d7569857e4582efa89eea1d20a420ee0ff19f7d9e": {
+      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-pi-stock@sha256:26cc5f428058c8c438ea4162f2723b8ce189369f7f4158b7bf67774bf587f3ac"
+    },
     "4a2184cbffbeeb19060e06c82fb04c70bb0952a1fdc9841a2faea750e4874cfa": {
       "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-ssh@sha256:804ec40994ef81ade78091126918bf3c52f3996ec669702f265f96616f2445d8"
-    },
-    "500b94ee0dd7469671993e6a5a8804b9466a373e3524142460203e18fe13ef52": {
-      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-pi-stock@sha256:f248937f56e75d5a2c8320523f72702fa0e394fd9ffff7d435820fbdea92e1d7"
     },
     "6a8758f0a89ca5cc749dd269c34ae94db1660b97a3cb7fdd6b3c77d9f520de61": {
       "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-controller-claude@sha256:e20f78d9b3b052bc153b17d43d1b46c2fa00ce0fab6a95f4925b5ff7259670e2"
@@ -35,6 +32,9 @@
     },
     "dbd12eec17d7454d188f3a0c3a69bc9a9b7e6171e83a3957c5cfcea1dd818534": {
       "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-native-common@sha256:3678f20c18c1a0af9187079e48be0f0ffa49b4a3455d1fcce7624d2c9129c8a7"
+    },
+    "f19acf242e3356dbcdb48aa930bd934b1c71d9d02db40229c62949f897c43368": {
+      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-pi-common@sha256:3e25b7f730567ec2efe2b73b84619930df28d176e9c729186c818c8ca6e346f8"
     }
   },
   "version": 1

@@ -1,6 +1,6 @@
 {
-  "checked_at": "2026-12-30T18:13:17.651953+00:00",
-  "candidate_run": "52808678880",
+  "checked_at": "2026-12-30T21:22:21.653082+00:00",
+  "candidate_run": "52840764214",
   "components": {
     "npm": {
       "current": "locked packages",
@@ -62,7 +62,7 @@
       "status": "updated"
     }
   },
-  "base_commit": "fa5ffe9b5c00539c1e44bd1d19d06c5be11787a6",
+  "base_commit": "df90baaf98f3e08a1aeb98ead39b880621a01bf9",
   "review_head": "",
-  "image_index_sha256": "0c278604e025ead56ef2bfaea1984a18a49b6262fbcbf43aa8ab1185d4e0b2cd"
+  "image_index_sha256": "a1134a7f3a727579bf5d0d72058f1d646e17f9579539bd623c81923babb4d6b5"
 }

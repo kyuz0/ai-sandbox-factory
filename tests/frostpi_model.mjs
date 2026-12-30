@@ -270,7 +270,8 @@ export const server = http.createServer((request, response) => {
         delta = { content: 'SEARCH PROVIDERS ' + phase + ' VERIFIED' };
       }
     } else if (!tools.length && context.includes('Generate a concise title for a coding-agent chat session')) {
-      console.log('TITLE REQUEST');
+      console.log('TITLE REQUEST', input.max_completion_tokens ?? input.max_tokens,
+        input.chat_template_kwargs?.enable_thinking);
       await new Promise(resolve => setTimeout(resolve, 1200));
       if (userText.includes('Investigate the failing checkout request')) {
         response.writeHead(400, { 'content-type': 'application/json' });
