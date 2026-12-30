@@ -229,6 +229,15 @@ try {
 	session = null;
 }
 
+export function sessionHeaders(): Record<string, string> {
+	return session
+		? {
+				Authorization: `Bearer ${session.token}`,
+				"X-Factory-Build": session.build,
+			}
+		: {};
+}
+
 export async function api<T>(
 	path: string,
 	body?: object,

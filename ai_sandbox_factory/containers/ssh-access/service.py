@@ -1,35 +1,68 @@
 """Fixed SSH TCP relays and a separate OpenSSH agent. No remote command API."""
 import asyncio
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
 import signal
 import subprocess
+import time
 
 SOCKETS = Path('/run/ssh-access')
 os.umask(0o077)
 
+
+def _log_activity(*, host, outcome, started_at, bytes_up=0, bytes_down=0):
+    record = {
+        'event': 'activity',
+        'time': datetime.now(timezone.utc).isoformat(),
+        'source': 'ssh',
+        'method': 'SSH',
+        'alias': host.get('alias', ''),
+        'host': host.get('hostname', ''),
+        'port': host.get('port'),
+        'duration_ms': max(0, int((time.monotonic() - started_at) * 1000)),
+        'bytes_up': bytes_up,
+        'bytes_down': bytes_down,
+        'outcome': outcome,
+    }
+    try:
+        print(json.dumps(record, ensure_ascii=True), flush=True)
+    except OSError:
+        pass
+
+
 async def relay(reader, writer, host):
+    started_at = time.monotonic()
     remote = None
-    async def pump(source, target):
+    counts = {'up': 0, 'down': 0}
+    outcome = 'error'
+
+    async def pump(source, target, direction):
         try:
             while data := await source.read(65536):
+                counts[direction] += len(data)
                 target.write(data)
                 await target.drain()
         finally:
             if target.can_write_eof():
                 target.write_eof()
+
     try:
         upstream, remote = await asyncio.wait_for(asyncio.open_connection(host['hostname'], host['port']), 15)
-        await asyncio.gather(pump(reader, remote), pump(upstream, writer))
+        outcome = 'allowed'
+        await asyncio.gather(pump(reader, remote, 'up'), pump(upstream, writer, 'down'))
     except (OSError, asyncio.TimeoutError, ConnectionError):
-        pass
+        if counts['up'] == 0 and counts['down'] == 0:
+            outcome = 'error'
     finally:
         for connection in (writer, remote):
             if connection:
                 connection.close()
                 try: await connection.wait_closed()
                 except OSError: pass
+        _log_activity(host=host, outcome=outcome, started_at=started_at,
+                      bytes_up=counts['up'], bytes_down=counts['down'])
 
 async def main():
     settings = json.loads(Path('/etc/ssh-access/targets.json').read_text())

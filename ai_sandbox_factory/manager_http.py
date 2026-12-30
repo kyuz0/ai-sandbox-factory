@@ -14,10 +14,11 @@ from urllib.parse import urlsplit
 
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse
+from starlette.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.routing import Route
 
 from .manager_application import Application
+from .network_activity import ActivityCollector, HEARTBEAT_SECONDS, OUTCOMES, SOURCES
 
 ASSETS = Path(__file__).with_name('manager_assets')
 
@@ -50,6 +51,7 @@ class HTTP:
         self.log_tasks = set()
         self.log_guards = weakref.WeakValueDictionary()
         self.stopping_reads = False
+        self.activity = ActivityCollector(self.application)
 
     def pair(self):
         now = time.monotonic()
@@ -172,6 +174,93 @@ class HTTP:
                 except asyncio.CancelledError:
                     continue
 
+    @staticmethod
+    def _security_headers():
+        return {'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+                'Cross-Origin-Opener-Policy': 'same-origin',
+                'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY',
+                'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src data:; connect-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"}
+
+    @staticmethod
+    def _activity_filters(params):
+        def clean_int(key, default, minimum, maximum):
+            raw = params.get(key)
+            if raw is None or raw == '':
+                return default
+            try:
+                value = int(raw)
+            except ValueError as error:
+                raise ValueError(f'Activity parameter {key!r} must be a whole number.') from error
+            return max(minimum, min(maximum, value))
+        source = (params.get('source') or '').strip()
+        if source and source not in SOURCES:
+            raise ValueError('Choose a listed activity source filter.')
+        outcome = (params.get('outcome') or '').strip()
+        if outcome and outcome not in OUTCOMES:
+            raise ValueError('Choose a listed activity outcome filter.')
+        return {
+            'after': clean_int('after', 0, 0, 10**12),
+            'limit': clean_int('limit', 500, 1, 2000),
+            'sandbox_name': (params.get('sandbox') or '').strip(),
+            'source': source,
+            'outcome': outcome,
+            'query': (params.get('q') or '').strip()[:200],
+        }
+
+    def activity_stream(self, request: Request):
+        filters = self._activity_filters(request.query_params)
+        queue = self.activity.subscribe()
+
+        async def events():
+            try:
+                snapshot = self.activity.snapshot(**filters)
+                yield f'event: snapshot\ndata: {json.dumps(snapshot, ensure_ascii=True)}\n\n'
+                last_meta = (snapshot['sandboxes'], snapshot['unrestricted'], snapshot['errors'], snapshot['active_streams'])
+                while not self.stopping_reads:
+                    if await request.is_disconnected():
+                        return
+                    try:
+                        item = await asyncio.wait_for(queue.get(), timeout=HEARTBEAT_SECONDS)
+                    except asyncio.TimeoutError:
+                        current = self.activity.snapshot(after=self.activity.seq, limit=1)
+                        meta = (current['sandboxes'], current['unrestricted'], current['errors'], current['active_streams'])
+                        if meta != last_meta:
+                            last_meta = meta
+                            status_payload = {
+                                'sandboxes': current['sandboxes'],
+                                'unrestricted': current['unrestricted'],
+                                'errors': current['errors'],
+                                'active_streams': current['active_streams'],
+                                'seq': current['seq'],
+                            }
+                            yield f'event: status\ndata: {json.dumps(status_payload, ensure_ascii=True)}\n\n'
+                        else:
+                            yield ': heartbeat\n\n'
+                        continue
+                    if filters['sandbox_name'] and item['sandbox'] != filters['sandbox_name']:
+                        continue
+                    if filters['source'] and item['source'] != filters['source']:
+                        continue
+                    if filters['outcome'] and item['outcome'] != filters['outcome']:
+                        continue
+                    if filters['query']:
+                        needle = filters['query'].casefold()
+                        haystack = ' '.join((
+                            item['sandbox'], item['agent'], item['source'], item['outcome'],
+                            item['method'], item['destination'], str(item['status'] or ''),
+                            item['request_id'], item['detail'],
+                        )).casefold()
+                        if needle not in haystack:
+                            continue
+                    yield f'event: activity\ndata: {json.dumps(item, ensure_ascii=True)}\n\n'
+            except asyncio.CancelledError:
+                return
+            finally:
+                self.activity.unsubscribe(queue)
+
+        headers = {**self._security_headers(), 'X-Accel-Buffering': 'no'}
+        return StreamingResponse(events(), media_type='text/event-stream', headers=headers)
+
     def stop_reads(self):
         self.stopping_reads = True
         for task in tuple(self.log_tasks):
@@ -222,6 +311,11 @@ class HTTP:
                     parts = path.strip('/').split('/')
                     if request.method == 'GET' and path == '/api/inventory':
                         value = await self.inventory(polling=request.query_params.get('poll') == '1')
+                    elif request.method == 'GET' and path == '/api/activity':
+                        self.activity.ensure_started()
+                        value = self.activity.snapshot(**self._activity_filters(request.query_params))
+                    elif request.method == 'GET' and path == '/api/activity/stream':
+                        return self.activity_stream(request)
                     elif request.method == 'GET' and path == '/api/application-update':
                         value = await self.application_update()
                     elif request.method == 'POST' and path == '/api/folders/list':
@@ -464,10 +558,7 @@ class HTTP:
             response = JSONResponse({'error': detail, **({'admission': 'not-admitted'} if isinstance(error, ReviewRefused) else {}),
                                      **({'busy': True} if isinstance(error, LockBusy) else {})},
                                     status_code=409 if isinstance(error, ValueError) else 503)
-        response.headers.update({'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
-                                 'Cross-Origin-Opener-Policy': 'same-origin',
-                                 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY',
-                                 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src data:; connect-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"})
+        response.headers.update(self._security_headers())
         return response
 
     def app(self):
@@ -477,6 +568,7 @@ class HTTP:
                 yield
             finally:
                 self.stop_reads()
+                await self.activity.close()
                 if self.inventory_task:
                     await asyncio.gather(self.inventory_task, return_exceptions=True)
                 if self.update_task:

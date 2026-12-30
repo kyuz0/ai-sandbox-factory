@@ -1,6 +1,7 @@
 """Sign SDK requests on a sandbox-specific Unix socket using only its STS session."""
 
 from collections import Counter
+from datetime import datetime, timezone
 import http.client
 from http.server import BaseHTTPRequestHandler
 import json
@@ -10,6 +11,7 @@ import shutil
 import socketserver
 import tempfile
 import threading
+import time
 from xml.etree import ElementTree
 from urllib.parse import parse_qsl, urlsplit
 
@@ -22,6 +24,27 @@ from botocore.session import Session
 
 SOCKET = Path('/run/aws-access/request.sock')
 SCOPE = re.compile(r'AWS4-HMAC-SHA256 Credential=pi-sandbox/[0-9]{8}/([a-z0-9-]+)/([a-z0-9-]+)/aws4_request,')
+
+
+def _log_activity(*, method, service, host, region, status, started_at, byte_count, outcome):
+    # Strict metadata allowlist: never record paths, query strings, headers or bodies.
+    record = {
+        'event': 'activity',
+        'time': datetime.now(timezone.utc).isoformat(),
+        'source': 'aws',
+        'method': method,
+        'service': service,
+        'host': host,
+        'region': region,
+        'status': status,
+        'duration_ms': max(0, int((time.monotonic() - started_at) * 1000)),
+        'bytes': byte_count,
+        'outcome': outcome,
+    }
+    try:
+        print(json.dumps(record, ensure_ascii=True), flush=True)
+    except OSError:
+        pass
 
 
 def catalogue():
@@ -54,13 +77,22 @@ class Handler(BaseHTTPRequestHandler):
         pass  # Paths, headers and bodies may contain user data.
 
     def handle_aws(self):
+        self._activity = {'started_at': time.monotonic(), 'service': '', 'host': '', 'region': '',
+                          'status': None, 'bytes': 0, 'outcome': 'error'}
         try:
             self.forward()
         except (ValueError, KeyError, FileNotFoundError):
+            self._activity['status'] = 403
+            self._activity['outcome'] = 'denied'
             self.send_error(403, 'AWS access is unavailable for this request')
         except (OSError, http.client.HTTPException):
             if not self.wfile.closed:
                 self.close_connection = True
+        finally:
+            meta = self._activity
+            _log_activity(method=self.command, service=meta['service'], host=meta['host'],
+                          region=meta['region'], status=meta['status'], started_at=meta['started_at'],
+                          byte_count=meta['bytes'], outcome=meta['outcome'])
 
     def aws_error(self, reply):
         # A signing diagnostic may echo a secret header. Preserve only known
@@ -110,6 +142,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError('No standard regional endpoint')
         host = endpoint['hostname']
         service = endpoint.get('credentialScope', {}).get('service', self.server.services[match[1]][1])
+        self._activity.update(service=service, host=host, region=region)
         if service != signing_name or not re.fullmatch(r'[a-zA-Z0-9.-]+', host):
             raise ValueError('Unexpected signing scope')
         # Only the SDK catalogue selects the upstream host. Never accept a client URL or a redirect.
@@ -151,10 +184,13 @@ class Handler(BaseHTTPRequestHandler):
                 outgoing['Content-Length'] = str(length)
                 upstream.request(self.command, path, body=body, headers=outgoing)
                 reply = upstream.getresponse()
+                self._activity['status'] = reply.status
                 if reply.status >= 300:
+                    self._activity['outcome'] = 'denied' if reply.status in (401, 403) else 'error'
                     # Upstream signature diagnostics can include signed headers.
                     self.aws_error(reply)
                     return
+                self._activity['outcome'] = 'allowed'
                 self.send_response(reply.status)
                 for k,v in reply.getheaders():
                     if k.lower() in ('content-type','content-length','content-encoding','etag','last-modified',
@@ -162,7 +198,9 @@ class Handler(BaseHTTPRequestHandler):
                         self.send_header(k,v)
                 self.end_headers()
                 if self.command != 'HEAD':
-                    shutil.copyfileobj(reply,self.wfile)
+                    while chunk := reply.read(65536):
+                        self._activity['bytes'] += len(chunk)
+                        self.wfile.write(chunk)
             finally:
                 upstream.close()
 

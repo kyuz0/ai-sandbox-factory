@@ -11,7 +11,7 @@ from mitmproxy.tools.dump import DumpMaster
 
 from agy_auth import AuthStore
 from codex_auth import Redactor
-from codex_auth_proxy import SubscriptionProxy, replace_headers
+from codex_auth_proxy import SubscriptionProxy, log_auth_activity, replace_headers
 
 NETWORK = json.loads(Path(__file__).with_name('agy_network.json').read_text())
 AUTH_HOST = 'oauth2.googleapis.com'
@@ -141,12 +141,14 @@ class AntigravityProxy(SubscriptionProxy):
                     error['message'] = f'{status}: {message}'
                     content = json.dumps(payload).encode()
             flow.response.content = redact(content) + redact(b'')
+        log_auth_activity('agy', flow)
         if flow.response.status_code >= 400:
             logging.warning('Antigravity upstream HTTP %s: %s %s%s; request %s', flow.response.status_code,
                 flow.request.method, flow.request.host, flow.request.path.split('?', 1)[0], flow.id)
 
     def error(self, flow):
         self.release(flow)
+        log_auth_activity('agy', flow, outcome='error')
         logging.error('Antigravity transport failure: %s %s%s; request %s: %s',
             flow.request.method, flow.request.host, flow.request.path.split('?', 1)[0], flow.id, flow.error)
 

@@ -4,6 +4,7 @@ mitmproxy owns TLS, HTTP/2, WebSockets and forwarding. This addon owns only
 subscription token substitution; it does not interpret Codex's editor protocol.
 """
 import asyncio
+from datetime import datetime, timezone
 import json
 import logging
 import os
@@ -34,6 +35,42 @@ CONNECT_ADDRESS = ('127.0.0.1', 3132)
 def native_transport(host):
     return host in TRANSPORT_HOSTS or any(host == domain or host.endswith('.' + domain)
                                         for domain in TRANSPORT_DOMAINS)
+
+
+def log_auth_activity(agent, flow, *, status=None, outcome=None):
+    """Emit metadata-only JSON activity lines; never log headers, queries or payloads."""
+    try:
+        request = flow.request
+        response = getattr(flow, 'response', None)
+        code = status if status is not None else (response.status_code if response is not None else None)
+        if outcome is None:
+            if code in (401, 403):
+                outcome = 'denied'
+            elif code is None or code >= 400:
+                outcome = 'error'
+            else:
+                outcome = 'allowed'
+        byte_count = None
+        if response is not None:
+            raw = getattr(response, 'raw_content', None)
+            if raw is not None:
+                byte_count = len(raw)
+        record = {
+            'event': 'activity',
+            'time': datetime.now(timezone.utc).isoformat(),
+            'source': 'auth',
+            'service': agent,
+            'method': request.method,
+            'host': request.host,
+            'path': request.path.split('?', 1)[0],
+            'status': code,
+            'bytes': byte_count,
+            'request_id': flow.id,
+            'outcome': outcome,
+        }
+        print(json.dumps(record, ensure_ascii=True), flush=True)
+    except Exception:
+        pass
 
 
 def replace_headers(headers, replacements):
@@ -174,6 +211,7 @@ class SubscriptionProxy:
         elif flow.response.content is not None:
             redact = Redactor(flow.metadata.get('factory_redactions', {}))
             flow.response.content = redact(flow.response.content) + redact(b'')
+        log_auth_activity('codex', flow)
         if flow.response.status_code >= 400:
             logging.warning('Codex upstream HTTP %s: %s %s%s; request %s',
                 flow.response.status_code, flow.request.method, flow.request.host,
@@ -187,6 +225,7 @@ class SubscriptionProxy:
 
     def error(self, flow):
         self.release(flow)
+        log_auth_activity('codex', flow, outcome='error')
         logging.error('Codex transport failure: %s %s%s; request %s: %s',
             flow.request.method, flow.request.host, flow.request.path.split('?', 1)[0], flow.id, flow.error)
 

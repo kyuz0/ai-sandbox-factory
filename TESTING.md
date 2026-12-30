@@ -3484,6 +3484,12 @@ current view. Run it on the minimum and latest supported Python, including from
 another directory with a shadow package on `PYTHONPATH`. It starts no containers
 and checks the narrow error layout and browser console.
 
+The same navigation check opens **Activity** with synthetic companion events
+served by the controller. It covers a failed stream and reconnect, grouped and
+flat layouts, long destinations, bounded event pages, dialog dismissal and focus
+return when live traffic moves a row off the page. It also checks Previous after
+the display window drops from five pages of destinations to two.
+
 Native troubleshooting has focused owner and packaged-browser checks:
 
 ```sh

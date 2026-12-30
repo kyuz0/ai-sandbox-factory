@@ -177,7 +177,8 @@ function matchesCredentialScope(route, secret) {
 }
 
 export function createBroker(routes, credentials, {idleMs=0, totalMs=0, maxBody=32*1024*1024, maxBuffered=64*1024*1024, concurrency=Infinity,
-  logError=record=>console.error(JSON.stringify(record))}={}) {
+  logError=record=>console.error(JSON.stringify(record)),
+  logEvent=record=>console.log(JSON.stringify(record))}={}) {
   let active = 0, reserved = 0;
   const uploads = [];
   function admitUploads() {
@@ -189,10 +190,31 @@ export function createBroker(routes, credentials, {idleMs=0, totalMs=0, maxBody=
     }
   }
   const server = http.createServer({maxHeaderSize:16384}, async (req,res) => {
+    const startedAt = Date.now();
     const requestId = randomUUID();
     res.setHeader('x-factory-request-id',requestId);
     const secrets = [req.headers.authorization, req.headers.authorization?.replace(/^Bearer /i,'')];
-    let routeId, reported = false;
+    let routeId, eventPath = '', bytesIn = 0, bytesOut = 0, reported = false, eventLogged = false;
+    const emitEvent = (status, outcome, extra={}) => {
+      if (eventLogged) return;
+      eventLogged = true;
+      const record = redactDetails({
+        event:'activity',
+        timestamp:new Date().toISOString(),
+        source:'inference',
+        request_id:requestId,
+        route:routeId,
+        method:req.method,
+        path:eventPath,
+        status,
+        duration_ms:Math.max(0, Date.now() - startedAt),
+        bytes_in:bytesIn,
+        bytes_out:bytesOut,
+        outcome,
+        ...extra,
+      }, secrets);
+      try { logEvent(record); } catch { /* Activity logging must never break inference. */ }
+    };
     const report = (stage,status,error,extra={}) => {
       if (reported) return;
       reported = true;
@@ -200,6 +222,7 @@ export function createBroker(routes, credentials, {idleMs=0, totalMs=0, maxBody=
         request_id:requestId,route:routeId,method:req.method,stage,status,
         ...(error === undefined ? {} : {error:errorDetails(error)}),...extra},secrets);
       logError(record);
+      emitEvent(status, status === 401 || status === 403 ? 'denied' : 'error', {stage});
       return record;
     };
     function fail(res, status, detail, error, stage='proxy') {
@@ -265,6 +288,7 @@ export function createBroker(routes, credentials, {idleMs=0, totalMs=0, maxBody=
           : 'not_configured';
         if (finished) return;
         // Never forward provider headers, bodies, URLs, or exception messages.
+        emitEvent(200, 'allowed', {stage:'credential_check'});
         res.writeHead(200, {'content-type':'application/json', 'cache-control':'no-store'});
         return res.end(JSON.stringify({status}));
       }
@@ -274,6 +298,7 @@ export function createBroker(routes, credentials, {idleMs=0, totalMs=0, maxBody=
       if (!route) return fail(res,404);
       routeId = match[1];
       const rawPath = match[2];
+      eventPath = rawPath;
       let decoded;
       try { decoded = decodeURIComponent(rawPath); } catch { return fail(res,400); }
       if (decoded.includes('%') || decoded.includes('\\') || decoded.includes('//') ||
@@ -320,6 +345,7 @@ export function createBroker(routes, credentials, {idleMs=0, totalMs=0, maxBody=
         }
         if (finished) return;
         body = Buffer.concat(chunks);
+        bytesIn = body.length;
         chunks.length = 0;
         if (op.speech) {
           let payload;
@@ -422,15 +448,22 @@ export function createBroker(routes, credentials, {idleMs=0, totalMs=0, maxBody=
             const original = Buffer.concat(chunks);
             const data = JSON.parse(original.toString('utf8'));
             const models = Array.isArray(data?.data) ? data.data.filter(isChatCandidate) : null;
+            const payload = models && models.length !== data.data.length ? JSON.stringify({...data,data:models}) : original;
+            bytesOut = Buffer.byteLength(payload);
+            emitEvent(response.statusCode, 'allowed');
             res.writeHead(response.statusCode,{'content-type':'application/json'});
-            return res.end(models && models.length !== data.data.length ? JSON.stringify({...data,data:models}) : original);
+            return res.end(payload);
           } catch (error) { return fail(res,502,'Could not read the local model catalogue.',error); }
         }
         const safe = {};
         for (const key of responseHeaders) if (response.headers[key]) safe[key] = response.headers[key];
         res.writeHead(response.statusCode,safe); res.flushHeaders();
+        response.on('data', chunk => { bytesOut += chunk.length; });
         response.once('error',error=>report('upstream_stream',response.statusCode,error));
-        pipeline(response,res,error=>{if(error&&!reported)report(finished?'client_disconnect':'upstream_stream',response.statusCode,error);});
+        pipeline(response,res,error=>{
+          if (error && !reported) report(finished?'client_disconnect':'upstream_stream',response.statusCode,error);
+          else if (!error) emitEvent(response.statusCode, 'allowed');
+        });
       });
       upstream.on('socket',socket=>socket.setKeepAlive(true,30000));
       upstream.on('timeout',()=>{ fail(res,504,`Upstream connection exceeded its configured ${idleMs} ms idle timeout.`,undefined,'idle_timeout'); cleanup(); });

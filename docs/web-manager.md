@@ -22,6 +22,17 @@ To add skills to Pi, open **Settings → Skills → Add skills from source**.
 Enter a repository URL or local folder, choose **Find skills**, then select the
 skills and choose **Review all changes**.
 
+## Live activity
+
+Open **Activity** to see connections recorded by gateways and companion services.
+Direct traffic from unrestricted sandboxes bypasses the gateway and does not appear here.
+Use **Pause** to hold the table still while you inspect a connection.
+
+Select a destination to expand it. Use the arrows beside the page number to
+move through its events 25 at a time.
+Choose **Grouped** to switch to a flat list of individual events. Select **View**
+for details, then press Escape or select Close to return to the table.
+
 ## Troubleshooting
 
 Choose a sandbox’s **More actions → Troubleshooting**. **Containers** shows each

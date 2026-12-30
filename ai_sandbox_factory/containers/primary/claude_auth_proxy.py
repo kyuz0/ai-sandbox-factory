@@ -11,7 +11,7 @@ from mitmproxy.tools.dump import DumpMaster
 
 from claude_auth import AuthStore
 from codex_auth import Redactor
-from codex_auth_proxy import replace_headers
+from codex_auth_proxy import log_auth_activity, replace_headers
 
 PUBLIC_HOST = 'factory-claude.internal'
 RESOURCE_HOSTS = frozenset(('api.anthropic.com', 'claude.ai'))
@@ -145,6 +145,7 @@ class SubscriptionProxy:
             flow.response.decode(strict=False)
             redact = Redactor(flow.metadata.get('factory_redactions', {}))
             flow.response.content = redact(flow.response.content) + redact(b'')
+        log_auth_activity('claude', flow)
         if flow.response.status_code >= 400:
             logging.warning('Claude upstream HTTP %s: %s %s%s; request %s',
                 flow.response.status_code, flow.request.method, flow.request.host,
@@ -162,6 +163,7 @@ class SubscriptionProxy:
 
     def error(self, flow):
         self.release(flow)
+        log_auth_activity('claude', flow, outcome='error')
         logging.error('Claude transport failure: %s %s%s; request %s: %s',
             flow.request.method, flow.request.host, flow.request.path.split('?', 1)[0], flow.id, flow.error)
 

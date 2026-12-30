@@ -1,3 +1,40 @@
+export interface ActivityEvent {
+	id: number;
+	time: string;
+	sandbox: string;
+	agent: string;
+	container: string;
+	source: string;
+	outcome: "allowed" | "denied" | "error" | "info";
+	method: string;
+	destination: string;
+	status: number | null;
+	duration_ms: number | null;
+	bytes: number | null;
+	request_id: string;
+	detail: string;
+	network_mode: string;
+}
+export interface ActivitySandbox {
+	name: string;
+	agent: string;
+	status: string;
+	network_mode: string;
+}
+export interface ActivitySource {
+	id: string;
+	label: string;
+}
+export interface ActivitySnapshot {
+	events: ActivityEvent[];
+	seq: number;
+	max_events: number;
+	sandboxes: ActivitySandbox[];
+	unrestricted: string[];
+	sources: ActivitySource[];
+	errors: string[];
+	active_streams: number;
+}
 export interface FolderGrant {
 	source: string;
 	name: string;
