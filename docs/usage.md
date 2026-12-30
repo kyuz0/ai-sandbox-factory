@@ -517,6 +517,11 @@ stay outside Activity. Choose **All public websites** only if you want public
 web access through the gateway with direct external connections blocked.
 Updating Factory does not change your network mode.
 
+**Pi chat titles.** Apply the **Main agent sandbox** update to use the new
+defaults for new chats in Pi CLI and FrostPi. Title requests ask the model to
+turn thinking off and allow up to 128 output tokens. Your chat reasoning level,
+existing titles and explicit title settings stay unchanged.
+
 **Pi local models.** To pick up newly detected reasoning levels, apply the
 **Main agent sandbox** update, run `/local-models refresh` in Pi and reselect
 the model with `/model`. Gufo NemoChonk Nano 95B A7B offers Low, High and Max.
