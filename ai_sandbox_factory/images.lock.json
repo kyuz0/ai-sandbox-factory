@@ -6,14 +6,17 @@
     "0cf06d070d37fc84539779f0585ab08f568ea6607e25aee15aaf40f2acae43c7": {
       "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-gateway@sha256:a96c93107ffe3d8a8ee0f57008675fe36dae89e58a929623135f79148156ff9d"
     },
+    "0e75323d4af4d70543c4d35b482d377a6874fdd6db860b032c66bee397bd65fb": {
+      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-pi-stock@sha256:84a9bd656d06a130a6dff76fb1ddc925b3ec9a5af6ca5b8b1eb8513f2a996f46"
+    },
     "153def153a5c41d7cbe2450847eb0b4f3d3cbaf38edfa0ad4989f2d247a6f5ce": {
       "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-inference@sha256:d65e4afc708fd96a279cc1b985a6ea2e0934885bfbd955ecee1f0d6e48aba36b"
     },
     "1f5290aa3e74f4ef7874187978a9f73e8e30be91e281d06079b76556af46c047": {
       "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-controller-codex@sha256:f586723b88b1541e32d30199386aca1d1a9276c1a34876543d1c174bc90b513f"
     },
-    "38fb3712d269944865b1695d7569857e4582efa89eea1d20a420ee0ff19f7d9e": {
-      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-pi-stock@sha256:26cc5f428058c8c438ea4162f2723b8ce189369f7f4158b7bf67774bf587f3ac"
+    "3c05a9a09bf162da4be0fa40388cab305f60f76bf7aa190e496ec4d6f97e287a": {
+      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-pi-common@sha256:f27ba5ba31e9621bd1cc361bafeddaa27ce2cf2d26862da1e22a019a68e0f422"
     },
     "4a2184cbffbeeb19060e06c82fb04c70bb0952a1fdc9841a2faea750e4874cfa": {
       "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-ssh@sha256:804ec40994ef81ade78091126918bf3c52f3996ec669702f265f96616f2445d8"
@@ -32,9 +35,6 @@
     },
     "dbd12eec17d7454d188f3a0c3a69bc9a9b7e6171e83a3957c5cfcea1dd818534": {
       "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-native-common@sha256:3678f20c18c1a0af9187079e48be0f0ffa49b4a3455d1fcce7624d2c9129c8a7"
-    },
-    "f19acf242e3356dbcdb48aa930bd934b1c71d9d02db40229c62949f897c43368": {
-      "linux/amd64": "docker.io/kyuz0/ai-sandbox-factory-pi-common@sha256:3e25b7f730567ec2efe2b73b84619930df28d176e9c729186c818c8ca6e346f8"
     }
   },
   "version": 1
