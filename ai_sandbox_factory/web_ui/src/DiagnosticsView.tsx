@@ -179,6 +179,7 @@ function containerStatus(status: string) {
 
 export function DiagnosticsView({
 	name,
+	initialArea = "Containers",
 	onBack,
 	onRequest,
 	onLifecycle,
@@ -186,6 +187,7 @@ export function DiagnosticsView({
 	opening,
 }: {
 	name: string;
+	initialArea?: Area;
 	onBack: () => void;
 	onRequest: (id: string) => void;
 	onLifecycle: (action: LifecycleAction, instance: string) => void;
@@ -194,7 +196,7 @@ export function DiagnosticsView({
 }) {
 	const base = `/api/sandboxes/${encodeURIComponent(name)}`;
 	const [data, setData] = useState<Diagnostics | null>(null);
-	const [area, setArea] = useState<Area>("Containers");
+	const [area, setArea] = useState<Area>(initialArea);
 	const [revision, setRevision] = useState(0);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState("");

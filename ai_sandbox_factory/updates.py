@@ -11,8 +11,8 @@ from packaging.version import InvalidVersion, Version
 
 PACKAGE = 'ai-sandbox-factory'
 REPOSITORY = 'https://github.com/kyuz0/ai-sandbox-factory'
-GUIDANCE = ('Updating Factory leaves sandbox containers in place. '
-            'After upgrading, review Container updates for each sandbox.')
+GUIDANCE = ('Upgrading Factory does not update your sandboxes. '
+            'To update a sandbox, open Container updates.')
 TAGS_URL = 'https://api.github.com/repos/kyuz0/ai-sandbox-factory/tags?per_page=20'
 UPGRADE_COMMAND = ('pipx', 'upgrade', PACKAGE)
 RELAUNCH = 'relaunch-after-update'

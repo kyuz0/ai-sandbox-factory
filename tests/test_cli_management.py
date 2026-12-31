@@ -633,6 +633,16 @@ class LogsAndSelfUpdate(CliCase):
         with patch.object(updates, 'installed_version', return_value='2026.11.26.1'), \
                 patch.object(updates, 'available_update', return_value='2026.12.30.2'):
             text, _ = self.ok('self-update', '--check')
+            self.assertTrue(text.startswith('Factory 2026.12.30.2 is available.'))
+            self.assertLess(text.index('ai-sandbox-factory web'), text.index('self-update --notes'))
+            self.assertNotIn('https://', text)
+            with patch.object(updates, 'pipx_install', return_value=True):
+                pipx, _ = self.ok('self-update', '--check')
+            self.assertLess(pipx.index('pipx upgrade ai-sandbox-factory'), pipx.index('ai-sandbox-factory web'))
+            with patch.object(updates, 'upgrade') as install:
+                text, _ = self.ok('self-update', '--notes')
+                self.assertIn('Upgrade guide', self.json_ok('self-update', '--notes')[0]['links'])
+                install.assert_not_called()
             self.assertIn('releases/tag/v2026.12.30.2', text)
             self.assertIn('Upgrade guide', text)
             self.assertIn('list --updates', text)

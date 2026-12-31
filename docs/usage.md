@@ -491,8 +491,11 @@ prompt for a pending model choice before starting the client. In the picker,
 
 ### Before upgrading Factory
 
-Open **What’s new** in the update notice, choose **Notes** on the terminal
-dashboard or run `ai-sandbox-factory self-update --check`. **All releases**
+- On the web, open **Release notes** and choose **What’s new**.
+- On the terminal dashboard, choose **Notes**.
+- On the command line, run `ai-sandbox-factory self-update --notes`.
+
+**All releases**
 includes versions you skipped. **Compare versions** opens the code changes
 between published versions. If a release page is still being published,
 use this guide and check the [release history](https://github.com/kyuz0/ai-sandbox-factory/releases)
@@ -500,7 +503,11 @@ again later.
 
 ### After upgrading Factory
 
-Restart the manager. You can reopen **Release notes** below the sandbox list
+- If the web manager is running, run `ai-sandbox-factory web` again with your
+  usual options and confirm the restart. Open manager tabs disconnect.
+- If you use the terminal dashboard, reopen it after upgrading.
+
+You can reopen **Release notes** below the sandbox list
 or press **F1** on the terminal dashboard. Updating Factory leaves running
 sandboxes and their installed containers in place.
 

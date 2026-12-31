@@ -39,6 +39,40 @@ illustrate staged setup. Follow [W3C guidance on multi-page forms](https://www.w
 for progress and [GOV.UK guidance on checking answers](https://design-system.service.gov.uk/patterns/check-answers/)
 for editing from review.
 
+## Anti-clutter checklist
+
+Apply this to each affected web, terminal and command-line experience.
+Check notices, menus and dialogs individually and together on the page.
+A failed item blocks publication.
+
+- [ ] **Name the task.** What does the user need to know now? What do they
+  do next? Both answers must be obvious on first view.
+- [ ] **Remove first.** For each line, link and control, ask what the user
+  would lose without it. Remove duplicates, filler and irrelevant options.
+  Keep useful references behind one clearly named control.
+- [ ] **Lead with the action.** Put the status beside the action or exact
+  command. Show only instructions that fit this installation and selection.
+  Keep a clear way back or a way to dismiss the notice.
+- [ ] **Protect decisions.** Keep essential consequences, scope, errors
+  and recovery visible before the user acts. Never hide a risk to save space.
+- [ ] **Use ordinary words.** Match labels to the controls people will see.
+  Prefer one short sentence. Use short steps when order matters.
+- [ ] **Check the result.** At narrow and wide sizes, use the actual controls
+  with the keyboard. Check initial, expanded, busy, failure and retry states
+  where applicable. Verify that updates do not reopen dismissed content or
+  lose work. Record what was visible before opening details.
+
+**Example — an update is available.** A banner fails if five links, two
+version numbers and a paragraph about containers come before the install
+command. Show the available version and the command together. Put release
+history, comparisons and background under **Release notes**. A user who
+cannot use that command should see instructions for their installation.
+
+**Example — two stopped sandboxes.** Show each sandbox once, already
+selected for the recommended update. Keep separate workspace updates in
+the sandbox details. Skip search controls for a short list. Warn about
+interruptions only for selected services that could be running.
+
 ## Mandatory change checklist
 
 These are hard gates for every affected browser view. Assess UI impact for every
@@ -56,6 +90,7 @@ cannot authorize a bypass. Fix a failed gate; do not weaken its assertion.
   tables. Expanded record cards, equal-height tiles and repeated full-detail
   panels are forbidden. Grouped configuration panels are for editing related
   controls, not for displaying each collection record.
+- [ ] **Pass the [anti-clutter checklist](#anti-clutter-checklist).**
 - [ ] **Keep the current decision clear.** Show selected or configured items and
   the controls needed for the current task. Put other providers, inactive feature
   configuration, advanced choices and reference text behind a clearly named Add,

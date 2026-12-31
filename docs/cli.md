@@ -477,7 +477,7 @@ destination. The first copy builds the converter image.
 | Library updates | `library-updates [--check] [--hours HOURS] [--sandbox NAME] [--json]` |
 | System prompt add-ons | `prompt list/save/remove/show/assign` |
 | Workstation defaults | `defaults show`, `defaults set` |
-| Factory updates | `self-update --check`, `self-update` |
+| Factory updates | `self-update --check`, `self-update --notes`, `self-update` |
 
 `ai-sandbox-factory library-updates` reads cached source checks and compares
 Library packages with saved sandbox copies. Add `--check` to refresh registered
@@ -516,6 +516,8 @@ recovered before Factory reads the defaults again. If another operation changes
 the defaults while a form is open, Factory keeps the draft and asks you to reopen
 the current defaults before saving.
 
+`self-update --check` shows the available version and how to install it.
+Use `self-update --notes` for the release notes and upgrade guide.
 `self-update` upgrades a pipx installation and asks for confirmation. In a
 script, add `--yes`. Running sandboxes keep running.
 

@@ -1,5 +1,5 @@
-import { ExternalLink, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ChevronDown, ExternalLink } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
 import { api } from "./api";
 
 interface Update {
@@ -40,9 +40,78 @@ export function useApplicationUpdate(connected: boolean) {
 	return connected ? update : null;
 }
 
-function ReleaseDetails({ update }: { update: Update }) {
+function Instructions({ update }: { update: Update }) {
 	return (
-		<>
+		<ol className="update-steps">
+			<li>
+				{update.pipx ? (
+					<>
+						In a terminal, run <code>{update.command.join(" ")}</code>
+					</>
+				) : (
+					<>
+						Update Factory{" "}
+						{update.links?.["Upgrade guide"] ? (
+							<a
+								href={update.links["Upgrade guide"]}
+								aria-label="using the upgrade guide (opens in a new tab)"
+								target="_blank"
+								rel="noreferrer"
+							>
+								using the upgrade guide
+							</a>
+						) : (
+							"the same way you installed it"
+						)}
+						.
+					</>
+				)}
+			</li>
+			<li>
+				Run <code>ai-sandbox-factory web</code> with your usual options and
+				confirm the restart.
+			</li>
+		</ol>
+	);
+}
+
+export function ApplicationUpdate({
+	update,
+	close,
+}: {
+	update: Update;
+	close: ReactNode;
+}) {
+	return (
+		<div className="application-update">
+			<div role="status" aria-label="Factory update">
+				<strong>Factory {update.available} is available</strong>
+				<Instructions update={update} />
+			</div>
+			{close}
+			<ReleaseNotes update={update} inNotice />
+		</div>
+	);
+}
+
+export function ReleaseNotes({
+	update,
+	inNotice = false,
+}: {
+	update: Update | null;
+	inNotice?: boolean;
+}) {
+	if (!update?.links) return null;
+	return (
+		<details className="factory-releases explanation">
+			<summary>
+				<ChevronDown size={16} aria-hidden="true" />
+				{inNotice
+					? "Release notes"
+					: "Factory " + update.installed + " · Release notes"}
+			</summary>
+			{!inNotice && update.available ? <Instructions update={update} /> : null}
+			<p>{update.guidance}</p>
 			<div className="release-links">
 				{Object.entries(update.links ?? {}).map(([label, url]) => (
 					<a
@@ -56,51 +125,6 @@ function ReleaseDetails({ update }: { update: Update }) {
 					</a>
 				))}
 			</div>
-			<span>{update.guidance}</span>
-			{update.available ? (
-				<span>
-					{update.pipx ? (
-						<>
-							Run <code>{update.command.join(" ")}</code> in your terminal.
-						</>
-					) : (
-						"Use your original installation method to update Factory."
-					)}
-				</span>
-			) : null}
-		</>
-	);
-}
-
-export function ApplicationUpdate({ update }: { update: Update | null }) {
-	const [dismissed, setDismissed] = useState<string>();
-	if (!update?.available || dismissed === update.available) return null;
-	return (
-		<div
-			className="application-update"
-			aria-label="Factory update"
-			role="status"
-		>
-			<strong>Factory {update.available} is available</strong>
-			<button
-				type="button"
-				className="dismiss-opening"
-				aria-label="Dismiss Factory update"
-				onClick={() => setDismissed(update.available ?? undefined)}
-			>
-				<X size={18} aria-hidden="true" />
-			</button>
-			<ReleaseDetails update={update} />
-		</div>
-	);
-}
-
-export function ReleaseNotes({ update }: { update: Update | null }) {
-	if (!update?.links) return null;
-	return (
-		<details className="factory-releases">
-			<summary>Factory {update.installed} · Release notes</summary>
-			<ReleaseDetails update={update} />
 		</details>
 	);
 }

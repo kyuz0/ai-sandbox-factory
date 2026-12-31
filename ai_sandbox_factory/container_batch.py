@@ -32,15 +32,16 @@ def _review_one(app, row, cache):
         profile = 'Editable' if config.get('editable_profile') else 'Built-in' if plan['profile_id'] else 'Custom'
         notes = [plan['reason']] if plan.get('reason') else []
         attention = bool(plan.get('unknown')) or plan['status'] == 'unknown'
-        if plan['profile_id']:
-            complete = row.get('updates') or {}
-            if complete.get('workspace'):
-                attention = True
-                notes.append('Workspace update available separately under Maintenance.')
-            elif complete.get('status') == 'unknown' and not plan.get('unknown'):
-                attention = True
-                notes.append('Check the workspace build under Maintenance.')
-        item = dict(name=name, state=plan.get('state', row.get('dev', 'unknown')), profile=profile, attention=attention,
+        complete = row.get('updates') or {}
+        workspace_update = bool(plan['profile_id'] and complete.get('workspace'))
+        if workspace_update:
+            notes.append('Workspace update available separately under Maintenance.')
+        elif plan['profile_id'] and complete.get('status') == 'unknown' and not plan.get('unknown'):
+            attention = True
+            notes.append('Check the workspace build under Maintenance.')
+        item = dict(name=name, state=plan.get('state', row.get('dev', 'unknown')), profile=profile,
+                    attention=attention,
+                    workspace_update=workspace_update,
                     changes=plan['changes'], effects=plan.get('effects', []), notes=notes, status=plan['status'])
         binding = None
         if plan['status'] == 'available':
@@ -222,12 +223,39 @@ def execute(app, key, fd):
             _interrupted(store, key, manager_lifecycle.diagnostic(str(error)))
 
 
+def _preview_text(review, state_dir):
+    from .cli_recipes import Recipe, Step
+    count = len(review['selected'])
+    lines = [f"Factory container updates for {count} sandbox" + ("" if count == 1 else "es")
+             if count else "No Factory container updates available."]
+    effects = {}
+    for item in review['items']:
+        if item['status'] == 'available':
+            lines.append(f"- {item['name']} ({item['state']}) · {container_updates.labels(item)}")
+            effects.update(dict.fromkeys(item['effects']))
+        elif item['attention']:
+            lines.append(f"- {item['name']} · Needs attention")
+        else:
+            continue
+        if item['attention']:
+            lines.extend("  " + note for note in item['notes'])
+    if any(item.get('workspace_update') for item in review['items']):
+        lines.append('For separate workspace updates, run ai-sandbox-factory list --updates.')
+    if count:
+        lines.extend(effects)
+        step = Step(('update-containers', '--all', '--scope', 'factory', '--revision', review['revision']))
+        lines.extend(['', 'To apply these updates, run the command below. Add --exclude NAME to skip a sandbox.',
+                      Recipe(TITLE, (step,), str(state_dir)).render().rstrip()])
+    return '\n'.join(lines)
+
+
 def cli(args):
     from .cli_support import emit
     app = Application(host_platform.resolve_path(args.state_dir))
     try:
         if args.preview:
-            return emit(args, preview(app, 'cli'))
+            review = preview(app, 'cli')
+            return emit(args, review if args.json else _preview_text(review, args.state_dir))
         key = identifier(args.revision)
         saved = app.store.get('reviews', key)
         names = list((saved or {}).get('plan', {}).get('targets', {}))
@@ -241,7 +269,12 @@ def cli(args):
                 job = manager_jobs.observe(app.store, key)
             except KeyboardInterrupt:
                 job = cancel(app.store, key)
-        emit(args, job)
+        if args.json:
+            emit(args, job)
+        else:
+            print(job.get('error') or job.get('completion') or job['status'])
+            for step in job['steps']:
+                print(f"- {step['label']} · {step['status']}", step.get('error') or '')
         if job['status'] != 'succeeded':
             raise SystemExit(1)
     finally:

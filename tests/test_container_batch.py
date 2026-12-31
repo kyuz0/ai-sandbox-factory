@@ -60,10 +60,46 @@ class BatchTests(unittest.TestCase):
             result = batch.preview(self.app, 'test')
         self.assertIsNone(result['revision'])
         self.assertFalse(result['selected'])
-        self.assertTrue(all(item['attention'] for item in result['items']))
+        self.assertTrue(all(item['attention'] for item in result['items'][1:]))
+        self.assertFalse(result['items'][0]['attention'])
+        self.assertTrue(result['items'][0]['workspace_update'])
         self.assertIn('Workspace update', result['items'][0]['notes'][-1])
         self.assertIn('inspect', result['items'][1]['notes'][0])
         self.assertIn('creation', result['items'][2]['notes'][0])
+
+    def test_separate_workspace_update_does_not_flag_an_eligible_sandbox_as_broken(self):
+        self.app.service.inventory.return_value[0]['updates'] = dict(workspace=True)
+        plan = dict(status='available', profile_id='base', changes=[], revision='recipe')
+        with patch.object(container_updates, 'plan', return_value=plan):
+            result = batch.preview(self.app, 'test')
+        self.assertIn('one', result['selected'])
+        item = result['items'][0]
+        self.assertFalse(item['attention'])
+        self.assertTrue(item['workspace_update'])
+        self.assertIn('Workspace update', item['notes'][0])
+
+    def test_preview_text_keeps_selected_scope_and_private_state_directory(self):
+        import shlex
+        review = batch.preview(self.app, 'cli')
+        review['items'][0]['effects'] = ['Network requests may be interrupted.']
+        review['items'][1]['effects'] = review['items'][0]['effects']
+        review['items'].append(dict(name='unavailable', status='unknown', attention=True, notes=['Check the engine.']))
+        review['items'].append(dict(name='no-change', status='current', attention=False))
+        root = str(self.store.root / 'test folder')
+        message = batch._preview_text(review, root)
+        self.assertIn('3 sandboxes', message)
+        self.assertIn('Check the engine.', message)
+        self.assertNotIn('no-change', message)
+        review['items'][-1]['workspace_update'] = True
+        separate = batch._preview_text(review, root)
+        self.assertIn('list --updates', separate)
+        self.assertNotIn('Skipped', separate)
+        self.assertEqual(message.count('Network requests'), 1)
+        self.assertIn(shlex.quote(root), message)
+        self.assertIn(review['revision'], message)
+        self.assertIn('--exclude NAME', message)
+        empty = batch._preview_text(dict(selected=[], items=[]), root)
+        self.assertNotIn('--revision', empty)
 
     def test_exact_admission_retry_subset_and_late_additions(self):
         with self.assertRaises(ValueError):

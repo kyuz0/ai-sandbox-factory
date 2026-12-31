@@ -58,7 +58,11 @@ editable profiles. Check the selection across all pages before applying.
 A gateway change can replace several gateways together and briefly interrupt
 requests. The review lists affected groups and any required SSH unlock.
 These updates leave the workspace, its sign-in controller and profile
-applications alone.
+applications alone. On the web, choose a sandbox name to see its containers
+and review any separate workspace update. In the terminal dashboard,
+choose **Show details** to include current sandboxes and separate updates.
+Use the CLI's `--json` option
+for the full list, including sandboxes that are already up to date.
 
 Factory checks each selected sandbox again before replacing its containers.
 A busy or changed sandbox gets its own result. Other sandboxes can still
