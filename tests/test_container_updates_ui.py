@@ -125,6 +125,40 @@ class FactoryReviewTests(unittest.IsolatedAsyncioTestCase):
     tearDown = fixtures.TUITests.tearDown
     ready = fixtures.TUITests.ready
 
+    async def test_dashboard_only_offers_review_for_updates_or_incomplete_checks(self):
+        for row in self.records:
+            row['factory_updates'] = dict(status='current')
+        app = Cockpit(self.root, FakeService(self.records))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.ready(app, pilot)
+            panel = app.query_one('#factory-summary')
+            review = app.query_one('#factory-review', Button)
+            self.assertFalse(panel.display)
+            filters = app.query_one('#dashboard-filters')
+            original_y = filters.region.y
+            for status, expected in [('unknown', '1 incomplete'), ('available', '1 to update'), ('current', '')]:
+                self.records[0]['factory_updates'] = dict(status=status)
+                if not expected:
+                    review.focus()
+                    await pilot.pause()
+                    self.assertTrue(review.has_focus)
+                    app.refresh_inventory(only_if_changed=True)
+                else:
+                    await pilot.press('r')
+                await self.ready(app, pilot)
+                self.assertEqual(panel.display, bool(expected))
+                if expected:
+                    self.assertIn(expected, str(app.query_one('#factory-count', Static).render()))
+                    self.assertGreater(review.region.width, 0)
+                    self.assertLessEqual(review.region.right, 80)
+                    self.assertGreater(filters.region.y, original_y)
+            self.assertEqual(filters.region.y, original_y)
+            self.assertTrue(app.query_one('#search').has_focus)
+            self.records.clear()
+            app.refresh_inventory()
+            await self.ready(app, pilot)
+            self.assertFalse(panel.display)
+
     async def test_dashboard_to_filtered_batch_and_back(self):
         from ai_sandbox_factory import container_batch
         from textual.widgets import Input, OptionList

@@ -22,8 +22,7 @@ def check(cli, output):
 
         def inventory(route):
             response = route.fetch()
-            route.fulfill(response=response, json={**response.json(), 'factory_updates':dict(
-                total=32, available=31, unknown=1)})
+            route.fulfill(response=response, json={**response.json(), 'factory_updates': counts})
 
         items = [dict(name=f'custom-profile-test-{i:02}', status='available', profile='Custom', state='running',
                       changes=[dict(label='Network gateways', count=4, members=['gateway-' + 'abc'*30]*4)],
@@ -37,6 +36,7 @@ def check(cli, output):
                 browser = getattr(pw, engine).launch()
                 page = browser.new_page()
                 page.set_default_timeout(30000)
+                counts = dict(total=2, available=0, unknown=0)
                 errors, sent = [], []
                 page.on('pageerror', lambda error: errors.append(str(error)))
                 page.route('**/api/inventory*',inventory)
@@ -52,6 +52,33 @@ def check(cli, output):
                 def button(label):
                     return page.get_by_role('button',name=label,exact=True)
 
+                panel = page.get_by_role('region', name='Factory-managed containers')
+                refresh = button('Refresh')
+                expect(refresh).to_be_enabled()
+                expect(panel).to_have_count(0)
+                expect(button('Review across all sandboxes')).to_have_count(0)
+                counts.update(unknown=1)
+                refresh.click()
+                expect(panel).to_contain_text('Couldn’t check container updates for 1 sandbox')
+                expect(panel).not_to_contain_text('0 of')
+                expect(button('Review across all sandboxes')).to_be_enabled()
+                counts.update(available=1)
+                refresh.click()
+                expect(panel).to_contain_text('Factory container updates for 1 sandbox')
+                expect(panel).to_contain_text('Couldn’t check')
+                for width in (1440, 820, 390):
+                    page.set_viewport_size(dict(width=width, height=720))
+                    assert_page_width(page)
+                    expect(button('Review across all sandboxes')).to_be_in_viewport()
+                button('Review across all sandboxes').focus()
+                counts.update(available=0, unknown=0)
+                expect(panel).to_have_count(0, timeout=15000)  # Automatic inventory refresh
+                expect(button('Review across all sandboxes')).to_have_count(0)
+                expect(page.get_by_role('textbox', name='Find a sandbox')).to_be_focused()
+                counts.update(available=2)
+                refresh.click()
+                expect(panel).to_contain_text('Factory container updates for 2 sandboxes')
+                expect(panel).not_to_contain_text('Couldn’t check')
                 small = [dict(item, state='stopped', effects=[], attention=False) for item in items[:2]]
                 small[0].update(workspace_update=True, profile='Built-in',
                                 notes=['Workspace update available separately under Maintenance.'])

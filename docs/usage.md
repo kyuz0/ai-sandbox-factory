@@ -511,7 +511,9 @@ You can reopen **Release notes** below the sandbox list
 or press **F1** on the terminal dashboard. Updating Factory leaves running
 sandboxes and their installed containers in place.
 
-On the web or terminal dashboard, choose **Review across all sandboxes**.
+The web and terminal dashboards show **Review across all sandboxes** only
+when Factory finds container updates or can’t check a sandbox.
+Choose **Refresh** to check again.
 The review covers all saved sandboxes, including custom profiles, regardless
 of the dashboard filter. Select which sandboxes should receive Factory-managed
 containers. Workspaces, profile services and databases stay in place.
