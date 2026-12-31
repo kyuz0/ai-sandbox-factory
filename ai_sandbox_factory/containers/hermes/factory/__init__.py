@@ -25,10 +25,16 @@ def check_web(tool_name, **kwargs):
     selected = json.loads((RUNTIME / 'web-providers.json').read_text())
     if not selected['enabled']:
         return {'action': 'block', 'message': 'Enable Web Search in Factory first.'}
-    if selected['mode'] == 'tavily' and not selected['providers']['tavily']['has_key']:
-        return {'action': 'block', 'message': 'Only Tavily is selected. Add its API key in Factory.'}
-    if tool_name == 'web_extract' and not json.loads((RUNTIME / 'hermes.json').read_text())['read_pages']:
-        return {'action': 'block', 'message': 'Enable page reading in Factory first.'}
+    mode = selected['mode']
+    if mode in ('brave', 'tavily') and not selected['providers'][mode]['has_key']:
+        label = 'Brave Search' if mode == 'brave' else 'Tavily'
+        return {'action': 'block', 'message': f'Only {label} is selected. Add its API key in Factory.'}
+    if tool_name == 'web_extract':
+        if not json.loads((RUNTIME / 'hermes.json').read_text())['read_pages']:
+            return {'action': 'block', 'message': 'Enable page reading in Factory first.'}
+        from .search import providers
+        if not any(name != 'brave' for name in providers()):
+            return {'action': 'block', 'message': 'Select Exa or Tavily in Factory to read pages.'}
 
 
 def register(ctx):

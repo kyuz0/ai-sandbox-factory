@@ -1,0 +1,81 @@
+.factory-summary,
+.factory-tools,
+.factory-include {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-control);
+}
+.factory-summary {
+	clear: both;
+	justify-content: space-between;
+	padding: var(--panel-padding);
+	background: var(--brand-charcoal);
+	border: var(--brand-border);
+	border-radius: 6px;
+	margin-block: var(--space-group);
+}
+.factory-summary button {
+	white-space: normal;
+	min-width: 0;
+}
+.factory-include input {
+	width: 18px;
+	height: 18px;
+	accent-color: var(--brand-gold);
+}
+.factory-review {
+	clear: both;
+	overflow-wrap: anywhere;
+}
+.factory-impact {
+	color: var(--brand-gold);
+}
+.factory-review h2 {
+	margin-top: var(--space-section);
+}
+.factory-tools {
+	margin-block: var(--space-group);
+}
+.factory-review .collection-description {
+	display: table-cell;
+	white-space: normal;
+}
+.factory-review .collection-row-actions {
+	flex-wrap: wrap;
+}
+
+.factory-review .review-actions button:first-child {
+	flex-shrink: 0;
+	white-space: nowrap;
+}
+.factory-review .review-actions {
+	margin-bottom: var(--space-group);
+}
+.factory-review .collection-row-actions .factory-include {
+	justify-content: center;
+	gap: 4px;
+}
+.factory-review :is(button, input) {
+	scroll-margin-block-start: 96px;
+}
+.factory-review .explanation {
+	margin-block: var(--space-group);
+}
+@media (max-width: 600px) {
+	.factory-review .collection-status-table .collection-version {
+		display: none;
+	}
+	.factory-review .collection-table .collection-description {
+		width: 38%;
+	}
+	.factory-review .collection-table :is(td, th):last-child {
+		width: 28%;
+	}
+	.factory-review .collection-row-actions button {
+		padding-inline: 4px;
+		white-space: normal;
+		overflow-wrap: anywhere;
+		min-width: 0;
+	}
+}

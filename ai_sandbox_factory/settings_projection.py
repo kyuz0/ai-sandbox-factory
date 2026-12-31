@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 
 from . import editor_settings, image_sources, primary_workspace, prompt_library
+from .settings_catalog import NETWORK_VALUES
 from .sandbox_options import memory_limit, options
 
 # Every saved field belongs to one policy. Tests check lifecycle writers against
@@ -147,8 +148,8 @@ def validate_portable(value, requirements, inputs=None):
         raise ValueError('Imported settings cannot request copying a host sign-in. Select sign-in during creation.')
     if value.get('engine') not in ('podman', 'docker', 'auto'):
         raise ValueError(f'Unsupported exported container engine {value.get("engine")!r}. Choose podman, docker or auto.')
-    if value.get('network') not in ('allowlist', 'unrestricted'):
-        raise ValueError(f'Unsupported exported network mode {value.get("network")!r}. Choose allowlist or unrestricted.')
+    if value.get('network') not in NETWORK_VALUES:
+        raise ValueError(f'Unsupported exported network mode {value.get("network")!r}. Choose allowlist, public-web or unrestricted.')
     image_sources.choice(value.get('image_source'))
     memory_limit(value.get('memory'))
     if type(value.get('subagents', False)) is not bool:

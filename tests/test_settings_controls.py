@@ -184,6 +184,36 @@ class Controls(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.service.preview_settings('demo',{'working_directory':'missing-project'})
 
+    def test_public_web_has_a_gateway_and_keeps_explicit_rules(self):
+        config = {**self.config, 'local_model_ports': '8000'}
+        change = controls.prepare(config, self.state, 'network', {'network': 'public-web'})
+        self.assertEqual(self.service.preview_settings('demo', change['changes'])['runtime_effect'], 'replace')
+        result = settings_plan.normalize(config, self.state, change['changes'])
+        self.assertEqual(set(sandbox.parse_rules(result['allowlist'])),
+                         {('example.test', 443), ('local-model.internal', 8000)})
+        public = {**config, **result}
+        self.assertTrue(sandbox.needs_gateway(public))
+        self.assertTrue(settings_plan.network_rules_only(public, {'allowlist': 'host.example:8080'}))
+        self.assertFalse(settings_plan.curlie_needed(public, {'network': 'public-web'}))
+        self.assertEqual({field.key for field in controls.groups(public)['destinations'][1]},
+                         {'allowlist', 'website_groups'})
+        self.assertEqual(settings_plan.normalize(public, self.state, {'network': 'unrestricted'})['allowlist'], '')
+        restored = settings_plan.normalize({**config, 'network': 'unrestricted'}, self.state, {'network': 'public-web'})
+        self.assertIn('local-model.internal:8000', restored['allowlist'])
+        with self.assertRaises(ValueError):
+            sandbox.network_mode({'network': 'unknown'})
+
+    def test_public_web_ignores_categories_and_checks_grants_first(self):
+        policy = sandbox.squid_config([('10.0.0.2', 8080), ('custom.example', 5000)],
+                                      {'inactive': {}}, public_web=True)
+        self.assertNotIn('category_hosts', policy)
+        self.assertLess(policy.index('http_access allow ip_0'), policy.index('http_access deny web_private'))
+        self.assertLess(policy.index('http_access allow host_1'), policy.index('http_access deny web_private'))
+        self.assertLess(policy.index('http_access deny web_private'), policy.index('http_access allow web_https'))
+        self.assertNotIn('::ffff:0:0/96', policy)
+        self.assertTrue(policy.endswith('http_access deny all\n'))
+        self.assertNotIn('web_https', sandbox.squid_config([]))
+
     def test_local_models_survive_mode_changes_and_restore_required_destinations(self):
         config = {**self.config, 'local_model_ports': '8000'}
         result = settings_plan.normalize(config, self.state, {'network': 'unrestricted'})

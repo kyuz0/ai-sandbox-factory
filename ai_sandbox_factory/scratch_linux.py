@@ -275,7 +275,9 @@ class Microsandbox:
                 issues.append(f'Install {package} for {tool}.')
         if probe:
             cpu, memory, _ = self.capacity()
-            if cpu < 2 or memory < 8:
+            if not cpu or not memory:
+                issues.append('Cannot read host CPU or memory capacity. Check /proc and cgroup access.')
+            elif cpu < 2 or memory < 8:
                 issues.append('Provide at least two CPUs and 8 GiB of host memory.')
         cli = host_platform.scratch_cli()
         if not cli or not Path(cli).is_file() or not os.access(cli, os.X_OK):

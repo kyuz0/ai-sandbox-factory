@@ -72,6 +72,18 @@ class Receiver:
         if operation == 'get':
             contract.exact(value, ('operation', 'instance'), ('id',), label='Get request')
             return self.store.get(value['instance'], value.get('id'))
+        if operation == 'history':
+            contract.exact(value, ('operation', 'instances'), label='Request history')
+            instances = value['instances']
+            if not isinstance(instances, list) or not 1 <= len(instances) <= 32:
+                raise ValueError('Choose between one and 32 request histories.')
+            result = {}
+            for key in map(contract.identifier, instances):
+                try:
+                    result[key] = self.store.history(key)
+                except (ValueError, KeyError, TypeError):
+                    result[key] = None
+            return result
         if operation == 'list':
             contract.exact(value, ('operation',), label='List requests')
             return self.store.summaries()
@@ -84,7 +96,7 @@ class Receiver:
         if operation == 'settle':
             contract.exact(value, ('operation', 'instance', 'id', 'job', 'state'), ('message',), label='Settle')
             return self.store.settle(value['instance'], value['id'], value['job'], value['state'], value.get('message', ''))
-        raise ValueError('Choose register, disable, revoke, get, list, claim, reject or settle on host control.')
+        raise ValueError('Choose register, disable, revoke, get, list, history, claim, reject or settle on host control.')
 
     async def watch(self, value, writer):
         contract.exact(value, ('operation',), label='Watch')

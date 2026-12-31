@@ -165,7 +165,7 @@ def save(config, state, value):
     # Save a recoverable connection before configuring the client; credentials stay in its companion.
     activity.save_config(state, updated)
     inference.write_connection_checks(updated, state)
-    if sandbox.network_mode(updated) == 'allowlist':
+    if sandbox.network_mode(updated) != 'unrestricted':
         sandbox.update_network(updated, state, (state / 'allowlist.txt').read_text(), refresh_categories=False)
     activity.record(state, 'edited')
     reply = request(updated, 'configure', provider=provider, endpoint=inference.client_url(provider,saved), region=saved.get('region',''))
@@ -198,7 +198,7 @@ def remove(config, state, provider):
     if inference.enabled(updated): inference.up(updated, state)
     else: inference.down(config, remove=True)
     inference.write_connection_checks(updated, state)
-    if sandbox.network_mode(updated) == 'allowlist':
+    if sandbox.network_mode(updated) != 'unrestricted':
         sandbox.update_network(updated, state, (state / 'allowlist.txt').read_text(), refresh_categories=False)
     request(updated, 'remove', provider=provider)
 

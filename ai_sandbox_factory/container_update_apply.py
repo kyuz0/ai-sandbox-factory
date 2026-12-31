@@ -4,12 +4,12 @@ from uuid import uuid4
 
 from . import (activity, aws_access, connector_settings, connectors, container_updates, image_builds,
                image_sources, inference, operation_locks, primary_agents, profile_replacement,
-               profile_runtime, profile_services, sandbox, sandbox_advisors, sandbox_ssh, updating)
+               profile_runtime, profile_services, sandbox, sandbox_advisors, sandbox_ssh, scratch, updating)
 from .job_progress import Progress
 
 
 def _check_review(config, state, reviewed):
-    current = container_updates.plan(config, state)
+    current = container_updates.plan(config, state, scope=reviewed.get('scope', 'sandbox'))
     if current['status'] != 'available':
         raise ValueError(current.get('reason') or f'No container update is available for {config["name"]!r}.')
     if current['revision'] != reviewed['revision']:
@@ -24,7 +24,7 @@ def _prepare(config, state, reviewed, roles):
         return
     # The advisor recipe uses the installed extension lock. A helper-only update
     # must not change the source snapshot attached to the running workspace.
-    build = {**config, 'common': sandbox.common_profile(), 'image_refs': dict(config.get('image_refs', {}))}
+    build = {**config, 'common': sandbox.common_profile(), 'image_refs': dict(config.get('image_refs') or {})}
     builders = {'advisor': sandbox_advisors.build, 'aws': aws_access.build, 'ssh': sandbox_ssh.build,
                 'inference': inference.build, 'connector': connectors.build}
     with image_sources.recording() as artifacts:
@@ -39,7 +39,7 @@ def _prepare(config, state, reviewed, roles):
                 raise ValueError(f'Cannot update {role}: the build did not record its image identity. '
                                  'Check the selected image source and retry.')
     config['image_refs'] = build['image_refs']
-    config['image_artifacts'] = [item for item in config.get('image_artifacts', []) if item['role'] not in roles]
+    config['image_artifacts'] = [item for item in (config.get('image_artifacts') or []) if item['role'] not in roles]
     config['image_artifacts'].extend(artifacts.values())
 
 
@@ -100,7 +100,7 @@ def restore_runtime(config, state, previous, credentials, restore):
     from . import request_access
     roles = container_updates.runtime_roles(config)
     services = {profile_services.container(config, service): service for service in profile_services.selected(config)}
-    workspace = sandbox.names(config)[0]
+    workspace, gateway = sandbox.names(config)[:2]
 
     def resume(name, record):
         held = sandbox.inspect(config, record['Id'])
@@ -127,6 +127,8 @@ def restore_runtime(config, state, previous, credentials, restore):
             restore('running state ' + name, lambda name=name, record=record: resume(name, record))
     if previous.get(workspace) and previous[workspace]['State']['Running']:
         restore('previous sandbox startup', lambda: sandbox.up(config, state, prepare_sign_in=False, workspace_only=True))
+    elif workspace not in previous and previous.get(gateway) and previous[gateway]['State']['Running']:
+        restore('previous scratch VM web access', lambda: scratch.reconnect(config, state, web_only=True))
     if workspace in previous:
         restore('previous settings-request connection',lambda:request_access.restore_connection(config,state,previous[workspace]))
 
@@ -155,6 +157,8 @@ def apply(config, state, reviewed, *, apply_gate=None):
         with progress.stage('Prepare container images'), sandbox.cancellable_build(cancelled):
             _prepare(updated, state, reviewed, roles)
             credentials = {}
+            if ('advisor' in helpers or 'gateway' in helpers) and sandbox_advisors.enabled(config):
+                sandbox_advisors.check_ownership(config)
             if primary_agents.enabled(config) and (main or 'gateway' in helpers):
                 primary_agents.check_ownership(config)
             if 'connector' in helpers:
@@ -168,6 +172,8 @@ def apply(config, state, reviewed, *, apply_gate=None):
                 config, updated, state, replacement_names=main | helper_names | dependencies,
                 defer_preparation=True, credentials=credentials) as prepare:
             old = {name: sandbox.inspect(config, name) for name in helper_names | dependencies}
+            if any(not old[name] for name in helper_names):
+                raise ValueError('A reviewed container disappeared. Check the sandbox and review updates again.')
             prepare()
             if helpers:
                 _retain(config, {name: old[name] for name in helper_names})
@@ -181,6 +187,11 @@ def apply(config, state, reviewed, *, apply_gate=None):
                 profile_replacement.apply(config, updated, state, retain_previous=True,
                                           allow_service_changes=reviewed['profile_services'], workspace_only=True)
             else:
+                # The VM web relay targets the gateway by container ID. A workspace
+                # replacement reconnects it on startup, a gateway-only update must do it here.
+                gateway = sandbox.names(config)[1]
+                if gateway in helper_names and old[gateway]['State']['Running']:
+                    scratch.reconnect(updated, state, web_only=True)
                 activity.save_config(state, updated)
             for name, info in old.items():
                 if not info or not info['State']['Running']:
@@ -191,4 +202,6 @@ def apply(config, state, reviewed, *, apply_gate=None):
                         elif candidate['State']['Running']:
                             sandbox.run([updated['engine'], 'stop', candidate['Id']])
             container_updates.record_applied(updated, state, roles_updated=reviewed['roles'])
+    labels = dict.fromkeys(container_updates.LABELS.get(role, role) for role in sorted(roles))
+    activity.lifecycle(state, 'updated', 'Containers · ' + ', '.join(labels))
     print(f'Container updates applied to {config["name"]!r}.', flush=True)

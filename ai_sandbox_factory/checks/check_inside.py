@@ -49,9 +49,13 @@ if mode == 'allowlist':
         print('PASS direct DNS lookup blocked')
     else:
         raise AssertionError('Unexpected direct DNS result')
-    for url in ('http://unlisted.invalid/', 'https://unlisted.invalid/',
-                'http://169.254.169.254/', 'https://1.1.1.1/',
-                'https://example.com.evil.invalid/', 'https://example.com:444/'):
+    denied = ('http://169.254.169.254/', 'https://example.com:444/')
+    if sys.argv[2:] == ['public-web']:
+        denied += ('https://127.0.0.1/', 'http://192.168.1.1/')
+    else:
+        denied += ('http://unlisted.invalid/', 'https://unlisted.invalid/',
+                   'https://1.1.1.1/', 'https://example.com.evil.invalid/')
+    for url in denied:
         result = curl(url, '--proxy', 'http://127.0.0.1:3128', '--noproxy', '')
         # curl reports CONNECT rejection through stderr, and HTTP rejection as status.
         require(result.stdout == '403' or '403' in result.stderr,

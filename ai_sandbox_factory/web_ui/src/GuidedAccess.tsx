@@ -9,6 +9,7 @@ import {
 	usesModel,
 	websiteLists,
 } from "./guided";
+import { NetworkComparison, networkDescription } from "./NetworkComparison";
 import { limits, permitted } from "./ScratchFields";
 import type { Control, ScratchPolicy, Value, Values } from "./types";
 
@@ -171,7 +172,7 @@ function GuidedScratch({
 		? "Off"
 		: delegated
 			? "Agent may create, start and stop"
-			: permitted(allow);
+			: permitted(allow, auto_network);
 
 	return (
 		<details className="expand-group guided-scratch">
@@ -181,7 +182,10 @@ function GuidedScratch({
 				<span>
 					{summary}
 					{policy.enabled && !internet && " · Web off"}
-					{policy.enabled && auto_network && " · Auto network"}
+					{policy.enabled &&
+						allow.length > 0 &&
+						auto_network &&
+						" · Agent can change connections"}
 				</span>
 			</summary>
 			<div className="accordion-body">
@@ -237,14 +241,12 @@ function GuidedScratch({
 									change({ ...policy, internet: e.target.checked })
 								}
 							/>
-							<span>Allow public websites under sandbox rules</span>
+							<span>Let the VM use the sandbox’s web access</span>
 						</label>
 						<p className="field-help">
-							{limits(policy)} ·{" "}
-							{ports.length
-								? "Workspace ports " +
-									(Array.isArray(ports) ? ports.join(", ") : ports)
-								: "SSH from sandbox"}
+							{limits(policy)}
+							{ports.length > 0 &&
+								` · VM can reach sandbox ports ${Array.isArray(ports) ? ports.join(", ") : ports}`}
 							{auto_network && " · Agent can change connections within limits"}.
 							Edit limits and connections in Expert.
 						</p>
@@ -307,7 +309,8 @@ export function GuidedAccess({
 			.find((c) => c.id === "destinations")
 			?.fields.find((f) => f.key === "website_groups")?.choices || [];
 	const selected = accessPreset(simple, controls, edits);
-	const noSites = !unrestricted && selected?.groups.length === 0;
+	const publicWeb = values.network === "public-web";
+	const noSites = !publicWeb && !unrestricted && selected?.groups.length === 0;
 	const limited = model
 		? "Model connections only"
 		: "Sign-in and agent services only";
@@ -326,7 +329,25 @@ export function GuidedAccess({
 		<>
 			<fieldset>
 				<legend>Which sites can {agentName} reach?</legend>
-				{unrestricted ? (
+				{!unrestricted && (
+					<label className="toggle-label">
+						<input
+							type="checkbox"
+							checked={publicWeb}
+							onChange={(event) =>
+								patch({
+									network: event.target.checked ? "public-web" : "allowlist",
+								})
+							}
+						/>
+						<span>All public websites</span>
+					</label>
+				)}
+				{publicWeb ? (
+					<p className="field-help" role="status">
+						{networkDescription("public-web")}
+					</p>
+				) : unrestricted ? (
 					<div className="guided-warning">
 						<p role="status">
 							<strong>Unrestricted access</strong> · Any reachable site or
@@ -342,7 +363,9 @@ export function GuidedAccess({
 								Restore restrictions
 							</button>
 							<span>
-								{selected?.id === "model" ? limited : selected?.label}
+								{selected?.id === "model"
+									? limited
+									: (selected?.label ?? "Custom sites")}
 							</span>
 						</div>
 					</div>
@@ -384,7 +407,7 @@ export function GuidedAccess({
 			</fieldset>
 			{!unrestricted && (
 				<div className="guided-links">
-					{selected?.groups.length ? (
+					{!publicWeb && selected?.groups.length ? (
 						<WebsiteLists
 							key={selected.id}
 							categories={
@@ -397,7 +420,9 @@ export function GuidedAccess({
 							}
 						/>
 					) : null}
-					{!noSites && <span>Allowed sites can receive uploads.</span>}
+					{!noSites && !publicWeb && (
+						<span>Allowed sites can receive uploads.</span>
+					)}
 					<button
 						type="button"
 						className="text-button"
@@ -409,6 +434,7 @@ export function GuidedAccess({
 					</button>
 				</div>
 			)}
+			<NetworkComparison />
 			{confirm && (
 				<div className="guided-warning">
 					<strong>Remove website restrictions?</strong>
@@ -459,8 +485,8 @@ export function GuidedAccess({
 					<p className="field-help" id="guided-search-help">
 						{noSites
 							? searching
-								? "Turn off search or choose a website list before continuing."
-								: "Choose a website list to enable search."
+								? "Turn off search, choose a website list or allow all public websites."
+								: "Choose a website list or allow all public websites to enable search."
 							: model
 								? "Search queries go to Exa. Direct visits follow the website rules above."
 								: "Search queries go to the agent’s search service."}

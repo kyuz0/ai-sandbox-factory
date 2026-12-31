@@ -47,6 +47,8 @@ def _slot(state):
         record = json.loads((state / 'scratch/slot.json').read_text())
     except FileNotFoundError:
         return {}
+    if not isinstance(record, dict):
+        raise ValueError('Cannot read the saved scratch VM state. Check scratch/slot.json.')
     if record.get('instance') != manager_store.sandbox_instance(state):
         raise ValueError('Scratch VM belongs to a different sandbox instance.')
     return record
@@ -77,10 +79,14 @@ def started(config, state):
         scratch_dispatch.ensure(config, state)
 
 
-def parent_stop(config, state, *, delete=False):
-    from . import scratch_dispatch
+def check_parent_stop(state):
     if _slot(state).get('pending'):
         raise ValueError('Recover the interrupted scratch VM operation before stopping or deleting this sandbox.')
+
+
+def parent_stop(config, state, *, delete=False):
+    from . import scratch_dispatch
+    check_parent_stop(state)
     if present(state):
         if delete:
             print('Deleting the scratch VM and its private disk.', flush=True)
@@ -166,13 +172,15 @@ def status(state):
         try:
             result.update(host_platform.scratch_driver().inspect(state, record['generation']))
             if 'connected' in result and result['connected'] != _paths(record, p):
-                result.update(ready=False, error='The current connections differ from the saved settings. '
-                             'Stop and start the VM to restore them.', **result['connected'])
+                result.update(ready=False, **result['connected'])
+                if not record.get('pending'):
+                    result['error'] = 'Stop and start the VM to restore its saved connections.'
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             result.update(state='uncertain', error=str(exc))
     if record.get('pending'):
+        causes = dict.fromkeys(filter(None, (record.get('error'), result['error'])))
         result.update(state='uncertain', ready=False,
-                      error='Interrupted scratch VM operation. Check VM state before continuing.')
+                      error=' '.join([*causes, 'An operation was interrupted. Review recovery before continuing.']))
     elif record.get('error') and not result['error']:
         result['error'] = record['error']
     return result
@@ -232,13 +240,14 @@ def plan(state, action, *, revision=None, **params):
     if not p['enabled'] and action != 'configure' and current['state'] == 'absent':
         raise ValueError('Enable Scratch VM in Settings → Resources & environment and save before requesting a VM.')
     automatic = p['enabled'] and action in p['allow']
-    lines = [action.capitalize() + ' scratch VM for ' + state.name]
+    title = 'Change VM connections' if action == 'network' else action.capitalize() + ' scratch VM'
+    lines = [f'{title} for {state.name}']
     if action == 'configure':
         if set(params) != {'policy'}:
             raise ValueError('Provide only a scratch VM policy.')
         params = dict(policy=validate_change(state, params['policy']))
         if params['policy']['enabled'] != p['enabled']:
-            lines.append('Changing the SSH link replaces an existing main container and interrupts active tasks. '
+            lines.append('Turning Scratch on or off replaces the main container and interrupts running tasks. '
                          'Before first start, only settings are saved.')
         lines.extend(summary(params['policy']))
     elif action == 'network':
@@ -256,14 +265,25 @@ def plan(state, action, *, revision=None, **params):
     elif action in ('create', 'start', 'reset'):
         if any(h['alias'].lower() == 'scratch' for h in _config(state).get('ssh', {}).get('hosts', [])):
             raise ValueError('Choose a different SSH connector alias before using ssh scratch.')
-        lines.extend([rules.dimensions(current['size']), rules.connectivity(current)])
+        if action == 'create':
+            lines.extend([rules.dimensions(current['size']), rules.connectivity(current)])
+        elif action == 'start':
+            lines.append('The VM will start with its saved disk.')
+    elif action == 'stop':
+        lines.append('SSH sessions and previews will close. The VM keeps its disk.')
+    if action in ('network', 'configure'):
+        target = params if action == 'network' else params['policy']
+        removed = sorted(set(current['ports']) - set(target['ports']))
+        if removed:
+            services = ', '.join(f'workspace:{port}' for port in removed)
+            lines.append(f'The VM will lose access to {services}.')
     if action in ('delete', 'reset'):
-        lines.append('Permanently erases the scratch disk. The sandbox workspace and chats are kept.')
+        lines.insert(1, 'This permanently erases the VM disk. Your workspace and chats are kept.')
     if action == 'recover':
         record = _slot(state)
         lines.append('Check the interrupted operation, stop the guest and keep its current disk if present.')
         if record.get('staging'):
-            lines.append('Discard the unfinished, unpublished guest.')
+            lines.append('Remove the unfinished VM.')
         if record.get('retiring'):
             lines.append('Finish the approved reset by removing the previous disk.')
     value = dict(action=action, params=params, revision=current['revision'], automatic=automatic, summary=lines)
@@ -317,15 +337,27 @@ def save_policy(state, config, value):
         raise
 
 
-def reconnect(config, state):
-    if present(state):
-        record = _slot(state)
-        if record.get('pending'):
-            raise ValueError('Check the interrupted scratch VM operation before reconnecting.')
+def check_reconnect(config, state, *, web_only=False):
+    """Check before replacing a container that the VM would need to reconnect to."""
+    record = _slot(Path(state))
+    if not record.get('generation'):
+        return
+    network = _paths(record, policy(config))
+    # An interrupted network change may have switched the relay before saving.
+    if web_only and not network['internet'] and record.get('pending') != 'network':
+        return
+    if record.get('pending'):
+        raise ValueError('Recover the interrupted scratch VM operation before reconnecting the VM.')
+    return record['generation'], network
+
+
+def reconnect(config, state, *, web_only=False):
+    target = check_reconnect(config, state, web_only=web_only)
+    if target:
+        gen, network = target
         driver = host_platform.scratch_driver()
-        gen = record['generation']
         if driver.inspect(state, gen)['state'] == 'running':
-            driver.connect(state, config, gen, _paths(record, policy(config)))
+            driver.connect(state, config, gen, network)
 
 
 def disconnect(state):
@@ -503,7 +535,7 @@ def execute(state, reviewed, *, delegated=False):
                             _release(state)
                         elif info['state'] == 'running':
                             _running(state, info['size'])
-                    except (OSError, ValueError):
+                    except (OSError, ValueError, subprocess.SubprocessError):
                         record['pending'] = action
             _store(state, record)
             from . import scratch_dispatch

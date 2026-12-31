@@ -59,12 +59,35 @@ cat < /run/squid-stdout &
 pids+=("$!")
 cat < /run/squid-stderr >&2 &
 pids+=("$!")
-squid -N -f /etc/squid/sandbox.conf > /run/squid-stdout 2> /run/squid-stderr &
+policy=/etc/squid/sandbox.conf
+activity_pid=
+if [[ -d /run/factory-activity ]]; then
+    if python3 -B /usr/local/lib/network_events.py prepare; then
+        policy=/run/factory-squid.conf
+        # Restart only the recorder if it exits. Keep it out of fatal supervision.
+        (
+            trap 'kill -KILL "$writer" 2>/dev/null || true; exit 0' TERM INT
+            flags=()
+            while true; do
+                python3 -B /usr/local/lib/network_events.py "${flags[@]}" &
+                writer=$!
+                wait "$writer" || true
+                flags=(--restarted)
+                sleep 1
+            done
+        ) &
+        activity_pid=$!
+    else
+        echo 'Gateway activity is unavailable for this configuration.' >&2
+    fi
+fi
+squid -N -f "$policy" > /run/squid-stdout 2> /run/squid-stderr &
 squid_pid=$!
 relay UNIX-LISTEN:/run/egress/proxy.sock,fork,unlink-early,mode=0666 TCP:127.0.0.1:3128 &
 relay_pid=$!
 pids+=("$squid_pid" "$relay_pid")
-trap 'kill "${pids[@]}" 2>/dev/null || true; wait || true' EXIT
+# An optional writer exiting must never shut down the gateway.
+trap 'if [[ -n "$activity_pid" ]]; then kill "$activity_pid" 2>/dev/null || true; fi; kill "${pids[@]}" 2>/dev/null || true; wait || true' EXIT
 trap 'exit 0' TERM INT
 # Squid failure stops the gateway; relay failures retry the same fixed route.
 wait -n "${pids[@]}"

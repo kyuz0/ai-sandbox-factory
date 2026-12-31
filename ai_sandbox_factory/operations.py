@@ -15,6 +15,7 @@ from . import (activity, chat_history, editor_settings, host_platform, hosted_mo
                inference, model_providers, operation_locks, primary_workspace, profile_edit,
                provider_credentials, prompt_library, registry, runtime_context, sandbox, settings_projection, web_access)
 from .primary_workspace import DEFAULT_AUTH, agent as coding_agent
+from .settings_catalog import NETWORK_VALUES
 from .sandbox_options import DEFAULTS, memory_limit, options, write_json
 from .settings_catalog import ADVISORS_PATH
 
@@ -105,8 +106,8 @@ def validate_defaults(value):
     result['editor'] = editor_settings.copy_choice(result['editor'])
     result['image_source'] = image_sources.choice(result.get('image_source', DEFAULT_SETTINGS['image_source']))
     memory_limit(result['memory'])
-    if result['network'] not in ('allowlist', 'unrestricted'):
-        raise ValueError(f'Unknown network mode {result["network"]!r}. Choose allowlist or unrestricted.')
+    if result['network'] not in NETWORK_VALUES:
+        raise ValueError(f'Unknown network mode {result["network"]!r}. Choose allowlist, public-web or unrestricted.')
     if result['engine'] not in ('auto', 'podman', 'docker'):
         raise ValueError(f'Unknown container engine {result["engine"]!r}. Choose auto, podman or docker.')
     for field in ('subagents', 'open_editor'):
@@ -134,7 +135,7 @@ def preset(profile, defaults, profile_defaults=None):
     if 'subagents' in profile_defaults:
         value['subagents'] = profile_defaults['subagents']
     rules = [f'local-model.internal:{p}' for p in sandbox.local_model_ports(value['local_model_ports'])] if value.get('local_model_ports') else []
-    value['allowlist'] = '\n'.join(rules) if value['network'] == 'allowlist' else ''
+    value['allowlist'] = '\n'.join(rules) if value['network'] != 'unrestricted' else ''
     return value
 
 
@@ -210,7 +211,7 @@ def update_changes(draft):
     changes['model_providers'] = draft.get('model_providers', {'local': {}})
     changes.update(skill_source=draft.get('skill_repo', ''), skill_path=draft.get('skill_path', ''),
                    remove_skills=draft.get('remove_skills', []), library_skills=draft.get('library_skills', []))
-    changes['allowlist'] = draft['allowlist'] if draft['network'] == 'allowlist' else ''
+    changes['allowlist'] = draft['allowlist'] if draft['network'] != 'unrestricted' else ''
     if draft.get('_curlie_list'):
         changes['curlie_list'] = draft['_curlie_list']
     return changes
@@ -523,8 +524,8 @@ class Service:
                 gpu_access.validate(candidate)
         if 'subagents' in changes and type(changes['subagents']) is not bool:
             raise ValueError('subagents must be a boolean')
-        if 'network' in changes and changes['network'] not in ('allowlist', 'unrestricted'):
-            raise ValueError('Network must be allowlist or unrestricted.')
+        if 'network' in changes and changes['network'] not in NETWORK_VALUES:
+            raise ValueError('Network must be allowlist, public-web or unrestricted.')
         if 'ssh' in changes:
             candidate['ssh'] = sandbox_ssh.validate(changes['ssh'])
         if 'repositories' in changes:
@@ -534,7 +535,7 @@ class Service:
             sandbox_advisors.validate(changes['advisors'])
         if {'network', 'allowlist', 'local_model_ports'} & changes.keys():
             rules = []
-            if sandbox.network_mode(candidate) == 'allowlist':
+            if sandbox.network_mode(candidate) != 'unrestricted':
                 text = changes['allowlist'] if 'allowlist' in changes else (self.state / name / 'allowlist.txt').read_text()
                 if not isinstance(text, str):
                     raise ValueError('allowlist must contain one host:port rule per line as a string.')
@@ -580,7 +581,7 @@ class Service:
             else:
                 notes = ([f'Running terminals, development servers and active agent work in {name} will stop.']
                          if effect == 'restart' else [f'{name} will stay stopped. AWS access will be available on its next start.'])
-                if effect == 'restart' and sandbox.network_mode(config) == 'allowlist':
+                if effect == 'restart' and sandbox.network_mode(config) != 'unrestricted':
                     notes.append('Active network connections will close when the gateway restarts.')
                 notes.extend(['Files stored only in the old container, including manually installed system packages, will be removed.',
                               'Project files, the sandbox home folder and saved chats are kept.'])
@@ -826,12 +827,12 @@ class Service:
                     args += ['--reuse-editable-profile']
             for skill in draft.get('remove_skills', []):
                 args += ['--omit-skill', skill]
-            if draft['network'] == 'allowlist':
+            if draft['network'] != 'unrestricted':
                 rules = Path(temp) / 'allowlist.txt'
                 rules.write_text(draft['allowlist'])
                 args += ['--allowlist', str(rules)]
-            else:
-                args += ['--network', 'unrestricted']
+            if draft['network'] != 'allowlist':
+                args += ['--network', draft['network']]
             for gpu in draft.get('gpus', []):
                 args += ['--gpu', gpu]
             if 'scratch_vm' in draft:

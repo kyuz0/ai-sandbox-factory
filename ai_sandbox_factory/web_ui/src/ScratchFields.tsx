@@ -6,9 +6,11 @@ import "./Scratch.css";
 const actions = ["create", "start", "stop", "reset", "delete"];
 const title = (action: string) =>
 	action.charAt(0).toUpperCase() + action.slice(1);
-export const permitted = (allow: string[]) =>
+export const permitted = (allow: string[], autoNetwork = false) =>
 	allow.length === 0
-		? "Ask each time"
+		? autoNetwork
+			? "Ask except for network changes"
+			: "Ask each time"
 		: allow.length === actions.length
 			? "All five actions allowed"
 			: `Allow ${allow.map(title).join(", ")}`;
@@ -20,7 +22,10 @@ export const network = (value: Pick<ScratchPolicy, "internet" | "ports">) => {
 	const ports = Array.isArray(value.ports)
 		? value.ports.join(", ")
 		: value.ports.trim();
-	return `${value.internet ? "Through sandbox gateway" : "Internet off"} · ${ports ? `Workspace ports ${ports}` : "SSH only"}`;
+	const web = value.internet
+		? "Internet follows sandbox rules"
+		: "Internet off";
+	return ports ? `${web} · The VM can connect to sandbox ports ${ports}` : web;
 };
 
 export type ScratchSize = Pick<
@@ -82,31 +87,30 @@ export function NetworkFields({
 						set({ internet: target.value === "gateway" })
 					}
 				>
-					<option value="gateway">Through sandbox gateway</option>
+					<option value="gateway">Use sandbox web rules</option>
 					<option value="off">Off</option>
 				</select>
 			</label>
-			<label className="field">
-				<span>Workspace ports</span>
-				<input
-					disabled={policy?.ports.length === 0}
-					value={
-						Array.isArray(value.ports) ? value.ports.join(", ") : value.ports
-					}
-					placeholder="e.g. 3000, 5432"
-					aria-describedby={`${id}-ports`}
-					onChange={({ target }) => {
-						if (/^[0-9, ]*$/.test(target.value)) set({ ports: target.value });
-					}}
-				/>
-				<span id={`${id}-ports`} className="field-help">
-					{policy
-						? policy.ports.length
+			{(!policy || policy.ports.length > 0) && (
+				<label className="field">
+					<span>Workspace ports</span>
+					<input
+						value={
+							Array.isArray(value.ports) ? value.ports.join(", ") : value.ports
+						}
+						placeholder="e.g. 3000, 5432"
+						aria-describedby={`${id}-ports`}
+						onChange={({ target }) => {
+							if (/^[0-9, ]*$/.test(target.value)) set({ ports: target.value });
+						}}
+					/>
+					<span id={`${id}-ports`} className="field-help">
+						{policy
 							? `Allowed ports · ${policy.ports.toString().replaceAll(",", ", ")}`
-							: "No workspace ports allowed."
-						: "Allow the VM to reach these sandbox services. Leave empty for SSH only."}
-				</span>
-			</label>
+							: "Enter the ports the VM can connect to in the sandbox."}
+					</span>
+				</label>
+			)}
 		</>
 	);
 }
@@ -139,7 +143,10 @@ export function ScratchFields({
 		<details className="expand-group scratch-options" data-field="scratch_vm">
 			<summary>
 				<ChevronDown size={18} />
-				Scratch VM<span>{value.enabled ? permitted(allow) : "Off"}</span>
+				Scratch VM
+				<span>
+					{value.enabled ? permitted(allow, value.auto_network) : "Off"}
+				</span>
 			</summary>
 			<div className="accordion-body">
 				<label className="scratch-toggle toggle-label">
@@ -156,7 +163,7 @@ export function ScratchFields({
 				{hint && <p className="field-help">{hint}</p>}
 				{provisioned && (
 					<p className="field-help">
-						Delete the VM in VM status and actions before turning this off.
+						Delete the VM before turning off Scratch.
 					</p>
 				)}
 				{value.enabled && (
@@ -171,16 +178,11 @@ export function ScratchFields({
 									choose(target.checked ? previous.current : [])
 								}
 							/>
-							<span>Allow agent-managed lifecycle</span>
+							<span>Let the agent act without asking</span>
 						</label>
-						<p className="field-help">
-							Factory runs one private Linux VM on request. The agent gets root
-							access over SSH.
-						</p>
 						{allow.includes("reset") || allow.includes("delete") ? (
 							<p className="scratch-warning">
-								The agent can erase the VM disk without asking. Your workspace
-								and chats stay intact.
+								The agent can erase the VM disk without asking.
 							</p>
 						) : null}
 						<details className="expand-group">
@@ -246,9 +248,7 @@ export function ScratchFields({
 							</summary>
 							<div className="accordion-body">
 								{provisioned ? (
-									<p className="field-help">
-										Stop the VM in VM status and actions to resize it.
-									</p>
+									<p className="field-help">Stop the VM to resize it.</p>
 								) : (
 									<>
 										<SizeFields value={value} set={set} />
@@ -268,7 +268,7 @@ export function ScratchFields({
 							<div className="accordion-body scratch-network">
 								<NetworkFields value={value} set={set} />
 								<label className="field">
-									<span>Agent network requests</span>
+									<span>When the agent changes VM connections</span>
 									<select
 										value={value.auto_network ? "allow" : "ask"}
 										onChange={({ target }) =>
@@ -276,7 +276,7 @@ export function ScratchFields({
 										}
 									>
 										<option value="ask">Ask first</option>
-										<option value="allow">Within approved limits</option>
+										<option value="allow">Allow within these limits</option>
 									</select>
 								</label>
 							</div>

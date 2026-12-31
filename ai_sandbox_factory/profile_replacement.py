@@ -9,6 +9,10 @@ from uuid import uuid4
 from . import profile_services, request_access, runtime_context
 
 
+_ORIGINAL_FILES = ('allowlist.txt','squid.conf','profile-runtime/applied.json','container-updates/applied.json')
+_BACKUP_FILES = (*_ORIGINAL_FILES, 'primary-agent/squid.conf', 'advisor/squid.conf', 'advisor/config.json')
+
+
 def write_record(path, value):
     """Make the recovery decision durable before allocating or retiring resources."""
     request_access._write(path, value)
@@ -128,7 +132,7 @@ def recover_preparation(config, state, *, credentials=None):
                 shutil.copytree(backup,directory,dirs_exist_ok=True)
             elif directory.exists():
                 shutil.rmtree(directory)
-            for name in ('allowlist.txt','squid.conf','profile-runtime/applied.json','container-updates/applied.json'):
+            for name in _BACKUP_FILES if saved.get('helper_backup') else _ORIGINAL_FILES:
                 prior = journal / 'files' / name
                 target = state / name
                 if prior.exists():
@@ -143,7 +147,7 @@ def recover_preparation(config, state, *, credentials=None):
             from . import container_update_apply
             container_update_apply.restore_runtime(original, state, saved['runtime'], credentials or {}, restore)
         elif workspace and workspace['State']['Running']:
-            restore('previous sandbox startup',lambda: sandbox.up(original,state,prepare_sign_in=False))
+            restore('previous sandbox startup',lambda: sandbox.up(original,state,prepare_sign_in=False, maintenance=True))
             restore('previous settings-request connection',lambda:request_access.restore_connection(original,state,workspace))
         else:
             if sandbox.names(original)[0] in saved['runtime']:
@@ -230,7 +234,7 @@ def prepared_services(original, updated, state, *, cancelled=None, defer_prepara
                       restore_target=None, restore_sources=None, replacement_names=None, credentials=None,
                       connector_changes=None):
     """Journal allocations before preparation; retain old containers until commit."""
-    from . import browser_editor, sandbox, service_data
+    from . import browser_editor, sandbox, scratch, service_data
     state = Path(state)
     recover_preparation(original,state)
     profile_services.check_ownership(original)
@@ -302,6 +306,12 @@ def prepared_services(original, updated, state, *, cancelled=None, defer_prepara
         runtime_scope = runtime_names(original) | runtime_names(updated) | replaced
         service_scope = before['container']
     runtime = {name:sandbox.inspect(original,name) for name in runtime_scope}
+    # Rollback also reconnects the VM. Check before creating a recovery journal.
+    workspace, gateway = sandbox.names(original)[:2]
+    if workspace in runtime:
+        scratch.check_reconnect(original, state)
+    elif runtime.get(gateway) and runtime[gateway]['State']['Running']:
+        scratch.check_reconnect(original, state, web_only=True)
     services = {name:sandbox.inspect(original,name) for name in service_scope}
     browser = browser_editor.replacement_connection(original,state) if sandbox.names(original)[0] in runtime_scope else None
     journal = state/'profile-preparation'
@@ -309,7 +319,7 @@ def prepared_services(original, updated, state, *, cancelled=None, defer_prepara
     if not restore_target:
         if (state/'profile-services').exists():
             shutil.copytree(state/'profile-services',journal/'services')
-        for name in ('allowlist.txt','squid.conf','profile-runtime/applied.json','container-updates/applied.json'):
+        for name in _BACKUP_FILES:
             source = state/name
             if source.exists():
                 target=journal/'files'/name
@@ -317,7 +327,7 @@ def prepared_services(original, updated, state, *, cancelled=None, defer_prepara
                 shutil.copyfile(source,target)
     helpers = [profile_services.prefix(updated) + '-copy-' + uuid4().hex for _ in copies]
     added['container'] += helpers
-    saved={'original':original,'updated':updated,'runtime':runtime,'services':services,'added':added,
+    saved={'helper_backup':True,'original':original,'updated':updated,'runtime':runtime,'services':services,'added':added,
            'restore_target':restore_target,'browser_editor':browser, 'container_update':replacement_names is not None}
     if connector_changes is not None:
         from . import connector_settings, connectors
@@ -395,6 +405,8 @@ def prepared_services(original, updated, state, *, cancelled=None, defer_prepara
             recover_preparation(original,state,credentials=credentials)
         except Exception as recovery:
             raise ValueError(f'{action} failed: {error}. {recovery}') from error
+        if replacement_names is not None and isinstance(error, (ValueError, OSError, subprocess.CalledProcessError)):
+            raise ValueError(f'{error} The previous containers, settings and running state were restored.') from error
         if restore_target and isinstance(error, (ValueError, OSError, subprocess.CalledProcessError)):
             raise ValueError(f'{error} The previous container and data for {restore_target!r} were restored.') from error
         raise
@@ -483,7 +495,7 @@ def apply(original, updated, state, *, text=None, allow_service_changes=False, r
         activity.save_config(state, updated)
         if not workspace_only:
             profile_services.update_policy(updated, state, (state / 'allowlist.txt').read_text(), updated.get('website_groups', {}))
-            sandbox.up(updated, state, prepare_sign_in=False)
+            sandbox.up(updated, state, prepare_sign_in=False, maintenance=True)
         else:
             sandbox.up(updated, state, prepare_sign_in=False, workspace_only=True)
             candidate = sandbox.inspect(updated, workspace)
@@ -531,7 +543,7 @@ def apply(original, updated, state, *, text=None, allow_service_changes=False, r
         restore('applied profile record', lambda: pointer.unlink(missing_ok=True) if old_pointer is None else pointer.write_bytes(old_pointer))
         restore('profile gateway policy', lambda: profile_services.update_policy(original, state, old_text, original.get('website_groups', {})))
         if prior[workspace] and prior[workspace]['State']['Running']:
-            restore('previous sandbox startup', lambda: sandbox.up(original, state, prepare_sign_in=False))
+            restore('previous sandbox startup', lambda: sandbox.up(original, state, prepare_sign_in=False, maintenance=True))
             restore('previous settings-request connection',lambda:request_access.restore_connection(original,state,prior[workspace]))
         else:
             from . import connector_settings

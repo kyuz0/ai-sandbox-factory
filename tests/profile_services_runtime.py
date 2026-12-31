@@ -59,6 +59,12 @@ def main():
             services.update_policy(config,state,'www.iana.org:443\n',{})
             denied = run('exec',workspace,'curl','--proxy',proxy,'-sS','https://example.com',check=False)
             assert denied.returncode and '403' in denied.stderr, denied
+            public = dict(config, network='public-web')
+            services.update_policy(public, state, '', {})
+            assert run('exec',workspace,'curl','--proxy',proxy,'-fsS','https://example.com').returncode == 0
+            denied = run('exec',workspace,'curl','--proxy',proxy,'-sS','https://169.254.169.254',check=False)
+            assert denied.returncode and '403' in denied.stderr, denied
+            print('PASS public web through profile gateway and private destination denial', flush=True)
             services.update_policy(config,state,'example.com:443\n',{})
             assert run('exec',workspace,'curl','--proxy',proxy,'-fsS','https://example.com').returncode == 0
             run('stop',services.prefix(config)+'-proxy')

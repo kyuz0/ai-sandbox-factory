@@ -144,20 +144,23 @@ class PrimaryAgentsUI(unittest.TestCase):
             await pilot.pause()
             self.assertTrue(review.query_one('#hermes-read-pages').display)
             review.query_one('#hermes-read-pages', Checkbox).value = True
-            review.query_one('#web-add', Button).press()
-            # The screen changes before Textual mounts the select and applies its initial value.
-            await wait_for(pilot, lambda: app.screen is not review and app.screen.is_mounted)
-            self.assertEqual(app.screen.query_one('#search-provider-name', Select).value, 'tavily')
-            app.screen.query_one('#search-key', Input).value = 'synthetic-tavily'
-            app.screen.query_one('#search-save', Button).press()
-            await wait_for(pilot, lambda: app.screen is review and review.query('#web-edit-tavily'))
+            expected_keys = {'brave': 'synthetic-brave', 'tavily': 'synthetic-tavily'}
+            for provider, key in expected_keys.items():
+                review.query_one('#web-add', Button).press()
+                # Wait for the dialog and its initial selection before entering a provider key.
+                await wait_for(pilot, lambda: app.screen is not review and app.screen.is_mounted
+                               and app.screen.query_one('#search-provider-name', Select).value is not Select.NULL)
+                self.assertEqual(app.screen.query_one('#search-provider-name', Select).value, provider)
+                app.screen.query_one('#search-key', Input).value = key
+                app.screen.query_one('#search-save', Button).press()
+                await wait_for(pilot, lambda: app.screen is review and review.query('#web-edit-' + provider))
             mode = review.query_one('#web-mode', Select)
-            for pick in ('tavily', 'exa', 'auto'):
+            for pick in ('brave', 'tavily', 'exa', 'auto'):
                 mode.value = pick
                 await pilot.pause()
                 selected, keys = review.collect()
                 self.assertEqual(selected['options']['web_access']['mode'], pick)
-                self.assertEqual(keys, {'tavily': 'synthetic-tavily'})
+                self.assertEqual(keys, expected_keys)
             voice = review.query_one('#voice-input-section', Collapsible)
             voice.collapsed = False
             form = review.query_one('.form', VerticalScroll)
@@ -218,7 +221,7 @@ class PrimaryAgentsUI(unittest.TestCase):
             self.assertIn('local-model.internal:8081', draft['allowlist'])
             self.assertIn('local-model.internal:9123', draft['allowlist'])
             self.assertEqual(draft['options']['image_model'], 'fixture-image')
-            self.assertEqual(keys, {'tavily': 'synthetic-tavily'})
+            self.assertEqual(keys, expected_keys)
 
     async def test_create_and_review_native_agent_at_each_size(self):
         for size, agent in zip(((80, 24), (120, 40), (220, 50)), ('codex', 'claude', 'agy')):

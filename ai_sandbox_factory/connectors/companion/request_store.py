@@ -19,6 +19,31 @@ TERMINAL = frozenset(('applied', 'rejected', 'cancelled', 'failed', 'interrupted
 SCRATCH_LIFETIME = timedelta(hours=1)
 
 
+HISTORY_LIMIT = 200
+
+
+def activity_summary(value):
+    """Only validated intent fields cross the history boundary."""
+    row = {key: value[key] for key in ('id', 'state', 'created_at', 'claimed_at', 'updated_at', 'sequence') if key in value}
+    targets = []
+    for intent in contract.intents(value['request']):
+        kind = intent['type']
+        if kind == contract.DESTINATIONS:
+            entries = intent['destinations']
+            first = entries[0]
+            target = f"{first['host']}:{first['port']}"
+            if len(entries) > 1:
+                target += f" (+{len(entries) - 1})"
+        elif kind == contract.SEARCH:
+            target = 'Web Search on' if intent['enabled'] else 'Web Search off'
+        elif kind == contract.PACKAGES:
+            target = f"Install {len(intent['packages'])} package(s)"
+        else:
+            target = contract.INTENTS[kind]['title']
+        targets.append(target)
+    return {**row, 'target': ', '.join(targets)}
+
+
 def timestamp():
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
 
@@ -35,6 +60,7 @@ class Store:
     def __init__(self, path):
         self.path = Path(path)
         self.lock = RLock()
+        self.history_incomplete = set()
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.database = sqlite3.connect(self.path, isolation_level=None, check_same_thread=False)
         try:
@@ -64,11 +90,10 @@ class Store:
             self.database.execute('BEGIN IMMEDIATE')
             try:
                 yield
+                self.database.commit()
             except BaseException:
                 self.database.rollback()
                 raise
-            else:
-                self.database.commit()
 
     def _instance(self, instance):
         row = self.database.execute('SELECT * FROM instances WHERE instance=?', (instance,)).fetchone()
@@ -96,10 +121,17 @@ class Store:
             self.database.execute('UPDATE instances SET enabled=0 WHERE instance=?', (instance,))
         return {'disabled': True}
 
+    def _purge_history(self):
+        if self.database.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_history'").fetchone():
+            self.database.execute('DELETE FROM request_history WHERE instance NOT IN (SELECT instance FROM instances)')
+
     def revoke(self, instance):
         contract.identifier(instance)
-        with self.transaction():
-            self.database.execute('DELETE FROM instances WHERE instance=?', (instance,))
+        with self.lock:
+            with self.transaction():
+                self.database.execute('DELETE FROM instances WHERE instance=?', (instance,))
+                self._purge_history()
+            self.history_incomplete.discard(instance)
         return {'revoked': True}
 
     def reconcile(self, instances):
@@ -107,10 +139,66 @@ class Store:
         if not isinstance(instances, list):
             raise ValueError('Namespace reconciliation requires a list of current instance IDs.')
         valid = {contract.identifier(value) for value in instances}
-        with self.transaction():
-            obsolete = [row[0] for row in self.database.execute('SELECT instance FROM instances') if row[0] not in valid]
-            self.database.executemany('DELETE FROM instances WHERE instance=?', ((value,) for value in obsolete))
+        with self.lock:
+            with self.transaction():
+                obsolete = [row[0] for row in self.database.execute('SELECT instance FROM instances') if row[0] not in valid]
+                self.database.executemany('DELETE FROM instances WHERE instance=?', ((value,) for value in obsolete))
+                self._purge_history()
+            self.history_incomplete.intersection_update(valid)
         return {'revoked': len(obsolete)}
+
+    def _finish(self, instance, active):
+        # A monotonic ordinal in the existing receipt exposes missing summaries
+        # even after a crash between committing a decision and writing history.
+        previous = _read(self._instance(instance)['latest']) or {}
+        active['sequence'] = previous.get('sequence', 0) + 1
+        self.database.execute('UPDATE instances SET active=NULL,latest=? WHERE instance=?', (json.dumps(active), instance))
+
+    def _archive(self, instance, value):
+        # Never use the decision transaction here. SQLITE_FULL can roll it
+        # back even through a savepoint. Older receivers ignore this table.
+        try:
+            with self.transaction():
+                db = self.database
+                db.execute("""CREATE TABLE IF NOT EXISTS request_history (
+                    instance TEXT NOT NULL, request_id TEXT NOT NULL, summary TEXT NOT NULL,
+                    UNIQUE(instance, request_id))""")
+                db.execute("""INSERT OR IGNORE INTO request_history
+                    SELECT instance, ?, ? FROM instances WHERE instance=?""",
+                    (value['id'], json.dumps(activity_summary(value)), instance))
+                db.execute("""DELETE FROM request_history WHERE instance=? AND rowid NOT IN
+                    (SELECT rowid FROM request_history WHERE instance=? ORDER BY rowid DESC LIMIT ?)""",
+                    (instance, instance, HISTORY_LIMIT))
+        except (sqlite3.Error, ValueError, TypeError, KeyError, IndexError):
+            if instance is not None:
+                self.history_incomplete.add(instance)
+
+    def history(self, instance):
+        """Host-only snapshot. Active and latest cover pending or unarchived decisions."""
+        with self.lock:
+            current = self._instance(contract.identifier(instance))
+            rows = {}
+            for field in ('active', 'latest'):
+                if value := _read(current[field]):
+                    rows[value['id']] = activity_summary(value)
+            incomplete = instance in self.history_incomplete
+            try:
+                if self.database.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_history'").fetchone():
+                    for record in self.database.execute(
+                            'SELECT summary FROM request_history WHERE instance=? ORDER BY rowid DESC LIMIT ?',
+                            (instance, HISTORY_LIMIT)):
+                        entry = _read(record[0])
+                        rows.setdefault(entry['id'], entry)
+            except (sqlite3.Error, ValueError, TypeError, KeyError):
+                incomplete = True
+            results = list(rows.values())
+            terminal = [entry for entry in results if entry['state'] in TERMINAL][:HISTORY_LIMIT]
+            latest = terminal[0].get('sequence', 0) if terminal else 0
+            if latest:
+                expected = range(latest, max(0, latest - HISTORY_LIMIT), -1)
+                incomplete |= [item.get('sequence') for item in terminal[:len(expected)]] != list(expected)
+            return {'rows': [entry for entry in results if entry['state'] not in TERMINAL] + terminal,
+                    'incomplete': incomplete}
 
     def authenticate(self, token):
         if (not isinstance(token, str) or len(token) != 43
@@ -199,11 +287,13 @@ class Store:
     def decide(self, instance, request_id, state):
         if state not in ('cancelled', 'rejected'):
             raise ValueError('A pending request may be cancelled by the agent or rejected by the user.')
-        with self.transaction():
-            active = self._pending(instance, request_id)
-            active.update(state=state, updated_at=timestamp())
-            self.database.execute('UPDATE instances SET active=NULL,latest=? WHERE instance=?', (json.dumps(active), instance))
-            return self.public(active)
+        with self.lock:
+            with self.transaction():
+                active = self._pending(instance, request_id)
+                active.update(state=state, updated_at=timestamp())
+                self._finish(instance, active)
+            self._archive(instance, active)
+        return self.public(active)
 
     def claim(self, instance, request_id, digest, job_id):
         contract.identifier(job_id)
@@ -215,6 +305,7 @@ class Store:
             if not isinstance(digest, str) or not hmac.compare_digest(active['hash'], digest):
                 raise ValueError('The request changed after review. Review it again in Factory.')
             active.update(state='applying', job_id=job_id, updated_at=timestamp())
+            active['claimed_at'] = active['updated_at']
             self.database.execute('UPDATE instances SET active=? WHERE instance=?', (json.dumps(active), instance))
             return self.public(active)
 
@@ -225,20 +316,22 @@ class Store:
         if (not isinstance(state, str) or state not in TERMINAL - {'cancelled', 'rejected'}
                 or not isinstance(message, str)):
             raise ValueError('Job settlement needs a terminal job result and a public diagnostic string.')
-        with self.transaction():
-            row = self.database.execute('SELECT * FROM instances WHERE instance=?', (instance,)).fetchone()
-            if row is None:
-                return {'settled': False}  # Never resurrect deleted/replaced namespaces.
-            active, latest = _read(row['active']), _read(row['latest'])
-            if latest and latest['id'] == request_id and latest.get('job_id') == job_id:
-                if latest['state'] != state or latest.get('message', '') != message:
-                    raise ValueError('This request already has a different terminal receipt. Inspect its host job before settling again.')
-                return {'settled': True}
-            if (not active or active['id'] != request_id or active.get('job_id') != job_id
-                    or active['state'] != 'applying'):
-                return {'settled': False}
-            active.update(state=state, updated_at=timestamp())
-            if message:
-                active['message'] = message
-            self.database.execute('UPDATE instances SET active=NULL,latest=? WHERE instance=?', (json.dumps(active), instance))
-            return {'settled': True}
+        with self.lock:
+            with self.transaction():
+                row = self.database.execute('SELECT * FROM instances WHERE instance=?', (instance,)).fetchone()
+                if row is None:
+                    return {'settled': False}  # Never resurrect deleted/replaced namespaces.
+                active, latest = _read(row['active']), _read(row['latest'])
+                if latest and latest['id'] == request_id and latest.get('job_id') == job_id:
+                    if latest['state'] != state or latest.get('message', '') != message:
+                        raise ValueError('This request already has a different terminal receipt. Inspect its host job before settling again.')
+                    return {'settled': True}
+                if (not active or active['id'] != request_id or active.get('job_id') != job_id
+                        or active['state'] != 'applying'):
+                    return {'settled': False}
+                active.update(state=state, updated_at=timestamp())
+                if message:
+                    active['message'] = message
+                self._finish(instance, active)
+            self._archive(instance, active)
+        return {'settled': True}

@@ -1,6 +1,7 @@
 """Scratch policy and host-only VM operations through the web manager."""
 import json
 import secrets
+import shlex
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -24,6 +25,17 @@ class ManagerScratch(TestCase):
         self.vm = dict(scratch.policy(self.config), allow=['start', 'stop'], internet=False, ports='3000, 5432')
 
     refresh_baseline = test_manager_creation.Creation.refresh_baseline
+
+    def test_copied_ssh_command_works_outside_manager_path(self):
+        private_bin = self.root / 'private install'
+        private_bin.mkdir()
+        cli = private_bin / 'ai-sandbox-factory'
+        cli.touch(mode=0o755)
+        with patch.object(scratch, 'inventory', return_value=[{'name': self.name, 'ready': True}]), \
+                patch('sys.executable', str(private_bin / 'python')), patch('shutil.which', return_value=str(cli)):
+            row, = self.app.scratch_vms()
+        self.assertEqual(shlex.split(row['command']),
+                         [str(cli), '--state-dir', str(self.app.store.root), 'scratch', 'ssh', self.name])
 
     def test_create_and_edit_share_one_public_policy(self):
         def fields(controls):

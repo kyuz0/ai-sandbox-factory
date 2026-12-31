@@ -63,13 +63,11 @@ export function ScratchView({
 	const [size, setSize] = useState<Partial<ScratchSize>>({});
 	const back = useRef<HTMLButtonElement>(null);
 	const refresh = () => {
+		setStatus(null);
 		setVersion((v) => v + 1);
 	};
 	useEffect(() => {
-		if (version > 0) {
-			setStatus(null);
-			setError("");
-		}
+		if (version > 0) setError("");
 		let active = true;
 		void api<Status>(
 			`/api/sandboxes/${encodeURIComponent(name)}/scratch-status`,
@@ -110,6 +108,10 @@ export function ScratchView({
 		...connections,
 	};
 	const exists = status?.state === "running" || status?.state === "stopped";
+	const canChangeNetwork =
+		exists &&
+		status &&
+		(status.policy.internet || status.policy.ports.length > 0);
 	return (
 		<div className="lifecycle-detail">
 			<h1>Scratch VM</h1>
@@ -169,11 +171,7 @@ export function ScratchView({
 						) : (
 							<>
 								<p>{limits(status.size)}</p>
-								<p>
-									{status.state === "running"
-										? network(status)
-										: `On start · ${network(status)}`}
-								</p>
+								{!canChangeNetwork && <p>{network(status)}</p>}
 								{status.ready && (
 									<p>
 										Connect as root from the sandbox with{" "}
@@ -209,58 +207,41 @@ export function ScratchView({
 							</>
 						)}
 					</section>
-					<section className="form-section">
-						<h2>Agent requests</h2>
-						<p>{permitted(status.policy.allow)}</p>
-						<p>
-							Network changes ·{" "}
-							{status.policy.auto_network
-								? "Within approved limits"
-								: "Ask first"}
-						</p>
-						{(!!status.policy.allow.length || status.policy.auto_network) && (
-							<p>
-								{status.dispatcher
-									? "Factory is listening for requests."
-									: "Factory is not listening for automatic requests."}
-							</p>
-						)}
-					</section>
-					{exists &&
-						current &&
-						(status.policy.internet || status.policy.ports.length > 0) && (
-							<details className="expand-group scratch-options">
-								<summary>
-									<ChevronDown size={18} />
-									Connections<span>{network(current)}</span>
-								</summary>
-								<div className="accordion-body scratch-network">
-									<NetworkFields
-										value={current}
-										set={(change) =>
-											setConnections((previous) => ({ ...previous, ...change }))
-										}
-										policy={status.policy}
-									/>
-									<p className="field-help">
-										Change active connections within the limits in Settings.
-										This reconnects running services.
-									</p>
-									<button
-										type="button"
-										disabled={network(current) === network(status)}
-										onClick={() => setAction("scratch-network", current)}
-									>
-										Review connections
-									</button>
-								</div>
-							</details>
-						)}
+					{canChangeNetwork && current && (
+						<details className="expand-group scratch-options">
+							<summary>
+								<ChevronDown size={18} />
+								Connections
+								<span className="current-network">{network(status)}</span>
+							</summary>
+							<div className="accordion-body scratch-network">
+								<NetworkFields
+									value={current}
+									set={(change) =>
+										setConnections((previous) => ({ ...previous, ...change }))
+									}
+									policy={status.policy}
+								/>
+								<p className="field-help">
+									{status.state === "running"
+										? "Changing these settings interrupts VM network traffic."
+										: "Changes take effect when the VM starts."}
+								</p>
+								<button
+									type="button"
+									disabled={network(current) === network(status)}
+									onClick={() => setAction("scratch-network", current)}
+								>
+									Review connections
+								</button>
+							</div>
+						</details>
+					)}
 					{status.state === "stopped" && (
 						<details className="expand-group scratch-options">
 							<summary>
 								<ChevronDown size={18} />
-								Resize VM<span>{limits({ ...status.size, ...size })}</span>
+								Resize VM
 							</summary>
 							<div className="accordion-body">
 								<SizeFields
@@ -290,30 +271,63 @@ export function ScratchView({
 							</div>
 						</details>
 					)}
-					{exists && (
-						<section className="form-section">
-							<h2>Erase VM data</h2>
+					<details className="expand-group scratch-options">
+						<summary>
+							<ChevronDown size={18} />
+							Agent permissions
+							<span>
+								{permitted(status.policy.allow, status.policy.auto_network)}
+							</span>
+						</summary>
+						<div className="accordion-body">
 							<p>
-								Both actions erase the VM disk. Your workspace and chats stay
-								intact.
+								{status.policy.auto_network
+									? "The agent can change connections within the limits you set."
+									: "Network changes need your approval."}
 							</p>
-							<div className="scratch-buttons">
-								<button
-									type="button"
-									className="danger"
-									onClick={() => setAction("scratch-reset")}
-								>
-									Reset VM…
-								</button>
-								<button
-									type="button"
-									className="danger"
-									onClick={() => setAction("scratch-delete")}
-								>
-									Delete VM…
-								</button>
+							<p>
+								Change permissions in Settings → Resources &amp; environment →
+								Scratch VM.
+							</p>
+						</div>
+					</details>
+					{(!!status.policy.allow.length || status.policy.auto_network) &&
+						!status.dispatcher &&
+						status.state === "running" && (
+							<p className="error">
+								Automatic approvals are unavailable. Check Requests for pending
+								actions.
+							</p>
+						)}
+					{exists && (
+						<details className="expand-group scratch-options">
+							<summary>
+								<ChevronDown size={18} />
+								Reset or delete VM
+							</summary>
+							<div className="accordion-body">
+								<p>
+									<strong>Both actions permanently erase the VM disk.</strong>{" "}
+									Reset starts a fresh VM. Delete removes it.
+								</p>
+								<div className="scratch-buttons">
+									<button
+										type="button"
+										className="danger"
+										onClick={() => setAction("scratch-reset")}
+									>
+										Reset VM…
+									</button>
+									<button
+										type="button"
+										className="danger"
+										onClick={() => setAction("scratch-delete")}
+									>
+										Delete VM…
+									</button>
+								</div>
 							</div>
-						</section>
+						</details>
 					)}
 				</>
 			)}

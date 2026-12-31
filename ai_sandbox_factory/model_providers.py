@@ -366,7 +366,7 @@ def check_expected(config, changes, *, prepared=None):
 
 def network_changes(config, state, changes):
     """Add required destinations only after all independent edits are merged."""
-    if 'model_providers' not in changes and not (changes.get('network') == 'allowlist' and config.get('network') != 'allowlist'):
+    if 'model_providers' not in changes and not ('network' in changes and changes['network'] != 'unrestricted' and config.get('network') == 'unrestricted'):
         return changes
     from . import sandbox
     values = changes.get('model_providers', selected_settings(config))
@@ -377,7 +377,7 @@ def network_changes(config, state, changes):
             for name, settings in values.items() if name != 'local']
     for row in rows:
         validate_public_settings(row['name'], row['manifest'], row['settings'])
-    if changes.get('network', config.get('network', 'allowlist')) != 'allowlist':
+    if changes.get('network', config.get('network', 'allowlist')) == 'unrestricted':
         return changes
     text = changes.get('allowlist', (Path(state) / 'allowlist.txt').read_text())
     rules = sandbox.parse_rules(text)

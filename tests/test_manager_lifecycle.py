@@ -170,6 +170,26 @@ class Lifecycle(TestCase):
         self.assertEqual(result['status'], 'failed')
         self.assertIn('unsafe lifecycle directory', result['error'])
 
+    def test_activity_review(self):
+        original, _ = self.reviewed('delete')
+        self.assertIn('permission history', str(original['summary']))
+        body = {'action':'delete', 'preserve_activity':True}
+        updated = self.app.lifecycle_review('example', body, self.session)
+        self.assertNotIn('permission history', str(updated['summary']))
+        self.assertIn('permission history', str(updated['kept']))
+        for change in ({'action':'stop'}, {'preserve_activity':'true'}):
+            with self.assertRaises(ValueError):
+                self.app.lifecycle_review('example', {**body, **change}, self.session)
+        self.assertNotEqual(manager_lifecycle.digest(body),
+                            manager_lifecycle.digest({**body, 'preserve_activity':False}))
+
+        payload = {'review': updated['id'], 'instance': updated['instance'],
+                   'invocation': secrets.token_hex(16), 'confirmation': 'example'}
+        with patch.object(manager_lifecycle, 'launch'):
+            job = self.app.lifecycle_apply('example', payload, self.session)
+        self.assertTrue(job['preserve_activity'])
+        self.assertIn('Activity saved', job['completion'])
+
     def test_delete_requires_named_confirmation_and_exact_retry_survives_deleted_state(self):
         review, body = self.reviewed('delete')
         self.assertIn('saved conversations', review['summary'][0])
@@ -179,6 +199,7 @@ class Lifecycle(TestCase):
             first = self.app.lifecycle_apply('example', body, self.session)
             second = self.app.lifecycle_apply('example', body, self.session)
         self.assertEqual(first, second)
+        self.assertNotIn('preserve_activity', first)
         self.assertEqual(launch.call_count, 1)
         shutil.rmtree(self.state)
         self.assertEqual(self.app.lifecycle_apply('example', body, 'fresh paired session')['id'], first['id'])

@@ -12,6 +12,7 @@ import {
 } from "./forms";
 import { KeepEditing, LeavePasswords } from "./LeavePasswords";
 import { TerminalDialog } from "./MaintenanceActions";
+import { networkControls } from "./NetworkComparison";
 import type { ServiceTab } from "./ServiceSetupView";
 import { type FindSkills, SettingsSkills } from "./SettingsSkills";
 import { keepAreaVisible } from "./settingsCategories";
@@ -263,11 +264,12 @@ export function SettingsView({
 		0,
 	);
 	const active = data.categories.find((category) => category.id === area);
-	const controls = data.controls.filter(
-		(control) =>
-			control.category === area &&
-			(control.id !== "destinations" ||
-				edits.network?.network !== "unrestricted"),
+	const controls = networkControls(
+		data.controls.filter((control) => control.category === area),
+		edits.network?.network ??
+			data.controls
+				.find((control) => control.id === "network")
+				?.fields.find((field) => field.key === "network")?.value,
 	);
 	function confirmCredentials(scope: "all" | "editor") {
 		if (!leave.current) {

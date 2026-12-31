@@ -241,7 +241,9 @@ connect to each other directly, including ping, database clients and SSH. Their
 external requests use the sandbox's approved proxy destinations. Factory does
 not publish application ports on the host or give profiles control over
 Factory helper containers. Profile services currently require rootless
-Podman and Restricted networking.
+Podman with **Restricted** or **All public websites** networking. Their
+separate gateway follows the selected external policy without access to
+managed credentials. Activity shows connections through the main gateway only.
 
 Add optional `services` to `profile.json`. The profile’s top-level Dockerfile
 for the main agent sandbox is not listed in `services`. Each service chooses

@@ -266,14 +266,55 @@ class ReleaseImageRetention(unittest.TestCase):
             with self.subTest(status=status):
                 diagnostic = 'HTTP ' + status + ': fixture service error'
                 found = subprocess.CompletedProcess([], 1, 'HTTP/2.0 ' + status + ' Error\n', diagnostic)
-                run = Mock(side_effect=[found, subprocess.CompletedProcess([], 0, '', '')])
+                history = 'tag: v2026.11.27.9-rc1\ntag: v2026.11.26.3, tag: v2026.11.26.3-test\ntag: v2026.11.25.1\n'
+                run = Mock(side_effect=[found, subprocess.CompletedProcess([], 0, history, ''), None])
                 if allowed:
                     release.ensure_release('v2026.11.27.1', run)
-                    self.assertEqual(run.call_args_list[1].args[0][:3], ['gh', 'release', 'create'])
+                    cmd = run.call_args_list[-1].args[0]
+                    self.assertEqual(cmd[:4], ['gh', 'release', 'create', 'v2026.11.27.1'])
+                    self.assertIn('--verify-tag', cmd)
+                    self.assertIn('--generate-notes', cmd)
+                    self.assertEqual(cmd[cmd.index('--notes-start-tag') + 1], 'v2026.11.26.3')
+                    intro = cmd[cmd.index('--notes') + 1]
+                    self.assertIn('/blob/v2026.11.27.1/docs/usage.md#update-factory-and-sandboxes', intro)
+                    self.assertTrue(intro.startswith('- After upgrading Factory, restart the manager.'))
+                    self.assertIn('\n- [Update your sandboxes separately]', intro)
+                    self.assertIn('security scan results', intro)
                 else:
                     with self.assertRaisesRegex(ValueError, 'fixture service error'):
                         release.ensure_release('v2026.11.27.1', run)
                     run.assert_called_once()
+
+    def test_retry_preserves_release_edits_and_first_release_has_no_baseline(self):
+        run = Mock(return_value=subprocess.CompletedProcess([], 0, '', ''))
+        release.ensure_release('v2026.11.27.1', run)
+        run.assert_called_once()
+        run = Mock(side_effect=[subprocess.CompletedProcess([], 1, 'HTTP/2 404\n', ''),
+                                subprocess.CompletedProcess([], 0, '', ''), None])
+        release.ensure_release('v2026.11.27.1', run)
+        self.assertNotIn('--notes-start-tag', run.call_args.args[0])
+
+    def test_notes_follow_release_parent_even_with_newer_and_unrelated_tags(self):
+        with tempfile.TemporaryDirectory() as repo:
+            def git(*args):
+                subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                                *args], cwd=repo, check=True, capture_output=True)
+            git('init', '-b', 'main')
+            git('commit', '--allow-empty', '-m', 'base')
+            git('tag', 'v2026.9.9.1')
+            git('checkout', '-b', 'side')
+            git('commit', '--allow-empty', '-m', 'side')
+            git('tag', 'v2026.9.10.1')
+            git('checkout', 'main')
+            git('merge', '--no-ff', 'side', '-m', 'merge')
+            git('tag', 'v2026.10.1.1rc1')
+            git('commit', '--allow-empty', '-m', 'release')
+            git('tag', 'v2026.10.1.1')
+            git('commit', '--allow-empty', '-m', 'later')
+            git('tag', 'v2026.10.2.1')
+            git('checkout', '--detach', 'v2026.10.1.1')
+            self.assertEqual(release.previous_release(lambda *a, **k: subprocess.run(*a, cwd=repo, **k)),
+                             'v2026.9.9.1')
 
     def test_non_release_version_is_rejected_before_registry_access(self):
         run=Mock()

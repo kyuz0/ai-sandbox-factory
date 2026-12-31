@@ -366,7 +366,15 @@ def check_session_naming(page, frame, send, inside, output):
     send('Check the checkout notes.')
     frame.get_by_text('FACTORY FIXTURE READY', exact=True).wait_for()
     expect_pi_name('My checkout notes')
-    assert inside('cat', '/tmp/fixture.log').count('TITLE REQUEST') == 2
+    # A saved override changes only the specified field, including after a failed title.
+    config = '/home/node/.pi/agent/session-naming'
+    inside('mkdir', '-p', config)
+    inside('tee', config + '/config.json', input=json.dumps({'thinkingLevel': 'high'}))
+    new_session()
+    send('Fix the sign-in errors in the authentication flow.')
+    expect_title('Fix sign-in errors')
+    requests = [line for line in inside('cat', '/tmp/fixture.log').splitlines() if line.startswith('TITLE REQUEST')]
+    assert requests == ['TITLE REQUEST 128 false', 'TITLE REQUEST 128 false', 'TITLE REQUEST 128 true'], requests
     print('PASS Generated, fallback and manual names appear in FrostPi and persist in Pi sessions.')
 
 
@@ -871,6 +879,7 @@ print(matches[0])
             ('DEFAULT', 'allowlist', None, None),
             ('CONNECTOR_ONLY', 'allowlist', 'first', None),
             ('FIRST', 'allowlist', 'first', 'FIRST'),
+            ('PUBLIC_WEB', 'public-web', 'first', 'FIRST'),
             ('UNRESTRICTED', 'unrestricted', 'first', 'FIRST'),
             ('RESTRICTED_AGAIN', 'allowlist', 'first', 'FIRST'),
             ('SECOND', 'allowlist', 'second', 'SECOND'),
@@ -890,7 +899,10 @@ print(matches[0])
             assert prompt_library.selection(state) == value
             snapshot = json.loads(inside('cat', '/opt/pi-security/config/sandbox-state.json'))
             reference = inside('cat', '/opt/sandbox/context.md')
-            assert snapshot['network'] == network
+            assert snapshot['network'] == ('allowlist' if network == 'public-web' else network)
+            if network == 'public-web':
+                assert 'Network allows public websites' in reference
+                assert 'The container network is Unrestricted' not in reference
             assert '"Network": "' + snapshot['values']['Network'] + '"' in reference
             prompt = 'Factory sandbox system prompt fixture ' + label
             reply = 'FACTORY SANDBOX SYSTEM PROMPT ' + label + ' VERIFIED'
@@ -1474,6 +1486,11 @@ file.write_text('FACTORY USER CONTEXT MARKER\\n' + file.read_text())
                 model = {'id': 'fixture', 'name': 'Factory fixture', 'reasoning': streaming_metrics,
                          'input': ['text', 'image'] if tool_images else ['text'],
                          'contextWindow': 131072, 'maxTokens': 8192, 'cost': dict.fromkeys(('input', 'output', 'cacheRead', 'cacheWrite'), 0)}
+                if session_naming:
+                    model.update(reasoning=True, compat={
+                        'thinkingFormat': 'chat-template', 'supportsReasoningEffort': False,
+                        'chatTemplateKwargs': {'enable_thinking': {'$var': 'thinking.enabled'}},
+                    })
                 catalogue = {'providers': {'fixture': {'api': 'openai-completions',
                              'baseUrl': 'http://127.0.0.1:19381/v1', 'apiKey': 'fixture-only', 'models': [model]}}}
                 if session_controls or reviewer_sessions:

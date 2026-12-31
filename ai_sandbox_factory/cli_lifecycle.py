@@ -13,6 +13,7 @@ from . import (aws_access, connector_settings, creation, editor_settings, folder
                operations, operation_locks, primary_workspace, profile_spec,
                sandbox, sandbox_advisors, sandbox_ssh, updating, web_access)
 from .cli_support import emit, read_json, redact, remember_secret, silence_closed_stream
+from .settings_catalog import NETWORK_VALUES
 from .sandbox_options import options, memory_limit, SANDBOX_NAME, SANDBOX_NAME_ERROR
 from . import credential_inputs
 
@@ -240,13 +241,13 @@ def complete_draft(value, args, *, staged_inputs=None, defaults=None, workspace_
             draft['options']['web_access'] = web_access.hermes_settings(draft['options']['web_access'])
         else:
             draft['options'].update(web_access=web_access.settings({'enabled': False}), voice_input=False)
-        if draft.get('network') == 'allowlist' and draft.get('local_model_ports'):
+        if draft.get('network') != 'unrestricted' and draft.get('local_model_ports'):
             rules = sandbox.parse_rules(draft.get('allowlist') or '')
             for port in sandbox.local_model_ports(draft['local_model_ports']):
                 if ('local-model.internal', port) not in rules:
                     rules.append(('local-model.internal', port))
             draft['allowlist'] = '\n'.join(f'{host}:{port}' for host, port in rules)
-        if draft.get('network') == 'allowlist':
+        if draft.get('network') != 'unrestricted':
             from . import voice_input
             draft['allowlist'] = voice_input.allowlist(draft, draft['allowlist'])
     draft.setdefault('primary_auth', primary_workspace.DEFAULT_AUTH)
@@ -317,8 +318,8 @@ def complete_draft(value, args, *, staged_inputs=None, defaults=None, workspace_
 
 def validate_draft(draft, state_root=None):
     image_sources.choice(draft['image_source'])
-    if draft['network'] not in ('allowlist', 'unrestricted'):
-        raise ValueError(f'Unknown network mode {draft["network"]!r}. Choose allowlist or unrestricted.')
+    if draft['network'] not in NETWORK_VALUES:
+        raise ValueError(f'Unknown network mode {draft["network"]!r}. Choose allowlist, public-web or unrestricted.')
     memory_limit(draft.get('memory'))
     from . import gpu_access
     draft['gpus'] = gpu_access.selection(draft.get('gpus'))
@@ -623,7 +624,7 @@ def supervise(args):
     manager = operations.Service(host_platform.resolve_path(args.state_dir))
     command = [args.command, args.name]
     for field, flag in (('settings_file','--settings-file'),('profile','--profile'),('directory','--directory'),
-                        ('revision','--revision'),('settings_revision','--settings-revision'),('saved','--saved'),('volume','--volume'),
+                        ('scope','--scope'),('revision','--revision'),('settings_revision','--settings-revision'),('saved','--saved'),('volume','--volume'),
                         ('output','--output'),('service','--service'),('image_source','--image-source')):
         value = getattr(args, field, None)
         if value is not None:

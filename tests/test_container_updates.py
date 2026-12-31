@@ -40,6 +40,55 @@ class UpdatePlanTests(unittest.TestCase):
         stack.enter_context(patch.object(profile_runtime, 'applied', side_effect=lambda s: self.metadata))
         self.run = stack.enter_context(patch.object(sandbox, 'run', side_effect=AssertionError('Status must not run an engine command')))
 
+    def test_selective_update_does_not_read_or_replace_custom_profile(self):
+        for overrides in ({'profile': {'name':'base'}}, {'editable_profile':'draft'}, {}):
+            config = {**self.config, **overrides, 'image_artifacts': None}
+            self.recipe.return_value = 'new'
+            self.metadata['factory_profile_digest'] = 'obsolete'
+            self.save_build()
+            original = copy.deepcopy(config)
+            plan = updates.plan(config, self.state, scope='factory')
+            self.assertEqual(plan['roles'], ['gateway'])
+            self.assertFalse(plan['workspace'])
+            self.assertEqual(updates.target_config(config, self.state, plan), original)
+            self.assertEqual(config, original)
+            self.target_mock.assert_not_called()
+            self.live['gateway']['State'] = {'Running': True}
+            other = updates.plan(config, self.state, scope='factory')
+            self.assertNotEqual(other['revision'], plan['revision'])
+            self.live['gateway'].pop('State')
+        self.assertTrue(self.plan()['workspace'])
+
+    def test_batch_impact_follows_the_helpers_even_if_workspace_is_stopped(self):
+        self.recipe.return_value = 'new'
+        self.roles['ssh'] = {'ssh'}
+        self.live['ssh'] = dict(Id='ssh-1', Image='ssh')
+        self.metadata['image_artifacts'].append({**self.artifact, 'role': 'ssh', 'image_id': 'ssh'})
+        self.save_build()
+        for item in self.live.values():
+            item['State'] = {'Running': False}
+        stopped = updates.plan(self.config, self.state, scope='factory')
+        self.assertEqual(stopped['roles'], ['gateway', 'ssh'])
+        self.assertEqual(stopped['effects'], [])
+        self.live['gateway']['State']['Running'] = True
+        mixed = updates.plan(self.config, self.state, scope='factory')
+        self.assertEqual(mixed['effects'], ['Network requests may be interrupted.'])
+        self.assertNotEqual(mixed['revision'], stopped['revision'])
+        self.live['ssh']['State']['Running'] = True
+        self.assertIn('unlocked again', ' '.join(updates.plan(self.config, self.state, scope='factory')['effects']))
+
+    def test_missing_gateway_peer_does_not_block_independent_update(self):
+        self.roles['gateway'].add('missing-proxy')
+        self.roles['ssh'] = {'ssh'}
+        self.live['ssh'] = dict(Id='ssh-1', Image='ssh')
+        self.metadata['image_artifacts'].append({**self.artifact, 'role':'ssh', 'image_id':'ssh'})
+        self.save_build()
+        self.recipe.return_value = 'new'
+        plan = updates.plan(self.config, self.state, scope='factory')
+        self.assertEqual(plan['roles'], ['ssh'])
+        self.assertIn('missing-proxy', plan['reason'])
+        self.assertIn('unlocked again', ' '.join(plan['effects']))
+
     def save_build(self):
         (self.build / 'build.json').write_text(json.dumps(self.metadata))
 
@@ -273,8 +322,14 @@ class UpdatePlanTests(unittest.TestCase):
         self.assertEqual(self.plan()['roles'], ['gateway'])
         self.assertTrue(self.plan()['unknown'])
         del self.live['gateway']
+        for scope in ('sandbox', 'factory'):
+            blocked = updates.plan(self.config, self.state, scope=scope)
+            self.assertEqual(blocked['status'], 'unknown')
+            self.assertIn('Network gateways (missing gateway)', blocked['unknown'])
+            self.assertNotIn('gateway', blocked['roles'])
+        self.live['gateway'] = dict(Id='gateway-1', Image='image-gateway-1')
         self.assertEqual(self.plan()['roles'], ['gateway'])
-        self.assertTrue(self.plan()['unknown'])
+        self.assertEqual(self.plan()['changes'][0]['count'], 2)
 
     def test_helper_receipt_advances_only_after_actual_replacement(self):
         self.config['image_artifacts'] = [{**self.artifact, 'image_id': 'image-gateway-2', 'recipe': 'recipe-2'}]

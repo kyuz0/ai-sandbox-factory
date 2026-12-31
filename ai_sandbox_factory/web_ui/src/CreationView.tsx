@@ -36,6 +36,7 @@ import {
 	withoutWebsiteSearch,
 	workspaceChange,
 } from "./guided";
+import { networkChoices, networkControls } from "./NetworkComparison";
 import "./Guided.css";
 import { KeepEditing, LeavePasswords } from "./LeavePasswords";
 import { DiscardDialog } from "./SettingsView";
@@ -1159,12 +1160,7 @@ export function CreationView({
 				{
 					id: "network-settings",
 					label: "Network",
-					fields: [
-						select("network", "Network mode", [
-							["Restricted", "allowlist"],
-							["Unrestricted", "unrestricted"],
-						]),
-					],
+					fields: [select("network", "Network mode", networkChoices)],
 				},
 				{
 					id: "editor-settings",
@@ -1281,12 +1277,8 @@ export function CreationView({
 		sourceGroups,
 		String(values.primary_agent || "pi"),
 	);
-	const visibleSubcontrols = subcontrols
-		.filter(
-			(control) =>
-				control.id !== "destinations" || values.network === "allowlist",
-		)
-		.map((control) =>
+	const visibleSubcontrols = networkControls(subcontrols, values.network).map(
+		(control) =>
 			control.id === "features" && values.browser
 				? {
 						...control,
@@ -1295,7 +1287,7 @@ export function CreationView({
 						),
 					}
 				: control,
-		);
+	);
 	const categorySummary = (group: (typeof groups)[number]) => {
 		if (group.id === "folders") {
 			const extras = Array.isArray(values.extra_folders)

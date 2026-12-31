@@ -62,6 +62,31 @@ class Application:
         with self.sandbox(name, body['instance']):
             return self.service.diagnose(name)
 
+    def activity(self, body):
+        from . import recent_activity, activity_archive
+        root = self.store.root
+        if body.get('view') == 'saved' and set(body) <= {'view', 'search', 'number'}:
+            return activity_archive.listing(root, search=body.get('search', ''), number=body.get('number', 1))
+        allowed = {'name', 'identity', 'kind', 'outcome', 'search', 'number', 'saved', 'instance'}
+        if set(body) - allowed or any(not isinstance(value, str) for key, value in body.items() if key != 'number'):
+            raise ValueError('Invalid activity filters.')
+        filters = dict(body)
+        instance = filters.pop('instance', '')
+        if instance:
+            state = self.state(filters.get('name', ''))
+            if sandbox_instance(state) != identifier(instance):
+                raise ValueError('Sandbox changed. Reopen Activity.')
+        result = recent_activity.query(root, **filters)
+        if instance and sandbox_instance(state) != instance:
+            raise ValueError('Sandbox changed. Reopen Activity.')
+        return result
+
+    def remove_activity(self, body):
+        from . import activity_archive
+        if set(body) != {'id', 'confirmation'}:
+            raise ValueError('Confirm one saved copy to delete.')
+        return activity_archive.remove(self.store.root, identifier(body['id']), identifier(body['confirmation']))
+
     def diagnostics(self, name):
         from . import manager_diagnostics
         return manager_diagnostics.metadata(self, name)
@@ -140,7 +165,7 @@ class Application:
     def inventory(self, *, polling=False):
         from . import editor_settings, scratch
         result = []
-        from . import library_updates
+        from . import container_batch, library_updates
         records = self.service.inventory(recover_requests=False)
         packages = library_updates.inventory(records)
         for row in records:
@@ -190,7 +215,7 @@ class Application:
         if self._setup is None or not polling:
             self._setup = {'setup_issues': host_platform.setup_issues(),
                            'setup_platform': host_platform.setup_platform()}
-        return {'sandboxes': result, 'library': packages, 'root': self.store.identity, 'jobs': self.jobs(), **self._setup,
+        return {'sandboxes': result, 'factory_updates': container_batch.summary(records), 'library': packages, 'root': self.store.identity, 'jobs': self.jobs(), **self._setup,
                 'capabilities': {'settings': True, 'apply': True, 'lifecycle': True, 'creation': True}}
 
     def scratch_vms(self):
@@ -199,7 +224,8 @@ class Application:
         rows = scratch.inventory(self.store.root)
         for row in rows:
             if row['ready']:
-                row['command'] = shlex.join([*cli_recipes.command(), '--state-dir', str(self.store.root),
+                # The terminal receiving the clipboard may have a different PATH.
+                row['command'] = shlex.join([*cli_recipes.command(absolute=True), '--state-dir', str(self.store.root),
                                              'scratch', 'ssh', row['name']])
         return rows
 

@@ -7,6 +7,18 @@ from ai_sandbox_factory import updates
 
 
 class UpdateTests(unittest.TestCase):
+    def test_release_links_cover_skipped_versions_and_unknown_installations(self):
+        links = updates.release_links('2026.11.26.1', '2026.12.30.1234')
+        self.assertIn(updates.REPOSITORY + '/compare/v2026.11.26.1...v2026.12.30.1234', links.values())
+        self.assertIn(updates.REPOSITORY + '/releases/tag/v2026.12.30.1234', links.values())
+        self.assertIn('/blob/v2026.12.30.1234/docs/usage.md#update-factory-and-sandboxes', links['Upgrade guide'])
+        installed = updates.release_links('2026.11.26.1')
+        self.assertIn(updates.REPOSITORY + '/releases/tag/v2026.11.26.1', installed.values())
+        self.assertNotIn('Compare versions', installed)
+        unknown = updates.release_links('0.0.0+source', '../beta')
+        self.assertEqual(set(unknown), {'All releases', 'Upgrade guide'})
+        self.assertIn('/blob/main/', unknown['Upgrade guide'])
+
     def test_latest_stable_tag_and_comparison(self):
         payload=b'[{"name":"v2026.11.6.120000"},{"name":"v2026.11.7.90000"},{"name":"v2027.1.1rc1"},{"name":"junk"},null]'
         with patch.object(updates.urllib.request,'urlopen',side_effect=lambda *a,**k:io.BytesIO(payload)) as request:

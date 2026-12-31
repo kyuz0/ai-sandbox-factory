@@ -6,6 +6,7 @@ import tempfile
 
 from gateway.session_policy import _resolve_toolsets
 from hermes_cli.config import load_config
+from hermes_cli.inventory import build_model_options_payload, load_picker_context
 from hermes_cli.tools_config import _get_platform_tools
 import model_tools
 from agent.web_search_registry import get_active_search_provider
@@ -16,6 +17,11 @@ assert load_config()['tools']['connectors']['enabled'] is False
 assert not connectors_available(entitlement_check=lambda: True)
 assert load_config()['terminal']['backend'] == 'local'
 assert not Path('/opt/pi-security/hermes-terminal.mjs').exists()
+picker = load_picker_context()
+assert 'nous' in picker.excluded_providers
+rows = build_model_options_payload(picker, include_unconfigured=True)['providers']
+assert not any(row['slug'] == 'nous' for row in rows)
+assert any(row['slug'] == picker.current_provider and picker.current_model in row['models'] for row in rows)
 for platform in ('cli', 'webapp'):
     enabled = _get_platform_tools(load_config(), 'cli') if platform == 'cli' else _resolve_toolsets({}, load_config(), platform, False)
     tools = model_tools._select_tool_names(enabled, None, True)
@@ -34,10 +40,15 @@ a, b = 'https://example.test/a', 'https://example.test/b'
 
 def respond(provider, operation, body):
     calls.append((provider, operation, body))
+    if provider == 'brave':
+        assert operation == 'res/v1/web/search'
+        if body['q'] == 'both empty':
+            return []
+        return [{'url': b, 'title': 'Brave', 'description': 'Search result'}]
     if operation == 'search':
         if provider == 'exa' and body['query'] == 'error':
             raise adapter.httpx.ConnectError('offline')
-        if provider == 'exa' and body['query'] == 'empty':
+        if provider == 'exa' and body['query'] in ('empty', 'both empty'):
             return []
         return [{'url': a, 'title': provider, 'content': 'matched'}]
     if operation == 'contents':
@@ -63,11 +74,35 @@ with tempfile.TemporaryDirectory() as folder:
         result = backend.search(query)
         assert [p for p, _, _ in calls] == expected, calls
         assert result['success'] == (mode != 'exa')
+    policy['providers']['brave'] = {'has_key': True}
+    for mode, query, expected in [('auto', 'error', ['exa', 'brave']), ('auto', 'empty', ['exa', 'brave']),
+                                  ('auto', 'success', ['exa']), ('auto', 'both empty', ['exa', 'brave', 'tavily']),
+                                  ('brave', 'success', ['brave']), ('brave', 'both empty', ['brave']),
+                                  ('exa', 'error', ['exa']), ('tavily', 'success', ['tavily'])]:
+        policy['mode'] = mode
+        settings.write_text(json.dumps(policy))
+        calls.clear()
+        result = backend.search(query, limit=3)
+        assert [p for p, _, _ in calls] == expected, calls
+        assert result['success'] == ((mode, query) not in [('brave', 'both empty'), ('exa', 'error')])
+        if expected[-1] == 'brave' and result['success']:
+            assert calls[-1][2] == {'q': query, 'count': 3, 'text_decorations': False}
+            assert result['data']['web'] == [{'url': b, 'title': 'Brave', 'description': 'Search result', 'position': 1}]
+    policy['mode'] = 'brave'
+    settings.write_text(json.dumps(policy))
+    calls.clear()
+    assert not backend.supports_extract() and plugin.check_web('web_extract')['action'] == 'block'
+    assert backend.extract([a])[0]['error'] and not calls
+    policy['providers']['brave']['has_key'] = False
+    settings.write_text(json.dumps(policy))
+    assert plugin.check_web('web_search')['action'] == 'block' and not backend.search('unkeyed')['success'] and not calls
+    policy['providers']['brave']['has_key'] = True
     policy['mode'] = 'auto'
     settings.write_text(json.dumps(policy))
     calls.clear()
     rows = backend.extract([a, b])
     assert [r['content'] for r in rows] == ['one', 'two']
+    assert [p for p, _, _ in calls] == ['exa', 'tavily']
     assert calls[-1] == ('tavily', 'extract', {'urls': [b]})
     pages.write_text(json.dumps({'read_pages': False}))
     calls.clear()

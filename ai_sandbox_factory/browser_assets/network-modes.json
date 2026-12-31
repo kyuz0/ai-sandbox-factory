@@ -1,0 +1,30 @@
+{
+  "modes": [
+    {
+      "id": "allowlist",
+      "label": "Restricted",
+      "description": "Only approved destinations are available through the gateway. Direct internet connections are blocked."
+    },
+    {
+      "id": "public-web",
+      "label": "All public websites",
+      "description": "Public sites can receive uploads over HTTP (80) and HTTPS (443) through the gateway. Private services and other ports need explicit grants. Direct internet connections, including SSH, database connections and UDP, are blocked."
+    },
+    {
+      "id": "unrestricted",
+      "label": "Unrestricted",
+      "description": "Apps can connect directly to reachable internet and local services. Activity cannot record direct connections."
+    }
+  ],
+  "rows": [
+    ["Web access", "Approved sites", "Public sites", "Any reachable site"],
+    ["Network activity", "Gateway only", "Gateway only", "No direct traffic recorded"],
+    ["Direct internet", "Blocked", "Blocked", "Allowed"],
+    ["Direct SSH, databases and UDP", "Blocked", "Blocked", "Allowed"],
+    ["Apps ignoring the proxy", "No internet", "No internet", "Direct internet"],
+    ["Container isolation", "Retained", "Retained", "Retained"],
+    ["Managed credentials", "Protected", "Protected", "Protected"],
+    ["Command approvals", "As configured", "As configured", "As configured"]
+  ],
+  "note": "The gateway records destinations, not encrypted content. An allowed HTTPS tunnel can carry other protocols. Local sandbox services and approved connectors keep their own access."
+}

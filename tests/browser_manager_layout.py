@@ -68,11 +68,12 @@ def check(output):
                 for index in range(61)]
             cleanup.enter_context(patch.object(fixture.app, 'skill_library', autospec=True,
                 side_effect=lambda: {'skills': skill_rows.copy(), 'discoveries': [], 'drafts': [], 'discovery_errors': []}))
-            fixture.update_check.return_value = '9.2.0'
-            cleanup.enter_context(patch('ai_sandbox_factory.updates.installed_version', autospec=True, return_value='9.1.0'))
+            fixture.update_check.return_value = '2099.12.31.102532'
+            cleanup.enter_context(patch('ai_sandbox_factory.updates.installed_version', autospec=True, return_value='2099.12.30.225858'))
             cleanup.enter_context(patch('ai_sandbox_factory.updates.pipx_install', autospec=True, return_value=True))
             cleanup.enter_context(patch.object(fixture.app.service, 'inventory', autospec=True, return_value=[{
                 'name': name, 'workspace': str(fixture.root / ('project-' + name)), 'profile': 'base',
+                'factory_updates': {'status': 'current'},
                 'config': {**fixture.config, 'name': name}, 'dev': 'running', 'settings_request': {},
             } for name in ('example', 'another-sandbox')]))
             listener = socket.socket()
@@ -97,6 +98,14 @@ def check(output):
                         page.goto(http.pair())
                         expect(page).to_have_title('AI Sandbox Factory')
                         expect(page.get_by_role('heading', name='Sandboxes', exact=True)).to_be_visible()
+                        expect(page.get_by_role('row').filter(has_text='another-sandbox')).to_be_visible()
+                        expect(page.locator('.factory-summary')).to_have_count(0)
+                        expect(page.get_by_text('1–2 of 2 sandboxes')).to_have_count(0)
+                        expect(page.locator('.requests-list')).to_have_count(0)
+                        page.get_by_role('button', name='Requests', exact=True).press('Enter')
+                        expect(page.get_by_text('No settings requests need your attention.')).to_be_visible()
+                        expect(page.get_by_text('Needs your review')).to_have_count(0)
+                        page.get_by_role('button', name='Sandboxes', exact=True).press('Enter')
                         expect(page.get_by_role('row').filter(has_text='another-sandbox')).to_be_visible()
                         inventory = fixture.app.service.inventory.return_value
                         records = [{**inventory[0], 'name': f'project-{i:02d}'} for i in range(28)]
@@ -184,8 +193,34 @@ def check(output):
                                 expect(notice).not_to_be_visible()
                         page.set_viewport_size({'width': 1536, 'height': 1024})
                         update = page.get_by_role('status', name='Factory update', exact=True)
-                        expect(update).to_contain_text('Factory 9.2.0 is available')
-                        expect(update.locator('code')).to_have_text('pipx upgrade ai-sandbox-factory')
+                        expect(update).to_contain_text('Factory 2099.12.31.102532 is available')
+                        expect(update.locator('code')).to_have_text(['pipx upgrade ai-sandbox-factory',
+                                                                    'ai-sandbox-factory web'])
+                        banner = page.locator('.application-update')
+                        summary = banner.locator('summary')
+                        for width in (1440, 834, 390):
+                            page.set_viewport_size(dict(width=width, height=800))
+                            expect(banner.get_by_role('link')).to_have_count(0)
+                            expect(summary).to_have_text('Release notes')
+                            assert_page_width(page)
+                            page.screenshot(path=str(output / f'notice-{width}.png'))
+                            summary.press('Enter')
+                            expect(banner.get_by_role('link')).to_have_count(5)
+                            assert_page_width(page)
+                            summary.press('Space')
+                            expect(summary).to_be_focused()
+                        page.set_viewport_size(dict(width=1536, height=1024))
+                        banner.get_by_role('button', name='Dismiss Factory update').press('Enter')
+                        expect(banner).to_have_count(0)
+                        footer = page.locator('.factory-releases')
+                        footer.locator('summary').press('Enter')
+                        expect(footer.get_by_role('link')).to_have_count(5)
+                        expect(footer.locator('code').first).to_have_text('pipx upgrade ai-sandbox-factory')
+                        footer.locator('summary').press('Enter')
+                        page.evaluate('window.scrollTo(0,0)')
+                        with page.expect_response('**/api/inventory*'):
+                            page.get_by_role('button', name='Refresh', exact=True).click()
+                        expect(banner).to_have_count(0)
                         navigation = page.get_by_role('navigation', name='Main navigation')
                         row = page.get_by_role('row').filter(has=page.get_by_text('example', exact=True))
                         trigger = row.get_by_role('button', name='More actions for example', exact=True)
@@ -195,7 +230,7 @@ def check(output):
                         menu = page.get_by_role('menu', name='Actions for example', exact=True)
                         expect(menu).to_be_visible()
                         expect(menu.get_by_role('menuitem')).to_have_text([
-                            'Troubleshooting', 'Copy settings', 'CLI commands', 'Install system packages', 'Saved service data',
+                            'Activity', 'Troubleshooting', 'Copy settings', 'CLI commands', 'Install system packages', 'Saved service data',
                             'Transfer settings and chats', 'Continue in another sandbox',
                             'Models', 'Model connections', 'Provider keys', 'Delete sandbox'])
                         after = row.bounding_box()
@@ -206,6 +241,8 @@ def check(output):
                         page.keyboard.press('End')
                         expect(menu.get_by_role('menuitem', name='Delete sandbox', exact=True)).to_be_focused()
                         page.keyboard.press('Home')
+                        expect(menu.get_by_role('menuitem', name='Activity', exact=True)).to_be_focused()
+                        page.keyboard.press('ArrowDown')
                         expect(menu.get_by_role('menuitem', name='Troubleshooting', exact=True)).to_be_focused()
                         page.keyboard.press('Escape')
                         expect(menu).not_to_be_visible()
@@ -386,7 +423,11 @@ def check(output):
                         page.keyboard.press('Shift+Tab')
                         expect(profiles).to_be_focused()
                         profiles.press('End')
+                        expect(tabs.get_by_role('tab', name='Updates', exact=True)).to_be_focused()
+                        page.keyboard.press('ArrowLeft')
                         expect(tabs.get_by_role('tab', name='System prompt add-ons', exact=True)).to_be_focused()
+                        page.keyboard.press('ArrowRight')
+                        expect(tabs.get_by_role('tab', name='Updates', exact=True)).to_be_focused()
                         expect(profiles).to_have_attribute('aria-selected', 'true')
                         page.keyboard.press('ArrowRight')
                         expect(profiles).to_be_focused()

@@ -2,6 +2,7 @@
 import json
 from importlib import metadata
 from pathlib import Path
+import re
 import subprocess
 import sys
 import urllib.request
@@ -9,6 +10,9 @@ import urllib.request
 from packaging.version import InvalidVersion, Version
 
 PACKAGE = 'ai-sandbox-factory'
+REPOSITORY = 'https://github.com/kyuz0/ai-sandbox-factory'
+GUIDANCE = ('Upgrading Factory does not update your sandboxes. '
+            'To update a sandbox, open Container updates.')
 TAGS_URL = 'https://api.github.com/repos/kyuz0/ai-sandbox-factory/tags?per_page=20'
 UPGRADE_COMMAND = ('pipx', 'upgrade', PACKAGE)
 RELAUNCH = 'relaunch-after-update'
@@ -19,6 +23,26 @@ def installed_version():
         return metadata.version(PACKAGE)
     except metadata.PackageNotFoundError:
         return '0.0.0+source'
+
+
+def release_links(installed, available=None):
+    """Only build GitHub paths from Factory release numbers, never arbitrary refs."""
+    history = f'{REPOSITORY}/releases'
+    def tag(version):
+        if version and re.fullmatch(r'[0-9]{4}(?:\.[0-9]+){3}', version):
+            return f'v{version}'
+
+    current, target = tag(installed), tag(available)
+    links = {}
+    if target:
+        links[f'What’s new in {available}'] = f'{history}/tag/{target}'
+    links['Upgrade guide'] = f'{REPOSITORY}/blob/{target or current or "main"}/docs/usage.md#update-factory-and-sandboxes'
+    if current:
+        links[f'Installed release {installed}'] = f'{history}/tag/{current}'
+        if target and target != current:
+            links['Compare versions'] = f'{REPOSITORY}/compare/{current}...{target}'
+    links['All releases'] = history
+    return links
 
 
 def pipx_install():

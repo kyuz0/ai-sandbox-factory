@@ -246,22 +246,26 @@ def up(config, state, *, only=None, check_ready=True):
     selected = agent(config)
     label = ['--label', f'{core.LABEL}={config["name"]}',
              '--label', f'{core.LABEL}.role=primary-agent']
-    for name in (socket, home, egress, editor_volume(config)):
+    include_controller = only is None or controller in only
+    volumes = (socket, home, egress, editor_volume(config)) if include_controller else (egress,)
+    for name in volumes:
         if not volume(config, name):
             core.run([engine, 'volume', 'create', *label, name])
     directory = Path(state) / 'primary-agent'
     directory.mkdir(mode=0o700, exist_ok=True)
-    write_json(directory / 'settings.json', {
-        'native_approval': options(config.get('options'))['native_approval'],
-        'agent': selected, 'browser': options(config.get('options'))['browser'],
-        'network_mode': core.network_mode(config),
-        'working_directory': folders.container_cwd(config),
-    })
-    prepare_workspace(config, state)
-    write_context(config, state)
-    proxy_conf = directory / 'squid.conf'
-    # This file stays on the same inode across startups because Squid bind-mounts it.
-    proxy_conf.write_text(core.squid_config(network_rules(selected)))
+    if include_controller:
+        write_json(directory / 'settings.json', {
+            'native_approval': options(config.get('options'))['native_approval'],
+            'agent': selected, 'browser': options(config.get('options'))['browser'],
+            'network_mode': core.settings_catalog.network_transport(core.network_mode(config)),
+            'working_directory': folders.container_cwd(config),
+        })
+        prepare_workspace(config, state)
+        write_context(config, state)
+    if only is None or proxy in only:
+        proxy_conf = directory / 'squid.conf'
+        # This file stays on the same inode across startups because Squid bind-mounts it.
+        proxy_conf.write_text(core.squid_config(network_rules(selected)))
     for name in (proxy, controller):
         if only is not None and name not in only:
             continue
@@ -277,7 +281,7 @@ def up(config, state, *, only=None, check_ready=True):
                      '-v', f'{proxy_conf}:/etc/squid/sandbox.conf:{host_platform.bind_mode()}',
                      '-v', f'{egress}:/run/egress:z', core.image_names(config)[1]]
         else:
-            network = 'bridge' if selected in ('codex', 'claude', 'agy') and core.network_mode(config) != 'allowlist' else 'none'
+            network = 'bridge' if selected in ('codex', 'claude', 'agy') and core.network_mode(config) == 'unrestricted' else 'none'
             args += ['--network=' + network, '--security-opt=label=disable',
                      '--user', f'{config["uid"]}:{config["gid"]}',
                      '-v', f'{home}:/home/node', '-v', f'{socket}:/run/primary-workspace:ro',
@@ -285,7 +289,7 @@ def up(config, state, *, only=None, check_ready=True):
                      '-v', f'{egress}:/run/primary-egress:ro',
                      '-v', f'{directory}:/run/primary-input:ro',
                      '--env', f'FACTORY_PRIMARY_AGENT={selected}']
-            if selected in ('codex', 'claude', 'agy') and core.network_mode(config) == 'allowlist':
+            if selected in ('codex', 'claude', 'agy') and core.network_mode(config) != 'unrestricted':
                 args += ['-v', f'{core.names(config)[2]}:/run/workspace-egress:ro']
             if engine == 'podman':
                 args += ['--userns=keep-id:uid=1000,gid=1000']

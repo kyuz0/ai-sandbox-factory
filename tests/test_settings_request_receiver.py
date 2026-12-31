@@ -59,6 +59,28 @@ class RequestReceiver(unittest.IsolatedAsyncioTestCase):
     async def control(self, value):
         return await self.exchange(self.private, value)
 
+    async def test_history_is_private_redacted_and_scoped_to_the_requested_instances(self):
+        submitted = (await self.call('submit', self.request))['result']
+        other = secrets.token_hex(16)
+        await self.control({'operation': 'register', 'instance': other,
+                            'token_hash': hashlib.sha256(secrets.token_bytes(32)).hexdigest(),
+                            'capabilities': list(contract.INTENTS)})
+        self.assertFalse((await self.call('history', {'instances': [self.instance]}))['ok'])
+        query = {'operation': 'history', 'instances': [other]}
+        response = await self.control(query)
+        self.assertEqual(response['result'], {other: {'rows': [], 'incomplete': False}})
+        query['instances'] = [other, self.instance]
+        for outcome in ('pending', 'cancelled'):
+            if outcome == 'cancelled':
+                await self.call('cancel', {'id': submitted['id']})
+            response = await self.control(query)
+            self.assertNotIn(self.request['reason'], json.dumps(response))
+            self.assertNotIn(self.token, json.dumps(response))
+            row, = response['result'][self.instance]['rows']
+            self.assertEqual((row['id'], row['state']), (submitted['id'], outcome))
+            self.assertEqual(response['result'][other]['rows'], [])
+        self.assertFalse((await self.control(dict(query, instances=[self.instance] * 33)))['ok'])
+
     async def test_shared_receiver_keeps_older_instance_schema_and_submission_limits(self):
         older = [contract.DESTINATIONS, contract.SEARCH]
         await self.control({'operation':'register','instance':self.instance,

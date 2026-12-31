@@ -29,7 +29,7 @@ def scratch_label(policy):
     if not policy['enabled']:
         return 'Off'
     if not policy['allow']:
-        return 'Ask each time'
+        return 'Ask except for network changes' if policy['auto_network'] else 'Ask each time'
     if policy['allow'] == VM_ACTIONS:
         return 'Agent may create, start and stop'
     return 'Custom actions in Expert'
@@ -38,13 +38,13 @@ def scratch_label(policy):
 def scratch_review(policy):
     from .scratch_policy import dimensions
     automatic = policy['allow']
-    parts = [scratch_label(policy) if not automatic or automatic == VM_ACTIONS else 'Auto ' + ', '.join(automatic)]
+    parts = [scratch_label(policy) if not automatic or automatic == VM_ACTIONS else 'Agent may ' + ', '.join(automatic)]
     if {'reset', 'delete'}.intersection(automatic):
         parts.append('Agent can erase VM files without asking')
     parts += ['Sandbox web rules' if policy['internet'] else 'Web off', dimensions(policy)]
     if policy['ports']:
-        parts.append('Workspace ports ' + ', '.join(map(str, policy['ports'])))
-    if policy['auto_network']:
+        parts.append('VM can reach sandbox ports ' + ', '.join(map(str, policy['ports'])))
+    if automatic and policy['auto_network']:
         parts.append('Agent can change connections within limits')
     return ' · '.join(parts)
 
@@ -184,6 +184,8 @@ def _access(draft, agent, selected):
     preset = _preset(groups)
     if draft.get('network') == 'unrestricted':
         access = 'Unrestricted · Any reachable site or local service'
+    elif draft.get('network') == 'public-web':
+        access = 'All public websites · Through the gateway'
     elif not groups:
         access = 'Model connections only' if primary_workspace.uses_inference(agent) else 'Sign-in and agent services only'
     elif preset:
@@ -197,9 +199,9 @@ def _access(draft, agent, selected):
     else:
         providers = web_access.active(selected['web_access'])
         search = 'Search via ' + ', '.join(web_access.SERVICES[p][0] for p in providers) if providers else 'Search off'
-        if providers and agent == 'hermes' and selected['hermes_read_pages']:
+        if agent == 'hermes' and web_access.hermes_page_reading(selected):
             search += ' and provider page reading'
-    if groups or draft.get('network') == 'unrestricted':
+    if groups or draft.get('network') in ('public-web', 'unrestricted'):
         access += ' · Sites can receive uploads'
     return access + ' · ' + search
 
@@ -234,7 +236,7 @@ def review(draft):
         add('Scratch VM', scratch_review(vm), 'access')
     for folder in draft.get('extra_folders', []):
         add('Additional folder', folder['source'] + (' · Read only' if folder.get('read_only', True) else ' · Editable'))
-    if draft.get('network') == 'allowlist':
+    if draft.get('network') != 'unrestricted':
         extra = [f'{host}:{port}' for host, port in sandbox.parse_rules(draft.get('allowlist') or '')
                  if host != 'local-model.internal']
         if extra:

@@ -52,27 +52,30 @@ def dimensions(value):
 
 
 def connectivity(value):
-    web = 'Through sandbox gateway' if value['internet'] else 'Off'
-    apps = ', '.join('workspace:' + str(port) for port in value['ports']) or 'SSH only'
-    return f'Internet: {web}. Sandbox: {apps}.'
+    web = 'Internet follows sandbox rules' if value['internet'] else 'Internet off'
+    ports = ', '.join(f'workspace:{port}' for port in value['ports'])
+    access = f' The VM can connect to {ports}.' if ports else ''
+    return f'{web}.{access}'
 
 
 def summary(value):
     p = normalize(value)
     if not p['enabled']:
-        return ['Scratch VM off. No agent requests or private SSH link.']
-    lines = ['Allowed without review: ' + ', '.join(p['allow']) if p['allow'] else 'Ask first for every VM action.',
-             dimensions(p), connectivity(p),
-             'Agent network changes: ' + ('Within approved limits.' if p['auto_network'] else 'Ask first.')]
+        return ['Scratch VM off.']
+    actions = [*p['allow']]
+    if p['auto_network']:
+        actions.append('change connections within the limits you set')
+    permissions = 'Allowed without asking: ' + ', '.join(actions) if actions else 'Ask before each VM action.'
+    lines = [permissions, dimensions(p), connectivity(p)]
     if {'reset', 'delete'}.intersection(p['allow']):
         lines.append('The agent may erase all files on the scratch VM without another approval.')
-    if p['allow'] or p['auto_network']:
-        lines.append('Factory handles permitted requests on this host while the sandbox runs.')
     return lines
 
 
 def admit(path, size, others=(), *, allocate=True, running=True, growth=False):
     cpu, memory, available = host_platform.scratch_capacity()
+    if not cpu or not memory:
+        raise ValueError('Cannot determine host CPU or memory capacity. Run ai-sandbox-factory scratch doctor.')
     if cpu < 2 or memory < 8:
         raise ValueError('Scratch VMs need at least two available CPUs and 8 GiB host memory.')
     vcpus = size['cpus'] + sum(row['cpus'] for row in others)

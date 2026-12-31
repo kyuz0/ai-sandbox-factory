@@ -153,7 +153,7 @@ class ProfileEditUI(unittest.IsolatedAsyncioTestCase):
             with patch('ai_sandbox_factory.sandbox_tui.sandbox_alerts',return_value=['fixture']):
                 menu=MoreActions(row,browser_running=True)
             self.assertEqual([key for _,key in menu.groups[2]],
-                             ['profile-information','profile-guide','chats','diagnostics','alerts'])
+                             ['profile-information','profile-guide','chats','activity','diagnostics','alerts'])
             self.assertNotIn('edit-profile',[key for _,key in menu.actions])
             self.assertNotIn('saved-service-data',[key for _,key in menu.actions])
 

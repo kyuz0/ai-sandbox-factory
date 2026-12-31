@@ -7,7 +7,7 @@ import subprocess
 from textual import on, work
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, Input, Label, Static
+from textual.widgets import Button, Checkbox, Input, Label, Static
 
 from . import chat_history, primary_workspace, profile_services
 from .file_browser import PathField
@@ -38,10 +38,10 @@ def backup_message(path, count):
     return f'{saved}\nFolder · {path.parent}\nFile · {path.name}'
 
 
-def delete_confirmation(app, name, agent, message=None):
+def delete_confirmation(app, name, agent, message=None, *, preserve=False):
     record = next((row for row in getattr(app, 'records', []) if row.get('name') == name), {})
     services = (record.get('config', {}).get('profile') or {}).get('services', {})
-    DeleteSandbox.review(app, name, has_config=True, agent=agent, backup=message, services=list(services),
+    DeleteSandbox.review(app, name, has_config=True, agent=agent, backup=message, preserve=preserve, services=list(services),
                          retained_volumes=record.get('config', {}).get('profile_service_retained_volumes', []))
 
 
@@ -58,11 +58,12 @@ class ChatTransfer(ModalScreen):
     """
 
     def __init__(self, name, *, importing=False, return_to_delete=False, agent='pi',
-                 path=None, result=None, error=None):
+                 path=None, result=None, error=None, preserve=False):
         super().__init__()
         self.sandbox_name = name
         self.importing = importing
         self.return_to_delete = return_to_delete
+        self.preserve = preserve
         self.agent = agent
         self.busy = False
         self.saved = False
@@ -136,7 +137,7 @@ class ChatTransfer(ModalScreen):
             if self.return_to_delete and not any(isinstance(screen, DeleteSandbox)
                                                 and screen.sandbox_name == self.sandbox_name
                                                 for screen in app.screen_stack):
-                delete_confirmation(app, self.sandbox_name, self.agent)
+                delete_confirmation(app, self.sandbox_name, self.agent, preserve=self.preserve)
 
     @on(Button.Pressed, '#chat-transfer-cancel')
     def cancel_pressed(self, event):
@@ -166,11 +167,11 @@ class ChatTransfer(ModalScreen):
         return_to_delete = self.return_to_delete
 
         def deletion(message=None):
-            delete_confirmation(app, name, agent, message)
+            delete_confirmation(app, name, agent, message, preserve=self.preserve)
 
         def form(*, result=None, error=None):
             screen = ChatTransfer(name, importing=importing, return_to_delete=return_to_delete,
-                                  agent=agent, path=path, result=result, error=error)
+                                  agent=agent, path=path, result=result, error=error, preserve=self.preserve)
             app.push_screen(screen)
 
         def transfer(log):
@@ -246,21 +247,29 @@ class DeleteSandbox(ChoiceDialog[bool]):
     def review(cls, app, name, **options):
         def accepted(yes):
             if yes:
-                app.operation('Deleting ' + name, ['delete', name, '--scratch-revision', screen.scratch_revision])
+                app.operation('Deleting ' + name, screen.command())
 
         screen = cls(name, on_choice=accepted, **options)
         app.push_screen(screen)
 
-    def __init__(self, name, *, has_config, agent='pi', backup=None, services=(), retained_volumes=(), on_choice=None):
+    def __init__(self, name, *, has_config, agent='pi', backup=None, services=(), retained_volumes=(), preserve=False, on_choice=None):
         super().__init__(on_choice=on_choice)
         self.sandbox_name = name
         self.has_config = has_config
+        self.preserve = preserve
         self.agent = agent
         self.can_export = has_config
         self.backup = backup
         self.services = services
         self.retained_volumes = retained_volumes
         self.scratch_revision = 'absent'
+
+    def command(self):
+        return ['delete', self.sandbox_name, '--scratch-revision', self.scratch_revision] + (['--preserve-activity'] if self.preserve else [])
+
+    @on(Checkbox.Changed, '#preserve-activity')
+    def preservation_changed(self, event):
+        self.preserve = event.value
 
     def compose(self):
         with Vertical(id='confirm-box'):
@@ -271,6 +280,10 @@ class DeleteSandbox(ChoiceDialog[bool]):
                     self.scratch_revision = None
                     yield Static('Checking the scratch VM…', id='delete-vm', classes='chat-note', markup=False)
                 if self.has_config:
+                    yield Checkbox('Preserve activity history', value=self.preserve, id='preserve-activity', compact=True)
+                    yield Static('Off deletes recent lifecycle, network and permission records. On saves them in Activity → Saved '
+                                 'until you delete the copy. This can reveal sites visited and may start the permission service.',
+                                 markup=False, classes='chat-note')
                     name = 'Pi and FrostPi' if self.agent == 'pi' else primary_workspace.AGENTS[self.agent]
                     yield Static(f'Saved {name} chats will be permanently deleted. '
                                  'Export chat history to keep a copy on this computer.', markup=False)
@@ -349,7 +362,7 @@ class DeleteSandbox(ChoiceDialog[bool]):
         event.stop()
         if not self.can_export or not live_ui_owner(self) or not self.is_active:
             return
-        self.app.push_screen(ChatTransfer(self.sandbox_name, return_to_delete=True, agent=self.agent), self.show_backup)
+        self.app.push_screen(ChatTransfer(self.sandbox_name, return_to_delete=True, agent=self.agent, preserve=self.preserve), self.show_backup)
 
     def show_backup(self, message):
         if not live_ui_owner(self):

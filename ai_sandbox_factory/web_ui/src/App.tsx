@@ -1,4 +1,5 @@
 import {
+	Activity,
 	Bell,
 	BookOpen,
 	Boxes,
@@ -15,7 +16,12 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionMenu } from "./ActionMenu";
-import { ApplicationUpdate } from "./ApplicationUpdate";
+import { ActivityView } from "./ActivityView";
+import {
+	ApplicationUpdate,
+	ReleaseNotes,
+	useApplicationUpdate,
+} from "./ApplicationUpdate";
 import {
 	APIError,
 	api,
@@ -38,6 +44,7 @@ import type { CreationSetupTarget } from "./CreationFollowups";
 import { CreationView } from "./CreationView";
 import { DefaultsView } from "./DefaultsView";
 import { DiagnosticsView } from "./DiagnosticsView";
+import { FactoryUpdates } from "./FactoryUpdates";
 import { JobsView } from "./JobsView";
 import { KeepEditing } from "./LeavePasswords";
 import { LibraryView } from "./LibraryView";
@@ -55,14 +62,23 @@ import { TransfersView } from "./TransfersView";
 import type { Inventory, Job, Sandbox, SettingsData } from "./types";
 import { useSandboxOpen } from "./useSandboxOpen";
 
-type Page = "vms" | "sandboxes" | "library" | "defaults" | "jobs" | "requests";
+type Page =
+	| "vms"
+	| "activity"
+	| "sandboxes"
+	| "library"
+	| "defaults"
+	| "jobs"
+	| "requests";
 type View =
+	| { kind: "factory-updates" }
 	| { kind: "page"; page: Page; skillDiscovery?: string; updatesFor?: string }
 	| { kind: "request"; name: string; id: string }
 	| { kind: "settings"; data: SettingsData }
 	| { kind: "service-setup"; data: SettingsData; tab: ServiceTab }
 	| { kind: "creation"; source: string }
-	| { kind: "diagnostics"; name: string }
+	| { kind: "activity"; name: string; instance: string; saved?: boolean }
+	| { kind: "diagnostics"; name: string; initialArea?: "Maintenance" }
 	| { kind: "transfers" | "chat-copy"; name: string; instance: string }
 	| {
 			fromVMs?: boolean;
@@ -87,13 +103,22 @@ type View =
 const navigation = [
 	{ id: "sandboxes", label: "Sandboxes", icon: Boxes },
 	{ id: "vms", label: "Scratch VMs", icon: Server },
+	{ id: "activity", label: "Activity", icon: Activity },
 	{ id: "library", label: "Library", icon: BookOpen },
 	{ id: "defaults", label: "Defaults", icon: Settings2 },
 	{ id: "jobs", label: "Jobs", icon: ListTodo },
 ] as const;
 const running = (row: Sandbox) => row.status === "running";
 
+function containerNotice(updates: Inventory["factory_updates"]) {
+	return updates && (updates.available > 0 || updates.unknown > 0)
+		? updates
+		: null;
+}
+
 export function App() {
+	const reviewButton = useRef<HTMLButtonElement>(null);
+	const sandboxSearch = useRef<HTMLInputElement>(null);
 	const sandboxOpen = useSandboxOpen();
 	const [dismissedOpening, setDismissedOpening] = useState<string | null>(null);
 	useEffect(() => {
@@ -121,7 +146,9 @@ export function App() {
 				? "vms"
 				: view.kind === "request"
 					? "requests"
-					: "sandboxes";
+					: view.kind === "activity"
+						? "activity"
+						: "sandboxes";
 	const activeRequest = view.kind === "request" ? view : null;
 	const selected = view.kind === "settings" ? view.data : null;
 	const creation = view.kind === "creation" ? view : null;
@@ -256,6 +283,12 @@ export function App() {
 				polling ? "/api/inventory?poll=1" : "/api/inventory",
 			);
 			if (identity === request.current) {
+				if (
+					reviewButton.current === document.activeElement &&
+					!containerNotice(value.factory_updates)
+				) {
+					sandboxSearch.current?.focus();
+				}
 				setInventory(value);
 				setError("");
 				setDismissedNotices((current) => ({
@@ -309,6 +342,12 @@ export function App() {
 	}, [refresh]);
 
 	const connected = inventory !== null;
+	const update = useApplicationUpdate(connected);
+	const dashboard = view.kind === "page" && view.page === "sandboxes";
+	const showUpdate =
+		dashboard &&
+		update?.available &&
+		dismissedNotices.factory !== update.available;
 	useEffect(() => {
 		if (!connected || loading) return;
 		const timer = setInterval(() => void refresh(false, true), 5000);
@@ -417,6 +456,7 @@ export function App() {
 	const setupName = { macos: "Mac", windows: "Windows", linux: "Linux" }[
 		setupPlatform
 	];
+	const updates = containerNotice(inventory?.factory_updates);
 	const rows = (inventory?.sandboxes || []).filter(
 		(row) =>
 			`${row.name} ${row.workspace} ${row.profile}`
@@ -443,7 +483,7 @@ export function App() {
 		);
 	const requestList = inventory && (
 		<section className="requests-list">
-			<h2>Needs your review</h2>
+			{requests.length ? <h2>Needs your review</h2> : null}
 			{requests.length ? (
 				requests.map((row) => (
 					<div className="request-row" key={row.name}>
@@ -526,7 +566,17 @@ export function App() {
 						</button>
 					) : null}
 				</div>
-				<ApplicationUpdate connected={connected} />
+				{showUpdate && update.available ? (
+					<ApplicationUpdate
+						key={update.available}
+						update={update}
+						close={noticeClose(
+							"factory",
+							update.available,
+							"Dismiss Factory update",
+						)}
+					/>
+				) : null}
 				{inventory?.setup_issues?.length &&
 				dismissedNotices.setup !== JSON.stringify(inventory.setup_issues) ? (
 					<section
@@ -832,8 +882,27 @@ export function App() {
 						onBack={() => void navigate("sandboxes")}
 						onJob={showJob}
 					/>
+				) : page === "activity" ? (
+					<ActivityView
+						startSaved={view.kind === "activity" && view.saved}
+						key={view.kind === "activity" ? view.instance : "all"}
+						name={view.kind === "activity" ? view.name : ""}
+						instance={view.kind === "activity" ? view.instance : ""}
+						onRequest={(name, id) => void openRequest({ name, id })}
+						onBack={() => void navigate("sandboxes")}
+					/>
+				) : view.kind === "factory-updates" && inventory ? (
+					<FactoryUpdates
+						root={inventory.root}
+						back={() => void navigate("sandboxes")}
+						jobs={showJob}
+						maintenance={(name, initialArea) =>
+							void transition({ kind: "diagnostics", name, initialArea })
+						}
+					/>
 				) : view.kind === "diagnostics" ? (
 					<DiagnosticsView
+						initialArea={view.initialArea}
 						key={view.name}
 						name={view.name}
 						onOpenBrowser={(instance) =>
@@ -957,24 +1026,55 @@ export function App() {
 													? "Jobs"
 													: "Settings requests"}
 									</h1>
-									<p className="subtitle">
-										{page === "sandboxes"
-											? "Create, open and manage your isolated workspaces."
-											: page === "requests"
+									{page !== "sandboxes" ? (
+										<p className="subtitle">
+											{page === "requests"
 												? "Review what your agents need, separately from your own settings drafts."
 												: page === "jobs"
-													? "Track operations started from this web manager."
+													? "Track operations and Factory container updates."
 													: "Profiles, providers, skills and prompt add-ons."}
-									</p>
+										</p>
+									) : null}
 								</div>
 							</header>
 						) : null}
 						{page === "sandboxes" ? (
 							<>
+								{updates ? (
+									<section
+										className="factory-summary"
+										aria-label="Factory-managed containers"
+									>
+										<div>
+											{updates.available > 0 ? (
+												<div>
+													Factory container updates for {updates.available}{" "}
+													{updates.available === 1 ? "sandbox" : "sandboxes"}
+												</div>
+											) : null}
+											{updates.unknown > 0 ? (
+												<div>
+													Couldn’t check container updates for {updates.unknown}{" "}
+													{updates.unknown === 1 ? "sandbox" : "sandboxes"}
+												</div>
+											) : null}
+										</div>
+										<button
+											ref={reviewButton}
+											type="button"
+											onClick={() =>
+												void transition({ kind: "factory-updates" })
+											}
+										>
+											Review across all sandboxes
+										</button>
+									</section>
+								) : null}
 								<div className="table-tools">
 									<label className="search-box">
 										<Search size={21} />
 										<input
+											ref={sandboxSearch}
 											aria-label="Find a sandbox"
 											placeholder="Find a sandbox…"
 											value={query}
@@ -1005,12 +1105,14 @@ export function App() {
 										Refresh
 									</button>
 								</div>
-								{rows.length > 0 && (
-									<p role="status" className="quiet">
-										{start + 1}–{Math.min(start + perPage, rows.length)} of{" "}
-										{rows.length} {rows.length === 1 ? "sandbox" : "sandboxes"}
-									</p>
-								)}
+								{rows.length > 0 &&
+									(pages > 1 || query || filter !== "all") && (
+										<p role="status" className="quiet">
+											{start + 1}–{Math.min(start + perPage, rows.length)} of{" "}
+											{rows.length}{" "}
+											{rows.length === 1 ? "sandbox" : "sandboxes"}
+										</p>
+									)}
 								<div className="sandbox-table-wrap">
 									<table className="sandbox-table">
 										<thead>
@@ -1202,6 +1304,21 @@ export function App() {
 																						},
 																					]
 																				: []),
+																			...(row.instance
+																				? [
+																						{
+																							label: "Activity",
+																							onSelect: () => {
+																								if (row.instance)
+																									void transition({
+																										kind: "activity",
+																										name: row.name,
+																										instance: row.instance,
+																									});
+																							},
+																						},
+																					]
+																				: []),
 																			{
 																				label: "Troubleshooting",
 																				onSelect: () => {
@@ -1384,7 +1501,7 @@ export function App() {
 										)}
 									</div>
 								) : null}
-								{requestList}
+								{requests.length ? requestList : null}
 							</>
 						) : page === "requests" ? (
 							activeRequest ? (
@@ -1406,6 +1523,17 @@ export function App() {
 							)
 						) : page === "jobs" ? (
 							<JobsView
+								onReviewContainers={() =>
+									void transition({ kind: "factory-updates" })
+								}
+								onSavedActivity={(name) =>
+									void transition({
+										kind: "activity",
+										name,
+										instance: "",
+										saved: true,
+									})
+								}
 								onCreationSetup={openCreationSetup}
 								onSkillDiscovery={(id) =>
 									void transition({
@@ -1451,6 +1579,7 @@ export function App() {
 						) : null}
 					</>
 				)}
+				{dashboard && !showUpdate ? <ReleaseNotes update={update} /> : null}
 			</main>
 			{sandboxOpen.handoff ? (
 				<TerminalDialog

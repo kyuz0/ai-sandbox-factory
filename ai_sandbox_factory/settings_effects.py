@@ -85,8 +85,8 @@ def configuration_changes(original, draft):
         if (original.get(key) or None) != (draft.get(key) or None):
             groups.add(title)
     from .sandbox import parse_rules
-    if draft.get('network', 'allowlist') == 'allowlist':
-        previous = original.get('allowlist', '') if original.get('network', 'allowlist') == 'allowlist' else ''
+    if draft.get('network', 'allowlist') != 'unrestricted':
+        previous = original.get('allowlist', '') if original.get('network', 'allowlist') != 'unrestricted' else ''
         if set(parse_rules(previous)) != set(parse_rules(draft.get('allowlist', ''))):
             groups.add(NETWORK_LABEL)
     if draft.get('_curlie_list'):

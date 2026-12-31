@@ -319,6 +319,53 @@ class RelayChecks(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(relay.tasks)
         self.assertTrue(all(child.returncode is not None for child in children))
 
+    async def test_disconnect_drains_large_pending_response_before_reaping(self):
+        relay = editor.Relay('a' * 64)
+        relay.host = HOST
+        # The connector forwards termination to its peer and still has to
+        # flush already queued bytes before it can exit.
+        code = ("import sys, signal\n"
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                "sys.stdin.buffer.readline()\n"
+                "sys.stdout.buffer.write(b'HTTP/1.1 200 OK\\r\\nContent-Length: 1048576\\r\\n\\r\\n')\n"
+                "sys.stdout.buffer.write(b'x' * 1048576)\n")
+        child = await asyncio.create_subprocess_exec(sys.executable, '-u', '-c', code,
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+        relay.connector = AsyncMock(return_value=child)
+        reader, writer = Mock(), Mock()
+        reader.readuntil = AsyncMock(return_value=head())
+        writer.drain = AsyncMock(side_effect=ConnectionResetError('tab closed'))
+        task = asyncio.create_task(relay.handle(reader, writer))
+        try:
+            done, _ = await asyncio.wait([task], timeout=10)
+            self.assertIn(task, done)
+            await task
+            self.assertEqual(child.returncode, 0)
+            self.assertFalse(relay.tasks)
+            writer.close.assert_called_once()
+        finally:
+            if not task.done():
+                if child.returncode is None:
+                    child.kill()
+                await child.stdout.read()
+                await task
+
+    async def test_disconnected_stream_ignoring_termination_is_reaped(self):
+        code = ("import signal, sys\n"
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                "print('ready', flush=True)\n"
+                "while True: sys.stdout.buffer.write(b'x' * 65536)\n")
+        child = await asyncio.create_subprocess_exec(sys.executable, '-u', '-c', code,
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+        try:
+            self.assertEqual(await child.stdout.readline(), b'ready\n')
+            await asyncio.wait_for(editor.close_connector(child, grace=.1), 5)
+            self.assertIsNotNone(child.returncode)
+        finally:
+            if child.returncode is None:
+                child.kill()
+                await child.communicate()
+
     async def test_close_during_connector_cleanup_still_reaps_it(self):
         relay = editor.Relay('a' * 64)
         relay.host = HOST
@@ -329,6 +376,7 @@ class RelayChecks(unittest.IsolatedAsyncioTestCase):
             process.returncode = 0
         process = Mock(returncode=None, wait=AsyncMock(side_effect=wait))
         process.stdin.drain = AsyncMock()
+        process.stdout.read = AsyncMock(return_value=b'')
         process.stdout.readuntil = AsyncMock(return_value=b'HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n')
         relay.connector = AsyncMock(return_value=process)
         reader, writer = Mock(), Mock()

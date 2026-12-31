@@ -11,8 +11,18 @@ class Category(NamedTuple):
 
 NETWORK_LABEL = 'Network'
 NETWORK_MODE_LABEL = 'Network mode'
-NETWORK_MODES = (('Restricted — only allowed destinations', 'allowlist'),
-                 ('Unrestricted — ordinary container network', 'unrestricted'))
+NETWORK_COMPARISON = json.loads((Path(__file__).parent / 'browser_assets/network-modes.json').read_text())
+NETWORK_MODES = tuple((mode['label'], mode['id']) for mode in NETWORK_COMPARISON['modes'])
+NETWORK_HELP = {mode['id']: mode['description'] for mode in NETWORK_COMPARISON['modes']}
+NETWORK_VALUES = tuple(value for _, value in NETWORK_MODES)
+
+
+def network_transport(mode):
+    # Existing container clients understand two transports. The gateway owns
+    # the website policy. Only explicit Unrestricted mode uses a direct bridge.
+    return 'unrestricted' if mode == 'unrestricted' else 'allowlist'
+
+
 WEB_SEARCH_LABEL = 'Web Search'
 HERMES_HOSTED_LABEL = 'Allow Nous-hosted connectors'
 HERMES_HOSTED_HELP = ('Lets Hermes request account access through Nous, including Gmail. '

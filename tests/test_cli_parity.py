@@ -28,6 +28,7 @@ ACTIONS = {
     'diagnose': ('diagnose', 'inspect-and-change-settings'),
     'containers': ('show', 'inspect-and-change-settings'),
     'container-updates': ('update-containers', 'inspect-and-change-settings'),
+    'activity': ('activity', 'inspect-and-change-settings'),
     'logs': ('logs', 'inspect-and-change-settings'),
     'shell': ('shell', 'inspect-and-change-settings'),
     'connections': ('exec', 'inspect-and-change-settings'),

@@ -74,9 +74,13 @@ function CancelCreation({
 			{acknowledgement &&
 			!["admitted", "running"].includes(acknowledgement.status) ? (
 				<p role="status">
-					{packages ? "Package installation" : "Creation"} has finished (
-					{statusInfo(acknowledgement.status).label}). Its saved result will
-					appear here.
+					{job.kind === "container-batch"
+						? "Container update"
+						: packages
+							? "Package installation"
+							: "Creation"}{" "}
+					has finished ({statusInfo(acknowledgement.status).label}). Its saved
+					result will appear here.
 				</p>
 			) : (job.cancel_status || acknowledgement?.cancel_status) ===
 				"too_late" ? (
@@ -100,9 +104,11 @@ function CancelCreation({
 				<button type="button" disabled={pending} onClick={cancel}>
 					{pending
 						? "Requesting cancellation…"
-						: packages
-							? "Cancel package installation"
-							: "Cancel creation"}
+						: job.kind === "container-batch"
+							? "Cancel remaining updates"
+							: packages
+								? "Cancel package installation"
+								: "Cancel creation"}
 				</button>
 			)}
 			{error ? (
@@ -115,8 +121,10 @@ function CancelCreation({
 }
 
 type JobActions = {
+	onReviewContainers?: () => void;
 	onCreationSetup: (target: CreationSetupTarget) => void;
 	onRequest: (name: string, id: string) => void;
+	onSavedActivity: (name: string) => void;
 	onSkillDiscovery: (id: string) => void;
 };
 
@@ -176,7 +184,9 @@ function JobDetails({
 	stale,
 	close,
 	onRequest,
+	onSavedActivity,
 	onSkillDiscovery,
+	onReviewContainers,
 	onCreationSetup,
 }: JobActions & {
 	job: Job;
@@ -253,6 +263,20 @@ function JobDetails({
 					{job.status === "succeeded" && job.transfer_result && (
 						<TransferResult result={job.transfer_result} />
 					)}
+					{job.preserve_activity &&
+						!["running", "admitted"].includes(job.status) && (
+							<button
+								type="button"
+								onClick={() => {
+									close();
+									onSavedActivity(job.name);
+								}}
+							>
+								{job.status === "succeeded"
+									? "View saved activity"
+									: "Check saved activity"}
+							</button>
+						)}
 					{job.status === "succeeded" && job.editor_ready ? (
 						<EditorLink job={job.id} />
 					) : null}
@@ -277,6 +301,13 @@ function JobDetails({
 								: "The worker is carrying out this reviewed operation…"}
 						</p>
 					) : null}
+					{job.kind === "container-batch" &&
+					onReviewContainers &&
+					!["running", "admitted"].includes(job.status) ? (
+						<button type="button" onClick={onReviewContainers}>
+							Review remaining
+						</button>
+					) : null}
 					{job.kind === "request" ? (
 						<p className="notice">
 							Agent notification:{" "}
@@ -291,7 +322,9 @@ function JobDetails({
 					{job.progress && job.status === "running" ? (
 						<p role="status">{job.progress.label}</p>
 					) : null}
-					{(job.kind === "creation" || job.package_install) &&
+					{(job.kind === "creation" ||
+						job.kind === "container-batch" ||
+						job.package_install) &&
 					(job.status === "admitted" || job.status === "running") ? (
 						<CancelCreation
 							job={job}
@@ -372,7 +405,9 @@ function JobDetails({
 
 export function JobsView({
 	onRequest,
+	onSavedActivity,
 	onSkillDiscovery,
+	onReviewContainers,
 	onCreationSetup,
 }: JobActions) {
 	const [jobs, setJobs] = useState<Job[]>([]);
@@ -390,7 +425,7 @@ export function JobsView({
 		setCancellations((current) => ({ ...current, [id]: { pending: true } }));
 		try {
 			const acknowledgement = await api<Job>(
-				`/api/jobs/${id}/${job.package_install ? "cancel-packages" : "cancel"}`,
+				`/api/jobs/${id}/${job.kind === "container-batch" ? "cancel-containers" : job.package_install ? "cancel-packages" : "cancel"}`,
 				{},
 			);
 			setCancellations((current) => ({
@@ -617,7 +652,9 @@ export function JobsView({
 					cancellation={cancellations[selectedId]}
 					cancel={() => void cancelJob(details)}
 					onRequest={onRequest}
+					onSavedActivity={onSavedActivity}
 					onSkillDiscovery={onSkillDiscovery}
+					onReviewContainers={onReviewContainers}
 					onCreationSetup={onCreationSetup}
 					close={() => setSelectedId(null)}
 				/>

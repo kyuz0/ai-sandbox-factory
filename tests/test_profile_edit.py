@@ -163,9 +163,11 @@ class EditTests(unittest.TestCase):
                     sandbox.write_json(state/'config.json',{**config,'recovered':'previous-runtime'})
                 with patch.object(profile_replacement,'recover_preparation',side_effect=recover) as recovery, \
                         patch.object(sandbox,action) as operation:
-                    sandbox.sandbox_command(SimpleNamespace(command=action, image_source=None),self.state,None)
+                    sandbox.sandbox_command(SimpleNamespace(command=action, image_source=None, preserve_activity=False),self.state,None)
                 recovery.assert_called_once()
                 self.assertEqual(operation.call_args.args[0]['recovered'],'previous-runtime')
+                if action == 'delete':
+                    self.assertIs(operation.call_args.kwargs['preserve_activity'], False)
 
     def test_open_pi_and_browser_resolve_pending_recovery_before_using_a_runtime(self):
         from ai_sandbox_factory import browser_editor

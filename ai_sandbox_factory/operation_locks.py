@@ -216,3 +216,7 @@ def request_delivery(key, *, wait=False):
         except BlockingIOError:
             acquired = False
         yield acquired
+
+
+def container_batch(identity):
+    return _lock('container-batch:' + identity, busy='Another Factory container update is active. Check Jobs and review again when it finishes.')

@@ -129,6 +129,40 @@ def assert_confirmation_spacing(page, field, output=None):
         page.set_viewport_size(previous)
 
 
+def assert_network_comparison(page):
+    from playwright.sync_api import expect
+    summary = page.locator('.network-comparison:visible > summary')
+    region = page.get_by_role('region', name='Network modes', exact=True)
+    expect(summary).to_have_text('Compare network modes')
+    expect(region).to_have_count(0)
+    summary.press('Enter')
+    expect(region.get_by_role('columnheader')).to_have_text(
+        ['Main sandbox', 'Restricted', 'All public websites', 'Unrestricted'])
+    page.keyboard.press('Tab')
+    expect(region).to_be_focused()
+    previous = page.viewport_size
+    try:
+        for width, height in ((1440, 900), (820, 720), (390, 650), (320, 580)):
+            page.set_viewport_size({'width': width, 'height': height})
+            settle_disclosures(page)
+            assert_page_width(page)
+            for fraction in (0, 0.5, 1):
+                assert region.evaluate('''(box, part) => {
+                    box.scrollLeft = part * (box.scrollWidth - box.clientWidth);
+                    box.scrollTop = part * (box.scrollHeight - box.clientHeight);
+                    const corner = box.querySelector("th").getBoundingClientRect();
+                    const rect = box.getBoundingClientRect();
+                    return Math.abs(corner.top - rect.top) <= 2 && Math.abs(corner.left - rect.left) <= 2
+                        && corner.right < rect.right && corner.bottom < rect.bottom
+                        && rect.left >= 0 && rect.right <= innerWidth + 1;
+                }''', fraction), (width, fraction)
+    finally:
+        page.set_viewport_size(previous)
+    summary.press('Space')
+    expect(region).to_have_count(0)
+    expect(summary).to_be_focused()
+
+
 def assert_page_width(page):
     assert_field_spacing(page)
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), 'The page spills horizontally; intentional table scrolling must stay inside its wrapper'

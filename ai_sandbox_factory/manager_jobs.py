@@ -50,7 +50,7 @@ def session_identity(session):
 
 def public(job):
     value = {key: copy.deepcopy(job[key]) for key in
-            ('id', 'invocation', 'name', 'title', 'status', 'created', 'updated', 'error', 'steps', 'exit_code', 'completion', 'recording_error', 'dispatch_warning', 'kind', 'request_id', 'decision', 'delivery', 'request_state', 'delivery_error', 'editor_ready', 'package_install', 'cancel_requested', 'cancel_status', 'progress') if key in job}
+            ('id', 'invocation', 'name', 'title', 'status', 'created', 'updated', 'error', 'steps', 'exit_code', 'completion', 'recording_error', 'dispatch_warning', 'kind', 'request_id', 'decision', 'delivery', 'request_state', 'delivery_error', 'editor_ready', 'preserve_activity', 'package_install', 'cancel_requested', 'cancel_status', 'progress') if key in job}
     if job.get('kind') == 'creation' and job['status'] == 'succeeded' and job.get('setup_choices'):
         value['creation_instance'] = job['instance']
         if job.get('creation_client') in ('pi', 'browser'):
@@ -95,10 +95,14 @@ def admit(store, review, invocation, fingerprint, saved, *, job_id=None):
                'title': saved['plan']['title'], 'completion': saved['plan'].get('completion', 'Settings updated.'),
                'status': 'admitted', 'created': time.time(), 'updated': time.time(), 'steps': [],
                **{field: saved[field] for field in ('kind', 'request_binding', 'request_id', 'decision') if field in saved}}
+        if job.get('kind') == 'container-batch':
+            job['steps'] = [{'id': name, 'label': name, 'status': 'pending'} for name in saved['selected']]
         if job.get('kind') == 'creation' and saved.get('credential_commitment'):
             job['creation_credentials'] = saved['credential_commitment']
         if job.get('kind') == 'request':
             job['delivery'] = 'pending'
+        if job.get('kind') == 'lifecycle' and saved['plan'].get('preserve_activity'):
+            job['preserve_activity'] = True
         if job.get('kind') == 'lifecycle' and saved['plan'].get('action') == 'install-system-packages':
             job['package_install'] = True
         atomic_json(store.path / 'jobs' / f'{key}.json', job)
@@ -217,6 +221,9 @@ def observe(store, key):
     if job.get('kind') == 'defaults':
         from . import manager_defaults
         return manager_defaults.observe(store, job)
+    if job.get('kind') == 'container-batch':
+        from . import container_batch
+        return container_batch.observe(store, job)
     if job.get('kind') == 'library':
         from . import manager_library
         return manager_library.observe(store, job)

@@ -8,6 +8,7 @@ interface Row {
 	versionDisplay?: ReactNode;
 	details: [string, string][];
 	actions: ReactNode;
+	detailAction?: ReactNode;
 	error?: string;
 	attributes?: Record<string, string>;
 }
@@ -24,6 +25,7 @@ export function CollectionTable({
 	},
 	searchHint = "Name, description or source…",
 	keepVersionOnNarrow = false,
+	showSearch = true,
 	variant = "full",
 }: {
 	label: string;
@@ -32,6 +34,7 @@ export function CollectionTable({
 	columnLabels?: { name: string; description: string; version: string };
 	searchHint?: string;
 	keepVersionOnNarrow?: boolean;
+	showSearch?: boolean;
 	variant?: "full" | "names";
 }) {
 	const id = useId();
@@ -78,29 +81,31 @@ export function CollectionTable({
 	}, [selected]);
 	return (
 		<>
-			<div className="collection-tools">
-				<label htmlFor={`${id}-search`}>
-					<span>Search {label}</span>
-					<input
-						ref={search}
-						id={`${id}-search`}
-						type="search"
-						value={query}
-						placeholder={searchHint}
-						onChange={(event) => {
-							setQuery(event.target.value);
-							setPage(0);
-						}}
-					/>
-				</label>
-				<span role="status">
-					{filtered.length
-						? `${current * 25 + 1}–${Math.min((current + 1) * 25, filtered.length)}`
-						: "0"}{" "}
-					of {filtered.length}{" "}
-					{query.trim() ? `matching (${rows.length} total)` : "items"}
-				</span>
-			</div>
+			{showSearch || query ? (
+				<div className="collection-tools">
+					<label htmlFor={`${id}-search`}>
+						<span>Search {label}</span>
+						<input
+							ref={search}
+							id={`${id}-search`}
+							type="search"
+							value={query}
+							placeholder={searchHint}
+							onChange={(event) => {
+								setQuery(event.target.value);
+								setPage(0);
+							}}
+						/>
+					</label>
+					<span role="status">
+						{filtered.length
+							? `${current * 25 + 1}–${Math.min((current + 1) * 25, filtered.length)}`
+							: "0"}{" "}
+						of {filtered.length}{" "}
+						{query.trim() ? `matching (${rows.length} total)` : "items"}
+					</span>
+				</div>
+			) : null}
 			<div
 				className={`table-wrap collection-table${keepVersionOnNarrow ? " collection-status-table" : ""}`}
 			>
@@ -144,7 +149,7 @@ export function CollectionTable({
 								{variant === "full" && (
 									<>
 										<td className="collection-description">
-											{row.description.length > 160
+											{!row.error && row.description.length > 160
 												? `${row.description.slice(0, 157)}…`
 												: row.description}
 										</td>
@@ -231,6 +236,7 @@ export function CollectionTable({
 									</div>
 								))}
 						</dl>
+						{details.detailAction}
 					</section>
 				</dialog>
 			) : null}

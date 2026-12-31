@@ -5,6 +5,9 @@ import { createServer } from 'node:http';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { initializeModels } from '/opt/pi-local-model-manager/scripts/initialize-models.mjs';
 
+await verify('NemoChonk-Nano-95B-A7B-Preview', 500000, {
+  off: null, minimal: null, low: 'low', medium: null, high: 'high', xhigh: null, max: 'max',
+});
 await verify('Inkling-2-Mini', 262144, {
   off: 'none', minimal: 'minimal', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max',
 });

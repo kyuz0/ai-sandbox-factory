@@ -29,6 +29,61 @@ class RequestStore(unittest.TestCase):
         self.request = {'version': 1, 'intent': {'type': 'add_destinations', 'destinations': [
             {'host': 'docs.example.com', 'port': 443}]}, 'reason': 'Read documentation needed for the task.'}
 
+    def test_permission_activity_retention_restart_and_forget(self):
+        peer = secrets.token_hex(16)
+        self.store.register(peer, hashlib.sha256(b'other').hexdigest(), self.capabilities)
+        receipt = self.store.submit(peer, self.request)
+        self.store.decide(peer, receipt['id'], 'cancelled')
+        ids = []
+        for _ in range(202):
+            value = self.store.submit(self.instance, self.request)
+            ids.append(value['id'])
+            self.store.decide(self.instance, value['id'], 'rejected')
+        current = self.store.submit(self.instance, self.request)
+        self.store.disable(self.instance)
+        self.store.close()
+        self.store = Store(self.path)
+        result = self.store.history(self.instance)
+        self.assertFalse(result['incomplete'])
+        self.assertEqual([r['id'] for r in result['rows']], [current['id'], *reversed(ids[2:])])
+        self.assertNotIn(self.request['reason'], str(result))
+        self.assertNotIn(self.token, str(result))
+        self.store.revoke(self.instance)
+        self.assertEqual([r['id'] for r in self.store.history(peer)['rows']], [receipt['id']])
+        self.assertEqual(self.store.database.execute('SELECT count(*) FROM request_history').fetchone()[0], 1)
+        self.store.reconcile([])
+        self.assertEqual(self.store.database.execute('SELECT count(*) FROM request_history').fetchone()[0], 0)
+
+    def test_failed_permission_result_after_approval_and_duplicate_delivery(self):
+        value = self.store.submit(self.instance, self.request)
+        job = secrets.token_hex(16)
+        self.store.claim(self.instance, value['id'], self.store.get(self.instance)['hash'], job)
+        self.assertEqual(self.store.history(self.instance)['rows'][0]['state'], 'applying')
+        for _ in range(2):
+            self.assertTrue(self.store.settle(self.instance, value['id'], job, 'failed', 'private diagnostic')['settled'])
+        row, = self.store.history(self.instance)['rows']
+        self.assertTrue(row['claimed_at'])
+        self.assertEqual(row['state'], 'failed')
+        self.assertNotIn('private diagnostic', str(row))
+        self.assertEqual(row['target'], 'docs.example.com:443')
+        self.assertEqual(row['sequence'], 1)
+
+    def test_history_storage_fault_never_reverses_a_decision(self):
+        def decide():
+            request = self.store.submit(self.instance, self.request)
+            return self.store.decide(self.instance, request['id'], 'rejected')
+        decide()
+        self.store.database.execute("""CREATE TRIGGER storage_failure BEFORE INSERT ON request_history
+                                       BEGIN SELECT RAISE(ROLLBACK, 'full'); END""")
+        value = decide()
+        self.assertEqual(self.store.get(self.instance)['state'], 'rejected')
+        self.assertEqual(self.store.history(self.instance)['rows'][0]['id'], value['id'])
+        self.store.database.execute('DROP TRIGGER storage_failure')
+        decide()
+        self.store.close()
+        self.store = Store(self.path)
+        self.assertTrue(self.store.history(self.instance)['incomplete'])
+
     def test_retry_conflict_cancel_and_latest_receipt(self):
         first = self.store.submit(self.instance, self.request)
         self.assertEqual(self.store.submit(self.instance, self.request), first)

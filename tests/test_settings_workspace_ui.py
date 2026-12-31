@@ -328,6 +328,43 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
                 await self.ready(app,pilot)
                 self.assertEqual(app.screen.fields[0].query_one(Input).value,'12g')
 
+    async def test_network_comparison_and_inactive_choices_at_80_columns(self):
+        from ai_sandbox_factory import settings_catalog
+        from ai_sandbox_factory.tui_widgets import WrappingCollapsible
+        state = self.root / 'demo'
+        state.mkdir()
+        (state / 'allowlist.txt').write_text('example.test:443')
+        config = {'name':'demo', 'primary_agent':'pi', 'network':'allowlist', 'options':{}}
+        self.described.side_effect = lambda *_: self.real_describe(config, state)
+        app = WorkspaceApp(self.root)
+        async with app.run_test(size=(80,24)) as pilot:
+            await wait_for(pilot, lambda:isinstance(app.screen, SettingsWorkspace) and app.screen.current
+                           and not app.screen._render_owner)
+            screen = app.screen
+            await screen.show_section('destinations')
+            choice = screen.query_one(Checkbox)
+            choice.value = True
+            key = choice.choice_key
+            await pilot.pause()
+            for mode in ('public-web', 'unrestricted', 'allowlist'):
+                await screen.show_section('network')
+                screen.query_one('#field-value').value = mode
+                await pilot.pause()
+                fold = screen.query_one('.network-comparison', WrappingCollapsible)
+                self.assertEqual(str(fold.title), 'Compare network modes')
+                self.assertIn(settings_catalog.NETWORK_HELP[mode], str(screen.query_one('#mode-description').render()))
+                fold.collapsed = False
+                await pilot.pause()
+                self.assertLessEqual(fold.region.right, 80)
+                self.assertIn('website_groups', screen.model.values('destinations'))
+                await screen.show_section('destinations')
+                self.assertEqual(bool(screen.query(Checkbox)), mode == 'allowlist')
+                self.assertIn(key, screen.model.values('destinations')['website_groups'])
+                self.assertEqual(screen.model.values('destinations')['allowlist'].strip(), 'example.test:443')
+                if mode == 'allowlist':
+                    self.assertTrue(next(c for c in screen.query(Checkbox) if c.choice_key == key).value)
+                self.assertEqual(bool(screen.fields), mode != 'unrestricted')
+
     async def test_hermes_voice_discovery_survives_navigation(self):
         state = self.root / 'demo'
         state.mkdir()

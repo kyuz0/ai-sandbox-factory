@@ -355,16 +355,17 @@ class ManagerHTTP(ManagerFixture, unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get('/api/application-update')).status_code, 403)
         self.update_check.assert_not_called()
         _, headers = await self.pair_browser()
-        self.update_check.return_value = '9.2.0'
+        self.update_check.return_value = '2026.12.29.2'
         from ai_sandbox_factory import updates
-        with patch.object(updates, 'installed_version', autospec=True, return_value='9.1.0'), \
+        with patch.object(updates, 'installed_version', autospec=True, return_value='2026.12.25.1'), \
                 patch.object(updates, 'pipx_install', autospec=True, return_value=True):
             responses = await asyncio.gather(*(self.client.get('/api/application-update', headers=headers) for _ in range(3)))
             for response in responses:
                 self.assertEqual(response.status_code, 200, response.text)
-                self.assertEqual(response.json(), {'installed':'9.1.0', 'available':'9.2.0',
+                self.assertEqual(response.json(), {'installed':'2026.12.25.1', 'available':'2026.12.29.2',
+                    'links': updates.release_links('2026.12.25.1', '2026.12.29.2'), 'guidance': updates.GUIDANCE,
                     'command':['pipx','upgrade','ai-sandbox-factory'], 'pipx':True})
-            self.update_check.assert_called_once_with('9.1.0')
+            self.update_check.assert_called_once_with('2026.12.25.1')
             self.http.update_checked -= 901
             self.update_check.return_value = None
             self.assertIsNone((await self.client.get('/api/application-update', headers=headers)).json()['available'])

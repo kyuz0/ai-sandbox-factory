@@ -6,7 +6,7 @@ from textual import on, work
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, Collapsible, Input, Label, Select, Static, TextArea
 
-from . import creation_workspace, hosted_models, local_chat, network_groups, primary_workspace, sandbox, simple_setup
+from . import network_ui, settings_catalog, creation_workspace, hosted_models, local_chat, network_groups, primary_workspace, sandbox, simple_setup
 from .credentials_ui import LocalKeysDialog
 from .models_ui import HostedProviders, ProviderDialog
 from .settings_controls import NATIVE_APPROVAL_LABELS
@@ -161,7 +161,8 @@ class GuidedSetup(Vertical):
         self.request = self.hosted = None
         self.last_source = None
         self.extra_hosts = False
-        self.unrestricted = self.custom_sites = False
+        self.mode = 'allowlist'
+        self.custom_sites = False
         self.expert_display = {}
         self.reviewed = None
         self.display = False
@@ -213,6 +214,7 @@ class GuidedSetup(Vertical):
         with Vertical(id='guided-permissions'):
             with Vertical(classes='setting'):
                 yield Label('Website access')
+                yield Checkbox('All public websites', id='guided-public')
                 with Horizontal(id='guided-groups'):
                     for row in simple_setup.presets():
                         if row['id'] in ('news', 'developer'):
@@ -221,6 +223,7 @@ class GuidedSetup(Vertical):
                 with Horizontal(id='guided-access-actions'):
                     yield Button('View sites…', id='guided-sites')
                     yield Button('Allow unrestricted access…', id='guided-unrestricted')
+                yield network_ui.comparison()
             with Vertical(classes='setting'):
                 if self.agent == 'opencode':
                     yield Static('OpenCode controls search within these network rules.', classes='setting-help')
@@ -248,7 +251,7 @@ class GuidedSetup(Vertical):
                 yield Checkbox('Enable Scratch VM', id='guided-vm-enabled')
                 yield Checkbox('Allow create, start and stop without asking', id='guided-vm-auto')
                 yield Static('', id='guided-vm-help', classes='setting-help')
-                yield Checkbox('Allow public websites under sandbox rules', id='guided-vm-web')
+                yield Checkbox('Let the VM use the sandbox’s web access', id='guided-vm-web')
                 yield Static('', id='guided-vm-limits', classes='setting-help')
         with Vertical(id='guided-review'):
             yield Details([], id='guided-summary')
@@ -324,7 +327,7 @@ class GuidedSetup(Vertical):
             if {'reset', 'delete'}.intersection(vm['allow']):
                 help_text += ' The agent can erase VM files without asking.'
         self.query_one('#guided-vm-help', Static).update(help_text)
-        limits = dimensions(vm) + ' · ' + (workspace_access(vm) if vm['ports'] else 'SSH from sandbox')
+        limits = dimensions(vm) + (' · ' + workspace_access(vm) if vm['ports'] else '')
         if vm['enabled'] and vm['auto_network']:
             limits += ' · Agent can change connections within limits'
         self.query_one('#guided-vm-limits', Static).update(limits + '. Edit limits and connections in Expert.')
@@ -334,8 +337,8 @@ class GuidedSetup(Vertical):
         label = 'Scratch VM · ' + simple_setup.scratch_label(vm)
         if vm['enabled'] and not vm['internet']:
             label += ' · Web off'
-        if vm['enabled'] and vm['auto_network']:
-            label += ' · Auto network'
+        if vm['enabled'] and vm['allow'] and vm['auto_network']:
+            label += ' · Agent can change connections'
         self.query_one('#guided-vm', WrappingCollapsible).title = label
 
     @on(Checkbox.Changed, '#guided-vm-enabled')
@@ -368,7 +371,10 @@ class GuidedSetup(Vertical):
         self.previous_sites = preset.endswith('-previous')
         preset = preset.removesuffix('-previous')
         self.custom_sites = preset == 'custom' or (self.extra_hosts and preset == 'model')
-        self.unrestricted = self.select('network').value == 'unrestricted'
+        self.mode = self.select('network').value
+        public = self.query_one('#guided-public', Checkbox)
+        with public.prevent(Checkbox.Changed):
+            public.value = self.mode == 'public-web'
         for key in ('news', 'developer'):
             box = self.query_one('#guided-' + key, Checkbox)
             with box.prevent(Checkbox.Changed):
@@ -444,7 +450,7 @@ class GuidedSetup(Vertical):
             if step == 'access':
                 self.access_changed()
             focus = {'model': '#primary-auth' if form.native else '#guided-source',
-                     'access': '#guided-unrestricted' if self.unrestricted or self.custom_sites else '#guided-news',
+                     'access': '#guided-unrestricted' if self.mode == 'unrestricted' else '#guided-public' if self.mode == 'public-web' or self.custom_sites else '#guided-news',
                      'review': '#edit-workspace'}[step]
         else:
             caption = 'Review sandbox · Expert · 2 of 2'
@@ -600,19 +606,28 @@ class GuidedSetup(Vertical):
         return 'news' if news else 'model'
 
     def set_unrestricted(self, unrestricted):
-        self.unrestricted = unrestricted
+        self.mode = 'unrestricted' if unrestricted else 'allowlist'
+        public = self.query_one('#guided-public', Checkbox)
+        with public.prevent(Checkbox.Changed):
+            public.value = False
+        self.access_changed()
+
+    @on(Checkbox.Changed, '#guided-public')
+    def public_changed(self, event):
+        self.mode = 'public-web' if event.value else 'allowlist'
         self.access_changed()
 
     @on(Checkbox.Changed, '#guided-news')
     @on(Checkbox.Changed, '#guided-developer')
     def access_changed(self):
-        preset = 'unrestricted' if self.unrestricted else self.site_preset
+        preset = self.site_preset if self.mode == 'allowlist' else self.mode
+        self.query_one('#guided-public').display = self.mode != 'unrestricted'
         if preset in ('news', 'model'):
             self.previous_sites = False
         restricted = preset == 'model'
-        self.query_one('#guided-groups').display = not (self.custom_sites or self.unrestricted)
+        self.query_one('#guided-groups').display = not self.custom_sites and self.mode == 'allowlist'
         self.query_one('#guided-unrestricted', Button).label = (
-            'Restore restrictions' if self.unrestricted else 'Allow unrestricted access…')
+            'Restore restrictions' if self.mode == 'unrestricted' else 'Allow unrestricted access…')
         self.query_one('#guided-sites').display = preset.removesuffix('-previous') in ('news', 'developer', 'both')
         if self.query('#guided-search'):
             search = self.query_one('#guided-search', Checkbox)
@@ -630,9 +645,10 @@ class GuidedSetup(Vertical):
             'both-previous': 'Both groups without Docker Hub. Sites can receive uploads.',
             'both': 'Both groups are allowed. Sites in either group can receive uploads.',
             'custom': 'Custom sites set in Expert. Allowed sites can receive uploads.',
+            'public-web': settings_catalog.NETWORK_HELP['public-web'],
             'unrestricted': 'Unrestricted · Any reachable website or local service can receive data.',
         }[preset]
-        if self.extra_hosts and not self.unrestricted:
+        if self.extra_hosts and self.mode != 'unrestricted':
             hint += ' Additional destinations set in Expert remain enabled.'
         self.query_one('#guided-access-help', Static).update(hint)
 
@@ -654,7 +670,7 @@ class GuidedSetup(Vertical):
             groups = next(row['groups'] for row in simple_setup.presets() if row['id'] == self.site_preset)
             self.app.push_screen(AllowedSites(groups))
         elif action == 'guided-unrestricted':
-            if self.unrestricted:
+            if self.mode == 'unrestricted':
                 self.set_unrestricted(False)
                 return
             from .sandbox_tui import Confirm
@@ -698,9 +714,9 @@ class GuidedSetup(Vertical):
                 hosted.changes = changes
                 hosted.call_later(hosted.render_rows)
         preset = self.site_preset
-        if strict and not self.unrestricted and self.extra_hosts and preset == 'model':
+        if strict and self.mode == 'allowlist' and self.extra_hosts and preset == 'model':
             raise ValueError('Remove the additional destinations in Expert to limit access to required services.')
-        self.select('network').value = 'unrestricted' if self.unrestricted else 'allowlist'
+        self.select('network').value = self.mode
         groups = next((p['groups'] for p in simple_setup.presets() if p['id'] == preset), None)
         if groups is not None:
             for member in form.query('Checkbox.website-category-member'):

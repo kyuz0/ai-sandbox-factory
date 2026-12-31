@@ -42,12 +42,12 @@ def normalize_mode(config, state, changes):
     if 'network' not in changes:
         return changes
     mode = changes['network']
-    if not isinstance(mode, str) or mode not in dict((value, label) for label, value in settings_catalog.NETWORK_MODES):
-        raise ValueError(f'Unknown Network mode {mode!r}. Choose allowlist (Restricted) or unrestricted.')
+    if not isinstance(mode, str) or mode not in settings_catalog.NETWORK_VALUES:
+        raise ValueError(f'Unknown Network mode {mode!r}. Choose allowlist, public-web or unrestricted.')
     if mode == config.get('network', 'allowlist'):
         return {key:value for key,value in changes.items() if key != 'network'}
     text = changes.get('allowlist', '')
-    if mode == 'allowlist':
+    if mode != 'unrestricted':
         from .sandbox import parse_rules
         text = changes.get('allowlist', (Path(state) / 'allowlist.txt').read_text())
         present = set(parse_rules(text))
@@ -58,13 +58,13 @@ def normalize_mode(config, state, changes):
                 text += ('\n' if text and not text.endswith('\n') else '') + f'{host}:{port}'
     # Unrestricted mode has no active allowlist, including when a destination
     # form was edited earlier in the same draft.
-    result = {**changes, 'network': mode, 'allowlist': text if mode == 'allowlist' else ''}
+    result = {**changes, 'network': mode, 'allowlist': text if mode != 'unrestricted' else ''}
     return result
 
 
 def network_rules_only(config, changes):
     from .sandbox_options import options
-    if (config.get('network','allowlist') != 'allowlist' or not isinstance(changes,dict) or not changes
+    if (config.get('network','allowlist') == 'unrestricted' or not isinstance(changes,dict) or not changes
             or not set(changes) <= {'allowlist','options','curlie_list'}):
         return False
     before = options(config.get('options'))
@@ -105,7 +105,7 @@ def normalize(config, state, changes):
     if isinstance(result, dict) and result:
         from . import voice_input
         candidate = {**config, **result}
-        if candidate.get('network', 'allowlist') == 'allowlist' and (voice_input.ports(candidate) or voice_input.ports(config)):
+        if candidate.get('network', 'allowlist') != 'unrestricted' and (voice_input.ports(candidate) or voice_input.ports(config)):
             original = result.get('allowlist', (Path(state) / 'allowlist.txt').read_text())
             selected = voice_input.allowlist(candidate, original, config)
             if selected != original:

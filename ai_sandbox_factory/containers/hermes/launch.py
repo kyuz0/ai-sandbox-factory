@@ -40,6 +40,15 @@ def _metadata(row):
     return fields
 
 
+def model_catalog(preferences):
+    # Disabling catalog downloads alone leaves the built-in Nous picker row.
+    # Keep an explicit Hermes exclusion list (including an empty list) editable.
+    saved = preferences.get('model_catalog')
+    if isinstance(saved, dict) and isinstance(saved.get('excluded_providers'), list):
+        return {'enabled': False}
+    return {'enabled': False, 'excluded_providers': ['nous']}
+
+
 def local_providers(runtime, selected, providers, preferences):
     """Expose the current port catalogue, keeping separate endpoints even for identical model IDs."""
     saved = preferences.get('providers')
@@ -203,7 +212,7 @@ def main():
     config = {
         'model': local_default(selected, local, preferences),
         'stt': runtime['speech'],
-        'model_catalog': {'enabled': False},
+        'model_catalog': model_catalog(preferences),
         'tools': {'connectors': {'enabled': runtime.get('hosted_connectors') is True}},
         'plugins': {'enabled': list(dict.fromkeys([*plugins, 'factory']))},
         'auxiliary': voice_chat(selected, providers, preferences),

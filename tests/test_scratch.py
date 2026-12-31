@@ -260,6 +260,80 @@ class Host(unittest.TestCase):
         self.driver.boot.assert_called_once()
         self.driver.remove.assert_called_once()
 
+    def test_status_keeps_the_cause_when_recovery_is_required(self):
+        import subprocess
+        self.apply('create')
+        original = self.driver.inspect.return_value
+        self.driver.inspect.side_effect = [original, original, subprocess.SubprocessError('probe failed')]
+        self.driver.boot.side_effect = ValueError('Cannot start the VM.')
+        with self.assertRaisesRegex(ValueError, 'Cannot start the VM'):
+            self.apply('reset')
+        self.driver.inspect.side_effect = subprocess.SubprocessError('probe failed')
+        result = scratch.status(self.state)
+        self.assertEqual(result['state'], 'uncertain')
+        self.assertFalse(result['ready'])
+        for message in ('Cannot start the VM.', 'probe failed', 'Review recovery'):
+            self.assertIn(message, result['error'])
+
+    def test_interrupted_network_change_requires_recovery_before_replacing_gateway(self):
+        from ai_sandbox_factory import profile_replacement
+        self.apply('create')
+        self.driver.connect.side_effect = ValueError('Gateway unavailable.')
+        with self.assertRaisesRegex(ValueError, 'Gateway unavailable'):
+            self.apply('network', ports=[])
+        self.driver.inspect.return_value['connected'] = dict(internet=False, ports=[])
+        result = scratch.status(self.state)
+        self.assertEqual(result['state'], 'uncertain')
+        self.assertFalse(result['internet'])
+        self.assertIn('Gateway unavailable.', result['error'])
+        self.assertIn('Review recovery', result['error'])
+        self.assertNotIn('Stop and start', result['error'])
+        gateway = sandbox.names(self.config)[1]
+        with patch.object(sandbox, 'inspect', return_value={'State': {'Running': True}}), \
+                self.assertRaisesRegex(ValueError, 'Recover the interrupted scratch VM'):
+            with profile_replacement.prepared_services(
+                    self.config, self.config.copy(), self.state, replacement_names={gateway}):
+                self.fail('An interrupted VM cannot reconnect during replacement or rollback')
+        self.assertFalse((self.state / 'profile-preparation').exists())
+
+    def test_interrupted_web_enable_cannot_assume_the_vm_is_still_offline(self):
+        self.apply('create')
+        self.apply('network', internet=False)
+        self.driver.connect.side_effect = KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.apply('network', internet=True)
+        with self.assertRaisesRegex(ValueError, 'Recover the interrupted scratch VM'):
+            scratch.check_reconnect(self.config, self.state, web_only=True)
+
+    def test_gateway_change_reconnects_only_running_vms_with_web_access(self):
+        def changed():
+            scratch.reconnect(self.config, self.state, web_only=True)
+        changed()
+        self.driver.inspect.assert_not_called()
+        self.apply('create')
+        self.driver.connect.reset_mock()
+        changed()
+        self.driver.connect.assert_called_once()
+        self.assertEqual(self.driver.connect.call_args.args[-1], dict(internet=True, ports=[3000]))
+        self.driver.connect.reset_mock()
+        self.driver.inspect.return_value['state'] = 'stopped'
+        changed()
+        self.driver.connect.assert_not_called()
+        self.driver.inspect.return_value['state'] = 'running'
+        self.apply('network', internet=False)
+        self.driver.connect.reset_mock()
+        self.driver.inspect.reset_mock()
+        changed()
+        self.driver.inspect.assert_not_called()
+        self.driver.connect.assert_not_called()
+
+    def test_network_review_names_removed_services_without_listing_empty_grants(self):
+        self.apply('create')
+        review = scratch.plan(self.state, 'network', internet=False, ports=[])
+        self.assertIn('The VM will lose access to workspace:3000.', review['summary'])
+        self.apply('network', internet=False, ports=[])
+        self.assertEqual(rules.connectivity(scratch.status(self.state)), 'Internet off.')
+
     def test_network_subset_survives_deletion_and_refresh(self):
         self.apply('create')
         for params in ({'ports':[3001]}, {'internet':'off'}, {'ports':[19431]}):
@@ -340,6 +414,40 @@ class Host(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'different sandbox'):
             self.apply('delete')
         self.driver.remove.assert_not_called()
+
+    def test_public_web_restart_keeps_parent_grants_and_guest_boundaries(self):
+        self.enterContext(patch.object(host_platform, 'scratch_supported', return_value=True))
+        self.driver.host_addresses.return_value = ['1.1.1.1']
+        config = dict(self.config, network='public-web')
+        self.assertTrue(sandbox.needs_gateway(config))
+        (self.state / 'allowlist.txt').write_text('example.org:443\n10.0.0.8:443\n')
+        text = sandbox.local_policy_update(config, self.state)
+        self.assertIn('acl host_0 dstdomain -n example.org', text)
+        self.assertIn('http_access allow ip_1 port_1 !scratch', text)
+        self.assertIn(' 1.1.1.1', text)
+        self.assertNotIn('deny !sandbox_hosts', text)
+        guard = text.index('http_access deny scratch scratch_local')
+        self.assertLess(guard, text.index('http_access allow host_0 port_0'))
+        self.assertLess(guard, text.index('http_access allow web_https CONNECT web_resolved'))
+        (self.state / 'squid.conf').write_text(text)
+        self.assertIsNone(sandbox.local_policy_update(config, self.state))
+        self.assertIn('http_access deny scratch scratch_local',
+                      sandbox.squid_config([], public_web=True, guest_addresses=[]))
+
+    def test_activity_save_failure_keeps_the_vm_and_disk(self):
+        from ai_sandbox_factory import activity_archive
+        config = dict(self.config, workspace=str(self.root / 'work'))
+        for owner in (sandbox.sandbox_advisors, sandbox.sandbox_ssh, sandbox.inference, sandbox.repository_access):
+            self.enterContext(patch.object(owner, 'check_ownership'))
+        self.enterContext(patch.object(sandbox, 'inspect', return_value=None))
+        self.enterContext(patch.object(sandbox, 'run')).return_value.stdout = ''
+        self.apply('create')
+        save = self.enterContext(patch.object(activity_archive, 'save', side_effect=OSError('no space')))
+        with self.assertRaisesRegex(ValueError, 'Deletion did not start'):
+            sandbox._delete(config, self.state, preserve_activity=True)
+        save.assert_called_once_with(self.state)
+        self.driver.stop.assert_not_called()
+        self.assertTrue(scratch.present(self.state))
 
     def test_guest_shares_web_rules_but_not_private_or_service_routes(self):
         self.enterContext(patch.object(host_platform, 'scratch_supported', return_value=True))

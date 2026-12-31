@@ -172,7 +172,7 @@ the guest disk. An action runs without a new review only when the owner
 has allowed it for this sandbox.
 
 Use the latest revision for each subsequent change. A `scratch_network` request
-supplies `internet` (true for the sandbox gateway, false for offline) and the
+supplies `internet` (true for web access through the sandbox gateway, false to turn web access off) and the
 complete list of workspace TCP `ports`, within the owner's limits. A
 `scratch_size` request supplies `cpus`, `memory_gib` and `disk_gib` for a stopped
 VM and always requires approval. To change the limits, open **Scratch VM**

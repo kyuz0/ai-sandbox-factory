@@ -92,6 +92,26 @@ def _progress():
         os.close(saved)
 
 
+def _command(args, action, *options):
+    from .cli_recipes import Recipe, Step
+    step = Step(('scratch', action, args.name, *options))
+    return Recipe('', (step,), args.state_dir).render(width=10000).strip()
+
+
+def _show_status(args, result):
+    if args.json:
+        return emit(args, result)
+    if result['state'] == 'absent':
+        return emit(args, result['error'] or ('No scratch VM.' if result['policy']['enabled'] else 'Scratch VM is off.'))
+    print(args.name, result['state'], scratch.rules.dimensions(result['size']), sep='  ')
+    if result['error']:
+        print(result['error'])
+    else:
+        print(scratch.rules.connectivity(result))
+        if result['ready']:
+            print(_command(args, 'ssh'))
+
+
 def run(args):
     if args.action == 'doctor':
         from . import host_platform
@@ -120,21 +140,26 @@ def run(args):
     if args.action == 'ssh':
         return scratch.ssh(state)
     if args.action == 'status':
-        return emit(args, scratch.status(state))
+        return _show_status(args, scratch.status(state))
     path = state / 'scratch' / 'cli-review.json'
     if args.action == 'apply':
-        item = json.loads(path.read_text())
-        if item['id'] != args.review or item['expires'] < time.time():
-            raise ValueError('The scratch review expired or was replaced. Preview the operation again.')
-        reviewed = item['plan']
+        try:
+            item = json.loads(path.read_text())
+            if item['id'] != args.review or item['expires'] < time.time():
+                raise ValueError('The scratch review expired or was replaced. Preview the operation again.')
+            reviewed = item['plan']
+        except (FileNotFoundError, json.JSONDecodeError, KeyError, TypeError) as error:
+            raise ValueError('Cannot read the saved VM review. Preview the operation again.') from error
     else:
         reviewed = scratch.plan(state, args.action, **_params(args, state))
         if args.preview or args.action in ('delete', 'reset', 'resize', 'configure', 'recover'):
             token = secrets.token_hex(16)
             manager_store.private_directory(path.parent)
             manager_store.atomic_json(path, dict(id=token, plan=reviewed, expires=time.time() + 900))
-            return emit(args, dict(review=token, summary=reviewed['summary'],
-                                   next=f'ai-sandbox-factory scratch apply {args.name} --review {token}'))
+            command = _command(args, 'apply', '--review', token)
+            if args.json:
+                return emit(args, dict(review=token, summary=reviewed['summary'], next=command))
+            return emit(args, '\n'.join([*reviewed['summary'], '', 'To apply this change, run', command]))
     with _progress():
         result = scratch.apply(state, reviewed)
-    emit(args, result)
+    _show_status(args, result)

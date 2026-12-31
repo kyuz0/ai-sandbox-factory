@@ -22,6 +22,7 @@ import {
 } from "./forms";
 import { GPUChoices } from "./GPUChoices";
 import { ModelDiscovery } from "./ModelDiscovery";
+import { NetworkComparison, networkDescription } from "./NetworkComparison";
 import { ScratchFields } from "./ScratchFields";
 import { SettingRows } from "./SettingRows";
 import { SpeechModels } from "./SpeechModels";
@@ -170,6 +171,8 @@ function FieldInput({
 }) {
 	const id = useId();
 	const [browsing, setBrowsing] = useState(false);
+	if (field.key === "network")
+		field = { ...field, help: networkDescription(value) };
 	if (
 		field.visible_when &&
 		Object.entries(field.visible_when).some(
@@ -317,6 +320,7 @@ function FieldInput({
 					{field.help}
 				</p>
 			) : null}
+			{field.key === "network" && <NetworkComparison />}
 			{field.browse ? (
 				<button
 					type="button"
@@ -471,7 +475,10 @@ export function ControlFields({
 				values[field.key] === field.value
 			)
 				return false;
-			if (field.key === "website_groups" && values.network === "unrestricted")
+			if (
+				field.key === "website_groups" &&
+				(values.network === "unrestricted" || values.network === "public-web")
+			)
 				return false;
 			if (
 				control.id.startsWith("search-provider:") &&
@@ -971,7 +978,8 @@ export function ControlFields({
 		>
 			{showHeading &&
 			control.id !== "gpu-access" &&
-			control.id !== "scratch-vm" ? (
+			control.id !== "scratch-vm" &&
+			control.id !== "network" ? (
 				control.id.startsWith("hosted:") ||
 				control.id.startsWith("model-provider:") ? (
 					<h4>{control.label}</h4>

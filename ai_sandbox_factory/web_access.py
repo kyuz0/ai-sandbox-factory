@@ -84,9 +84,14 @@ def settings(value=None):
     return result
 
 
-HERMES_PROVIDERS = ('exa', 'tavily')
-HERMES_HELP = ('Automatic fallback tries Exa first, then Tavily if configured. Only sends queries to one provider. '
-               'Page reading shares requested URLs with the selected providers. Direct browsing follows network rules.')
+HERMES_PROVIDERS = ('exa', 'brave', 'tavily')
+HERMES_HELP = ('Automatic fallback tries Exa, Brave Search and Tavily in order, skipping unconfigured providers. '
+               'Choose “Only” to limit queries to one provider. Page reading sends URLs to Exa or Tavily. '
+               'Direct browsing follows network rules.')
+
+
+def hermes_page_reading(selected):
+    return selected['hermes_read_pages'] and bool({'exa', 'tavily'} & active(selected['web_access']).keys())
 
 
 def hermes_settings(value):
@@ -105,6 +110,13 @@ def hermes_routes(config):
     routes = {}
     for name, row in active(selected.get('web_access')).items():
         if name not in HERMES_PROVIDERS or not row['has_key']:
+            continue
+        if name == 'brave':
+            routes['search-brave'] = {
+                'origin': 'https://api.search.brave.com',
+                'auth': {'type': 'header', 'header': 'x-subscription-token'},
+                'operations': [{'method': 'POST', 'path': '/res/v1/web/search'}],
+            }
             continue
         paths = ['/search']
         if selected.get('hermes_read_pages'):

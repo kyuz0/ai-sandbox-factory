@@ -145,6 +145,7 @@ export interface Job {
 	updated?: number;
 	output?: string;
 	editor_ready?: boolean;
+	preserve_activity?: boolean;
 	completion?: string;
 	recording_error?: string;
 	dispatch_warning?: string;
@@ -177,6 +178,7 @@ export interface LibraryItem {
 	available: boolean;
 }
 export interface Inventory {
+	factory_updates?: { available: number; unknown: number; total: number };
 	library?: {
 		hours?: number;
 		items: LibraryItem[];
@@ -258,5 +260,6 @@ export interface RequestReview {
 	notes: string[];
 	information?: string[];
 	approve_label?: string;
+	runtime_effect?: string;
 	message?: string;
 }

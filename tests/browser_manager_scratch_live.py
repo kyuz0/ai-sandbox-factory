@@ -117,6 +117,9 @@ def check(cli, output):
 
                 def vm(label, expected):
                     menu('Scratch VM…')
+                    if label in ('Reset', 'Delete'):
+                        page.locator('summary').filter(has_text='Reset or delete VM').press('Enter')
+                        expect(page.get_by_text('Both actions permanently erase the VM disk.')).to_be_visible()
                     button(label + ' VM' + ('…' if label in ('Create', 'Delete', 'Reset') else '')).click()
                     expect(button(label + ' scratch VM')).to_be_enabled()
                     if label == 'Delete':
@@ -208,8 +211,8 @@ def check(cli, output):
                 vm('Create', 'running')
                 with active_ssh(cli, state, name, env) as session:
                     menu('Delete sandbox')
-                    warning = page.locator('#delete-summary > p > strong')
-                    expect(warning).to_contain_text('scratch VM and its disk')
+                    warning = page.locator('#delete-summary > p > strong').filter(has_text='scratch VM and its disk')
+                    expect(warning).to_be_visible()
                     expect(warning).to_contain_text('SSH sessions will close')
                     page.screenshot(path=str(output / 'delete-warning.png'))
                     button('Back').click()

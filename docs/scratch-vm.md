@@ -1,144 +1,159 @@
 # Scratch VM
 
-Use a scratch VM when a build needs root, its own Docker daemon, or a clean machine.
-Scratch VM is off by default. Ordinary installation, upgrades and sandbox creation
-need no VM tools. When off, Factory skips the VM’s SSH mounts and agent permissions.
-Each sandbox can have one VM. Nothing boots until you or the agent explicitly
-request it. Factory runs the VM on the host. The agent gets root **inside the guest**.
+Use a scratch VM to build or test software with root access and Docker Compose.
+Each sandbox can have one VM. It starts only when you or the agent request it.
 
 ## Set up the Linux host
 
-Run `ai-sandbox-factory scratch doctor` on the Factory host. It checks the
-registered provider without installing anything. Use `--json` for automation.
-An unsupported host has no matching provider. A provider marked `not_ready`
-lists the prerequisites to fix. Run the check again after making changes.
-A ready result covers host prerequisites. Factory checks available disk,
-memory and the running parent sandbox when you request the VM.
+Scratch requires native Linux (x86_64 or aarch64) with KVM. Other Factory
+features work without it. macOS, Windows and WSL have no Scratch driver yet.
 
-The bundled Microsandbox provider supports native Linux on x86_64 and aarch64.
-There is no bundled provider for macOS, Windows or WSL.
+1. Run `ai-sandbox-factory scratch doctor` on the computer running Factory.
+2. Follow the setup instructions it prints. If Microsandbox is missing, run
+   `pipx install microsandbox==0.8.7` and reopen Factory.
+3. Run the check again. Factory also checks free disk space and memory when you create the VM.
 
-Use native Linux with KVM, a working Factory engine, OpenSSH, `ip` and `taskset`.
-Your user needs read and write access to `/dev/kvm`. Install the optional
-`scratch` extra with Factory, or install the pinned
-[Microsandbox CLI](https://pypi.org/project/microsandbox/0.8.7/) separately on the host.
+The first build downloads an Alpine image and packages. Your host needs
+access to the registry and package mirrors.
 
-```sh
-pipx install microsandbox==0.8.7
-msb --version
-test -r /dev/kvm && test -w /dev/kvm
-```
+## Enable Scratch VM
 
-The first creation builds the Alpine Linux guest from the pinned Docker image.
-The host needs registry and package access for this step. The VM has Docker
-Engine, BuildKit, Compose and curl. Keep your normal host engine. The VM uses
-its own Docker socket. Use a fresh Factory sandbox or update the main agent sandbox
-to install the private SSH link and request helper.
+- **New sandbox** — Open **Access → Scratch VM**.
+- **Existing sandbox** — Open **Settings → Resources & environment → Scratch VM**.
+  Save active work first. Enabling or disabling Scratch replaces the main
+  container and interrupts running tasks.
+
+Turn on **Enable Scratch VM**, review the changes and save. Start the sandbox,
+then ask the agent to create a VM or choose **Create or manage VM…** in Settings.
+
+Factory asks before each action by default. In Simple setup you can allow
+the agent to create, start and stop the VM. For individual permissions, sizes
+and network limits, open **Expert → Resources & environment → Scratch VM**.
 
 ## Find a VM and open a shell
 
-Open **Scratch VMs** in the web or terminal manager. Filter by parent sandbox
-and choose **Manage** to check settings, start or stop a VM, or review changes.
-For a running VM, choose **SSH shell** in the terminal manager or **Copy SSH
-command** in the web manager and run it in a terminal on the Factory host.
-The command uses the running VM’s private SSH connection. The terminal
-does not need Microsandbox on its search path to open a shell.
+Open **Scratch VMs** and select the sandbox. Choose **Manage** to start a
+stopped VM. When it’s ready, choose the command for your terminal.
 
-```sh
-ai-sandbox-factory scratch list
-ai-sandbox-factory scratch ssh dev
-```
+| Where you are | What to do |
+| --- | --- |
+| Main sandbox | Run `ssh scratch`. |
+| Factory host | Run `ai-sandbox-factory scratch ssh dev`, replacing `dev` with the sandbox name. |
+| Web manager | Choose **Copy SSH command** and run it on the Factory host. |
+| Terminal manager | Choose **SSH shell**. |
+
+The VM has its own files. To copy a file from the main sandbox into the VM,
+run `scp -O main.py scratch:/work/`. Copy work you want to keep back to the
+sandbox. The VM does not inherit your project mounts or Git credentials.
 
 ## Preview a website
 
-In FrostPi, ask the agent to show the site and open the live viewer link.
-In Hermes Webapp, ask for a screenshot in the preview pane. Its browser
-tools can interact with the live app, but the pane runs on your computer
-and cannot reach the sandbox’s loopback address.
+In FrostPi, ask the agent to show the site and open the viewer link.
+In Hermes Webapp, ask for a screenshot. The preview pane runs on your
+device and can’t open an address local to the sandbox.
 
-To preview a site from the sandbox,
-run `/run/factory-scratch/preview 8080` in the **main sandbox terminal**.
-Use the HTTP port where the app listens inside the VM. Open the returned
-address in the sandbox browser. The preview stays on the sandbox’s loopback
-interface and has no time limit. Stopping, resetting or deleting the VM closes
-the preview. After a restart, run the command again and open the new address.
-No workspace port or internet grant is
-needed. For Compose, publish the web service to the VM’s loopback interface
-(for example `127.0.0.1:8080:80`) and keep the database internal.
+To open the site yourself, follow these steps.
 
-## Simple setup
+1. Run the app in the VM. For Docker Compose, publish its HTTP port inside
+   the VM, for example `127.0.0.1:8080:80`.
+2. Run `/run/factory-scratch/preview 8080` in the **main sandbox**. Substitute
+   the port the app uses inside the VM.
+3. Open the returned address in the **sandbox browser**.
 
-Expand **Access → Scratch VM** and turn on **Enable Scratch VM**.
-Leave **Allow create, start and stop without asking** off to review every
-request, or allow the agent to create, start and stop its VM without asking.
-Reset, delete, resizing and network changes still need approval with this preset.
-The web switch lets you restrict the guest further. Turning it on never adds a
-website to the sandbox. The VM starts only when requested.
-
-**Review** shows changed permissions. Switching to Simple preserves custom
-actions, ports and limits from Expert. **Use saved setup…** starts with fresh
-VM permissions and never reuses a disk.
-
-## Start with owner approval
-
-1. Open **Settings → Resources & environment → Scratch VM** and turn on **Enable Scratch VM**. Leave **Allow agent-managed lifecycle** off to review every request. You can also set the permissions during creation.
-2. Review and save. Adding or removing the SSH link replaces the main container and interrupts active tasks. Changing VM permissions alone keeps it running. Choose **Create or manage VM…** and review **Create VM**. The parent sandbox must be running.
-3. In a sandbox terminal, run `ssh scratch`. Use `/work` for builds. Transfer files explicitly, for example `scp -O main.py scratch:/work/`. Copy valuable outputs back before a reset.
-
-The VM has no mount of the project, host home or credentials. Microsandbox provides a private runtime mount for its own services. Use existing Git or SSH grants in the main sandbox. The guest does not inherit them.
+The preview works with Internet off. It has no time limit. After stopping,
+resetting or deleting the VM, the old address no longer works.
 
 ## Choose what the agent can do
 
-**Allow agent-managed lifecycle** initially selects Create, Start, Stop, Reset and Delete. Use **Choose actions** to require review for any of them. A background Factory process handles permitted requests while the sandbox runs. Unapproved actions stay in **Requests** for owner review. The [agent request format](settings-requests.md#scratch-vm-requests) uses a fresh revision for every change.
+In Expert settings, open **Choose actions**. Select **Allow** for actions
+the agent can perform without asking. **Allow all** includes reset and delete.
 
-| Action | Effect |
-|---|---|
-| Create | Start a new VM in an empty slot. |
-| Stop | Release compute and keep the disk. Stop the parent to stop both. |
-| Start | Boot the saved disk. Starting the parent leaves its VM stopped. |
-| Reset | Replace the guest with a fresh one. **Erases the old disk.** |
-| Delete | **Erase the guest and its disk.** Keep the sandbox and its permissions. |
+| Action | What happens |
+| --- | --- |
+| Create | Factory starts a new VM. |
+| Stop | The VM shuts down and keeps its disk. |
+| Start | The VM starts with its saved disk. |
+| Reset | **Erases the disk** and starts a fresh VM. |
+| Delete | **Erases the VM and its disk.** The sandbox stays. |
 
-Deleting the parent sandbox also deletes its VM. A copy or export excludes the VM, credentials and delegated permissions. Stopping, resetting or deleting the VM automatically closes its SSH sessions and site previews. Root access allows the agent to change or remove files inside the guest even if Reset and Delete require review.
+**Deleting the sandbox also erases its VM and disk.** Stopping the sandbox
+stops its VM. Start the VM separately when you need it again. Stop, reset
+and delete close open SSH sessions and previews automatically.
 
-**VM limits** apply to every creation. The suggested size is 2 vCPUs, 2 GiB RAM and 16 GiB disk, or 1 vCPU, 2 GiB RAM and 12 GiB disk on smaller hosts. Factory checks CPU, available memory and free disk space before starting. Leave room for both disks during reset and growth.
+The agent runs as root in the VM and can remove files there even if you
+require approval for reset and delete. Copying or exporting sandbox settings
+doesn’t copy the VM or its permissions.
 
-The agent can request a different size when the workload calls for it. Size changes always require owner review. Before creation, approval only saves the size. It allocates no disk. To resize an existing VM, stop it first and open **VM status and actions… → Resize VM**. An existing disk can grow but cannot shrink.
+### Change the size
+
+Open **VM limits** to set the initial size. To change it later, stop the VM
+and choose **Resize VM**. The disk can grow but cannot shrink. The agent can
+request a different size. You always review size changes.
 
 ## Network
 
-**Network** sets the maximum. Use **Connections** on a VM to temporarily narrow access. Changes stay in effect across Stop, Reset and Delete. If you delegate network changes, the agent can request restoration within those limits. Adding another destination to the sandbox still needs a separate grant.
+**Internet** controls which websites the VM can reach. The sandbox’s web
+rules apply. Select **Developer sites** for Docker Hub and npm. Turning
+Internet off leaves `ssh scratch` and site previews available.
 
-- **Internet** uses the same gateway and website list as the sandbox. Select **Developer sites** for Docker Hub and npm. HTTP uses port 80 and HTTPS uses CONNECT on port 443. Even with an unrestricted parent, the guest has no direct internet, DNS, LAN or host-network route. Select **Off** to close the web path.
-- **Workspace ports** lets the guest reach selected TCP services on the main sandbox, for example `http://workspace:3000`. Leave empty for SSH only. Web apps and databases running together inside the VM need no workspace ports. Each port grants access to whichever process listens there. A permitted application or an SSH user can relay data. For an offline task, restrict the parent and its services too.
-- Use proxy-aware clients. For Docker pulls, allow the registry, authentication and any blob hosts used by the registry. Package indexes can redirect to a separate mirror. Check [network settings](web-access.md#network-access) before adding a host.
+**Workspace ports** lets apps in the VM connect to services in the main
+sandbox. For example, enter `3000` to let the VM open `http://workspace:3000`.
+Leave this blank if the app and its database both run inside the VM.
+
+Use **Settings** to set the limits. Use **Connections** on a VM to restrict
+access further. Those choices persist across stops, resets and deletion.
+The agent can change connections within your limits only if you allow it.
+
+<details>
+<summary>How the VM reaches websites</summary>
+
+The VM uses the sandbox gateway for HTTP on port 80 and HTTPS on port 443,
+even if the sandbox has unrestricted networking. The VM has no direct route
+to the internet, local network or host. A service you share can relay traffic.
+For offline work, also check the sandbox’s own access.
+
+Use clients that support an HTTP proxy. A registry or package index may
+redirect to another server. Check [network settings](web-access.md#network-access)
+if a download fails.
+
+</details>
 
 ## CLI
 
-Use `--scratch-lifecycle none` at sandbox creation for a VM that requires approval
-for every action. Omit the Scratch flags to leave it off. For an existing sandbox,
-`scratch configure` enables the link after review. Use `--enabled off` to remove it
-after deleting the guest. Turning the link off never deletes an existing disk.
+Replace `dev` with your sandbox name. Run these commands on the Factory host.
 
 ```sh
+ai-sandbox-factory scratch list
 ai-sandbox-factory scratch status dev
-ai-sandbox-factory scratch configure dev --allow create,start,stop --service workspace:3000
-ai-sandbox-factory scratch apply dev --review REVIEW_ID
+ai-sandbox-factory scratch configure dev --allow create,start,stop
+```
+
+Check the proposed permissions and run the printed `scratch apply` command.
+With the sandbox running, create the VM and connect to it.
+
+```sh
 ai-sandbox-factory scratch create dev
-ai-sandbox-factory exec dev -- ssh scratch docker compose version
+ai-sandbox-factory scratch ssh dev
+```
+
+To disable web access, stop the VM and review a disk increase, run the
+following commands on the host.
+
+```sh
 ai-sandbox-factory scratch network dev --internet off
 ai-sandbox-factory scratch stop dev
 ai-sandbox-factory scratch resize dev --disk-gib 20
 ```
 
-Use the review ID printed by Configure, Resize, Reset, Recover or Delete. An edited policy or changed VM invalidates the review. Add `--preview` to review other actions first. For creation use `--scratch-lifecycle create,start,stop`, or supply `--scratch-vm` with a JSON policy. For example, `'{"allow":["start","stop"],"internet":false,"ports":[3000]}'` permits automatic Start and Stop and limits outgoing connections to the specified workspace service.
+Configure, resize, reset, recover and delete require a review. For other
+actions add `--preview` to review first. If the VM changes, review again.
 
-If Factory reports an interrupted operation, check `scratch status` first. Use `scratch recover` to reconcile the slot and close access. Recovery may discard unpublished staging data or finish retiring a disk from an approved reset. It does not repeat an interrupted delete. Review the resulting state before requesting another action.
+## If an operation fails
 
-## Host adapters
+Check `ai-sandbox-factory scratch status dev`. If Factory reports an
+interrupted operation, run `ai-sandbox-factory scratch recover dev` and
+review what it will do. Recovery may stop the VM, discard an unfinished
+VM or finish removing the old disk after an approved reset. It does not
+repeat an interrupted delete.
 
-`scratch.Driver` defines the host operations. Factory loads the registered provider for the host system and architecture on demand. Only Linux with Microsandbox ships today. macOS, Windows and WSL have no bundled provider.
-
-Register a trusted adapter in `host_platform.SCRATCH_PROVIDERS` with its system, architectures, driver, setup link and guest description. The driver reports CPU and memory capacity, free space on the VM storage volume and public host addresses to exclude from guest web access. It supplies both passive setup hints and an explicit readiness probe.
-
-The adapter owns the disk, boot, recovery and private connections. It must provide the sandbox's `ssh scratch` and preview commands, enforce the same network rules and close connections on stop or removal. The Microsandbox relay is specific to that driver. Reuse the shared lifecycle and interface tests and verify the actual hypervisor, storage, SSH, preview and network isolation on each supported host.
+For agent requests, see the [request format](settings-requests.md#scratch-vm-requests).

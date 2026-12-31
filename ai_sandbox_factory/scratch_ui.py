@@ -30,20 +30,20 @@ def delegation(policy):
         return 'Off'
     allowed = policy['allow']
     if not allowed:
-        return 'Ask each time'
+        return 'Ask except for network changes' if policy['auto_network'] else 'Ask each time'
     if set(allowed) == set(ACTIONS):
         return 'All five actions allowed'
     return 'Allow ' + ', '.join(action.capitalize() for action in allowed)
 
 
 def network(policy):
-    web = 'Through sandbox gateway' if policy['internet'] else 'Internet off'
-    return web + ' · ' + workspace_access(policy)
+    web = 'Internet follows sandbox rules' if policy['internet'] else 'Internet off'
+    return web + ' · ' + workspace_access(policy) if policy['ports'] else web
 
 
 def workspace_access(policy):
     ports = ', '.join(map(str, policy['ports']))
-    return 'Workspace ports ' + ports if ports else 'SSH only'
+    return 'The VM can connect to sandbox ports ' + ports
 
 
 class ActionChoice(Checkbox):
@@ -93,15 +93,16 @@ class ScratchEditor(ChoiceDialog[dict]):
                         yield Details([('Approved', network(self.approved))])
                     with Vertical(classes='setting'):
                         yield Label('Internet access')
-                        yield Select([('Through sandbox gateway', True), ('Off', False)],
+                        yield Select([('Use sandbox web rules', True), ('Off', False)],
                                      value=self.policy['internet'], allow_blank=False, id='internet')
-                    with Vertical(classes='setting'):
-                        yield Label('Workspace TCP ports · comma-separated')
-                        yield Input(', '.join(map(str, self.policy['ports'])), id='ports', placeholder='Leave empty for SSH only')
+                    if not self.approved or self.approved['ports']:
+                        with Vertical(classes='setting'):
+                            yield Label('Sandbox ports the VM can reach')
+                            yield Input(', '.join(map(str, self.policy['ports'])), id='ports', placeholder='e.g. 3000, 5432')
                     if self.editor == 'network':
                         with Vertical(classes='setting'):
-                            yield Label('Agent network requests')
-                            yield Select([('Ask first', False), ('Within approved limits', True)],
+                            yield Label('When the agent changes VM connections')
+                            yield Select([('Ask first', False), ('Allow within these limits', True)],
                                          value=self.policy['auto_network'], allow_blank=False, id='auto-network')
             yield Feedback('', id='scratch-error', markup=False)
             with Horizontal(classes='dialog-actions'):
@@ -155,7 +156,7 @@ class ScratchEditor(ChoiceDialog[dict]):
                     raise ValueError('The VM disk can grow but cannot shrink.')
             else:
                 focus = '#ports'
-                raw = self.query_one(focus, Input).value.strip()
+                raw = self.query_one(focus, Input).value.strip() if self.query(focus) else ''
                 entries = [item.strip() for item in raw.split(',')] if raw else []
                 if any(not item.isdecimal() or len(item) > 5 for item in entries):
                     raise ValueError('Enter TCP ports from 1024 to 65535 separated by commas.')
@@ -212,14 +213,12 @@ class ScratchFields(Vertical):
             if hint := host_platform.scratch_setup_hint():
                 yield Static(hint, classes='setting-help', markup=False)
             if self.provisioned:
-                yield Static('Delete the VM in VM status and actions before turning this off.', classes='setting-help')
+                yield Static('Delete the VM before turning off Scratch.', classes='setting-help')
             yield Checkbox('Enable Scratch VM', id='scratch-enabled', value=self.policy['enabled'],
                            disabled=self.provisioned)
             with Vertical(classes='setting scratch-delegation'):
-                yield Checkbox('Allow agent-managed lifecycle', value=bool(self.policy['allow']), id='scratch-allow')
-                yield Static('Allow selected actions without asking. Reset and delete erase VM files. '
-                             'The agent has root access in the VM.',
-                             classes='setting-help')
+                yield Checkbox('Let the agent act without asking', value=bool(self.policy['allow']), id='scratch-allow')
+                yield Static('Reset and delete erase the VM disk.', classes='setting-help')
             for key, label in EDITORS.items():
                 with Horizontal(classes='scratch-option'):
                     yield Button(label + '…', id='scratch-' + key, name=key,
@@ -246,7 +245,7 @@ class ScratchFields(Vertical):
     def manage_help(self):
         if self.policy != self.initial:
             return 'Save these changes before managing the VM.'
-        return 'Stop the VM in VM status and actions to resize it.' if self.provisioned else ''
+        return 'Stop the VM to resize it.' if self.provisioned else ''
 
     def description(self, key):
         if key == 'network':
@@ -382,9 +381,9 @@ class ScratchManager(ChoiceDialog):
         facts = [('VM', 'Not created' if state == 'absent' else state.capitalize()),
                  ('Size', dimensions(status['size'])), ('Connections', network(status)),
                  ('Agent requests', delegation(policy))]
-        if policy['allow'] or policy['auto_network']:
-            facts.append(('Request handler', 'Ready' if status['dispatcher'] else 'Unavailable'))
         yield Details(facts)
+        if state == 'running' and (policy['allow'] or policy['auto_network']) and not status['dispatcher']:
+            yield Feedback('Automatic approvals are unavailable. Check Requests.', markup=False)
         if status.get('error'):
             yield Feedback(status['error'], markup=False)
         if status['ready']:
@@ -396,7 +395,7 @@ class ScratchManager(ChoiceDialog):
             with_actions = [Button(action.capitalize() + ' VM…', name=action, id='scratch-' + action)]
             if state == 'stopped':
                 with_actions.append(Button('Resize VM…', id='scratch-resize'))
-            if state != 'uncertain':
+            if state != 'uncertain' and (policy['internet'] or policy['ports']):
                 with_actions.append(Button('Connections…', id='scratch-connections'))
             yield Horizontal(*with_actions, classes='scratch-controls')
         if state in ('running', 'stopped'):
@@ -488,13 +487,16 @@ class ScratchInventory(ChoiceDialog[str]):
         table.clear()
         text = self.query_one(Input).value.casefold()
         for row in self.rows:
-            if text not in row['name']:
+            if text not in row['name'].casefold():
                 continue
             size = row.get('size', {})
             table.add_row(row['name'], row['state'].capitalize(), str(size.get('cpus', '–')),
                           *(f'{size[k]}G' if k in size else '–' for k in ('memory_gib', 'disk_gib')),
                           '–' if 'internet' not in row else 'On' if row['internet'] else 'Off', key=row['name'])
-        self.query_one('#vm-count', Static).update(f'{table.row_count} of {len(self.rows)} VMs')
+        message = ('No matching VMs.' if self.rows else 'No VMs yet. Open Settings → Resources & environment → Scratch VM.')
+        if table.row_count:
+            message = f'{table.row_count} of {len(self.rows)} VMs' if text else f'{len(self.rows)} VM' + ('s' if len(self.rows) != 1 else '')
+        self.query_one('#vm-count', Static).update(message)
         self.query_one('#vm-manage').disabled = not table.row_count
 
     def action_cancel(self):

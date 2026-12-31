@@ -67,8 +67,7 @@ class Field:
 
 IMAGE_GROUP = {'id': 'image-generation', 'label': image_generation.LABEL,
                'state_field': 'image_generation', 'collapsed': True}
-NETWORK = Field('network', settings_catalog.NETWORK_MODE_LABEL, 'select', choices=settings_catalog.NETWORK_MODES,
-                help='Restricted uses the sandbox’s allowed destinations. Unrestricted allows ordinary outbound connections.')
+NETWORK = Field('network', settings_catalog.NETWORK_MODE_LABEL, 'select', choices=settings_catalog.NETWORK_MODES)
 PI_APPROVALS = (
     Field('approval', settings_catalog.CONTROL_LABELS['approval'], 'select', True, tuple((row[0], key) for key,row in APPROVAL_MODES.items()),
           ' '.join(f'{row[0]}: {row[1]}' for row in APPROVAL_MODES.values())),
@@ -99,7 +98,7 @@ SCRATCH_VM = Field('scratch_vm', 'Scratch VM', 'scratch_vm')
 def groups(config):
     selected = primary_workspace.agent(config)
     result = {'network': ('Network mode', (NETWORK,))}
-    if config.get('network', 'allowlist') == 'allowlist':
+    if config.get('network', 'allowlist') != 'unrestricted':
         from . import network_groups
         categories = network_groups.category_sections()
         result['destinations'] = ('Allowed destinations', (

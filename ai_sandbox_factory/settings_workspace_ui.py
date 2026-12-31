@@ -10,7 +10,7 @@ from textual.screen import Screen
 from textual.widgets import Button, Footer, Header, Input, Label, OptionList, Select, Static, TextArea
 from rich.text import Text
 
-from . import voice_output
+from . import network_ui, settings_catalog, voice_output
 from .voice_input_ui import OutputDiscovery
 from .image_generation_ui import ImageDiscovery
 from .scratch_ui import ScratchFields
@@ -370,6 +370,8 @@ class SettingsWorkspace(Screen):
             if group.get('state_field'):
                 self.query_one('#settings-group-' + group['id'], WrappingCollapsible).title = (
                     group['label'] + ' · ' + ('On' if values[group['state_field']] else 'Off'))
+        if self.current == 'network':
+            self.query_one('#mode-description', Static).update(settings_catalog.NETWORK_HELP[values['network']])
         for field in self.fields:
             field.conditional(values)
         if 'image_generation' in values:
@@ -434,7 +436,7 @@ class SettingsWorkspace(Screen):
         self.current, self.fields = identifier, []
         row = next(row for row, _ in self.rows() if row['id'] == identifier)
         values = self.model.values(identifier)
-        children = [Label(row['label'], markup=False, classes='section-heading')]
+        children = [] if identifier == 'network' else [Label(row['label'], markup=False, classes='section-heading')]
         if row.get('facts'):
             children.append(Details([(fact['label'], str(fact['value'])) for fact in row['facts']]))
         containers = {}
@@ -447,7 +449,15 @@ class SettingsWorkspace(Screen):
             group_view = WrappingCollapsible(title=title, collapsed=group.get('collapsed', False) and not edited,
                                             id='settings-group-' + group['id'])
             containers[group['id']] = group_view
-        for descriptor in row.get('fields', []):
+        descriptors = row.get('fields', [])
+        if identifier == 'destinations' and 'network' in self.model.base:
+            mode = self.model.values('network')['network']
+            if mode == 'public-web':
+                descriptors = [field for field in descriptors if field['key'] != 'website_groups']
+            elif mode == 'unrestricted':
+                descriptors = []
+                children.append(Static('Choose a gateway mode in Network mode to edit allowed destinations.'))
+        for descriptor in descriptors:
             field = Field(descriptor, values.get(descriptor['key'], descriptor['value']))
             self.fields.append(field)
             group = containers.get(descriptor.get('group'))
@@ -457,6 +467,8 @@ class SettingsWorkspace(Screen):
                 group.compose_add_child(field)
                 if group not in children:
                     children.append(group)
+        if identifier == 'network':
+            children.extend([Static(id='mode-description', classes='setting-help'), network_ui.comparison()])
         if 'image-generation' in containers:
             def image_values():
                 return {field.descriptor['key']:field.value() for field in self.fields

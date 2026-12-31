@@ -149,6 +149,10 @@ pick a workspace and review the setup. In the browser editor, open **Settings �
 Click **Open** beside a sandbox’s name to start working. To use a different
 client, choose **Actions… → Open with…** and pick one, such as Pi CLI. [Using a sandbox](docs/usage.md)
 
+Open **Activity** to filter sandbox starts, stops, rebuilds, container updates,
+gateway connections and permission requests. The history stays with the sandbox
+through rebuilds. [Activity and saved copies](docs/cli.md#activity)
+
 Add Debian packages to a running sandbox with **Actions… → Install system packages…**.
 [Installing system packages](docs/usage.md#install-system-packages)
 
@@ -176,6 +180,9 @@ agent. [Copy a chat between agents](docs/usage.md#continue-a-chat-with-another-a
 
 *FrostPi updates a hiking route planner and runs its tests in the sandbox.*
 
+Check **Release notes** on the Sandboxes page, press **F1** on the terminal
+dashboard, or run `ai-sandbox-factory self-update --notes`. Read the
+[upgrade guide](docs/usage.md#update-factory-and-sandboxes) before upgrading.
 Upgrade Factory with **Upgrade now** or `pipx upgrade ai-sandbox-factory`.
 For Pi, use **Actions… → Update sources and recreate…** to rebuild using the
 installed profile (or its saved profile if no longer installed) and current

@@ -166,7 +166,7 @@ def apply_sections(draft, profile, sections, entered, *, require_private=True):
             from . import gpu_access
             draft['gpus'] = gpu_access.validate({**draft, 'gpus': values.get('gpus', draft.get('gpus', []))})
         elif section == 'destinations':
-            if 'allowlist' in values and draft['network'] == 'allowlist':
+            if 'allowlist' in values and draft['network'] != 'unrestricted':
                 sandbox.parse_rules(values['allowlist'])
                 draft['allowlist'] = values['allowlist']
             if 'website_groups' in values:

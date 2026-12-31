@@ -223,8 +223,11 @@ def access_guidance(network, *, request_capabilities=(), update_notice=True):
     lines.append('For a web service on the user’s computer, suggest host.docker.internal:PORT '
                  'with the service’s actual port. localhost refers to the sandbox. '
                  'Do not assume a gateway IP is the host or replace an explicit IP without confirming the target.')
-    if network == 'allowlist':
-        lines.append('Network is Restricted. Workspace requests use the inherited proxy and configured allowlist. '
+    if network != 'unrestricted':
+        lines.append(('Network allows public websites via the inherited proxy (HTTP 80 and HTTPS 443). '
+                      'Direct internet connections are blocked. Other destinations need explicit grants. '
+                      if network == 'public-web' else
+                      'Network is Restricted. Workspace requests use the inherited proxy and configured allowlist. ')
                      + ('If a destination needed for the task is blocked, request its exact hostname or IP address and port with sandbox_request.'
                         if request_contract.DESTINATIONS in request_capabilities else
                         f'If access is denied, ask the user to allow the specific hostname or IP address and port under {NETWORK_PATH}.'))
@@ -353,7 +356,7 @@ def guidance(selected, subagents=False, *, network='allowlist', request_capabili
     else:
         lines.append(f'Scheduled prompts are off in Settings → {features}.')
     lines.append(f'Conversation recall is set to {selected["compaction_recall"].capitalize()} under Settings → {features}.')
-    search_guidance = web_access.guidance(selected['web_access'], network == 'allowlist',
+    search_guidance = web_access.guidance(selected['web_access'], network != 'unrestricted',
                                           request_capabilities=request_capabilities)
     if not search_guidance:
         if request_contract.SEARCH in request_capabilities:

@@ -15,6 +15,19 @@ const close = server => {server.closeAllConnections();return new Promise(resolve
 const secret = 'fixture-secret-that-must-stay-private';
 const operation = {method:'POST',path:'/v1/chat/completions'};
 
+test('Brave credentials are limited to the fixed search endpoint', () => {
+  const search = {method:'POST', path:'/res/v1/web/search'};
+  const route = {origin:'https://api.search.brave.com', auth:{type:'header',header:'x-subscription-token'},
+    operations:[search]};
+  const compile = changes => compileRoutes({'search-brave':{...route,...changes}});
+  assert(compile({}).has('search-brave'));
+  for (const change of [{origin:'https://example.test'}, {operations:[operation]}, {operations:[search, operation]},
+    {operations:[{...search, method:'GET'}]}, {operations:[{...search, upstreamPath:'/other'}]}]) {
+    assert.throws(() => compile(change), /Invalid authentication header/);
+  }
+  assert.throws(() => compileRoutes({unrelated:route}), /Invalid authentication header/);
+});
+
 test('transcription uses the existing credential boundary and preserves multipart audio', async t => {
   let received;
   const upstream=http.createServer((req,res)=>{

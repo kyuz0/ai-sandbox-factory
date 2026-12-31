@@ -5,7 +5,7 @@ import fs from 'node:fs';
 
 const [providers, action] = process.argv.slice(1);
 const names = JSON.parse(providers);
-const origins = {exa: 'https://api.exa.ai', tavily: 'https://api.tavily.com'};
+const origins = {exa: 'https://api.exa.ai', brave: 'https://api.search.brave.com', tavily: 'https://api.tavily.com'};
 const file = '/private/credentials.json';
 function check(ok) {
     if (!ok) throw Error('Review the selected Hermes search providers and keys.');
@@ -18,14 +18,14 @@ function handle(input) {
     for (const [name, key] of Object.entries(updates)) {
         check(names.includes(name) && typeof key === 'string' && key.length <= 16384 && !/[\x00-\x1f\x7f]/.test(key));
     }
-    // Stage both edits before publishing a batch. Factory holds the companion's credential lock.
+    // Stage all edits before publishing a batch. Factory holds the companion's credential lock.
     if (Object.keys(updates).length) {
         const stage = file + '.' + process.pid + '.search';
         try {
             if (fs.existsSync(file)) fs.copyFileSync(file, stage, fs.constants.COPYFILE_EXCL);
             for (const [name, key] of Object.entries(updates)) {
                 updateCredentials(stage, {id: 'search-' + name, origin: origins[name], remove: !key.trim(),
-                    auth: name === 'exa' ? 'header' : 'bearer', credentials: {key: key.trim()}});
+                    auth: name === 'tavily' ? 'bearer' : 'header', credentials: {key: key.trim()}});
             }
             fs.renameSync(stage, file);
         } finally { fs.rmSync(stage, {force: true}); }

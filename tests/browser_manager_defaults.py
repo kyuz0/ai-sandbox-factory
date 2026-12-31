@@ -17,7 +17,7 @@ from playwright.sync_api import expect, sync_playwright
 from ai_sandbox_factory import manager, operations, registry
 from ai_sandbox_factory.manager_store import Store
 from ai_sandbox_factory.sandbox_options import write_json
-from manager_geometry import assert_action_groups, assert_action_error_revealed, assert_page_width, expand_creation_sections, stub_application_update
+from manager_geometry import assert_network_comparison, assert_action_groups, assert_action_error_revealed, assert_page_width, expand_creation_sections, stub_application_update
 
 
 def check(output):
@@ -147,6 +147,10 @@ def check(output):
                 categories = page.get_by_label('Search Website categories', exact=True)
                 mode.select_option('allowlist')
                 expect(categories).to_be_visible()
+                mode.select_option('public-web')
+                expect(categories).not_to_be_visible()
+                assert_network_comparison(page)
+                expect(mode).to_have_value('public-web')
                 mode.select_option('unrestricted')
                 expect(categories).not_to_be_visible()
                 mode.select_option(initial_mode)

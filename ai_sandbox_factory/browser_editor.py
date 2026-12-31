@@ -188,6 +188,38 @@ def frame_ancestors(lines, origins):
     return result + [''] * (len(lines) - len([line for line in lines if line]))
 
 
+async def close_connector(process, *, grace=10):
+    """Reap this disconnected tab's exec helper within the editor shutdown window."""
+    async def discard():
+        # A partial response can fill stdout and prevent podman exec from
+        # exiting, leaving its monitor holding the workspace open during Stop.
+        try:
+            while await process.stdout.read(65536):
+                pass
+        except OSError:
+            pass
+
+    process.stdin.close()
+    draining = asyncio.create_task(discard())
+    try:
+        if process.returncode is None:
+            try:
+                process.terminate()
+            except ProcessLookupError:
+                pass
+        try:
+            await asyncio.wait_for(process.wait(), grace)
+        except asyncio.TimeoutError:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+            await process.wait()
+    finally:
+        draining.cancel()
+        await asyncio.gather(draining, return_exceptions=True)
+
+
 class Relay:
     """A byte relay to one fixed container socket; authentication belongs to code-server."""
     keep_alive = True
@@ -375,13 +407,7 @@ class Relay:
                         child.cancel()
                     await asyncio.gather(*pumps, return_exceptions=True)
                     if process is not None:
-                        process.stdin.close()
-                        if process.returncode is None:
-                            try:
-                                process.terminate()
-                            except ProcessLookupError:
-                                pass
-                        await process.wait()
+                        await close_connector(process)
                 finally:
                     writer.close()
                     self.tasks.discard(task)

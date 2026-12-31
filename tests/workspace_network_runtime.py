@@ -12,7 +12,7 @@ from uuid import uuid4
 from ai_sandbox_factory import operation_locks, primary_agents, sandbox
 
 
-def literal_routes(root, proxy_image):
+def literal_routes(root, proxy_image, *, public_web=False):
     """Keep HTTP and CONNECT grants exact even when a name resolves to the same IP."""
     network = 'factory-ip-check-' + uuid4().hex[:12]
 
@@ -47,7 +47,7 @@ else:
         ipv4, ipv6 = addresses['IPAddress'], addresses['GlobalIPv6Address']
         policy = root / 'ip.conf'
         rules = sandbox.parse_rules(f'{ipv4}:4280\n[{ipv6}]:4280\napproved.example:4280')
-        policy.write_text(sandbox.squid_config(rules))
+        policy.write_text(sandbox.squid_config(rules, public_web=public_web))
         gateway = start('--security-opt=label=disable', '--tmpfs', '/run/egress:rw',
                         '--add-host', 'approved.example:' + ipv4, '--add-host', 'other.example:' + ipv4,
                         '-v', f'{policy}:/etc/squid/sandbox.conf:ro', proxy_image)
@@ -61,7 +61,7 @@ for _ in range(100):
         time.sleep(.1)
 for method in ('GET', 'CONNECT'):
     for host in (*sys.argv[1:], 'approved.example', 'other.example'):
-        for port in (4280, 4281):
+        for port in (80, 443, 4280, 4281):
             target = f'{host}:{port}'
             url = target if method == 'CONNECT' else f'http://{target}/'
             with socket.create_connection(('127.0.0.1', 3128), 5) as stream:
@@ -144,9 +144,22 @@ def exercise(root, mode, image, proxy_image):
             assert sentinel not in env.values(), 'The workspace inherited the test host proxy'
             assert env['NO_PROXY'] == env['no_proxy'] == 'localhost,127.0.0.1,::1', mode
             mounted = json.loads(inside('cat', '/opt/pi-security/config/sandbox-state.json').stdout)
-            assert mounted['network'] == mode, mounted['network']
+            assert mounted['network'] == ('allowlist' if mode == 'public-web' else mode), mounted['network']
+            if mode == 'public-web':
+                assert mounted['values']['Network'] == 'All public websites'
+                assert 'through the gateway' in mounted['securityGuidance'] or 'inherited proxy' in mounted['securityGuidance']
             assert request('https://example.com/').stdout == '200'
-            if mode == 'allowlist':
+            if mode == 'public-web':
+                assert sandbox.inspect(config, gateway) and env['HTTP_PROXY'] == 'http://127.0.0.1:3128'
+                assert request('http://example.com/').stdout == '200'
+                assert request('https://example.com/', '--noproxy', '*', check=False).returncode
+                for target in ('127.0.0.1', '10.0.0.1', '169.254.169.254', '100.64.0.1', '[::1]',
+                               '[::ffff:127.0.0.1]', '[::ffff:169.254.169.254]', '[fc00::1]', '[fe80::1]',
+                               'example.com:80', 'example.com:8443'):
+                    denied = request('https://' + target + '/', '--noproxy', '', check=False)
+                    assert denied.returncode and '403' in denied.stderr, (target, denied)
+                assert request('http://example.com:443/', check=False).stdout == '403'
+            elif mode == 'allowlist':
                 assert sandbox.inspect(config, gateway) and env['HTTP_PROXY'] == 'http://127.0.0.1:3128'
                 denied = request('https://www.iana.org/', check=False)
                 assert denied.returncode and '403' in denied.stderr, denied
@@ -198,7 +211,7 @@ for family, address, host in [(socket.AF_INET, '127.0.0.1', 'localhost'), (socke
                             'exec python3 -c "$1"', 'shell', print_proxies).stdout
             child = json.loads(output)
             for key in proxy_keys[:4]:
-                assert child.get(key) == ('http://127.0.0.1:3128' if mode == 'allowlist' else None), key
+                assert child.get(key) == ('http://127.0.0.1:3128' if mode != 'unrestricted' else None), key
             assert child['no_proxy'] == env['no_proxy'] and child['NO_PROXY'] == env['NO_PROXY']
             print(f'PASS {mode}: workspace HTTP, proxy environment, shell transport and mounted revision', flush=True)
         except Exception:
@@ -225,5 +238,6 @@ if __name__ == '__main__':
                 provider_route(Path(directory), agent, url, args.image, args.proxy_image)
         else:
             literal_routes(Path(directory), args.proxy_image)
-            for mode in ('allowlist', 'unrestricted'):
+            literal_routes(Path(directory), args.proxy_image, public_web=True)
+            for mode in ('allowlist', 'public-web', 'unrestricted'):
                 exercise(Path(directory), mode, args.image, args.proxy_image)

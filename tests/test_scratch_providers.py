@@ -42,7 +42,46 @@ class Providers(unittest.TestCase):
             self.assertEqual(scratch.mounts(config, self.state), [])
             scratch.started(config, self.state)
             self.assertFalse(list(self.state.iterdir()))
-        self.assertIn('scratch doctor', simple_setup.scratch_choices()['hint'])
+        hint = simple_setup.scratch_choices()['hint']
+        if host.scratch_supported():
+            self.assertIn('scratch doctor', hint)
+        else:
+            self.assertIn('Linux host with KVM', hint)
+            self.assertNotIn('scratch doctor', hint)
+
+    def test_cli_shows_action_and_preserves_json_and_state_directory(self):
+        import shlex
+        args = SimpleNamespace(action='status', name='demo', state_dir=str(self.state / 'state root'), json=False)
+        status = dict(state='running', ready=True, error='', internet=False, ports=[], revision='internal',
+                      size=dict(cpus=2, memory_gib=2, disk_gib=16))
+        with patch.object(scratch, 'status', return_value=status):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                cli_scratch.run(args)
+            text = output.getvalue()
+            self.assertNotIn('internal', text)
+            self.assertIn('Internet off.', text)
+            self.assertEqual(shlex.split(text.splitlines()[-1])[-5:],
+                             ['--state-dir', args.state_dir, 'scratch', 'ssh', 'demo'])
+            args.json = True
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                cli_scratch.run(args)
+            self.assertEqual(json.loads(output.getvalue()), status)
+
+    def test_missing_review_and_failed_first_boot_give_actionable_errors(self):
+        args = SimpleNamespace(action='apply', name='demo', state_dir=str(self.state), json=False, review='unused')
+        with self.assertRaisesRegex(ValueError, 'Preview the operation again'):
+            cli_scratch.run(args)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            cli_scratch._show_status(args, dict(state='absent', error='Disk full.'))
+        self.assertEqual(output.getvalue().strip(), 'Disk full.')
+
+    def test_missing_capacity_is_not_reported_as_too_little_memory(self):
+        with patch.object(host, 'linux_scratch_capacity', return_value=(2, 0, 0)):
+            self.assertIn('Cannot read host CPU or memory', ' '.join(self.doctor()['issues']))
+            with self.assertRaisesRegex(ValueError, 'Cannot determine host CPU or memory'):
+                scratch.rules.admit(self.state, scratch.rules.defaults())
 
     def test_cli_separates_progress_from_json_including_engine_output(self):
         code = """

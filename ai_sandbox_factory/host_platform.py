@@ -111,7 +111,7 @@ def scratch_doctor(*, probe=True):
                   docs=provider.docs if provider else SCRATCH_DOCS, ready=False)
     if provider is None:
         return dict(result, status='unsupported', issues=[
-            f'No Scratch VM provider for {system} ({arch}). Leave Scratch VM off or use a supported host.'])
+            f'No Scratch VM provider for {system} ({arch}). Use a Linux host with KVM.'])
     try:
         issues = provider.load().doctor(probe=probe)
     except Exception as exc:
@@ -123,6 +123,8 @@ def scratch_doctor(*, probe=True):
 
 def scratch_setup_hint():
     report = scratch_doctor(probe=False)
+    if report['status'] == 'unsupported':
+        return ' '.join(report['issues'])
     return ' '.join(report['issues'] + ['Run ai-sandbox-factory scratch doctor for setup.']) if report['issues'] else ''
 
 
@@ -138,6 +140,8 @@ def scratch_driver():
 
 def require_scratch():
     report = scratch_doctor()
+    if report['status'] == 'unsupported':
+        raise ValueError(' '.join(report['issues']))
     if not report['ready']:
         raise ValueError(' '.join([*report['issues'], 'Run ai-sandbox-factory scratch doctor.', report['docs']]))
 

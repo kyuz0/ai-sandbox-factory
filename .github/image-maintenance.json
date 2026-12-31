@@ -1,24 +1,16 @@
 {
-  "checked_at": "2026-12-28T12:22:17.088936+00:00",
-  "candidate_run": "52291885371",
+  "checked_at": "2026-12-31T09:11:20.079961+00:00",
+  "candidate_run": "52935538305",
   "components": {
-    "bases": {
-      "current": "declared base tags",
-      "available": [
-        "docker.io/nousresearch/hermes-agent: sha256:9f8dd7b15c93167a77a9fc0b72eca822d1ff35c322f5cdd0381c3bb18ca3d312"
-      ],
-      "changed": true,
-      "status": "updated"
-    },
     "security": {
-      "current": "dec56f89966842424dccde1a41b89abcb37b2121",
-      "available": "63a3e3c78d6c5a8f5a6ba8aadf512b2e6d6dd1d0",
+      "current": "7e9a526da0a8a3314fc815340b62864eef31b78b",
+      "available": "6d664470f61e710d48c3fd7ea8348f15df1d2026",
       "changed": true,
       "checked_dependencies": {
         "@anthropic-ai/sandbox-runtime": "0.0.84",
         "@earendil-works/pi-ai": "1.12.0",
         "@earendil-works/pi-coding-agent": "1.12.0",
-        "@gotgenes/pi-permission-system": "58.1.1",
+        "@gotgenes/pi-permission-system": "58.1.3",
         "@earendil-works/pi-tui": "1.12.0",
         "jiti": "2.7.0",
         "pi-goal": "0.1.7",
@@ -39,15 +31,9 @@
         }
       },
       "status": "updated"
-    },
-    "hermes-italian": {
-      "current": "051b131cedc64a146daf76dd29a86ebc00d90022",
-      "available": "da6da14336532db46ec5bf3bb949678080481539",
-      "changed": true,
-      "status": "updated"
     }
   },
-  "base_commit": "35b8585f91280d7d360a4cb972211bbf51feb374",
+  "base_commit": "13d16a0e5e5d567975d190bc6c22fe54fd13a337",
   "review_head": "",
-  "image_index_sha256": "4c0cbdbae3c60d219227f901e73578e785cba40e0b22d51e4b9b834e334b28de"
+  "image_index_sha256": "f80314ac1d50af755eb452b3f9d3ab7917233fd65e29cc3db344e6958d0cf871"
 }

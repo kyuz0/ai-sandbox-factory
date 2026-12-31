@@ -37,8 +37,23 @@ checked. Clear it to give an agent access to developer sites alone.
 
 Inspect the included categories to search the current local lists. A leading dot
 includes subdomains. Lists can refresh at creation. Allowed sites can receive
-uploads. **Allow unrestricted access…** also permits
-connections to reachable local services. This requires a separate confirmation.
+uploads. Open **Compare network modes** under Website access or Network mode.
+
+- **Restricted** uses the lists you select and any additional allowed destinations.
+- **All public websites** allows public HTTP on port 80 and HTTPS on port 443
+  through the gateway. Private services and other ports still require explicit
+  destinations. Sites can receive uploads. Category choices are inactive until
+  you switch back to Restricted.
+- **Unrestricted** also permits direct connections to reachable local services.
+  Simple setup asks for confirmation before removing the restrictions.
+
+The two gateway modes block direct internet connections, including SSH,
+database clients and UDP. Apps that ignore the proxy cannot reach the internet.
+Activity records destinations through the main gateway. HTTPS contents are private,
+and a tunnel may carry other protocols. Direct traffic in Unrestricted mode is
+invisible to Activity. Container isolation, managed credentials and configured
+command approvals still apply in all three modes.
+
 Hosted model services can receive prompts and relevant file content even with
 website access set to model connections only.
 
@@ -139,6 +154,11 @@ or Settings, for example `8000,8080`. Choose the default in Factory. In the Herm
 provider you already named for the same endpoint keeps its name. Reopen Hermes
 after refreshing the local model list.
 
+Factory hides Nous Portal models in Hermes by default. To show them, set
+`model_catalog.excluded_providers` to an empty list in your Hermes
+`config.yaml`, or leave out `nous` if you already exclude other providers.
+Reopen Hermes to apply the change.
+
 On supported rootless Podman hosts, **Open** launches the Hermes Webapp on this
 computer. Use **Editor → Hermes CLI** for a terminal session. Both use the
 sandbox’s private Hermes home. See [Voice input and output](voice-input.md) for dictation and **Read aloud**.
@@ -160,13 +180,18 @@ you intend to share. Read-only mounts prevent writes but still allow reads.
 Review requests for additional folders and network access in Factory.
 
 Under **Network and Web Search**, enable **Web Search**. Exa works without a
-key or with your own API key. Use **Add provider** to add Tavily with a key.
-**Automatic fallback** tries Exa first and sends the query to Tavily if Exa
-fails or returns no results. **Only Exa** and **Only Tavily** keep queries
-with one service. Enable **Read pages with the search provider** to send
-page URLs for extraction. Fallback sends only the URLs still missing.
+key or with your own API key. To use Brave as a backup, keep Exa, choose
+**Add provider → Brave Search**, enter your Brave API key and select
+**Automatic fallback**. Hermes tries Exa, Brave Search and Tavily in that
+order, skipping unconfigured providers. A failed or empty search tries the
+next provider. Each new query starts with the first provider again.
 
-Factory defaults to 10 Hermes web searches per user turn. Each search
+Choose **Only Exa**, **Only Brave Search** or **Only Tavily** to keep queries
+with one service. **Read pages with the search provider** sends page URLs
+to Exa or Tavily for extraction. Fallback sends only the URLs still missing.
+Brave Search supplies search results only.
+
+Hermes allows up to 10 web searches per user turn by default. Each search
 in a batch counts separately. At the limit Hermes gets a chance to answer from
 its results and ask whether to continue. Reply to start a fresh turn. An explicit
 Hermes `tool_loop_guardrails.loop_caps.max_web_searches` setting takes precedence.
@@ -478,6 +503,66 @@ prompt for a pending model choice before starting the client. In the picker,
 
 ## Update Factory and sandboxes
 
+### Before upgrading Factory
+
+- On the web, open **Release notes** and choose **What’s new**.
+- On the terminal dashboard, choose **Notes**.
+- On the command line, run `ai-sandbox-factory self-update --notes`.
+
+**All releases**
+includes versions you skipped. **Compare versions** opens the code changes
+between published versions. If a release page is still being published,
+use this guide and check the [release history](https://github.com/kyuz0/ai-sandbox-factory/releases)
+again later.
+
+### After upgrading Factory
+
+- If the web manager is running, run `ai-sandbox-factory web` again with your
+  usual options and confirm the restart. Open manager tabs disconnect.
+- If you use the terminal dashboard, reopen it after upgrading.
+
+You can reopen **Release notes** below the sandbox list
+or press **F1** on the terminal dashboard. Updating Factory leaves running
+sandboxes and their installed containers in place.
+
+The web and terminal dashboards show **Review across all sandboxes** only
+when Factory finds container updates or can’t check a sandbox.
+Choose **Refresh** to check again.
+The review covers all saved sandboxes, including custom profiles, regardless
+of the dashboard filter. Select which sandboxes should receive Factory-managed
+containers. Workspaces, profile services and databases stay in place.
+
+For a workspace or an individual sandbox, check **Container updates** or run `ai-sandbox-factory list --updates`.
+Review the affected components and interruptions before applying anything.
+For example, `ai-sandbox-factory update-containers dev --preview` shows
+the plan for `dev`. See [container updates](image-builds.md#container-updates)
+for custom profiles and builds Factory cannot compare.
+
+**Optional on Linux** — To give an agent a private VM with Docker, run
+`ai-sandbox-factory scratch doctor` on the Factory host. Save your work
+before [enabling Scratch VM](scratch-vm.md#enable-scratch-vm) on an existing
+sandbox. Factory replaces its main container and interrupts running tasks.
+If you leave Scratch off, no setup is needed.
+
+**Activity on existing sandboxes.** To record new connections and see
+permission history, review updates for older gateways and request services.
+Earlier connections cannot be recovered. **Unrestricted** direct connections
+stay outside Activity. Choose **All public websites** only if you want public
+web access through the gateway with direct external connections blocked.
+Updating Factory does not change your network mode.
+
+**Pi chat titles.** Apply the **Main agent sandbox** update to use the new
+defaults for new chats in Pi CLI and FrostPi. Title requests ask the model to
+turn thinking off and allow up to 128 output tokens. Your chat reasoning level,
+existing titles and explicit title settings stay unchanged.
+
+**Pi local models.** To pick up newly detected reasoning levels, apply the
+**Main agent sandbox** update, run `/local-models refresh` in Pi and reselect
+the model with `/model`. Gufo NemoChonk Nano 95B A7B offers Low, High and Max.
+Custom thinking settings take precedence.
+
+### Installation methods
+
 `ai-sandbox-factory --version` shows the installed Factory version. With pipx,
 use **Upgrade now** or `pipx upgrade ai-sandbox-factory`. If you hide the Factory
 upgrade job, reopen it from **Jobs…** and choose **Restart Factory** when it finishes.
@@ -579,9 +664,8 @@ requires restarting the sandbox or reopening the client still needs that step
 before its tools or runtime change.
 
 With **Unrestricted** selected, project commands use ordinary network connections.
-Native clients keep their separate managed sign-in transport. Restricted sandboxes
-use the configured gateway; removing proxy variables does not grant direct external
-access. Profile services can communicate on their sandbox's private network.
+Native clients keep their separate managed sign-in transport. Both **Restricted**
+and **All public websites** require the gateway even if an app removes proxy variables. Profile services can communicate on their sandbox's private network.
 
 Reloading tools and instructions does not rewrite earlier chat messages. Engine,
 profile, workspace and seed-home choices are fixed for an existing sandbox; create

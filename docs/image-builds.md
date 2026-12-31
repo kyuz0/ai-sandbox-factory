@@ -52,7 +52,26 @@ be replaced, the review names the interruption before you apply. Its browser
 editor restarts at the same address. Stopped sandboxes stay stopped. Preparation
 or startup failure restores the previous runtime.
 
-Tracking covers the bundled **Default Developer Sandbox**, **Developer + PostgreSQL**,
+**Review across all sandboxes** checks Factory-managed gateways, model
+connections, advisors and credential containers. It includes custom and
+editable profiles. Check the selection across all pages before applying.
+A gateway change can replace several gateways together and briefly interrupt
+requests. The review lists affected groups and any required SSH unlock.
+These updates leave the workspace, its sign-in controller and profile
+applications alone. On the web, choose a sandbox name to see its containers
+and review any separate workspace update. In the terminal dashboard,
+choose **Show details** to include current sandboxes and separate updates.
+Use the CLI's `--json` option
+for the full list, including sandboxes that are already up to date.
+
+Factory checks each selected sandbox again before replacing its containers.
+A busy or changed sandbox gets its own result. Other sandboxes can still
+finish. Cancel during preparation to stop before replacement. Once a
+replacement starts, it finishes safely and cancellation skips subsequent
+sandboxes. Check each result in web **Jobs** or the terminal review.
+Use **Review remaining** to check again.
+
+For workspace updates, tracking covers the bundled **Default Developer Sandbox**, **Developer + PostgreSQL**,
 **Deep Research** and **Local Knowledge** profiles. **Custom profile** means you
 maintain that profile’s Dockerfiles, software, services and rebuilds, including
 security updates. This includes editable profile copies. Factory continues to
@@ -61,13 +80,17 @@ applied version evidence is missing or cannot be read; open the entry for the
 specific cause and next step.
 
 ```sh
+ai-sandbox-factory update-containers --all --scope factory --preview --json
+ai-sandbox-factory update-containers --all --scope factory --revision REVIEW_ID
+# To omit a reviewed sandbox, append --exclude NAME for each one.
+ai-sandbox-factory update-containers dev --scope factory --preview
 ai-sandbox-factory list --updates
 ai-sandbox-factory inspect dev --section updates --json
 ai-sandbox-factory update-containers dev --preview --json
 ai-sandbox-factory update-containers dev --revision REVIEW_ID
 ```
 
-Use the `revision` returned by the preview. Factory checks it again before
+Use the `revision` returned by the preview with the same scope. Factory checks it again before
 preparation so a changed sandbox or target requires a fresh review.
 
 ## Command line

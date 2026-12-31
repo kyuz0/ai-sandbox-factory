@@ -386,7 +386,10 @@ class ScratchTerminal(unittest.TestCase):
                 self.assertTrue(operation_locks.in_use(self.name))
                 return current
 
+            preserve = reviewed == 'a'
             args = command + (['--scratch-revision', reviewed] if reviewed else [])
+            if preserve:
+                args.append('--preserve-activity')
             with self.subTest(reviewed=reviewed, current=current), patch('sys.argv', args), \
                     patch.object(manager_scratch, 'parent_revision', side_effect=observed) as check, \
                     patch.object(sandbox, 'delete') as delete:
@@ -396,5 +399,5 @@ class ScratchTerminal(unittest.TestCase):
                     delete.assert_not_called()
                 else:
                     sandbox.main()
-                    delete.assert_called_once_with(self.record['config'], self.state)
+                    delete.assert_called_once_with(self.record['config'], self.state, preserve_activity=preserve)
                 self.assertEqual(check.call_count, int(reviewed is not None))

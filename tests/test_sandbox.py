@@ -922,6 +922,25 @@ class RecoveryTests(LifecycleTestCase):
                 refresh.assert_called_once()
                 self.assertEqual(self.config['website_groups'], groups)
 
+    def test_temporary_start_for_maintenance_is_not_a_user_start(self):
+        config = dict(self.config, network='unrestricted', uid=1000, gid=1000)
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            (state / 'allowlist.txt').write_text('')
+            with patch.object(sandbox, 'inspect', return_value=None), \
+                    patch.object(sandbox, 'image_names', return_value=('dev-image', 'proxy-image')), \
+                    patch.object(sandbox, 'run', return_value=subprocess.CompletedProcess([], 0)):
+                sandbox.up(config, state, prepare_sign_in=False, maintenance=True)
+                sandbox.up(config, state, prepare_sign_in=False, workspace_only=True)
+                self.assertIsNone(sandbox.activity.load(state)['started'])
+                self.assertFalse(sandbox.activity.history(state))
+                # A failed dashboard timestamp write must not undo a successful start.
+                (state / 'activity/started.json').mkdir(parents=True)
+                with patch('sys.stderr') as warning:
+                    sandbox.up(config, state)
+                    self.assertTrue(warning.write.called)
+            self.assertEqual([row['outcome'] for row in sandbox.activity.history(state)], ['started'])
+
     def test_up_preserves_healthy_containers_without_requiring_image_tags(self):
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp)
@@ -931,6 +950,7 @@ class RecoveryTests(LifecycleTestCase):
                     patch.object(sandbox, 'run', return_value=subprocess.CompletedProcess([], 0)) as run:
                 sandbox.up(self.config, state)
             self.assertIsNone(sandbox.activity.load(state)['started'])
+            self.assertFalse(sandbox.activity.history(state))
             self.assertTrue(run.call_args_list)
             self.assertTrue(all(call.args[0][1] == 'exec' for call in run.call_args_list))
             # Gateway readiness must be verified even when both containers exist.

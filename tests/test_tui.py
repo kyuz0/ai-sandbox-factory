@@ -293,6 +293,12 @@ class TUITests(unittest.TestCase):
             async with app.run_test(size=size) as pilot:
                 await self.ready(app,pilot)
                 self.assertFalse(app.query_one('#application-update').display)
+                await pilot.press('f1')
+                await pilot.pause()
+                self.assertEqual(app.screen.heading, 'Factory release notes')
+                self.assertIn('All releases', app.screen.links)
+                await pilot.press('escape')
+                await pilot.pause()
                 with patch('ai_sandbox_factory.updates.pipx_install',return_value=True), patch('ai_sandbox_factory.sandbox_tui.shutil.which',return_value='/bin/pipx'):
                     app.show_update('2099.1.1.1')
                 await pilot.pause()
@@ -310,6 +316,21 @@ class TUITests(unittest.TestCase):
                 self.assertEqual(upgrade.region.height, 1)
                 self.assertEqual(app.query_one('#application-update').region.height, 1)
                 self.assertFalse(app.query_one('#application-update-help').display)
+                notes = app.query_one('#application-notes', Button)
+                self.assertLessEqual(notes.region.right, upgrade.region.x)
+                self.assertLessEqual(upgrade.region.right, size[0])
+                self.assertTrue(await pilot.click('#application-notes'))
+                await pilot.pause()
+                self.assertIn('Container updates', app.screen.message)
+                link = app.screen.query_one('Link')
+                self.assertTrue(link.url.endswith('/releases/tag/v2099.1.1.1'))
+                with patch.object(app, 'open_url') as opened:
+                    link.focus()
+                    await pilot.press('enter')
+                    opened.assert_called_once_with(link.url)
+                await pilot.press('escape')
+                await pilot.pause()
+                self.assertIs(app.focused, notes)
                 app.query_one('#search', Input).focus()
                 await pilot.pause()
                 normal_background = upgrade.styles.background
@@ -1083,6 +1104,75 @@ class TUITests(unittest.TestCase):
                             self.assertEqual(form.collect(), before)
                             self.assertEqual(service.calls, [])
 
+    async def test_activity_filters_and_preservation(self):
+        from textual.widgets import Select
+        from ai_sandbox_factory import activity_archive
+        from ai_sandbox_factory.activity_ui import RecentActivity
+        for record in self.records:
+            state = self.root / record['name']
+            (state / 'config.json').write_text(json.dumps(record['config']))
+            directory = state / 'activity/network'
+            directory.mkdir(parents=True, mode=0o700)
+            current = directory / 'current'
+            current.touch(mode=0o600)
+            current.write_bytes(b'1798623051.499 GET site.example 443 TCP_MISS 200\n' * 26)
+        activity_archive.save(self.root / 'alpha')
+        service = FakeService(self.records)
+        app = Cockpit(self.root, service)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.ready(app,pilot)
+            self.assertTrue(await pilot.click('#all-activity'))
+            await self.ready(app,pilot)
+            screen = app.screen
+            self.assertIsInstance(screen, RecentActivity)
+            self.assertEqual(len(screen.rows), 25)
+            for button in screen.query(Button):
+                self.assertTrue(screen.region.contains_region(button.region), button.id)
+            await pilot.click('#activity-next')
+            await self.ready(app,pilot)
+            self.assertEqual(screen.number, 2)
+            for widget in screen.query('Select, Input'):
+                self.assertTrue(widget.parent.region.contains_region(widget.region), (widget.id, widget.region))
+            await pilot.click('#activity-sandbox', offset=(3, 0))
+            self.assertTrue(screen.query_one('#activity-sandbox', Select).expanded)
+            await pilot.press('down','enter')
+            await self.ready(app,pilot)
+            self.assertEqual(screen.number, 1)
+            self.assertEqual({row['sandbox'] for row in screen.rows}, {'alpha'})
+            screen.query_one('#activity-outcome', Select).value = 'allowed'
+            screen.query_one('#activity-type', Select).value = 'permission'
+            await self.ready(app,pilot)
+            self.assertEqual(screen.query_one('#activity-outcome', Select).value, '')
+            self.assertFalse(screen.rows)
+            await pilot.click('#activity-clear')
+            await self.ready(app,pilot)
+            self.assertEqual(len(screen.rows), 25)
+            await pilot.click('#activity-saved')
+            await self.ready(app,pilot)
+            self.assertEqual(len(app.screen.rows), 1)
+            await pilot.click('#activity-details')
+            await self.ready(app,pilot)
+            self.assertEqual(app.screen.copy['name'], 'alpha')
+            await pilot.click('#activity-delete')
+            await pilot.press('escape')
+            self.assertEqual(activity_archive.listing(self.root)['total'], 1)
+            await pilot.click('#activity-delete')
+            await pilot.click('#yes')
+            await self.ready(app,pilot)
+            self.assertEqual(activity_archive.listing(self.root)['total'], 0)
+            await pilot.press('escape', 'escape')
+            await self.ready(app,pilot)
+            await self.choose_more_action(app,pilot,'activity')
+            await self.ready(app,pilot)
+            self.assertEqual(app.screen.selection, 'alpha')
+            await pilot.press('escape')
+            await self.delete_menu(app,pilot)
+            self.assertFalse(app.screen.query_one('#preserve-activity',Checkbox).value)
+            self.assertTrue(await pilot.click('#preserve-activity'))
+            await pilot.click('#yes')
+            await self.ready(app,pilot)
+            self.assertEqual(service.calls, [['delete','alpha','--scratch-revision','absent','--preserve-activity']])
+
     async def test_selection_delete_cancel_and_preserved_other_entry(self):
         service=FakeService(self.records);app=Cockpit(self.root,service)
         async with app.run_test(size=(100,32)) as pilot:
@@ -1508,10 +1598,10 @@ class TUITests(unittest.TestCase):
         app=Cockpit(self.root,FakeService(self.records))
         async with app.run_test(size=(80,24)) as pilot:
             await self.ready(app,pilot);self.assertEqual(app.theme,'cockpit-gold')
-            for name in ['settings','new','create-from','import-settings','more','packages','scratch-list','jobs']:
+            for name in ['settings','new','create-from','import-settings','more','packages','scratch-list','all-activity','jobs','factory-review']:
                 b=app.query_one('#'+name,Button)
                 self.assertLessEqual(b.region.right,80,name);self.assertLessEqual(b.region.bottom,23,name)
-            self.assertEqual(sum(button.display for button in app.query('#home Button')), 9)
+            self.assertEqual(sum(button.display for button in app.query('#home Button')), 11)
             app.save_screenshot(filename='sandbox-home-declutter.svg',path='/tmp')
             await self.settings_page(app,pilot,action="network-settings")
             self.assertLessEqual(app.screen.query_one('#apply',Button).region.bottom,23)

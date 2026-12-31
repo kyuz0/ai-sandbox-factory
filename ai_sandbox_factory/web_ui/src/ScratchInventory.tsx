@@ -50,7 +50,9 @@ export function ScratchInventory({
 			});
 		return () => request.abort();
 	}, [loading]);
-	const matches = rows.filter((row) => row.name.includes(query.toLowerCase()));
+	const matches = rows.filter((row) =>
+		row.name.toLowerCase().includes(query.toLowerCase()),
+	);
 	const count = matches.length;
 	const limit = 20;
 	const index = Math.min(page, Math.max(0, Math.ceil(count / limit) - 1));
@@ -63,8 +65,8 @@ export function ScratchInventory({
 			<div className="table-tools">
 				<input
 					type="search"
-					aria-label="Find a parent sandbox"
-					placeholder="Find a parent sandbox…"
+					aria-label="Find a sandbox"
+					placeholder="Find a sandbox…"
 					value={query}
 					onChange={(event) => {
 						setQuery(event.target.value);
@@ -92,7 +94,7 @@ export function ScratchInventory({
 							? `${start + 1}–${Math.min(start + limit, count)} of ${count} VMs`
 							: rows.length
 								? "No matching VMs."
-								: "No VMs yet. Enable Scratch VM in sandbox settings, then request one from your agent."}
+								: "No VMs yet. Open a sandbox’s settings and choose Resources & environment → Scratch VM."}
 					</p>
 					{count > limit && (
 						<div className="row-actions">
@@ -117,7 +119,7 @@ export function ScratchInventory({
 							<table className="sandbox-table vm-table">
 								<thead>
 									<tr>
-										<th>Parent sandbox</th>
+										<th>Sandbox</th>
 										<th>Status</th>
 										<th>Settings</th>
 										<th>Actions</th>
@@ -156,8 +158,9 @@ export function ScratchInventory({
 													{row.size && (
 														<>
 															{limits(row.size)}
-															<br />
-															{network(row)}
+															{(!row.internet || row.ports.length > 0) && (
+																<div>{network(row)}</div>
+															)}
 														</>
 													)}
 													{row.error && (
@@ -194,7 +197,7 @@ export function ScratchInventory({
 													</div>
 													{command && copied === row.name && (
 														<span role="status">
-															Copied. Run in a terminal on this computer.
+															Copied. Run this command on the Factory host.
 														</span>
 													)}
 													{command && copied === `manual:${row.name}` && (

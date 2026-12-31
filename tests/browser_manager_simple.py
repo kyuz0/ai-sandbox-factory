@@ -12,7 +12,7 @@ import threading
 from unittest.mock import patch
 
 from playwright.sync_api import expect, sync_playwright
-from manager_geometry import assert_action_groups, assert_page_width, expand_creation_sections, settle_disclosures, stub_application_update
+from manager_geometry import assert_network_comparison, assert_action_groups, assert_page_width, expand_creation_sections, settle_disclosures, stub_application_update
 
 ROOT = Path(os.environ.get('FACTORY_TEST_PRIVATE_INSTALL') or Path(__file__).resolve().parents[1])
 sys.path.insert(0, str(ROOT))
@@ -158,6 +158,16 @@ def check(output):
             expect(news).to_be_checked(checked='News & reference' in label)
             expect(developer).to_be_checked(checked='Developer sites' in label)
 
+        public = page.get_by_role('checkbox', name='All public websites', exact=True)
+        public.check()
+        expect(news).not_to_be_visible()
+        expect(web).to_be_enabled()
+        assert_network_comparison(page)
+        button('Review').click()
+        expect(summary).to_contain_text('All public websites')
+        button('Back').click()
+        expect(public).to_be_checked()
+        public.uncheck()
         verify_access('News & reference')
         web.check()
         news.press('Space')
@@ -199,7 +209,7 @@ def check(output):
         enable.press('Space')
         expect(title).to_contain_text('Ask each time')
         auto = vm.get_by_role('checkbox', name='Allow create, start and stop without asking')
-        gateway = vm.get_by_role('checkbox', name='Allow public websites under sandbox rules')
+        gateway = vm.get_by_role('checkbox', name='Let the VM use the sandbox’s web access')
         expect(auto).not_to_be_checked()
         expect(gateway).to_be_checked()
         auto.press('Space')

@@ -105,7 +105,9 @@ class HTTP:
         from . import updates
         def check():
             installed = updates.installed_version()
-            return {'installed': installed, 'available': updates.available_update(installed),
+            available = updates.available_update(installed)
+            return {'installed': installed, 'available': available,
+                    'links': updates.release_links(installed, available), 'guidance': updates.GUIDANCE,
                     'command': list(updates.UPGRADE_COMMAND), 'pipx': updates.pipx_install()}
         async with self.update_guard:
             failed = self.update_task is not None and self.update_task.done() and (
@@ -226,6 +228,10 @@ class HTTP:
                         value = await self.diagnostic_read(self.application.scratch_vms)
                     elif request.method == 'GET' and path == '/api/application-update':
                         value = await self.application_update()
+                    elif request.method == 'POST' and path == '/api/activity':
+                        value = await self.diagnostic_read(self.application.activity, body)
+                    elif request.method == 'POST' and path == '/api/activity/remove':
+                        value = await asyncio.to_thread(self.application.remove_activity, body)
                     elif request.method == 'POST' and path == '/api/folders/list':
                         value = await asyncio.to_thread(self.application.folders, body)
                     elif request.method == 'GET' and path == '/api/defaults':
@@ -258,6 +264,19 @@ class HTTP:
                         value = await asyncio.to_thread(self.application.skill_discovery, parts[4])
                     elif request.method == 'POST' and path == '/api/library/draft':
                         value = await asyncio.to_thread(self.application.library_draft, body)
+                    elif request.method == 'POST' and path == '/api/container-updates/review':
+                        from . import container_batch
+                        if body:
+                            raise ValueError('Review all sandboxes without additional fields.')
+                        value = await asyncio.to_thread(container_batch.preview, self.application, session)
+                    elif request.method == 'POST' and path == '/api/container-updates/apply':
+                        from . import container_batch
+                        value = await asyncio.to_thread(container_batch.apply, self.application, body, session)
+                    elif request.method == 'POST' and len(parts) == 4 and parts[:2] == ['api', 'jobs'] and parts[3] == 'cancel-containers':
+                        from . import container_batch
+                        if body:
+                            raise ValueError('Cancel by job ID without additional fields.')
+                        value = await asyncio.to_thread(container_batch.cancel, self.application.store, parts[2])
                     elif request.method == 'POST' and path == '/api/library/review':
                         value = await asyncio.to_thread(self.application.library_review, body, session)
                     elif request.method == 'POST' and path == '/api/library/apply':

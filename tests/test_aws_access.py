@@ -163,7 +163,7 @@ class AWSAccessTests(unittest.TestCase):
                 self.assertFalse(any(cmd[1] == 'volume' for cmd in commands))
                 if running:
                     operations.signer.assert_called_once_with(updated, state)
-                    operations.start.assert_called_once_with(updated, state, prepare_sign_in=False)
+                    operations.start.assert_called_once_with(updated, state, prepare_sign_in=False, maintenance=True)
                     self.assertEqual([cmd[1] for cmd in commands], ['stop', 'rename', 'exec', 'rm'])
                     self.assertEqual(commands[2][2], dev)
                     self.assertEqual([call[0] for call in operations.mock_calls],
@@ -193,7 +193,7 @@ class AWSAccessTests(unittest.TestCase):
             commands = [args[0] for args, _ in run.call_args_list]
             self.assertEqual(commands[-2:], [['podman', 'rm', '-f', 'replacement'],
                                              ['podman', 'rename', 'original', dev]])
-            up.assert_called_with(config, state, prepare_sign_in=False)
+            up.assert_called_with(config, state, prepare_sign_in=False, maintenance=True)
             down.assert_called_once_with(updated)
             self.assertEqual((state / 'squid.conf').read_text(), 'previous policy')
             self.assertEqual(json.loads((state / 'config.json').read_text()), config)

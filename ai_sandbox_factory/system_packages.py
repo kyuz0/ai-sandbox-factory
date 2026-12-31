@@ -130,7 +130,7 @@ def missing_destinations(config, state, container=None, *, root=False):
 def command(config, container, packages):
     from . import sandbox
     environment = ['HOME=/root', 'DEBIAN_FRONTEND=noninteractive']
-    if sandbox.network_mode(config) == 'allowlist':
+    if sandbox.network_mode(config) != 'unrestricted':
         environment += [key + '=' + sandbox.RUNTIME_ENV[key] for key in ('http_proxy', 'https_proxy', 'no_proxy')]
     return [*_exec(config, container, root=True), *environment,
             '/bin/sh', '-c', INSTALL, 'factory-apt', *packages]
@@ -158,7 +158,7 @@ def install(config, requested, apply_gate, *, state, pass_fds=(), expected_conta
         result = sandbox.run(command(config, container, packages), check=False, **({'pass_fds': pass_fds} if pass_fds else {}))
         if result.returncode:
             advice = (f' If the gateway blocked a repository, allow its hostname and port in {NETWORK_PATH} and retry.'
-                      if sandbox.network_mode(config) == 'allowlist' else '')
+                      if sandbox.network_mode(config) != 'unrestricted' else '')
             raise ValueError(f'APT could not install {", ".join(packages)} (exit {result.returncode}). '
                              f'See the package manager output.{advice}')
     print(f'System packages ready in the running sandbox: {", ".join(packages)}.')

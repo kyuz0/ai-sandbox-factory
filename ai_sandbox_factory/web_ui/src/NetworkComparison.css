@@ -1,0 +1,49 @@
+.network-comparison {
+	min-width: 0;
+	max-width: 100%;
+	grid-column: 1 / -1;
+	margin-block: 0.5rem 1rem;
+}
+.network-comparison summary {
+	width: fit-content;
+	cursor: pointer;
+	color: var(--accent, #f2b544);
+}
+.network-comparison > section {
+	margin-top: 0.5rem;
+	overflow: auto;
+	max-height: 48vh;
+}
+.network-comparison table {
+	border-collapse: separate;
+	border-spacing: 0;
+	width: 100%;
+	min-width: 36rem;
+	max-width: 52rem;
+	table-layout: fixed;
+}
+.network-comparison :is(th, td) {
+	white-space: normal;
+	overflow-wrap: anywhere;
+	padding: 0.5rem;
+	text-align: left;
+	vertical-align: top;
+}
+.network-comparison th {
+	background: var(--panel, #292d31);
+	position: sticky;
+	z-index: 1;
+}
+.network-comparison thead th {
+	top: 0;
+}
+.network-comparison tr th:first-child {
+	left: 0;
+}
+.network-comparison thead th:first-child {
+	z-index: 2;
+}
+.network-comparison :is(summary, section):focus-visible {
+	outline: 2px solid var(--accent, #f2b544);
+	outline-offset: -2px;
+}

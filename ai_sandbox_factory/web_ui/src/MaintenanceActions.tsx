@@ -19,7 +19,8 @@ interface Maintenance extends Runtime {
 	updates: {
 		status: "available" | "current" | "unknown" | "custom";
 		reason?: string;
-		changes: { role: string; label: string }[];
+		notice?: string;
+		changes: { role: string; label: string; count?: number }[];
 		effects?: string[];
 	};
 }
@@ -297,11 +298,19 @@ export function MaintenanceActions({
 		<div className="maintenance-actions">
 			<section>
 				<h2>Containers and software</h2>
+				{updates.notice ? <p>{updates.notice}</p> : null}
 				{updates.status === "available" ? (
 					<>
 						<p>
 							Updates available for{" "}
-							{updates.changes.map((change) => change.label).join(", ")}.
+							{updates.changes
+								.map(
+									(change) =>
+										change.label +
+										((change.count ?? 1) > 1 ? " × " + change.count : ""),
+								)
+								.join(", ")}
+							.
 						</p>
 						{updates.reason ? <p>{updates.reason}</p> : null}
 					</>

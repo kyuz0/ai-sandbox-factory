@@ -23,10 +23,11 @@ class SettingsRequest(Screen):
     SettingsRequest .request-group Label { text-style:bold; }
     '''
 
-    def __init__(self, record, *, manager=None):
+    def __init__(self, record, *, manager=None, request_id=None):
         super().__init__()
         self.add_class('bounded-form')
         self.record = record
+        self.initial_request = request_id
         self.manager = manager
         self.current = None
         self.review = None
@@ -70,7 +71,7 @@ class SettingsRequest(Screen):
         self.manager = self.manager or Requests(self.app.service)
         self.update_actions()
         self.query_one('#request-back', Button).focus()
-        self.load()
+        self.load(self.initial_request)
         self.set_interval(1.5, self.poll)
 
     def on_screen_resume(self):

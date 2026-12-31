@@ -3,10 +3,12 @@ import copy
 import hashlib
 import json
 import re
+import subprocess
 from pathlib import Path
 from .sandbox_options import MAIN_AGENT_SANDBOX
 
 BUILTINS = ('base', 'developer-postgres', 'deep-research', 'local-knowledge')
+HELPERS = frozenset({'gateway', 'inference', 'ssh', 'aws', 'connector', 'advisor'})
 LABELS = {'workspace': MAIN_AGENT_SANDBOX, 'gateway': 'Network gateways',
           'ssh': 'SSH & Git', 'inference': 'Model connections', 'aws': 'AWS',
           'advisor': 'Advisors', 'connector': 'Service connectors',
@@ -14,6 +16,11 @@ LABELS = {'workspace': MAIN_AGENT_SANDBOX, 'gateway': 'Network gateways',
           'controller-codex': 'Codex', 'controller-claude': 'Claude Code',
           'controller-agy': 'Antigravity'}
 STATUS = {'available': 'Available', 'current': '', 'custom': 'Custom profile', 'unknown': 'Cannot compare'}
+
+
+def labels(plan):
+    return ', '.join(dict.fromkeys(item['label'] + (f" × {item['count']}" if item.get('count', 1) > 1 else '')
+                                   for item in plan['changes']))
 
 
 def image_id(value):
@@ -112,7 +119,7 @@ def runtime_roles(config):
         roles['aws'] = {aws_access.worker_name(config)}
     if config.get('connector_ids') or config.get('repositories'):
         from . import repository_access
-        roles['connector'] = {worker_name(config, identifier) for identifier in config.get('connector_ids', [])}
+        roles['connector'] = {worker_name(config, identifier) for identifier in (config.get('connector_ids') or [])}
         if config.get('repositories'):
             roles['connector'].add(repository_access.names(config)[0])
     return roles
@@ -177,10 +184,10 @@ def role_artifacts(role, names, live, previous, baseline):
 def record_applied(config, state, *, roles_updated=()):
     """Publish only identities verified against the actual containers after readiness."""
     from . import profile_runtime, sandbox
+    helpers_only = bool(roles_updated) and set(roles_updated) <= HELPERS
     if not config.get('profile') or not config.get('common'):
         return
     roles = runtime_roles(config)
-    live = _live(config, roles)
     repair = None
     try:
         saved = _receipt(state)
@@ -188,9 +195,14 @@ def record_applied(config, state, *, roles_updated=()):
         # This is derived evidence, not configuration or credentials. A rebuild
         # must be able to repair malformed evidence instead of failing forever.
         repair, saved = str(error), {}
-    applied = profile_runtime.applied(state) or {}
-    artifacts = _artifacts(config.get('image_artifacts', []), 'the prepared build')
-    mounted_artifacts = _artifacts(applied.get('image_artifacts', []), 'the applied build')
+    if helpers_only:
+        roles = {key: value for key, value in roles.items() if key in roles_updated}
+        applied = {}
+    else:
+        applied = profile_runtime.applied(state) or {}
+    artifacts = _artifacts(config.get('image_artifacts') or [], 'the prepared build')
+    live = _live(config, roles)
+    mounted_artifacts = _artifacts(applied.get('image_artifacts') or [], 'the applied build')
     for role, names in roles.items():
         containers = {name: {'id': live[name]['Id'], 'image': live[name]['Image']}
                       for name in names if live.get(name)}
@@ -231,43 +243,59 @@ def _target(config, identifier):
 def target_config(config, state, reviewed):
     """Snapshot installed recipes only when an approved plan is being executed."""
     from . import sandbox
+    if not reviewed['workspace']:
+        return copy.deepcopy(config)
     target = _target(config, reviewed['profile_id'])
-    if reviewed['workspace']:
-        target['common'] = sandbox.snapshot_profile(target['common'], Path(state))
-        if reviewed.get('profile_update', True):
-            target['profile'] = sandbox.snapshot_profile(target['profile'], Path(state))
-        else:
-            target['profile'] = copy.deepcopy(config['profile'])
+    target['common'] = sandbox.snapshot_profile(target['common'], Path(state))
+    if reviewed.get('profile_update', True):
+        target['profile'] = sandbox.snapshot_profile(target['profile'], Path(state))
     else:
         target['profile'] = copy.deepcopy(config['profile'])
-        target['common'] = copy.deepcopy(config['common'])
     return target
 
 
-def plan(config, state, *, current=None, cache=None):
+def _mounted_build(main):
+    from . import profile_runtime
+    mounted = next((m.get('Source') for m in ((main or {}).get('Mounts') or [])
+                    if m.get('Destination') == profile_runtime.PATH), None)
+    if not mounted:
+        return {}
+    applied = json.loads((Path(mounted) / 'build.json').read_text())
+    if not isinstance(applied, dict):
+        raise ValueError(f'Cannot read {Path(mounted) / "build.json"}: expected an applied build record')
+    return applied
+
+
+def plan(config, state, *, current=None, cache=None, scope='sandbox'):
     """No downloads, builds, snapshot writes or custom Dockerfile inspection."""
-    from . import image_sources, profile_runtime, profile_services
-    from . import updates
+    from . import image_sources, profile_services, sandbox, updates
+    if scope not in ('sandbox', 'factory'):
+        raise ValueError('Choose sandbox or factory scope.')
     identifier = builtin(config)
     lineage = None
-    result = dict(status='custom' if identifier is None else 'current', profile_id=identifier,
+    result = dict(status='current', profile_id=identifier, scope=scope,
                   roles=[], workspace=False, profile_services=False, profile_update=False, changes=[])
-    if identifier is None:
-        result['reason'] = 'You maintain this custom profile’s software and services. Use Rebuild sandbox to rebuild it.'
-        return result
     try:
-        if config['profile'].get('import_origin'):
+        if scope == 'sandbox' and identifier and config['profile'].get('import_origin'):
             lineage = imported_lineage(config['profile'], updates.installed_version())
             if lineage == 'custom':
-                result.update(status='custom', profile_id=None,
-                              reason='This imported starter is absent from the installed Factory. Its saved profile remains available for rebuild.')
-                return result
-        if cache is None:
+                identifier = result['profile_id'] = None
+        helpers_only = scope == 'factory' or identifier is None
+        if helpers_only:
+            result['scope'] = 'factory'
+            result['notice'] = 'Only Factory-managed containers are checked. The workspace and profile services stay unchanged.'
+            if identifier is None:
+                result['notice'] += ' You maintain the custom profile and its services.'
+            if lineage == 'custom':
+                result['notice'] += ' The imported starter is unavailable. Its saved profile remains available for rebuild.'
+            if cache is None:
+                cache = {}
+            if 'common' not in cache:
+                cache['common'] = sandbox.common_profile()
+            target = {**config, 'common': cache['common']}
+        elif cache is None:
             target = _target(config, identifier)
         else:
-            # One inventory has one installed source set. Do not rehash the
-            # shared base separately for every saved sandbox.
-            from . import sandbox
             if 'common' not in cache:
                 cache['common'] = sandbox.common_profile()
             profiles = cache.setdefault('profiles', {})
@@ -277,26 +305,36 @@ def plan(config, state, *, current=None, cache=None):
         if lineage == 'different':
             target['profile'] = config['profile']
         roles = runtime_roles(config)
+        name = next(iter(roles['workspace']))
+        if helpers_only:
+            roles = {k: v for k, v in roles.items() if k in HELPERS}
         live = _live(config, roles, current)
         saved = _receipt(state)
-        applied = {}
-        main = live.get(next(iter(roles['workspace'])))
-        # The container mount, not a later build or mutable tag, owns this evidence.
-        if main:
-            mounted = next((m.get('Source') for m in main.get('Mounts', [])
-                            if m.get('Destination') == profile_runtime.PATH), None)
-            if mounted:
-                applied = json.loads((Path(mounted) / 'build.json').read_text())
-                if not isinstance(applied, dict):
-                    raise ValueError(f'Cannot read {Path(mounted) / "build.json"}: expected an applied build record')
-        verified_workspace = main and image_id(applied.get('image_id')) == image_id(main.get('Image'))
-        artifacts = _artifacts(applied.get('image_artifacts', []), 'the applied build') if verified_workspace else {}
+        applied, artifacts = {}, {}
         changed = set()
         targets = {}
         missing = []
-        if not verified_workspace:
-            missing.append('the main agent sandbox’s applied build record')
-        else:
+        missing_peer = False
+        if helpers_only:
+            live.update(_live(config, {'workspace': {name}}, current))
+        main = live.get(name)
+        running = ((main or {}).get('State') or {}).get('Running')
+        result['state'] = ('running' if running else 'stopped') if running is not None else 'unknown'
+        # The workspace mount is only a fallback for legacy unlabelled helpers.
+        legacy = helpers_only and any(
+            role not in saved and any(live[n] and not image_sources.label_artifact(live[n], role) for n in names)
+            for role, names in roles.items())
+        if not helpers_only or legacy:
+            try:
+                applied = _mounted_build(main)
+                if main and image_id(applied.get('image_id')) == image_id(main.get('Image')):
+                    artifacts = _artifacts(applied.get('image_artifacts') or [], 'the applied build')
+                elif not helpers_only:
+                    missing.append('the main agent sandbox’s applied build record')
+            except (ValueError, OSError, TypeError):
+                if not helpers_only:
+                    raise
+        if not helpers_only and not missing:
             old_profile = applied.get('factory_profile_digest')
             old_layers = applied.get('workspace_layers')
             needed = workspace_layers(target, stock='pi-stock' in artifacts)
@@ -314,10 +352,18 @@ def plan(config, state, *, current=None, cache=None):
                 result['service_changes'] = service_changes
             targets['workspace'] = [target['profile']['factory_profile_digest'], needed]
         catalog = image_sources.index() if image_sources.mode(config) == 'prebuilt' else {}
-        prepared = _artifacts(config.get('image_artifacts', []), 'the prepared build')
-        for role in sorted((set(roles) - {'workspace'}) | (set(artifacts) & {'pi-stock', 'pi-common', 'native-common'})):
+        prepared = _artifacts(config.get('image_artifacts') or [], 'the prepared build')
+        compare = set(roles) - {'workspace'}
+        if not helpers_only:
+            compare |= set(artifacts) & {'pi-stock', 'pi-common', 'native-common'}
+        for role in sorted(compare):
             baseline = artifacts.get(role)
             if role in roles:
+                absent = sorted(n for n in roles[role] if not live.get(n))
+                if role in HELPERS and absent:
+                    missing_peer = True
+                    missing.append(LABELS[role] + ' (missing ' + ', '.join(absent) + ')')
+                    continue
                 candidate = prepared.get(role)
                 if (baseline and candidate and image_id(candidate.get('image_id')) == image_id(baseline.get('image_id'))
                         and candidate != baseline):
@@ -360,7 +406,9 @@ def plan(config, state, *, current=None, cache=None):
         result['roles'] = sorted(changed)
         result['workspace'] = bool(changed & {'workspace', 'pi-stock', 'pi-common', 'native-common',
                                             'controller-codex', 'controller-claude', 'controller-agy'})
-        result['changes'] = [{'role': role, 'label': LABELS[role]} for role in sorted(changed)]
+        result['changes'] = [{'role': role, 'label': LABELS[role], 'count': len(roles.get(role, ())) or 1,
+                              'members': sorted(roles.get(role, ()))}
+                             for role in sorted(changed)]
         if result['workspace'] and lineage is None:
             result['profile_update'] = True
             service_changes = profile_services.changes(config, target)
@@ -371,21 +419,49 @@ def plan(config, state, *, current=None, cache=None):
         ] if result['workspace'] else ['Only the listed Factory helper containers restart.']) if changed else []
         if result['profile_services']:
             result['effects'].append('Changed profile services restart. Factory keeps their previous data under Saved service data.')
-        if 'ssh' in changed:
-            result['effects'].append('Unlocked SSH & Git keys need to be unlocked again after this update.')
+        if helpers_only:
+            # A helper can be running even when its workspace is stopped.
+            active = {role for role in changed if any(
+                (live[n].get('State') or {}).get('Running') is not False for n in roles[role])}
+            result['effects'] = []
+            if 'gateway' in active:
+                result['effects'].append('Network requests may be interrupted.')
+            if 'inference' in active:
+                result['effects'].append('Model requests may be interrupted.')
+            if active - {'gateway', 'inference', 'ssh'}:
+                result['effects'].append('Running Factory services in this update will restart.')
+        else:
+            active = changed
+        if 'ssh' in active:
+            result['effects'].append('SSH and Git keys must be unlocked again after the update.')
         # Incomplete evidence never silently turns into a claim that everything is current.
         result['unknown'] = missing
         result['status'] = 'available' if changed else 'unknown' if missing else 'current'
         if lineage == 'different' and not changed and not missing:
             result.update(status='unknown', reason='The imported software differs from the installed starter. Factory cannot establish which version is newer. The sandbox keeps its imported software.')
         if missing:
-            next_step = (' Start this sandbox to record its applied versions.' if not main
-                         else ' Rebuild this sandbox to record its applied versions.')
-            result['reason'] = 'Cannot compare ' + ', '.join(missing) + '.' + next_step
-        evidence = {'applied': applied, 'receipts': saved, 'live': {n: [v.get('Id'), v.get('Image')] if v else None for n, v in live.items()},
+            if not main:
+                next_step = 'Start this sandbox to record its applied versions.'
+            elif missing_peer:
+                next_step = 'Check sandbox health and restore missing containers, then review again.'
+            else:
+                next_step = 'Rebuild this sandbox to record its applied versions.'
+            result['reason'] = 'Cannot compare ' + ', '.join(missing) + '. ' + next_step
+        if helpers_only:
+            if not changed and not missing:
+                result['reason'] = ('Factory-managed containers are up to date.' if roles else
+                                    'This sandbox uses no independently updatable Factory containers.')
+                if identifier is None:
+                    result['status'] = 'custom'
+            if not changed:
+                return result
+        evidence = {'scope': result['scope'], 'changes': result['changes'],
+                    'effects': result['effects'], 'source': image_sources.mode(config),
+                    'running': {n: ((v or {}).get('State') or {}).get('Running') for n, v in live.items()},
+                    'applied': applied, 'receipts': saved, 'live': {n: [v.get('Id'), v.get('Image')] if v else None for n, v in live.items()},
                     'targets': targets, 'roles': result['roles'], 'profile_id': identifier,
                     'lineage': lineage, 'profile_update': result['profile_update']}
         result['revision'] = hashlib.sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest()
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
         result.update(status='unknown', reason=f'Cannot compare container updates for {config["name"]}: {error}. Check the engine and saved build records, then retry.')
     return result

@@ -175,9 +175,14 @@ def check(cli, output):
         page.get_by_role('button', name='Add provider…', exact=True).click()
         page.get_by_role('button', name='Add Tavily', exact=True).press('Enter')
         page.locator('[data-control="search-provider:tavily"]').get_by_label('API key', exact=True).fill('synthetic-tavily')
+        page.get_by_role('button', name='Add provider…', exact=True).click()
+        page.get_by_role('button', name='Add Brave Search', exact=True).press('Enter')
+        brave = page.locator('[data-control="search-provider:brave"]').get_by_label('API key', exact=True)
+        brave.fill('synthetic-brave')
         mode = page.get_by_label('Search mode', exact=True)
-        for choice in ('Only Tavily', 'Only Exa', 'Automatic fallback'):
+        for choice in ('Only Tavily', 'Only Brave Search', 'Only Exa', 'Automatic fallback'):
             mode.select_option(label=choice)
+        expect(brave).to_have_value('synthetic-brave')
         images = page.locator('[data-control="image-generation"]')
         summary = images.locator('summary')
         expect(summary).to_have_text('Image generation · Off')
@@ -288,9 +293,9 @@ def check(cli, output):
         expect(status).to_have_attribute('data-status', re.compile('^(succeeded|failed|cancelled|uncertain)$'),
                                          timeout=900000)
         assert status.get_attribute('data-status') == 'succeeded'
-        assert json.loads(run('web-key', name, '--status')) == {'exa': False, 'tavily': True}
+        assert json.loads(run('web-key', name, '--status')) == {'exa': False, 'tavily': True, 'brave': True}
         config = (state / name / 'config.json').read_text()
-        assert 'synthetic-tavily' not in config
+        assert 'synthetic-tavily' not in config and 'synthetic-brave' not in config
         assert json.loads(config)['options']['image_model'] == 'fixture-image'
         assert json.loads(config)['options']['hermes_read_pages']
         page.get_by_role('button', name='Sandboxes', exact=True).click()

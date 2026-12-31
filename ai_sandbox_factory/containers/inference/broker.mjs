@@ -132,7 +132,12 @@ export function compileRoutes(values, {allowHttpFixture=false}={}) {
     if ((!['http:', 'https:'].includes(origin.protocol) || (origin.protocol !== 'https:' && !local && !unauthenticatedVoice && !(allowHttpFixture && origin.protocol === 'http:'))) ||
         origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash) throw Error('Invalid upstream origin.');
     if (!['bearer', 'header', 'sigv4'].includes(value.auth.type) && !unauthenticatedVoice) throw Error('Invalid authentication type.');
-    if (value.auth.type === 'header' && !['api-key', 'x-api-key'].includes(value.auth.header)) throw Error('Invalid authentication header.');
+    if (value.auth.type === 'header' && !['api-key', 'x-api-key'].includes(value.auth.header)) {
+      if (value.auth.header !== 'x-subscription-token' || id !== 'search-brave' ||
+          origin.origin !== 'https://api.search.brave.com' || value.operations.length !== 1 ||
+          value.operations[0].method !== 'POST' || value.operations[0].path !== '/res/v1/web/search' ||
+          value.operations[0].upstreamPath) throw Error('Invalid authentication header.');
+    }
     if (value.auth.type === 'sigv4' && !/^[a-z]{2}(?:-[a-z]+)+-\d+$/.test(value.auth.region)) throw Error('Invalid AWS region.');
     if (value.credentialCheckId !== undefined && (local || value.auth.type === 'sigv4' ||
         !/^[a-f0-9]{64}$/.test(value.credentialCheckId) ||

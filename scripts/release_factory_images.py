@@ -38,6 +38,15 @@ def retain(version, authfile, *, run=subprocess.run):
                  'docker://' + reference, 'docker://' + tag], check=True)
 
 
+def previous_release(run):
+    # prepare() checks out the exact release commit, including on retries.
+    history = run(['git', 'log', '--first-parent', '--skip=1', '--format=%D',
+                   '--decorate=short', '--decorate-refs=refs/tags/v*', 'HEAD'],
+                  capture_output=True, text=True, check=True)
+    match = re.search(r'(?:^|, )tag: (v[0-9]+(?:\.[0-9]+){3})(?=, |$)', history.stdout, re.M)
+    return match[1] if match else None
+
+
 def ensure_release(version, run):
     found = run(['gh', 'api', '--include', '--silent',
                  f'repos/{REPOSITORY}/releases/tags/{version}'], capture_output=True, text=True)
@@ -47,9 +56,14 @@ def ensure_release(version, run):
     if not statuses or statuses[-1] != '404':
         raise ValueError(f'Cannot inspect GitHub release {version} (exit {found.returncode}): '
                          f'{found.stderr or found.stdout}. Retry release publication; no release was created.')
-    run(['gh', 'release', 'create', version, '--repo', REPOSITORY,
-         '--title', 'AI Sandbox Factory ' + version,
-         '--notes', 'Tested Factory release. Image digests, dependency versions and scan evidence are attached.'], check=True)
+    previous = previous_release(run)
+    guide = f'https://github.com/{REPOSITORY}/blob/{version}/docs/usage.md#update-factory-and-sandboxes'
+    intro = ('- After upgrading Factory, restart the manager.\n'
+             f'- [Update your sandboxes separately]({guide}) when you’re ready.\n\n'
+             'The attached file lists the container images, software versions and security scan results.')
+    run(['gh', 'release', 'create', version, '--repo', REPOSITORY, '--verify-tag',
+         '--title', 'AI Sandbox Factory ' + version, '--notes', intro, '--generate-notes',
+         *(['--notes-start-tag', previous] if previous else [])], check=True)
 
 
 def evidence(version, *, run=subprocess.run):

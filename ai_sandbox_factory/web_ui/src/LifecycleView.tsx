@@ -53,6 +53,7 @@ export function LifecycleView({
 	const [error, setError, errorRef] = useActionError<HTMLDivElement>();
 	const deleting = action === "delete";
 	const back = useRef<HTMLButtonElement>(null);
+	const [preserve, setPreserve] = useState(false);
 	const [confirmation, setConfirmation] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [unconfirmed, setUnconfirmed] = useState(false);
@@ -73,7 +74,6 @@ export function LifecycleView({
 		if (version > 0) {
 			setReview(null);
 			setError("");
-			setConfirmation("");
 			setRefused(false);
 			invocation.current = newID();
 		}
@@ -81,6 +81,7 @@ export function LifecycleView({
 			`/api/sandboxes/${encodeURIComponent(name)}/lifecycle-review`,
 			{
 				action,
+				...(preserve ? { preserve_activity: true } : {}),
 				...(instance ? { instance } : {}),
 				...(revision ? { revision } : {}),
 				...(params ? { params } : {}),
@@ -97,7 +98,7 @@ export function LifecycleView({
 			active = false;
 			live.current = false;
 		};
-	}, [name, action, instance, version, revision, params, setError]);
+	}, [name, action, instance, version, preserve, revision, params, setError]);
 	async function apply() {
 		if (!review || busy) return;
 		setBusy(true);
@@ -155,7 +156,7 @@ export function LifecycleView({
 				<button type="button" ref={back} onClick={onBack}>
 					<ArrowLeft size={18} /> Back
 				</button>
-				{review?.confirmation ? (
+				{deleting ? (
 					<div className="field">
 						<label htmlFor="delete-confirmation">
 							Type <strong>{name}</strong> to confirm
@@ -187,9 +188,34 @@ export function LifecycleView({
 					{busy ? <LoaderCircle className="spin" size={18} /> : null}
 					{unconfirmed && !busy
 						? "Retry same submission"
-						: review?.title || "Apply"}
+						: review?.title || (deleting ? "Delete sandbox" : "Apply")}
 				</button>
 			</div>
+			{deleting && (
+				<div className="preserve-activity">
+					<label>
+						<input
+							type="checkbox"
+							checked={preserve}
+							disabled={busy || unconfirmed || (!review && !error)}
+							aria-describedby="activity-note"
+							onChange={(event) => {
+								setReview(null);
+								setError("");
+								setRefused(false);
+								invocation.current = newID();
+								setPreserve(event.target.checked);
+							}}
+						/>{" "}
+						Preserve activity history
+					</label>
+					<p id="activity-note">
+						Keep recent lifecycle, network and permission records in Activity →
+						Saved until you delete the copy. These records can reveal sites you
+						visited. Saving may start the shared permission service.
+					</p>
+				</div>
+			)}
 			{error ? (
 				<div role="alert" className="error" ref={errorRef} tabIndex={-1}>
 					{error}
@@ -197,7 +223,12 @@ export function LifecycleView({
 						<button
 							type="button"
 							onClick={
-								scratch ? onBack : () => setVersion((value) => value + 1)
+								scratch
+									? onBack
+									: () => {
+											setConfirmation("");
+											setVersion((value) => value + 1);
+										}
 							}
 						>
 							{scratch ? "Refresh VM status" : "Review current state"}
@@ -229,6 +260,12 @@ export function LifecycleView({
 						</details>
 					)}
 				</section>
+			) : review && scratch ? (
+				<section className="form-section">
+					{review.summary.slice(1).map((line) => (
+						<p key={line}>{line}</p>
+					))}
+				</section>
 			) : review ? (
 				<>
 					<section className="form-section">
@@ -248,12 +285,10 @@ export function LifecycleView({
 							))}
 						</ul>
 					</section>
-					{!scratch && (
-						<section className="form-section">
-							<h2>Current containers</h2>
-							{containers}
-						</section>
-					)}
+					<section className="form-section">
+						<h2>Current containers</h2>
+						{containers}
+					</section>
 				</>
 			) : null}
 		</div>

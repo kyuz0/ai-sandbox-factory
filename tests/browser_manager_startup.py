@@ -169,6 +169,26 @@ def check(cli):
                 with page.expect_response(lambda r: r.url.endswith('/api/inventory')) as inventory:
                     page.reload()
                 assert inventory.value.ok and inventory.value.json()['sandboxes'] == []
+                if configure:
+                    summary = page.locator('.factory-releases summary')
+                    expect(summary).to_be_visible(timeout=30000)
+                    summary.press('Enter')
+                    notes = page.locator('.factory-releases')
+                    expect(notes).to_contain_text('Container updates')
+                    guide = notes.get_by_role('link', name='Upgrade guide', exact=False)
+                    expect(guide).to_be_visible()
+                    assert guide.get_attribute('href').endswith('/docs/usage.md#update-factory-and-sandboxes')
+                    expect(guide).to_have_attribute('rel', 'noreferrer')
+                    for width in (1440, 834, 390):
+                        page.set_viewport_size({'width': width, 'height': 900})
+                        assert_page_width(page)
+                        assert notes.evaluate('''box => [...box.querySelectorAll("a")].every(link => {
+                            const r = link.getBoundingClientRect(), b = box.getBoundingClientRect();
+                            return r.width > 0 && r.height > 0 && r.left >= b.left-1 && r.right <= b.right+1;
+                        })''')
+                    summary.press('Space')
+                    expect(guide).to_be_hidden()
+                    page.set_viewport_size({'width': 1280, 'height': 720})
                 new.click()
                 expect(page.get_by_label('Sandbox name', exact=True)).to_be_editable(timeout=30000)
                 if configure:

@@ -11,6 +11,9 @@
 	font-size: 14px;
 	color: var(--brand-text-soft);
 }
+.scratch-options[open] > summary .current-network {
+	display: none;
+}
 .scratch-options .accordion-body {
 	padding: var(--panel-padding);
 }

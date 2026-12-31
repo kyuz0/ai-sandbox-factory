@@ -472,6 +472,23 @@ class SandboxContextTests(unittest.TestCase):
                 runtime_context.publish_saved(self.state)
         self.assertEqual(reference.read_bytes(), original)
 
+    def test_public_web_keeps_proxy_transport_and_reports_actual_policy(self):
+        config = {**self.config, 'profile': sandbox.load_profile('base'), 'network': 'public-web',
+                  'common': {'path': str(sandbox.ROOT / 'containers/dev')},
+                  'options': {'web_access': {'enabled': True}},
+                  'website_groups': {'inactive': {'domains': ['inactive.example']}}}
+        sandbox.prepare_options(config, self.state)
+        snapshot = runtime_context.snapshot(config, self.state)
+        self.assertEqual(snapshot['network'], 'allowlist')
+        self.assertEqual(snapshot['values']['Network'], 'All public websites')
+        self.assertNotIn('Website categories', snapshot['values'])
+        self.assertNotIn('Unrestricted', snapshot['securityGuidance'])
+        self.assertIn('public websites', snapshot['securityGuidance'])
+        self.assertEqual(sandbox.shell_network_policy(config, self.state)['allowedDomains'], ['initial.example:443'])
+        search = json.loads((self.state / 'runtime-config/web-search.json').read_text())
+        self.assertEqual(search['proxy'], 'http://127.0.0.1:3128')
+        self.assertTrue(search['lockProxy'])
+
     def test_reference_is_readable_through_pi_tools_without_opening_its_private_directory(self):
         config = {**self.config, 'profile': sandbox.load_profile('base'),
                   'common': {'path': str(sandbox.ROOT / 'containers/dev')}}

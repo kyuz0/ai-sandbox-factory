@@ -51,7 +51,7 @@ def check(config, state):
     else:
         checks.append('Workspace responds to commands.')
 
-    if sandbox.network_mode(config) == 'allowlist' and not config.get('local_model_gateway'):
+    if sandbox.network_mode(config) != 'unrestricted' and not config.get('local_model_gateway'):
         rules = (Path(state) / 'allowlist.txt').read_text()
         missing = [f'{host}:{port}' for host, port in sandbox.parse_rules(rules) if host == 'local-model.internal']
         if missing:

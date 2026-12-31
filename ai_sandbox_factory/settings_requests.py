@@ -7,6 +7,7 @@ import secrets
 
 from . import host_platform, operation_locks, primary_workspace, request_access, settings_batch, settings_jobs, settings_plan, system_packages, web_access
 from .containers.dev.shared import request_contract as contract
+from .settings_catalog import NETWORK_VALUES
 from .sandbox_options import options
 
 write_json = request_access._write
@@ -63,8 +64,8 @@ def request_groups(request):
         elif kind == contract.SCRATCH_VM:
             lines = [intent['action'].capitalize() + ' this sandbox’s scratch VM']
         elif kind == contract.SCRATCH_NETWORK:
-            lines = ['Web through sandbox gateway' if intent['internet'] else 'Web off',
-                     'Workspace ports: ' + (', '.join(map(str, intent['ports'])) or 'none')]
+            from .scratch_policy import connectivity
+            lines = [connectivity(intent)]
         elif kind == contract.SCRATCH_SIZE:
             lines = [f'{intent["cpus"]} vCPUs · {intent["memory_gib"]} GiB RAM · {intent["disk_gib"]} GiB disk']
         else:
@@ -88,8 +89,8 @@ def _read(path):
 def _destinations(config, state, intent):
     from . import sandbox
     mode = config.get('network', 'allowlist')
-    if mode not in ('allowlist', 'unrestricted'):
-        raise ValueError(f'Cannot review destinations with Network mode {mode!r}. Choose Restricted or Unrestricted in Settings first.')
+    if mode not in NETWORK_VALUES:
+        raise ValueError(f'Cannot review destinations with Network mode {mode!r}. Choose a valid network mode in Settings first.')
     requested = [(row['host'], row['port']) for row in intent['destinations']]
     local = {port for host, port in requested if host == 'local-model.internal'}
     if mode == 'unrestricted':
@@ -309,7 +310,7 @@ class Requests:
             groups = request_groups(request)
             plan = {'operation': 'scratch', 'scratch': vm, 'revision': settings_plan.revision(state),
                     'runtime_effect': 'scratch', 'request_groups': groups,
-                    'completion': 'Scratch VM request applied. Check scratch in status before connecting.'}
+                    'completion': 'Scratch VM request applied.'}
             return plan, groups[0]['summary'], vm['summary'], True
         required = []
         if any(intent['type'] == contract.PACKAGES for intent in contract.intents(request)):
@@ -511,10 +512,17 @@ class Requests:
                         **({'groups': request_groups(current['request'])} if current['request']['version'] == contract.REQUEST_VERSION else {}),
                         'notes': [],
                         'reason': contract.visible_text(current['request']['reason'])}
+            if plan.get('operation') == 'scratch':
+                approve_label = {'reset': 'Approve reset', 'delete': 'Approve deletion'}.get(
+                    plan['scratch']['action'], 'Approve request')
+            elif all(row['type'] == contract.PACKAGES for row in contract.intents(current['request'])) and len(plan.get('request_groups', [])) <= 1:
+                approve_label = 'Approve installation'
+            else:
+                approve_label = 'Approve changes' if needed else 'Confirm available'
             review = {'review_id': secrets.token_hex(32), 'instance': value['instance'], 'id': request_id,
                       'hash': current['hash'], 'revision': plan['revision'],
                       'operation_digest': operation_digest(execution(plan)),
-                      'approve_label': 'Approve installation' if all(row['type'] == contract.PACKAGES for row in contract.intents(current['request'])) and len(plan.get('request_groups', [])) <= 1 else 'Approve changes' if needed else 'Confirm available',
+                      'approve_label': approve_label,
                       **intent_fields(current['request']), 'summary': summary,
                       **({'groups': plan['request_groups']} if plan.get('request_groups') else {}),
                       'notes': notes, 'information': plan.get('information', []),
