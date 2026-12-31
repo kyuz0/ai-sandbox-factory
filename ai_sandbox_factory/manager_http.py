@@ -262,6 +262,19 @@ class HTTP:
                         value = await asyncio.to_thread(self.application.skill_discovery, parts[4])
                     elif request.method == 'POST' and path == '/api/library/draft':
                         value = await asyncio.to_thread(self.application.library_draft, body)
+                    elif request.method == 'POST' and path == '/api/container-updates/review':
+                        from . import container_batch
+                        if body:
+                            raise ValueError('Review all sandboxes without additional fields.')
+                        value = await asyncio.to_thread(container_batch.preview, self.application, session)
+                    elif request.method == 'POST' and path == '/api/container-updates/apply':
+                        from . import container_batch
+                        value = await asyncio.to_thread(container_batch.apply, self.application, body, session)
+                    elif request.method == 'POST' and len(parts) == 4 and parts[:2] == ['api', 'jobs'] and parts[3] == 'cancel-containers':
+                        from . import container_batch
+                        if body:
+                            raise ValueError('Cancel by job ID without additional fields.')
+                        value = await asyncio.to_thread(container_batch.cancel, self.application.store, parts[2])
                     elif request.method == 'POST' and path == '/api/library/review':
                         value = await asyncio.to_thread(self.application.library_review, body, session)
                     elif request.method == 'POST' and path == '/api/library/apply':

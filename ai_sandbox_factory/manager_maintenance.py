@@ -135,8 +135,10 @@ def reviewed(action, config, state):
         update = container_updates.plan(config, state)
         if update['status'] != 'available':
             raise ValueError(update.get('reason') or 'No container update is available for this sandbox.')
-        labels = ', '.join(change['label'] for change in update['changes'])
+        labels = container_updates.labels(update)
         summary = ['Update ' + labels + '.', *update['effects'], 'A stopped sandbox stays stopped.']
+        if update.get('notice'):
+            summary.insert(0, update['notice'])
         if update.get('unknown'):
             summary.append('Cannot compare ' + ', '.join(update['unknown']) + '.')
         return {'revision': update['revision']}, title, summary

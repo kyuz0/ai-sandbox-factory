@@ -833,9 +833,14 @@ def list_sandboxes(state_root, structured=False, updates=False):
         if (structured or updates) and engine:
             entry['updates'] = container_updates.plan(config, state_root / sandbox_name,
                                                        current=inspected.get(engine, {}), cache=update_cache)
+            entry['factory_updates'] = (entry['updates'] if entry['updates'].get('scope') == 'factory'
+                                        else container_updates.plan(config, state_root / sandbox_name, scope='factory',
+                                                                    current=inspected.get(engine, {}), cache=update_cache))
             if entry['updates']['status'] == 'unknown' and engine in inspection_errors:
                 entry['updates']['reason'] = (f'Cannot inspect {engine} containers for {sandbox_name}: '
                                              f'{inspection_errors[engine]}. Check the engine and refresh.')
+            if engine in inspection_errors:
+                entry['factory_updates'] = dict(status='unknown', reason=str(inspection_errors[engine]))
         if structured:
             if reservation:
                 entry['creation'] = reservation
@@ -2550,7 +2555,7 @@ def main(*, startup_notice=''):
     new.add_argument('--editor', choices=('browser', 'cli', 'pi'), help='Client to open: browser or cli (pi is an alias for cli)')
     new.add_argument('--open', action='store_true', help='Open the selected editor after startup; requires --start')
     descriptions = {
-        'update-containers': 'Review and apply container updates for a built-in profile',
+        'update-containers': 'Review sandbox updates or update Factory-managed containers across sandboxes',
         'install-system-packages': 'Install Debian packages in a running sandbox',
         'browser-editor': 'Open the browser editor (rootless Podman)',
         'update': 'Apply settings to a saved sandbox',
@@ -2565,7 +2570,13 @@ def main(*, startup_notice=''):
     }
     for command in ('update-containers', 'service-data-list', 'service-data-export', 'service-data-restore', 'profile-fork', 'profile-review', 'profile-apply', 'update', 'install-system-packages', 'build', 'up', 'down', 'delete', 'recreate', 'open', 'configure', 'shell', 'pi', 'exec', 'check', 'policy', 'network', 'web-key', 'communication-key', 'advisor-login', 'advisor-import', 'advisor-check', 'primary-login', 'primary-import', 'ssh-import-key', 'ssh-unlock', 'ssh-generate-key', 'ssh-public-key', 'repository-login', 'repository-tokens', 'browser-editor'):
         cmd = sub.add_parser(command, **({'help': descriptions[command]} if command in descriptions else {}))
-        cmd.add_argument('name')
+        if command == 'update-containers':
+            cmd.add_argument('name', nargs='?')
+            cmd.add_argument('--all', action='store_true', help='Review all sandboxes with --scope factory')
+            cmd.add_argument('--scope', choices=('sandbox', 'factory'), help='Use factory to leave workspaces and profile services unchanged')
+            cmd.add_argument('--exclude', action='append', default=[], metavar='NAME', help='Omit a reviewed sandbox when applying --all (repeatable)')
+        else:
+            cmd.add_argument('name')
         if command == 'delete':
             cmd.add_argument('--preserve-activity', action='store_true',
                              help='Save retained lifecycle, network and permission history before deletion')
@@ -2679,6 +2690,18 @@ def main(*, startup_notice=''):
         args.editor = 'pi'
     from .cli_support import supplied_options
     args._supplied = supplied_options(parser, args, sys.argv[1:])
+    if args.command == 'update-containers':
+        if args.preview and args.revision:
+            parser.error('Choose --preview or apply a reviewed --revision.')
+        if args.all:
+            if args.name or args.scope != 'factory' or args.apply_gate or (args.preview and args.exclude):
+                parser.error('Use update-containers --all --scope factory with --preview or --revision ID [--exclude NAME].')
+            if not (args.preview or args.revision):
+                parser.error('Review with --preview before applying --revision ID.')
+            from . import container_batch
+            return container_batch.cli(args)
+        if not args.name or args.exclude:
+            parser.error('Choose a sandbox name or use --all --scope factory. Only batch apply accepts --exclude.')
     if hasattr(args, 'name') and not SANDBOX_NAME.fullmatch(args.name):
         parser.error(SANDBOX_NAME_ERROR)
 
@@ -2780,7 +2803,7 @@ def main(*, startup_notice=''):
         from . import container_updates
         from .cli_support import emit
         manager = cli_lifecycle.operations.Service(host_platform.resolve_path(args.state_dir))
-        return emit(args, container_updates.plan(manager.config(args.name), manager.state / args.name))
+        return emit(args, container_updates.plan(manager.config(args.name), manager.state / args.name, scope=args.scope or 'sandbox'))
     if args.command == 'update-containers' and not args.revision:
         parser.error('update-containers requires --revision from --preview or inspect --section updates. Review the plan before applying it.')
     if args.command in cli_lifecycle.GATED and args.apply_gate is None:
@@ -2892,7 +2915,7 @@ def sandbox_command(args, state, parser):
         config = recover_profile(config, state)
     if args.command == 'update-containers':
         from . import container_updates, container_update_apply
-        reviewed = container_updates.plan(config, state)
+        reviewed = container_updates.plan(config, state, scope=getattr(args, 'scope', None) or 'sandbox')
         if reviewed['status'] != 'available':
             raise ValueError(reviewed.get('reason') or f'No container update is available for {config["name"]!r}.')
         if reviewed.get('revision') != args.revision:

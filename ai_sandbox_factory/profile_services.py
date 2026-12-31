@@ -224,6 +224,10 @@ def prepare(config, state):
     write_json(client / 'connections.json', connections)
     (client / 'known_hosts').write_text('\n'.join(known) + '\n')
     (client / 'config').write_text('\n'.join(ssh_config))
+    _prepare_relay(directory)
+
+
+def _prepare_relay(directory):
     source = Path(__file__).parent / 'containers/profile-services'
     # Keep the bound directory and files stable across ordinary starts.
     (directory / 'relay.py').write_text((source / 'relay.py').read_text())
@@ -279,7 +283,10 @@ def up(config, state, *, only=None):
     validate(config)
     check_ownership(config)
     state = Path(state)
-    prepare(config, state)
+    if only is None:
+        prepare(config, state)
+    else:
+        _prepare_relay(state / 'profile-services')
     base = prefix(config)
     directory = state / 'profile-services'
     known = _run(config, 'network', 'exists', base, check=False, capture=True)

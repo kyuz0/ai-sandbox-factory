@@ -5216,6 +5216,9 @@ class Cockpit(App):
     CreateSSHDialog:nocolor .dialog-actions Button:focus { color: black; background: white; text-style: bold underline; }
     Screen:nocolor Button.toolbar-control:focus,
     Screen:nocolor Select.toolbar-control:focus > SelectCurrent { background: white; color: black; }
+    #factory-summary { height: auto; margin: 0 0 1 0; }
+    #factory-summary Static { width: 1fr; }
+    #factory-summary Button { height: 1; width: auto; margin: 0; }
     #dashboard-filters { height: 3; margin: 0 0 1 0; }
     #dashboard-filters Label { margin: 0 0 1 0; }
     #dashboard-search Input { margin: 0; }
@@ -5380,6 +5383,9 @@ class Cockpit(App):
                 yield Button('Create from existing…', id='create-from', disabled=True)
                 yield Button('Import settings…', id='import-settings')
                 yield Button('Library…', id='packages')
+            with Horizontal(id='factory-summary'):
+                yield Static('Factory-managed containers', id='factory-count')
+                yield Button('Review across all sandboxes', id='factory-review', classes='toolbar-control')
             with Horizontal(id='dashboard-filters'):
                 with Vertical(id='dashboard-search'):
                     yield Label('Search sandboxes')
@@ -5565,6 +5571,12 @@ class Cockpit(App):
         self.query_one('#home-error', Static).update('')
         if only_if_changed and records == self.records:
             return
+        from .container_batch import summary
+        counts = summary(records)
+        label = f"Factory containers · {counts['available']}/{counts['total']} updates"
+        if counts['unknown']:
+            label += f" · {counts['unknown']} unknown"
+        self.query_one('#factory-count', Static).update(label)
         self.records = records
         self.query_one('#create-from', Button).disabled = not records
         self.render_records()
@@ -6176,6 +6188,10 @@ class Cockpit(App):
         return value
 
     def perform_action(self, action, *, record=None):
+        if action == 'factory-review':
+            from .container_updates_ui import FactoryUpdates
+            self.push_screen(FactoryUpdates())
+            return
         if action == 'import-settings':
             self.push_screen(SettingsTransfer())
             return

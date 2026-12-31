@@ -9,6 +9,10 @@ from uuid import uuid4
 from . import profile_services, request_access, runtime_context
 
 
+_ORIGINAL_FILES = ('allowlist.txt','squid.conf','profile-runtime/applied.json','container-updates/applied.json')
+_BACKUP_FILES = (*_ORIGINAL_FILES, 'primary-agent/squid.conf', 'advisor/squid.conf', 'advisor/config.json')
+
+
 def write_record(path, value):
     """Make the recovery decision durable before allocating or retiring resources."""
     request_access._write(path, value)
@@ -128,7 +132,7 @@ def recover_preparation(config, state, *, credentials=None):
                 shutil.copytree(backup,directory,dirs_exist_ok=True)
             elif directory.exists():
                 shutil.rmtree(directory)
-            for name in ('allowlist.txt','squid.conf','profile-runtime/applied.json','container-updates/applied.json'):
+            for name in _BACKUP_FILES if saved.get('helper_backup') else _ORIGINAL_FILES:
                 prior = journal / 'files' / name
                 target = state / name
                 if prior.exists():
@@ -309,7 +313,7 @@ def prepared_services(original, updated, state, *, cancelled=None, defer_prepara
     if not restore_target:
         if (state/'profile-services').exists():
             shutil.copytree(state/'profile-services',journal/'services')
-        for name in ('allowlist.txt','squid.conf','profile-runtime/applied.json','container-updates/applied.json'):
+        for name in _BACKUP_FILES:
             source = state/name
             if source.exists():
                 target=journal/'files'/name
@@ -317,7 +321,7 @@ def prepared_services(original, updated, state, *, cancelled=None, defer_prepara
                 shutil.copyfile(source,target)
     helpers = [profile_services.prefix(updated) + '-copy-' + uuid4().hex for _ in copies]
     added['container'] += helpers
-    saved={'original':original,'updated':updated,'runtime':runtime,'services':services,'added':added,
+    saved={'helper_backup':True,'original':original,'updated':updated,'runtime':runtime,'services':services,'added':added,
            'restore_target':restore_target,'browser_editor':browser, 'container_update':replacement_names is not None}
     if connector_changes is not None:
         from . import connector_settings, connectors
@@ -395,6 +399,8 @@ def prepared_services(original, updated, state, *, cancelled=None, defer_prepara
             recover_preparation(original,state,credentials=credentials)
         except Exception as recovery:
             raise ValueError(f'{action} failed: {error}. {recovery}') from error
+        if replacement_names is not None and isinstance(error, (ValueError, OSError, subprocess.CalledProcessError)):
+            raise ValueError(f'{error} The previous containers, settings and running state were restored.') from error
         if restore_target and isinstance(error, (ValueError, OSError, subprocess.CalledProcessError)):
             raise ValueError(f'{error} The previous container and data for {restore_target!r} were restored.') from error
         raise

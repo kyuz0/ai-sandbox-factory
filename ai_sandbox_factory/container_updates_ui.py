@@ -1,11 +1,15 @@
 """Concise review of the same container update plan used by the CLI."""
+import asyncio
+import secrets
+
+from rich.text import Text
 from textual import on
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import Screen
-from textual.widgets import Button, Footer, Header, Label, Static
+from textual.widgets import Button, Footer, Header, Input, Label, OptionList, Static
 
-from . import cli_recipes
-from .container_updates import STATUS
+from . import cli_recipes, container_batch, manager_jobs
+from .container_updates import STATUS, labels
 from .tui_widgets import Bullet, Details
 
 
@@ -24,10 +28,13 @@ class ContainerUpdates(Screen):
         with VerticalScroll(classes='form spaced-form-fields'):
             with Vertical(classes='setting'):
                 yield Details([('Updates', STATUS[self.plan['status']] or 'Up to date')])
+                if self.plan.get('notice'):
+                    yield Static(self.plan['notice'], markup=False)
                 if self.plan['status'] == 'available':
-                    labels = list(dict.fromkeys(change['label'] for change in self.plan['changes']))
-                    yield Details([('Containers to update', ', '.join(labels))])
-                    if self.plan.get('unknown'):
+                    yield Details([('Containers to update', labels(self.plan))])
+                    if self.plan.get('reason'):
+                        yield Static(self.plan['reason'], markup=False)
+                    elif self.plan.get('unknown'):
                         yield Details([('Cannot compare', ', '.join(self.plan['unknown']))])
                     for effect in self.plan['effects']:
                         yield Bullet(effect)
@@ -68,3 +75,193 @@ class ContainerUpdates(Screen):
         app.start_settings_job(name, 'Update containers · ' + name,
             lambda log, update: app.service.run_update(command, log, update),
             cooperative=True, success_message='Containers updated.', cli_recipe=recipe)
+
+
+class FactoryUpdates(Screen):
+    """Review all saved sandboxes independently of the dashboard search."""
+    BINDINGS = [('escape', 'back', 'Back'), ('space', 'toggle', 'Include')]
+    CSS = """
+    FactoryUpdates .batch-bar { height: auto; margin: 0 1 1 1; }
+    FactoryUpdates .batch-bar Button { height: 1; width: auto; margin-right: 1; }
+    FactoryUpdates #batch-search { width: 1fr; height: 1; margin: 0 1 0 0; }
+    FactoryUpdates #batch-apply { width: 49; }
+    FactoryUpdates #batch-status { height: auto; margin: 0 1 1 1; }
+    FactoryUpdates #batch-list { height: 1fr; margin: 0 1; }
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.review = None
+        self.selected = set()
+        self.visible_names = []
+        self.poll_failed = False
+        self.job = None
+        self.submission = None
+
+    def compose(self):
+        yield Header()
+        yield Label('Factory-managed containers · All sandboxes', classes='title')
+        with Horizontal(classes='batch-bar'):
+            yield Button('Back', id='batch-back')
+            yield Button('Update Factory containers', id='batch-apply', disabled=True, variant='primary')
+        yield Static('Checking all sandboxes…', id='batch-status', markup=False)
+        with Horizontal(id='batch-tools', classes='batch-bar'):
+            yield Input(placeholder='Filter sandboxes', compact=True, id='batch-search')
+            yield Button('Select all', id='batch-all')
+            yield Button('Clear all', id='batch-clear')
+        yield OptionList(id='batch-list')
+        yield Footer()
+
+    def on_mount(self):
+        self.manager = container_batch.Application(self.app.state_root)
+        self.run_worker(self.load())
+
+    def on_unmount(self):
+        self.manager.close()
+
+    def action_back(self):
+        self.app.pop_screen()
+        self.app.refresh_inventory()
+
+    async def load(self, *, fresh=False):
+        self.job = self.review = self.submission = None
+        self.poll_failed = False
+        self.cancelling = False
+        self.query_one('#batch-apply', Button).disabled = True
+        self.query_one('#batch-tools').display = False
+        self.query_one('#batch-list', OptionList).clear_options()
+        self.query_one('#batch-status', Static).update('Checking all sandboxes…')
+        try:
+            if not fresh:
+                jobs = await asyncio.to_thread(self.manager.store.list, 'jobs')
+                active = next((j for j in jobs if j.get('kind') == container_batch.KIND
+                               and j['status'] not in manager_jobs.TERMINAL), None)
+                if not self.is_mounted:
+                    return
+                if active:
+                    current = await asyncio.to_thread(manager_jobs.observe, self.manager.store, active['id'])
+                    return await self.follow(current)
+            self.review = await asyncio.to_thread(container_batch.preview, self.manager, 'terminal')
+            if not self.is_mounted:
+                return
+            self.selected = set(self.review['selected'])
+            self.query_one('#batch-tools').display = True
+            self.redraw_list()
+            self.query_one('#batch-list').focus()
+        except Exception as error:
+            self.failure(error)
+
+    def failure(self, error):
+        if not self.is_mounted:
+            return
+        if isinstance(error, manager_jobs.ReviewRefused) and not self.job:
+            self.review = self.submission = None
+        self.cancelling = False
+        self.poll_failed = self.job is not None
+        self.query_one('#batch-status', Static).update(str(error))
+        button = self.query_one('#batch-apply', Button)
+        button.label = 'Check job again' if self.submission or self.job else 'Review again'
+        button.disabled = False
+
+    def redraw_list(self):
+        if not self.review or self.submission:
+            return
+        count = len(self.selected)
+        button = self.query_one('#batch-apply', Button)
+        button.label = f'Update Factory containers in {count} sandbox' + ('' if count == 1 else 'es')
+        button.disabled = not count
+        query = self.query_one('#batch-search', Input).value.casefold()
+        listing = self.query_one('#batch-list', OptionList)
+        position = listing.highlighted or 0
+        listing.clear_options()
+        self.visible_names = []
+        for item in sorted(self.review['items'], key=lambda i: i['status'] != 'available'):
+            name = item['name']
+            mark = '[x]' if name in self.selected else '[ ]' if item['status'] == 'available' else '–'
+            lines = [f"{mark} {name} · {item['profile']} · {item['state']}", labels(item),
+                     *item['effects'], *['Not included · ' + note for note in item['notes']]]
+            text = '\n    '.join(filter(None, lines))
+            if query in text.casefold():
+                self.visible_names.append(name)
+                listing.add_option(Text(text))
+        listing.highlighted = min(position, len(self.visible_names) - 1) if self.visible_names else None
+        self.query_one('#batch-status', Static).update(
+            f"{len(self.visible_names)} of {len(self.review['items'])} shown · {count} selected across all results. "
+            'Workspaces and profile services stay unchanged. Stopped sandboxes stay stopped.')
+
+    @on(Input.Changed, '#batch-search')
+    def search(self):
+        self.redraw_list()
+
+    @on(OptionList.OptionSelected)
+    def action_toggle(self):
+        listing = self.query_one('#batch-list', OptionList)
+        if self.review and not self.submission and listing.has_focus and listing.highlighted is not None:
+            name = self.visible_names[listing.highlighted]
+            if name in self.review['selected']:
+                self.selected.symmetric_difference_update({name})
+                self.redraw_list()
+
+    @on(Button.Pressed)
+    def clicked(self, event):
+        event.stop()
+        action = event.button.id
+        if action == 'batch-back':
+            return self.action_back()
+        if action == 'batch-apply':
+            event.button.disabled = True
+            self.run_worker(self.submit())
+        elif self.review and action in ('batch-all', 'batch-clear'):
+            self.selected = set(self.review['selected']) if action == 'batch-all' else set()
+            self.redraw_list()
+
+    async def submit(self):
+        try:
+            if self.job:
+                if self.job['status'] in manager_jobs.TERMINAL:
+                    return await self.load(fresh=True)
+                if self.poll_failed:
+                    job = await asyncio.to_thread(manager_jobs.observe, self.manager.store, self.job['id'])
+                    return await self.follow(job)
+                self.cancelling = True
+                await asyncio.to_thread(container_batch.cancel, self.manager.store, self.job['id'])
+                if self.is_mounted and self.job and self.job['status'] not in manager_jobs.TERMINAL:
+                    self.query_one('#batch-status', Static).update('Cancelling remaining updates…')
+                return
+            if not self.review:
+                return await self.load()
+            if not self.submission:
+                self.submission = dict(review=self.review['revision'], invocation=secrets.token_hex(16),
+                                       selected=sorted(self.selected))
+            self.query_one('#batch-tools').display = False
+            job = await asyncio.to_thread(container_batch.apply, self.manager, self.submission, 'terminal')
+            await self.follow(job)
+        except Exception as error:
+            self.failure(error)
+
+    async def follow(self, job):
+        while self.is_mounted:
+            self.poll_failed = False
+            cancelling = job.get('cancel_requested') or self.cancelling
+            self.job = job
+            done = job['status'] in manager_jobs.TERMINAL
+            button = self.query_one('#batch-apply', Button)
+            button.label = 'Review remaining' if done else 'Cancel remaining updates'
+            button.disabled = not done and bool(cancelling)
+            message = job.get('error') or (job['completion'] if done else 'Updating one sandbox at a time…')
+            if cancelling and not done:
+                message = (job.get('progress') or {}).get('label') or 'Cancelling remaining updates…'
+            self.query_one('#batch-status', Static).update(message)
+            listing = self.query_one('#batch-list', OptionList)
+            position = listing.highlighted or 0
+            listing.clear_options()
+            for step in job['steps']:
+                listing.add_option(Text(f"{step['label']} · {step['status']} {step.get('error', '')}"))
+            if job['steps']:
+                listing.highlighted = min(position, len(job['steps'])-1)
+            if done:
+                return
+            await asyncio.sleep(.5)
+            if not self.is_mounted:
+                return
+            job = await asyncio.to_thread(manager_jobs.observe, self.manager.store, job['id'])

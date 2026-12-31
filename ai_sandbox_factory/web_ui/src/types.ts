@@ -160,6 +160,7 @@ export interface LibraryItem {
 	available: boolean;
 }
 export interface Inventory {
+	factory_updates?: { available: number; unknown: number; total: number };
 	library?: {
 		hours?: number;
 		items: LibraryItem[];
