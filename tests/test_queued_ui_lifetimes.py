@@ -62,7 +62,7 @@ class QueuedScreenUpdates(unittest.IsolatedAsyncioTestCase):
 
     async def test_accepted_sandbox_jobs_keep_newer_screen_and_run_once(self):
         cases = [('rebuild', '#yes', ['recreate', 'alpha', '--profile', 'base']),
-                 ('delete', '#yes', ['delete', 'alpha']),
+                 ('delete', '#yes', ['delete', 'alpha', '--scratch-revision', 'absent']),
                  ('install-system-packages', '#system-packages-install', ['install-system-packages', 'alpha', 'jq'])]
         for action, button, expected in cases:
             with self.subTest(action=action), tempfile.TemporaryDirectory() as tmp, patch(

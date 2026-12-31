@@ -72,6 +72,17 @@ debugging and component tests only. They cannot stand in for a user action
 or establish end-to-end success. After debugging, repeat the full workflow
 from a clean starting state without privileged preparation or intervention.
 
+HARD GATE — a release test must reproduce the user's path from a clean
+installation. Select the shipped preset in the actual client and perform the
+task through the agent with the normal permissions. Verify the result, not
+just the agent's reply. A hand-written allowlist, extra grants, preconfigured
+services, a direct shell or an alternate client can isolate a fault during
+diagnosis only. If any was needed, record the user workflow as failed. Fix
+the product and repeat from scratch before counting it as passed. For a
+Scratch VM, verify the agent request, SSH, a real Docker Hub pull, an npm
+fetch and the running service with Developer sites selected. Also check a
+denied destination and recovery through the normal permission workflow.
+
 For example, test a profile's first model selection in FrostPi with no prior
 profile selection. Verify the offered default against Pi's active model, try
 both accepting it and choosing an alternative, and confirm which model
@@ -187,6 +198,11 @@ tabs. Distinguish checking, installing in the Library and changing a sandbox.
 Explain unavailable actions and how to recover. Test from the visible notice
 through the actual action and verified result, including cancellation and
 failure. Seeing a status or testing a separate command is insufficient.
+
+HARD GATE — an authorized stop, reset or deletion closes that VM's SSH
+sessions and previews automatically. Never require the owner or a delegated
+agent to disconnect clients first. Test with active connections and verify
+the final VM and disk state. Preserve authorization and ownership checks.
 
 Do not impose restrictions without a functional or security requirement.
 Support legitimate use cases through the existing review and enforcement

@@ -21,6 +21,41 @@ DESTINATIONS = 'add_destinations'
 SEARCH = 'set_web_search_enabled'
 PACKAGES = 'install_system_packages'
 GPU = 'add_gpu_access'
+SCRATCH_VM = 'scratch_vm'
+SCRATCH_NETWORK = 'scratch_network'
+SCRATCH_SIZE = 'scratch_size'
+SCRATCH = frozenset((SCRATCH_VM, SCRATCH_NETWORK, SCRATCH_SIZE))
+LIFECYCLE = ('create', 'start', 'stop', 'reset', 'delete')
+SCRATCH_MINIMUM = {'cpus': 1, 'memory_gib': 2, 'disk_gib': 12}
+MAX_PORTS = 8
+# Workspace egress, primary egress and auth, inference and AWS relays.
+RESERVED = frozenset((3128, 3129, 3130, 19431, 19432))
+
+
+def scratch_ports(value):
+    if (not isinstance(value, list) or len(value) > MAX_PORTS
+            or any(type(p) is not int or not 1024 <= p <= 65535 or p in RESERVED for p in value)
+            or len(value) != len(set(value))):
+        raise ValueError(f'Choose up to {MAX_PORTS} different workspace application ports (1024–65535). '
+                         'Factory control and proxy ports are reserved.')
+    return sorted(value)
+
+
+def check_scratch_size(value):
+    for key, minimum in SCRATCH_MINIMUM.items():
+        if type(value[key]) is not int or value[key] < minimum:
+            raise ValueError(f'Scratch VM {key} must be a whole number of at least {minimum}.')
+
+
+def _scratch_schema(kind, title, **fields):
+    properties = {'type': {'type': 'string', 'const': kind},
+                  'revision': {'type': 'string', 'pattern': '^[0-9a-f]{64}$',
+                               'description': 'Use scratch.revision from status. Submit this change alone.'},
+                  **fields}
+    return {'title': title, 'schema': {'type': 'object', 'properties': properties,
+                                      'required': list(properties), 'additionalProperties': False}}
+
+
 INTENTS = {
     DESTINATIONS: {
         'title': 'Allowed destinations',
@@ -49,6 +84,12 @@ INTENTS = {
             'gpus': {'type': 'array', 'minItems': 1, 'uniqueItems': True,
                      'items': {'type': 'string', 'pattern': GPU_ID_PATTERN}}},
             'required': ['type', 'gpus'], 'additionalProperties': False}},
+    SCRATCH_VM: _scratch_schema(SCRATCH_VM, 'Scratch VM', action={'type': 'string', 'enum': list(LIFECYCLE)}),
+    SCRATCH_NETWORK: _scratch_schema(SCRATCH_NETWORK, 'Scratch VM network',
+        internet={'type': 'boolean'}, ports={'type': 'array', 'uniqueItems': True, 'maxItems': MAX_PORTS,
+            'items': {'type': 'integer', 'minimum': 1024, 'maximum': 65535, 'not': {'enum': sorted(RESERVED)}}}),
+    SCRATCH_SIZE: _scratch_schema(SCRATCH_SIZE, 'Scratch VM size',
+        **{field: {'type': 'integer', 'minimum': minimum} for field, minimum in SCRATCH_MINIMUM.items()}),
 }
 
 
@@ -91,6 +132,29 @@ def frame(value):
     return data
 
 
+def _scratch(change):
+    kind = change['type']
+    exact(change, INTENTS[kind]['schema']['required'], label=INTENTS[kind]['title'])
+    revision = change['revision']
+    if not isinstance(revision, str) or len(revision) != 64 or any(c not in '0123456789abcdef' for c in revision):
+        raise ValueError('Use the current scratch.revision from sandbox_request status.')
+    if kind == SCRATCH_VM and change['action'] not in LIFECYCLE:
+        raise ValueError('Choose create, start, stop, reset or delete for this scratch VM.')
+    if kind == SCRATCH_SIZE:
+        check_scratch_size(change)
+    if kind == SCRATCH_NETWORK:
+        if type(change['internet']) is not bool:
+            raise ValueError('Supply true or false for internet.')
+        change = {**change, 'ports': scratch_ports(change['ports'])}
+    return dict(change)
+
+
+def _reason(text):
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError('Explain why the task needs this settings change in reason.')
+    return unicodedata.normalize('NFC', text.strip())
+
+
 def validate(value):
     if isinstance(value, dict) and type(value.get('version')) is int and value['version'] == REQUEST_VERSION:
         exact(value, ('version', 'changes', 'reason'))
@@ -98,11 +162,14 @@ def validate(value):
         if not isinstance(value['changes'], list) or not value['changes']:
             raise ValueError('Settings changes must contain at least one change from sandbox-request schema.')
         combined = {}
-        reason = None
+        reason = _reason(value['reason'])
         for change in value['changes']:
-            normalized = validate({'version': VERSION, 'intent': change, 'reason': value['reason']})
-            reason = normalized['reason']
-            item = normalized['intent']
+            if isinstance(change, dict) and isinstance(change.get('type'), str) and change['type'] in SCRATCH:
+                if len(value['changes']) != 1:
+                    raise ValueError('Submit a scratch VM change separately from all other changes.')
+                item = _scratch(change)
+            else:
+                item = validate({'version': VERSION, 'intent': change, 'reason': reason})['intent']
             kind = item['type']
             previous = combined.get(kind)
             if previous is None:
@@ -122,14 +189,13 @@ def validate(value):
     exact(value, ('version', 'intent', 'reason'))
     if type(value['version']) is not int or value['version'] != VERSION:
         raise ValueError(f'Unsupported settings request version {value["version"]!r}. Run sandbox-request schema for the current format.')
-    reason = value['reason']
-    if not isinstance(reason, str) or not reason.strip():
-        raise ValueError('Explain why the task needs this settings change in reason.')
-    reason = unicodedata.normalize('NFC', reason.strip())
+    reason = _reason(value['reason'])
     intent = value['intent']
     if (not isinstance(intent, dict) or not isinstance(intent.get('type'), str)
             or intent['type'] not in INTENTS):
         raise ValueError('Choose an intent from sandbox-request schema: ' + ', '.join(INTENTS) + '.')
+    if intent['type'] in SCRATCH:
+        raise ValueError('Scratch VM requests require version 2 with exactly one change.')
     if intent['type'] == DESTINATIONS:
         exact(intent, ('type', 'destinations'), label='Allowed destinations')
         entries = intent['destinations']
@@ -181,6 +247,8 @@ def intents(value):
 
 def schema(capabilities=None, *, request_version=REQUEST_VERSION):
     available = set(INTENTS if capabilities is None else capabilities)
+    if request_version == VERSION:
+        available -= SCRATCH
     intents = [row['schema'] for name, row in INTENTS.items() if name in available]
     if request_version not in (VERSION, REQUEST_VERSION):
         raise ValueError(f'Unsupported settings request schema version {request_version!r}.')

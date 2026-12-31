@@ -174,7 +174,8 @@ def metadata(application):
     devices = gpu_access.inventory()
     return {**form_choices(application), 'values': values, 'controls': _controls(values, defaults, gpu_inventory=devices),
             'prompt': prompt_controls.describe(defaults.get('system_prompt')),
-            'simple': {'values': simple, 'controls': _controls(simple, clean, gpu_inventory=devices),
+            'simple': {'values': simple, 'scratch': simple_setup.scratch_choices(),
+                       'controls': _controls(simple, clean, gpu_inventory=devices),
                        'prompt': prompt_controls.describe(clean.get('system_prompt')),
                        'workspace_root': simple_setup.workspace_root(), 'presets': simple_setup.presets(),
                        'saved': simple_setup.saved(application.store.root)}}
@@ -481,11 +482,12 @@ def review_groups(draft, profile):
     add(settings_catalog.CATEGORIES['folders'].label, [('Workspace', draft['workspace']),
         ('Starting folder', draft.get('working_directory', '.')),
         ('Additional folders', '\n'.join(f'{row["name"]}: {row["source"]} ({"read-only" if row.get("read_only", True) else "read and write"})' for row in draft.get('extra_folders', [])) or 'None')])
-    from . import gpu_access
+    from . import gpu_access, scratch
     add(settings_catalog.CATEGORIES['resources'].label, [('Container profile', profile['name']), ('Profile revision', profile['digest']),
         ('Profile services', ', '.join(profile.get('services', {})) or 'None'), ('Memory limit', draft.get('memory') or 'No explicit limit'),
         ('GPU access', ', '.join(draft.get('gpus', [])) or 'Off'),
         *([('GPU sharing', ' '.join(gpu_access.review_notes(draft.get('gpus'))))] if draft.get('gpus') else []),
+        *([('Scratch VM', '\n'.join(scratch.summary(draft['scratch_vm'])))] if draft.get('scratch_vm') else []),
         ('Container engine', draft['engine']), ('Image setup', draft['image_source']), ('Environment file', draft.get('env_file') or 'None'),
         *([('Pi settings folder used to seed the private home',draft['pi_config'])] if draft.get('pi_config') else [])])
     from . import network_groups, web_access

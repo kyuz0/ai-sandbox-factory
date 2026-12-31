@@ -27,5 +27,15 @@ try {
  const denied=await browser.run("const p=await page;const r=await p.goto('http://denied.example/');return r.status();");
  assert.equal(denied.result,403,JSON.stringify(denied));
  assert.equal(protectedHits,0);assert(upstreamHits.some(u=>u.startsWith('http://allowed.example/')));
+ if(process.argv.includes('--check-idle')){
+  const start=await browser.run("await page.goto('http://localhost:8765/'); await page.evaluate(()=>{window.unsaved='still here'}); return await page.title()");
+  assert.equal(start.result,'Local dev works',JSON.stringify(start));
+  // Cross the old 30-minute threshold and a full minute of worker polling.
+  console.log('Leaving the browser idle for 32 minutes');
+  await new Promise(resolve=>setTimeout(resolve,32*60*1000));
+  const resumed=await browser.run("return await page.evaluate(()=>window.unsaved)");
+  assert.equal(resumed.result,'still here',JSON.stringify(resumed));
+  console.log('PASS idle page retained its unsaved state');
+ }
  console.log('PASS managed Chromium: localhost, 127.0.0.1, *.localhost, IPv6, WebSockets, popup, external proxy allow/deny, private-port block');
 } finally {await browser.close();wss.close();for(const s of [app,upstream,protectedServer,ipv6]){s.closeAllConnections();await new Promise(r=>s.close(r));}}

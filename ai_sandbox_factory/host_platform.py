@@ -1,5 +1,7 @@
 """Host differences; sandbox processes always run in Linux containers."""
+from dataclasses import dataclass
 import hashlib
+from importlib import import_module
 import json
 import os
 from pathlib import Path
@@ -16,6 +18,132 @@ from urllib.parse import urlsplit
 
 def is_mac():
     return platform.system() == 'Darwin'
+
+
+def scratch_capacity():
+    """Unconfigured and broken adapters can still display conservative defaults."""
+    provider = scratch_provider()
+    if provider:
+        try:
+            return provider.load().capacity()
+        except Exception:
+            pass
+    return 0, 0, 0
+
+
+def linux_scratch_capacity():
+    """Effective CPUs, total GiB and currently available GiB for VM admission."""
+    cpus = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1
+    gib = 1024 ** 3
+    try:
+        info = {line.split(':')[0]: int(line.split()[1]) * 1024
+                for line in Path('/proc/meminfo').read_text().splitlines() if line.startswith(('MemTotal:', 'MemAvailable:'))}
+        total, available = info['MemTotal'], info['MemAvailable']
+    except (OSError, KeyError, ValueError):
+        return cpus, 0, 0
+    controllers = Path('/sys/fs/cgroup')
+    try:
+        relative = next(s[3:] for s in Path('/proc/self/cgroup').read_text().splitlines() if s.startswith('0::'))
+        node = controllers / relative.lstrip('/')
+        if '..' in node.parts:
+            node = controllers
+        while node.is_relative_to(controllers):
+            if (node / 'memory.max').exists():
+                limit = (node / 'memory.max').read_text().strip()
+                if limit != 'max':
+                    total = min(total, int(limit))
+                    available = min(available, int(limit) - int((node / 'memory.current').read_text()))
+            if (node / 'cpu.max').exists():
+                quota, period = (node / 'cpu.max').read_text().split()
+                if quota != 'max':
+                    cpus = min(cpus, int(quota) // int(period))
+            node = node.parent
+    except (OSError, ValueError, StopIteration):
+        return cpus, 0, 0
+    return cpus, total / gib, available / gib
+
+
+@dataclass(frozen=True)
+class ScratchProvider:
+    name: str
+    system: str
+    architectures: tuple[str, ...]
+    module: str
+    driver: str
+    docs: str
+    guest: str = ''
+
+    def load(self):
+        return getattr(import_module(self.module, __package__), self.driver)()
+
+
+SCRATCH_DOCS = 'https://github.com/kyuz0/ai-sandbox-factory/blob/main/docs/scratch-vm.md'
+# Trusted, lazy host adapters. Never accept import paths from a sandbox or draft.
+SCRATCH_PROVIDERS = (
+    ScratchProvider('Microsandbox', 'Linux', ('x86_64', 'aarch64'), '.scratch_linux',
+                    'Microsandbox', SCRATCH_DOCS + '#set-up-the-linux-host', guest='root, Alpine, Docker Compose'),
+)
+
+
+def scratch_host():
+    return 'WSL' if is_wsl() else platform.system()
+
+
+def scratch_provider():
+    system, arch = scratch_host(), platform.machine()
+    return next((p for p in SCRATCH_PROVIDERS if p.system == system and arch in p.architectures), None)
+
+
+def scratch_supported():
+    return scratch_provider() is not None
+
+
+def scratch_cli():
+    sibling = Path(sys.executable).with_name('msb')
+    return str(sibling) if sibling.is_file() else shutil.which('msb')
+
+
+def scratch_doctor(*, probe=True):
+    """Only explicit checks run a provider executable. Setup hints are passive."""
+    provider = scratch_provider()
+    system, arch = scratch_host(), platform.machine()
+    result = dict(system=system, architecture=arch, provider=provider.name if provider else None,
+                  docs=provider.docs if provider else SCRATCH_DOCS, ready=False)
+    if provider is None:
+        return dict(result, status='unsupported', issues=[
+            f'No Scratch VM provider for {system} ({arch}). Use a Linux host with KVM.'])
+    try:
+        issues = provider.load().doctor(probe=probe)
+    except Exception as exc:
+        # Optional adapter failures must not break ordinary setup or inventory.
+        issues = [f'Check the {provider.name} installation ({type(exc).__name__}).']
+    status = 'not_ready' if issues else 'ready' if probe else 'unchecked'
+    return {**result, 'ready': status == 'ready', 'status': status, 'issues': issues}
+
+
+def scratch_setup_hint():
+    report = scratch_doctor(probe=False)
+    if report['status'] == 'unsupported':
+        return ' '.join(report['issues'])
+    return ' '.join(report['issues'] + ['Run ai-sandbox-factory scratch doctor for setup.']) if report['issues'] else ''
+
+
+def scratch_driver():
+    provider = scratch_provider()
+    if provider is None:
+        raise ValueError(scratch_setup_hint())
+    try:
+        return provider.load()
+    except Exception as exc:
+        raise ValueError(f'Check the {provider.name} installation. See {provider.docs}') from exc
+
+
+def require_scratch():
+    report = scratch_doctor()
+    if report['status'] == 'unsupported':
+        raise ValueError(' '.join(report['issues']))
+    if not report['ready']:
+        raise ValueError(' '.join([*report['issues'], 'Run ai-sandbox-factory scratch doctor.', report['docs']]))
 
 
 def gpu_inventory():

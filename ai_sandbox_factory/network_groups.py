@@ -279,6 +279,9 @@ def acl(groups):
     # declarations append values to the same ACL.
     declarations = ['acl category_hosts dstdomain -n ' + ' '.join(domains[i:i+40])
                     for i in range(0, len(domains), 40)]
+    if 'dev-docker' in groups:
+        declarations += ['acl docker_hub dstdomain -n ' + ' '.join(collapse({'dev-docker': groups['dev-docker']})),
+                         'acl docker_tls method CONNECT', 'http_access deny docker_hub !docker_tls']
     return declarations + [
         'acl category_private dst ' + PRIVATE_RANGES,
         'acl category_http port 80',

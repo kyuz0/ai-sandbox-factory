@@ -6,11 +6,47 @@ from pathlib import Path
 
 from . import (curlie_catalog, editor_settings, hosted_models, local_chat, network_groups,
                operations, primary_workspace, sandbox, web_access)
+from . import scratch_policy
 from .sandbox_options import APPROVAL_MODES, SANDBOX_NAME, SANDBOX_NAME_LIMIT, options
 
 _NEWS = ('ut1-press', 'curlie-reference', 'curlie-science')
-_DEVELOPER = ('dev-github', 'dev-python', 'dev-npmjs', 'dev-rust', 'dev-readthedocs')
+_PREVIOUS_DEVELOPER = ('dev-github', 'dev-python', 'dev-npmjs', 'dev-rust', 'dev-readthedocs')
+_DEVELOPER = _PREVIOUS_DEVELOPER + ('dev-docker',)
 _ALL_GROUPS = _NEWS + _DEVELOPER
+
+
+# Only these non-destructive requests can be delegated from Simple.
+VM_ACTIONS = ['create', 'start', 'stop']
+
+
+def scratch_choices():
+    from . import host_platform
+    return dict(actions=VM_ACTIONS, supported=host_platform.scratch_supported(),
+                hint=host_platform.scratch_setup_hint())
+
+
+def scratch_label(policy):
+    if not policy['enabled']:
+        return 'Off'
+    if not policy['allow']:
+        return 'Ask except for network changes' if policy['auto_network'] else 'Ask each time'
+    if policy['allow'] == VM_ACTIONS:
+        return 'Agent may create, start and stop'
+    return 'Custom actions in Expert'
+
+
+def scratch_review(policy):
+    from .scratch_policy import dimensions
+    automatic = policy['allow']
+    parts = [scratch_label(policy) if not automatic or automatic == VM_ACTIONS else 'Agent may ' + ', '.join(automatic)]
+    if {'reset', 'delete'}.intersection(automatic):
+        parts.append('Agent can erase VM files without asking')
+    parts += ['Sandbox web rules' if policy['internet'] else 'Web off', dimensions(policy)]
+    if policy['ports']:
+        parts.append('VM can reach sandbox ports ' + ', '.join(map(str, policy['ports'])))
+    if automatic and policy['auto_network']:
+        parts.append('Agent can change connections within limits')
+    return ' · '.join(parts)
 
 
 def presets():
@@ -19,7 +55,11 @@ def presets():
     return [{'id': 'model', 'label': 'Model connections only', 'groups': []},
             {'id': 'news', 'label': 'News & reference', 'groups': list(_NEWS)},
             {'id': 'developer', 'label': 'Developer sites', 'groups': list(_DEVELOPER)},
-            {'id': 'both', 'label': 'News & reference + Developer sites', 'groups': list(_ALL_GROUPS)}]
+            {'id': 'both', 'label': 'News & reference + Developer sites', 'groups': list(_ALL_GROUPS)},
+            {'id': 'developer-previous', 'label': 'Developer sites (without Docker Hub)',
+             'groups': list(_PREVIOUS_DEVELOPER)},
+            {'id': 'both-previous', 'label': 'News & reference + Developer sites (without Docker Hub)',
+             'groups': list(_NEWS + _PREVIOUS_DEVELOPER)}]
 
 
 @lru_cache(maxsize=3)
@@ -190,6 +230,10 @@ def review(draft):
     add('Model' if primary_workspace.uses_inference(agent) else 'Sign-in', _model(draft, agent), 'model')
     add('Web access', _access(draft, agent, selected), 'access')
     add('Approvals', approvals.get(agent, native), None if agent in ('hermes', 'opencode') else 'access')
+    if scratch_policy.enabled(draft):
+        from .scratch_policy import policy
+        vm = policy(draft)
+        add('Scratch VM', scratch_review(vm), 'access')
     for folder in draft.get('extra_folders', []):
         add('Additional folder', folder['source'] + (' · Read only' if folder.get('read_only', True) else ' · Editable'))
     if draft.get('network') != 'unrestricted':

@@ -5,8 +5,24 @@ export interface FolderGrant {
 }
 export type RowScalar = string | boolean | number;
 export type SettingsRow = Record<string, RowScalar>;
+export interface ScratchPolicy {
+	enabled: boolean;
+	allow: string[];
+	cpus: string | number;
+	memory_gib: string | number;
+	disk_gib: string | number;
+	internet: boolean;
+	ports: string | number[];
+	auto_network: boolean;
+}
 export type Value =
-	string | boolean | number | string[] | FolderGrant[] | SettingsRow[];
+	| string
+	| boolean
+	| number
+	| string[]
+	| FolderGrant[]
+	| SettingsRow[]
+	| ScratchPolicy;
 export type Values = Record<string, Value>;
 export interface Form {
 	section: string;
@@ -29,6 +45,7 @@ export interface RowColumn {
 	inferred_hosts?: Record<string, string>;
 }
 export interface Field {
+	provisioned?: boolean;
 	microphone_test?: boolean;
 	key: string;
 	label: string;
@@ -83,6 +100,7 @@ export interface RequestSummary {
 	status_label?: string;
 }
 export interface Sandbox {
+	scratch_vm?: boolean;
 	library_updates?: number;
 	gateway_down?: boolean;
 	creation_instance?: string;
@@ -242,5 +260,6 @@ export interface RequestReview {
 	notes: string[];
 	information?: string[];
 	approve_label?: string;
+	runtime_effect?: string;
 	message?: string;
 }

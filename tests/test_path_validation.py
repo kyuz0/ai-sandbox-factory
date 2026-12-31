@@ -190,17 +190,25 @@ class PathFormTests(unittest.IsolatedAsyncioTestCase):
             await app.screen.mount(field)
             with patch('pwd.getpwnam', side_effect=KeyError('test')):
                 field.query_one(Button).press()
-                await self.ready(app, pilot)
+                await wait_for(pilot, lambda: isinstance(app.screen, FolderPicker) and app.screen.is_mounted)
+                picker = app.screen
+                path = picker.query_one('#folder-path', Input)
+                await wait_for(pilot, lambda: path.value == str(folder))
             self.assertIsInstance(app.screen, FolderPicker)
-            self.assertEqual(app.screen.navigation.location, folder)
-            app.screen.go_to(self.root)
-            await self.ready(app, pilot)
-            path = app.screen.query_one('#folder-path', Input)
+            self.assertEqual(picker.navigation.location, folder)
+            picker.go_to(self.root)
+            # Changing folders cancels the previous exclusive listing worker.
+            # Wait for the new path and its actual entries before editing it.
+            nav = picker.navigation
+            await wait_for(pilot, lambda: path.value == str(self.root) and any(
+                nav.get_option_at_index(i).location == folder for i in range(nav.option_count)))
             path.focus()
+            await wait_for(pilot, lambda: app.focused is path)
             path.value = '~test'
             with patch('pwd.getpwnam', side_effect=KeyError('test')):
                 await pilot.press('enter')
-                await self.ready(app, pilot)
+                await wait_for(pilot, lambda: path.value == str(folder))
+            self.assertIs(app.screen, picker)
             self.assertEqual(app.screen.navigation.location, folder)
 
     async def test_custom_profile_bad_path_is_reported_without_leaving_the_form(self):

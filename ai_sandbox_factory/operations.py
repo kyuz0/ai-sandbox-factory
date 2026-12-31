@@ -203,6 +203,8 @@ def update_changes(draft):
     changes = {key: draft[key] for key in ('network', 'memory', 'subagents', 'env_file', 'options')}
     if 'gpus' in draft:
         changes['gpus'] = draft['gpus']
+    if 'scratch_vm' in draft:
+        changes['scratch_vm'] = draft['scratch_vm']
     if 'image_source' in draft:
         changes['image_source'] = image_sources.choice(draft['image_source'])
     changes['local_model_ports'] = draft.get('local_model_ports')
@@ -512,6 +514,9 @@ class Service:
             candidate['options'] = options(changes['options'])
         if 'memory' in changes:
             memory_limit(changes['memory'])
+        if 'scratch_vm' in changes:
+            from . import scratch
+            candidate['scratch_vm'] = scratch.validate_change(self.state / name, changes['scratch_vm'])
         if 'gpus' in changes:
             from . import gpu_access
             candidate['gpus'] = gpu_access.selection(candidate['gpus'])
@@ -554,6 +559,9 @@ class Service:
                  'Keeps project files, private home and saved chats.']
         if not changes:
             effect, notes = 'none', ['No settings were supplied.']
+        elif (set(changes) == {'scratch_vm'} and
+              scratch.rules.enabled(config) == scratch.rules.enabled(candidate)):
+            effect, notes = 'ready', ['Updates scratch permissions without replacing the main sandbox.']
         elif settings_plan.network_rules_only(config, changes):
             effect, notes = 'live-network', ['Updates the network gateway rules. The main agent sandbox stays running.']
         elif set(changes) == {'aws_access'} and candidate['aws_access'] == config.get('aws_access', {}):
@@ -632,6 +640,8 @@ class Service:
         if 'expected_aws_installation' in changes:
             completion = ('AWS access saved for the next start.' if effect in ('replace', 'prepare')
                           else 'AWS access saved.')
+        if 'scratch_vm' in changes:
+            notes.extend(scratch.summary(candidate['scratch_vm']))
         if 'gpus' in changes and candidate.get('gpus', []) != config.get('gpus', []):
             from . import gpu_access
             notes.extend(gpu_access.review_notes(candidate.get('gpus')))
@@ -825,6 +835,8 @@ class Service:
                 args += ['--network', draft['network']]
             for gpu in draft.get('gpus', []):
                 args += ['--gpu', gpu]
+            if 'scratch_vm' in draft:
+                args += ['--scratch-vm', json.dumps(draft['scratch_vm'])]
             for field, flag in [('memory', '--memory'), ('env_file', '--env-file'), ('pi_config', '--pi-config')]:
                 if draft.get(field):
                     args += [flag, draft[field]]

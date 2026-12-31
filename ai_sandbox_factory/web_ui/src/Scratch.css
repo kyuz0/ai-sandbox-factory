@@ -1,0 +1,118 @@
+.scratch-options {
+	container-type: inline-size;
+}
+.scratch-options summary {
+	border-left: 3px solid var(--brand-gold);
+	background: #30363c;
+}
+.scratch-options summary > span {
+	margin-left: auto;
+	font-weight: 400;
+	font-size: 14px;
+	color: var(--brand-text-soft);
+}
+.scratch-options[open] > summary .current-network {
+	display: none;
+}
+.scratch-options .accordion-body {
+	padding: var(--panel-padding);
+}
+.scratch-options .group-actions,
+.scratch-buttons,
+.scratch-toggle,
+.scratch-state {
+	display: flex;
+	gap: var(--space-control);
+	align-items: center;
+}
+.scratch-options .group-actions,
+.scratch-buttons {
+	flex-wrap: wrap;
+}
+.scratch-options .group-actions {
+	justify-content: start;
+}
+.scratch-network > button {
+	justify-self: start;
+}
+.scratch-options button {
+	white-space: normal;
+}
+.scratch-toggle {
+	gap: 12px;
+	min-height: 44px;
+	font-weight: 600;
+	cursor: pointer;
+}
+.scratch-actions {
+	border-collapse: collapse;
+	width: min(28rem, 100%);
+	margin-top: var(--space-group);
+}
+.scratch-actions th {
+	text-align: left;
+	font-size: 14px;
+}
+.scratch-actions tr {
+	border-bottom: var(--brand-border);
+}
+.scratch-actions th:not(:first-child) {
+	text-align: center;
+}
+.scratch-actions label {
+	display: grid;
+	min-height: 44px;
+	place-items: center;
+	cursor: pointer;
+}
+.scratch-limits,
+.scratch-network {
+	display: grid;
+	gap: var(--space-group);
+}
+.scratch-limits {
+	grid-template-columns: repeat(auto-fit, minmax(min(7rem, 100%), 1fr));
+	max-width: 30rem;
+}
+.scratch-options .field {
+	display: grid;
+	min-width: 0;
+	gap: var(--space-control);
+	margin: 0;
+}
+.scratch-options :is(input:not([type="checkbox"], [type="radio"]), select) {
+	min-width: 0;
+	width: 100%;
+	max-width: 25rem;
+}
+.scratch-limits input {
+	max-width: 9rem;
+}
+.scratch-warning {
+	color: var(--brand-gold);
+	font-size: 14px;
+	margin-block: var(--space-control) 0;
+}
+@container (width < 32rem) {
+	.scratch-options summary {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		gap: 4px 10px;
+		padding: 10px;
+	}
+	.scratch-options summary > span {
+		grid-column: 2;
+		margin-left: 0;
+	}
+}
+@container (width < 20rem) {
+	.scratch-limits {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.scratch-options .accordion-body {
+		padding: 10px;
+	}
+	.scratch-options .group-actions button {
+		padding-inline: 10px;
+	}
+}

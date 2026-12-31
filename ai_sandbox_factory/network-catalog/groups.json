@@ -168,6 +168,20 @@
         ".pythonhosted.org"
       ]
     },
+    "dev-docker": {
+      "title": "Docker Hub",
+      "description": "Docker Hub authentication, image registry and layer downloads over HTTPS.",
+      "source": "Docker Docs",
+      "url": "https://docs.docker.com/desktop/enterprise/allow-list/",
+      "reviewed_at": "2026-12-29",
+      "refresh": "bundled",
+      "domains": [
+        "auth.docker.io",
+        "production.cloudflare.docker.com",
+        "production.cloudfront.docker.com",
+        "registry-1.docker.io"
+      ]
+    },
     "dev-npmjs": {
       "title": "npm",
       "description": "The npm package registry and community sites.",

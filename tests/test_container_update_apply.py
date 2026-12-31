@@ -222,6 +222,42 @@ class ContainerUpdateApplyTests(unittest.TestCase):
                     transaction.assert_not_called()
                     self.assertFalse(apply.activity.history(directory))
 
+    def test_running_gateway_update_reconnects_vm_before_saving_and_after_rollback(self):
+        config = dict(name='fixture', engine='podman', image_artifacts=[dict(role='gateway', image_id='old')])
+        updated = dict(config, image_artifacts=[dict(role='gateway', image_id='new')])
+        gateway = sandbox.names(config)[1]
+        old = dict(Id='before', Image='old', State=dict(Running=True))
+        new = dict(Id='after', Image='new', State=dict(Running=True))
+        reviewed = dict(status='available', revision='known', workspace=False, roles=['gateway'])
+        state = Path(self.enterContext(TemporaryDirectory()))
+        def mock(obj, name, **options):
+            return self.enterContext(patch.object(obj, name, **options))
+        mock(container_updates, 'plan', return_value=reviewed)
+        mock(container_updates, 'target_config', return_value=updated)
+        mock(container_updates, 'runtime_roles', return_value={'gateway': {gateway}})
+        mock(sandbox, 'image_graph', return_value=nullcontext())
+        mock(apply.profile_replacement, 'prepared_services', return_value=nullcontext(lambda: None))
+        mock(apply, '_prepare')
+        mock(apply, '_launch')
+        mock(sandbox, 'run')
+        mock(sandbox, 'inspect', side_effect=[old, new, old, new, old])
+        save = mock(apply.activity, 'save_config')
+        publish = mock(container_updates, 'record_applied')
+        connect = mock(apply.scratch, 'reconnect', side_effect=ValueError('relay failed'))
+        with self.assertRaisesRegex(ValueError, 'relay failed'):
+            apply.apply(config, state, reviewed)
+        connect.assert_called_once_with(updated, state, web_only=True)
+        save.assert_not_called()
+        publish.assert_not_called()
+        connect.side_effect = None
+        apply.apply(config, state, reviewed)
+        connect.assert_called_with(updated, state, web_only=True)
+        save.assert_called_once_with(state, updated)
+        publish.assert_called_once()
+        apply.restore_runtime(config, state, {gateway: old}, {}, lambda label, action: action())
+        connect.assert_called_with(config, state, web_only=True)
+        self.assertEqual(connect.call_count, 3)
+
     def test_stopped_helper_only_update_restores_its_state_and_checks_identity_before_publishing(self):
         config = {'name': 'fixture', 'engine': 'podman', 'image_refs': {'gateway': 'image-new'},
                   'image_artifacts': [{'role': 'gateway', 'image_id': 'sha256:image-new'}]}

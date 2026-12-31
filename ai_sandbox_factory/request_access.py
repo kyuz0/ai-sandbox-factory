@@ -8,7 +8,7 @@ import stat
 import subprocess
 import tempfile
 
-from . import image_sources, operation_locks
+from . import host_platform, image_sources, operation_locks
 from .containers.dev.shared import request_contract as contract
 
 LABEL = 'io.pi-sandbox-factory.requests.root'
@@ -40,6 +40,7 @@ def guidance(config, state, *, request_capabilities=None):
         (contract.DESTINATIONS, 'ask for additional destination access'),
         (contract.SEARCH, 'turn Web Search on or off'),
         (contract.GPU, 'request GPU access for rendering or compute'),
+        (contract.SCRATCH_VM, 'request a disposable scratch VM (use scratch.revision from status, then ssh scratch when ready)'),
         (contract.PACKAGES, 'request installation of Debian packages')) if capability in available]
     if not choices:
         return []
@@ -74,7 +75,20 @@ def examples(request_capabilities):
         (contract.PACKAGES, 'Request a Debian package needed for the task:',
          {'type': contract.PACKAGES, 'packages': ['jq']},
          'Use jq to inspect the JSON files for this task.'),
+        (contract.SCRATCH_VM, 'Create a scratch VM for an isolated build.',
+         {'type': contract.SCRATCH_VM, 'action': 'create', 'revision': '0' * 64},
+         'Test the project with Docker Compose in a clean VM.'),
+        (contract.SCRATCH_NETWORK, 'Turn off guest internet and keep one workspace service.',
+         {'type': contract.SCRATCH_NETWORK, 'internet': False, 'ports': [3000], 'revision': '0' * 64},
+         'Run offline tests against the workspace app on port 3000.'),
+        (contract.SCRATCH_SIZE, 'Ask the owner for a new scratch VM size.',
+         {'type': contract.SCRATCH_SIZE, 'cpus': 2, 'memory_gib': 4, 'disk_gib': 16, 'revision': '0' * 64},
+         'The build needs 4 GiB of RAM.'),
     )
+    if contract.SCRATCH.intersection(request_capabilities):
+        lines.append('Submit each scratch VM change separately. Replace the zeros with scratch.revision from status. '
+                     'Use create, start, stop, reset or delete. Wait for scratch.ready before using ssh scratch as root. '
+                     'Copy needed files explicitly. Reset and delete discard all guest data. Stop keeps the disk.')
     gpu_rows = []
     if contract.GPU in request_capabilities:
         from . import gpu_access
@@ -124,16 +138,27 @@ def runtime(state, config):
     return Path(state) / ('runtime-config' if config.get('primary_agent', 'pi') in ('pi', 'hermes', 'opencode') else 'primary-runtime')
 
 
+def registration_confirmed(state):
+    """Only a confirmed helper probe and receiver registration can enable delegation."""
+    try:
+        value = contract.loads((Path(state) / 'settings-requests/availability.json').read_bytes())
+    except (OSError, ValueError):
+        return False
+    return isinstance(value, dict) and value.get('available') is True
+
+
 def enrollment(config, state):
     path = Path(state) / 'settings-requests/enrollment.json'
     try:
         value = contract.loads(path.read_bytes())
     except FileNotFoundError:
         return None
-    contract.exact(value, ('version', 'root', 'name', 'instance', 'token'), ('committed', 'registration_attempted', 'capabilities', 'disabled'), label='Settings-request enrollment')
+    contract.exact(value, ('version', 'root', 'name', 'instance', 'token'), ('committed', 'registration_attempted', 'capabilities', 'disabled', 'scratch_epoch'), label='Settings-request enrollment')
     if value['root'] != identity(config, Path(state).parent) or value['name'] != config['name']:
         return None  # A manually copied/moved state folder gets a fresh identity.
     contract.identifier(value['instance'])
+    if 'scratch_epoch' in value:
+        contract.identifier(value['scratch_epoch'])
     if type(value['version']) is not int or value['version'] != contract.VERSION:
         raise ValueError('Settings-request enrollment uses an unsupported version. Re-enroll this sandbox through Factory.')
     if (not isinstance(value['token'], str) or len(value['token']) != 43
@@ -434,6 +459,9 @@ def _prepare(config, state, workspace, image):
     if config.get('primary_agent') == 'opencode':
         # The native websearch picker belongs to OpenCode, not Pi Web Search.
         capabilities = [key for key in capabilities if key != contract.SEARCH]
+    from . import scratch_policy
+    if not scratch_policy.enabled(config) or not host_platform.scratch_supported():
+        capabilities = [key for key in capabilities if key not in contract.SCRATCH]
     value = enrollment(config, state)
     if value is None:
         value = {'version': contract.VERSION, 'root': identity(config, state.parent), 'name': config['name'],
@@ -442,12 +470,21 @@ def _prepare(config, state, workspace, image):
         _write(directory(state) / 'enrollment.json', value)
     with operation_locks.request_receiver(identity(config, state.parent)):
         ensure(config, state.parent)
+        # A previous epoch is reusable only after a confirmed refresh of the
+        # same running workspace. A lost register reply grants no delegation.
+        epoch = value.pop('scratch_epoch', None)
+        if (value.get('disabled') or not registration_confirmed(state)
+                or not (workspace or {}).get('State', {}).get('Running')
+                or set(value.get('capabilities', ())) != set(capabilities)):
+            epoch = None
         # Persist before register: a lost reply can still install a usable token.
         value = {**value, 'registration_attempted': True, 'disabled':False}
         _write(directory(state) / 'enrollment.json', value)
         control(config, state.parent, {'operation': 'register', 'instance': value['instance'],
                                      'token_hash': hashlib.sha256(value['token'].encode()).hexdigest(),
                                      'capabilities': capabilities})
+        if contract.SCRATCH.intersection(capabilities):
+            value['scratch_epoch'] = epoch or secrets.token_hex(16)
         value = {**value, 'capabilities': capabilities}
         manifest.parent.mkdir(mode=0o700, exist_ok=True)
         if config.get('primary_agent') == 'opencode':

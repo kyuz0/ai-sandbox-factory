@@ -224,6 +224,8 @@ class HTTP:
                     parts = path.strip('/').split('/')
                     if request.method == 'GET' and path == '/api/inventory':
                         value = await self.inventory(polling=request.query_params.get('poll') == '1')
+                    elif request.method == 'GET' and path == '/api/scratch-vms':
+                        value = await self.diagnostic_read(self.application.scratch_vms)
                     elif request.method == 'GET' and path == '/api/application-update':
                         value = await self.application_update()
                     elif request.method == 'POST' and path == '/api/activity':
@@ -423,6 +425,8 @@ class HTTP:
                             value = await self.diagnostic_read(self.application.diagnose, name, body)
                         elif request.method == 'POST' and action == 'maintenance':
                             value = await self.diagnostic_read(self.application.maintenance, name, body)
+                        elif request.method == 'POST' and action == 'scratch-status':
+                            value = await self.diagnostic_read(self.application.scratch_status, name, body)
                         elif request.method == 'POST' and action == 'terminal-handoff':
                             value = await asyncio.to_thread(self.application.terminal_handoff, name, body)
                         elif request.method == 'POST' and action == 'maintenance-status':

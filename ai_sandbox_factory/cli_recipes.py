@@ -58,11 +58,11 @@ class Recipe:
         return '(\nset -e\n\n' + text + ')\n' if len(blocks) > 1 else text
 
 
-def command():
+def command(*, absolute=False):
     """Use this checkout when the PATH command belongs to another installation."""
     candidate = Path(sys.executable).parent / 'ai-sandbox-factory'
-    found = shutil.which('ai-sandbox-factory')
     if candidate.exists():
+        found = None if absolute else shutil.which('ai-sandbox-factory')
         return (str(candidate),) if not found or Path(found).resolve() != candidate.resolve() else ('ai-sandbox-factory',)
     # A checkout launched with python -m may not have a console script installed.
     # Keep its recipes on this version even when PATH contains an older installation.
@@ -157,7 +157,7 @@ def creation(draft, state_root, *, web_keys=None, optional_credentials=()):
     """Project selected public settings, never raw tokens or internal worker files."""
     value = {}
     for key in ('workspace', 'profile', 'engine', 'primary_agent', 'primary_auth', 'network',
-                'memory', 'gpus', 'subagents', 'allowlist', 'working_directory', 'extra_folders', 'model_providers',
+                'memory', 'gpus', 'scratch_vm', 'subagents', 'allowlist', 'working_directory', 'extra_folders', 'model_providers',
                 'local_model_ports', 'repositories', 'ssh', 'aws_access', 'advisors', 'library_skills',
                 'skill_repo', 'skill_path', 'system_prompt', 'env_file', 'pi_config', 'image_source'):
         if key in draft:

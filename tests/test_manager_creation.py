@@ -141,7 +141,7 @@ class Creation(unittest.TestCase):
     def test_simple_access_matches_review_and_saved_grants(self):
         from ai_sandbox_factory import simple_setup
         news = ['ut1-press', 'curlie-reference', 'curlie-science']
-        developer = ['dev-github', 'dev-python', 'dev-npmjs', 'dev-rust', 'dev-readthedocs']
+        developer = ['dev-github', 'dev-python', 'dev-npmjs', 'dev-rust', 'dev-readthedocs', 'dev-docker']
         cases = {
             'model': ([], 'Model connections only'),
             'news': (news, 'News & reference'),
@@ -171,9 +171,28 @@ class Creation(unittest.TestCase):
         self.assertEqual({row['name']: choices[row['preset']] for row in remembered},
                          {key: groups for key, (groups, _) in cases.items()})
 
+    def test_simple_scratch_review_matches_the_creation_plan(self):
+        from ai_sandbox_factory import scratch_policy, simple_setup
+        for changes in (dict(allow=simple_setup.VM_ACTIONS, internet=False),
+                        dict(allow=['reset'], ports=[3000], auto_network=True, disk_gib=24)):
+            vm = scratch_policy.normalize(changes)
+            request = self.choice_draft(self.guided_values(), {'scratch-vm': {'scratch_vm': vm}})
+            review = self.app.creation_review({'draft': request['id'], 'revision': request['revision']}, 'session')
+            plan = self.app.store.get('reviews', review['id'])['plan']['draft']
+            self.assertEqual(plan['scratch_vm'], vm)
+            row, = [r for r in review['simple'] if r['label'] == 'Scratch VM']
+            self.assertEqual(row['step'], 'access')
+            if vm['ports']:
+                for text in ('erase VM files', '3000', '24 GiB disk', 'change connections'):
+                    self.assertIn(text, row['value'])
+            else:
+                self.assertIn('Agent may create, start and stop · Web off', row['value'])
+                self.assertNotIn('erase', row['value'])
+
     def test_only_safe_fields_are_suggested_from_a_saved_setup(self):
         from ai_sandbox_factory import simple_setup
         config = dict(simple_setup.defaults(), name='reusable', local_model_ports='8123',
+                      scratch_vm={'allow':['delete'], 'ports':[3000], 'auto_network':True},
                       workspace='/fixture/project', extra_folders=[{'source':'/fixture/data'}],
                       allowlist='fixture.test:443', system_prompt='Private instructions')
         for name, changes in [('reusable', {}), ('too-wide', {'network':'unrestricted'}),

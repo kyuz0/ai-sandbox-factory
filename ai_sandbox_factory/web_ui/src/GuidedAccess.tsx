@@ -1,3 +1,4 @@
+import { ChevronDown } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "./api";
 import {
@@ -9,7 +10,8 @@ import {
 	websiteLists,
 } from "./guided";
 import { NetworkComparison, networkDescription } from "./NetworkComparison";
-import type { Control, Value, Values } from "./types";
+import { limits, permitted } from "./ScratchFields";
+import type { Control, ScratchPolicy, Value, Values } from "./types";
 
 const approvals: Record<string, string> = {
 	automatic: "Auto · Let the reviewer decide",
@@ -151,6 +153,110 @@ function WebsiteLists({ categories }: { categories: Map<string, string> }) {
 	);
 }
 
+function GuidedScratch({
+	config,
+	policy,
+	change,
+}: {
+	config: NonNullable<Simple["scratch"]>;
+	policy: ScratchPolicy;
+	change: (policy: ScratchPolicy) => void;
+}) {
+	const { allow, internet, auto_network, ports } = policy;
+	const delegated =
+		allow.length === config.actions.length &&
+		config.actions.every((a) => allow.includes(a));
+	const custom = !!allow.length && !delegated;
+	const erase = allow.includes("reset") || allow.includes("delete");
+	const summary = !policy.enabled
+		? "Off"
+		: delegated
+			? "Agent may create, start and stop"
+			: permitted(allow, auto_network);
+
+	return (
+		<details className="expand-group guided-scratch">
+			<summary>
+				<ChevronDown size={16} aria-hidden="true" />
+				Scratch VM
+				<span>
+					{summary}
+					{policy.enabled && !internet && " · Web off"}
+					{policy.enabled &&
+						allow.length > 0 &&
+						auto_network &&
+						" · Agent can change connections"}
+				</span>
+			</summary>
+			<div className="accordion-body">
+				<p>
+					Root access inside a Linux VM with Docker and Compose. Starts only on
+					request. Project files stay separate.
+				</p>
+				{config.hint && <p className="field-help">{config.hint}</p>}
+				<label className="toggle-label">
+					<input
+						type="checkbox"
+						role="switch"
+						checked={policy.enabled}
+						aria-checked={policy.enabled}
+						onChange={(e) => change({ ...policy, enabled: e.target.checked })}
+					/>
+					<span>Enable Scratch VM</span>
+				</label>
+				{policy.enabled && (
+					<>
+						{custom ? (
+							<p>
+								{erase && (
+									<strong>The agent can erase VM files without asking. </strong>
+								)}
+								Change custom actions in Expert.
+							</p>
+						) : (
+							<label className="toggle-label">
+								<input
+									type="checkbox"
+									checked={delegated}
+									onChange={(e) =>
+										change({
+											...policy,
+											allow: e.target.checked ? config.actions : [],
+										})
+									}
+								/>
+								<span>Allow create, start and stop without asking</span>
+							</label>
+						)}
+						{!custom && (
+							<p className="field-help">
+								Reset and delete still need your approval.
+							</p>
+						)}
+						<label className="toggle-label">
+							<input
+								type="checkbox"
+								checked={internet}
+								onChange={(e) =>
+									change({ ...policy, internet: e.target.checked })
+								}
+							/>
+							<span>Let the VM use the sandbox’s web access</span>
+						</label>
+						<p className="field-help">
+							{limits(policy)}
+							{ports.length > 0 &&
+								` · VM can reach sandbox ports ${Array.isArray(ports) ? ports.join(", ") : ports}`}
+							{auto_network && " · Agent can change connections within limits"}.
+							Edit limits and connections in Expert.
+						</p>
+					</>
+				)}
+			</div>
+		</details>
+	);
+}
+
 export function GuidedAccess({
 	values,
 	simple,
@@ -168,6 +274,11 @@ export function GuidedAccess({
 	patch: (values: Values) => void;
 	change: (section: string, key: string, value: Value) => void;
 }) {
+	const vm = effective(
+		controls.find((c) => c.id === "scratch-vm"),
+		edits,
+		"scratch_vm",
+	) as ScratchPolicy | undefined;
 	const [confirm, setConfirm] = useState(false);
 	const trigger = useRef<HTMLButtonElement>(null);
 	const cancel = useRef<HTMLButtonElement>(null);
@@ -205,7 +316,9 @@ export function GuidedAccess({
 		: "Sign-in and agent services only";
 	const descriptions: Record<string, string> = {
 		news: "Read news, reference and science sites on the allowed lists.",
-		developer: "Access GitHub, Python, npm, Rust and Read the Docs.",
+		developer: selected?.id.endsWith("-previous")
+			? "Saved list without Docker Hub. Clear and reselect to include it."
+			: "Access Docker Hub, GitHub, Python, npm, Rust and Read the Docs.",
 	};
 	function restrict(groups?: string[]) {
 		setConfirm(false);
@@ -409,6 +522,13 @@ export function GuidedAccess({
 						? "Hermes controls tool permissions inside the sandbox."
 						: "OpenCode asks before using the shell, accessing external folders or making build edits."}
 				</p>
+			)}
+			{vm && simple.scratch && (
+				<GuidedScratch
+					config={simple.scratch}
+					policy={vm}
+					change={(value) => change("scratch-vm", "scratch_vm", value)}
+				/>
 			)}
 		</>
 	);

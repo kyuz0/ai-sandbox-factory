@@ -1,6 +1,7 @@
 """Durable single slots and the receiver's atomic decision boundaries."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import timedelta
 import hashlib
 from pathlib import Path
 import secrets
@@ -8,7 +9,9 @@ import sqlite3
 import tempfile
 from threading import Barrier
 import unittest
+from unittest.mock import patch
 
+from ai_sandbox_factory.connectors.companion import request_store
 from ai_sandbox_factory.connectors.companion.request_store import Store
 
 
@@ -95,6 +98,20 @@ class RequestStore(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.decide(self.instance, first['id'], 'rejected')
         self.assertEqual(self.store.get(self.instance)['state'], 'pending')
+
+    def test_expired_scratch_request_cannot_be_claimed_or_block_the_next_request(self):
+        self.store.register(self.instance, hashlib.sha256(self.token.encode()).hexdigest(),
+                            [*self.capabilities, 'scratch_vm'])
+        request = dict(version=2, changes=[dict(type='scratch_vm', action='reset', revision='b' * 64)],
+                       reason='Reset the scratch VM for a clean build.')
+        with patch.object(request_store, 'SCRATCH_LIFETIME', timedelta(seconds=-1)):
+            submitted = self.store.submit(self.instance, request)
+        with self.assertRaisesRegex(ValueError, 'no longer pending'):
+            self.store.claim(self.instance, submitted['id'], request_store.contract.digest(request), secrets.token_hex(16))
+        latest, = self.store.summaries()
+        self.assertEqual(latest['state'], 'cancelled')
+        self.assertIn('expired', latest['message'])
+        self.assertNotIn('expires_at', self.store.submit(self.instance, self.request))
 
     def test_every_bundle_member_is_checked_before_submission_and_again_at_claim(self):
         bundle = {'version': 2, 'changes': [self.request['intent'],

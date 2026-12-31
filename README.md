@@ -71,7 +71,9 @@ a custom container profile or multiple model connections.
    or installed plugin. Codex, Claude Code and Antigravity show [Sign-in](docs/usage.md#choose-a-coding-agent) instead.
 3. **Access** — Choose **News & reference**, **Developer sites**, both or
    neither. Only News & reference starts checked. Search is a separate choice
-   for supported agents.
+   for supported agents. **[Scratch VM](docs/scratch-vm.md)** is off by default.
+   On native Linux, enable it for a private Docker guest with root access.
+   Run `ai-sandbox-factory scratch doctor` to check the host before first use.
 4. **Review** — Check the workspace, model, access and approvals. Choose
    **Create and start sandbox**. If the sandbox still needs a chat model,
    select **Choose a model** in the sandbox list. Save your choice, then
@@ -124,6 +126,7 @@ pick a workspace and review the setup. In the browser editor, open **Settings �
 
 ## What the sandbox can access
 
+- **[Scratch VM](docs/scratch-vm.md)** — On Linux, give the agent root in a disposable VM with Docker and Compose. Review each request or delegate selected actions under **Resources & environment**.
 - **Files:** `/workspace` is your project folder. Edits change the host files.
   Extra folders are read-only until you give them write access. [Folder setup](docs/usage.md#workspace-and-additional-folders)
 - **Network:** In **Restricted** mode, the sandbox has no direct external network

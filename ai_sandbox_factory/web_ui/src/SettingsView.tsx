@@ -153,6 +153,7 @@ export function SettingsView({
 	onJob,
 	guard,
 	onModels,
+	onScratch,
 	onConnections,
 	onCopySignIn,
 	jobs,
@@ -164,6 +165,7 @@ export function SettingsView({
 	onJob: (job: Job) => void;
 	guard: RefObject<(() => Promise<void>) | null>;
 	onModels?: () => void;
+	onScratch: () => void;
 	onConnections?: () => void;
 	onCopySignIn: () => void;
 	jobs: Job[];
@@ -670,6 +672,7 @@ export function SettingsView({
 							<ControlFields
 								showHeading={control.label !== active?.label}
 								sandbox={{ name: data.name, instance: data.instance }}
+								onScratch={onScratch}
 								key={control.id}
 								control={control}
 								edits={displayEdits}

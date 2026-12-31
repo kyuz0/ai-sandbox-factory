@@ -10,6 +10,7 @@ import {
 	Plus,
 	RefreshCw,
 	Search,
+	Server,
 	Settings2,
 	X,
 } from "lucide-react";
@@ -53,6 +54,8 @@ import { ModelsView } from "./ModelsView";
 import { PackageInstallView } from "./PackageInstallView";
 import { RequestView } from "./RequestView";
 import { SavedServiceDataView } from "./SavedServiceDataView";
+import { ScratchInventory } from "./ScratchInventory";
+import { ScratchView } from "./ScratchView";
 import { ServiceSetupView, type ServiceTab } from "./ServiceSetupView";
 import { SettingsView } from "./SettingsView";
 import { TransfersView } from "./TransfersView";
@@ -60,7 +63,13 @@ import type { Inventory, Job, Sandbox, SettingsData } from "./types";
 import { useSandboxOpen } from "./useSandboxOpen";
 
 type Page =
-	"activity" | "sandboxes" | "library" | "defaults" | "jobs" | "requests";
+	| "vms"
+	| "activity"
+	| "sandboxes"
+	| "library"
+	| "defaults"
+	| "jobs"
+	| "requests";
 type View =
 	| { kind: "factory-updates" }
 	| { kind: "page"; page: Page; skillDiscovery?: string; updatesFor?: string }
@@ -72,7 +81,8 @@ type View =
 	| { kind: "diagnostics"; name: string; initialArea?: "Maintenance" }
 	| { kind: "transfers" | "chat-copy"; name: string; instance: string }
 	| {
-			kind: "packages" | "cli-recipe" | "service-data";
+			fromVMs?: boolean;
+			kind: "packages" | "cli-recipe" | "service-data" | "scratch";
 			name: string;
 			instance: string;
 	  }
@@ -92,6 +102,7 @@ type View =
 
 const navigation = [
 	{ id: "sandboxes", label: "Sandboxes", icon: Boxes },
+	{ id: "vms", label: "Scratch VMs", icon: Server },
 	{ id: "activity", label: "Activity", icon: Activity },
 	{ id: "library", label: "Library", icon: BookOpen },
 	{ id: "defaults", label: "Defaults", icon: Settings2 },
@@ -131,11 +142,13 @@ export function App() {
 	const page: Page =
 		view.kind === "page"
 			? view.page
-			: view.kind === "request"
-				? "requests"
-				: view.kind === "activity"
-					? "activity"
-					: "sandboxes";
+			: view.kind === "scratch" && view.fromVMs
+				? "vms"
+				: view.kind === "request"
+					? "requests"
+					: view.kind === "activity"
+						? "activity"
+						: "sandboxes";
 	const activeRequest = view.kind === "request" ? view : null;
 	const selected = view.kind === "settings" ? view.data : null;
 	const creation = view.kind === "creation" ? view : null;
@@ -818,6 +831,14 @@ export function App() {
 						}
 						onJob={() => void navigate("jobs")}
 					/>
+				) : view.kind === "scratch" ? (
+					<ScratchView
+						key={`${view.name}:${view.instance}`}
+						name={view.name}
+						instance={view.instance}
+						onJob={showJob}
+						onBack={() => void navigate(view.fromVMs ? "vms" : "sandboxes")}
+					/>
 				) : view.kind === "service-data" ? (
 					<SavedServiceDataView
 						key={`${view.name}:${view.instance}`}
@@ -958,6 +979,13 @@ export function App() {
 						onJob={showJob}
 						key={`${selected.name}-${selected.instance}`}
 						data={selected}
+						onScratch={() =>
+							void transition({
+								kind: "scratch",
+								name: selected.name,
+								instance: selected.instance,
+							})
+						}
 						onModels={() => void openModels(selected.name)}
 						onConnections={() => void openConnections(selected.name)}
 						onCopySignIn={() =>
@@ -972,6 +1000,17 @@ export function App() {
 						}
 						guard={guard}
 						onBack={() => navigate("sandboxes")}
+					/>
+				) : page === "vms" ? (
+					<ScratchInventory
+						manage={(name, instance) =>
+							void transition({
+								kind: "scratch",
+								name,
+								instance,
+								fromVMs: true,
+							})
+						}
 					/>
 				) : (
 					<>
@@ -1295,6 +1334,21 @@ export function App() {
 																					void openCreation(row.name);
 																				},
 																			},
+																			...(row.instance && row.scratch_vm
+																				? [
+																						{
+																							label: "Scratch VM…",
+																							onSelect: () => {
+																								if (row.instance)
+																									void transition({
+																										kind: "scratch",
+																										name: row.name,
+																										instance: row.instance,
+																									});
+																							},
+																						},
+																					]
+																				: []),
 																			...(row.instance
 																				? [
 																						{

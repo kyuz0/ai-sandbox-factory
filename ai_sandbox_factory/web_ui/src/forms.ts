@@ -34,7 +34,9 @@ const stringArray = (value: Value): value is string[] =>
 export const editable = (field: Field): boolean =>
 	!field.secret &&
 	!field.private &&
-	(["checkbox", "text", "textarea", "select", "multi"].includes(field.type) ||
+	(["checkbox", "text", "textarea", "select", "multi", "scratch_vm"].includes(
+		field.type,
+	) ||
 		(field.type === "rows" &&
 			(field.row_kind === "folders" || Boolean(field.columns?.length))));
 
@@ -67,6 +69,10 @@ export function groupSummary(fields: Field[], values: Values): string {
 			)
 			.map((field) => {
 				const value = values[field.key] ?? field.value;
+				if (field.type === "scratch_vm")
+					return typeof value === "object" && "allow" in value && value.enabled
+						? `Scratch VM: ${value.allow.join(", ") || "Ask each time"}`
+						: "";
 				if (field.type === "checkbox")
 					return `${field.label}: ${value ? "On" : "Off"}`;
 				if (Array.isArray(value))
@@ -96,15 +102,26 @@ export function flatten(controls: Control[]): Control[] {
 }
 export function equal(a: Value, b: Value): boolean {
 	const normalized = (value: Value) =>
-		stringArray(value)
-			? [...value].sort()
-			: folderRows(value)
-				? value.map((row) => [row.source, row.name, row.read_only])
-				: settingsRows(value)
-					? value.map((row) =>
-							Object.entries(row).sort(([a], [b]) => a.localeCompare(b)),
-						)
-					: value;
+		typeof value === "object" && "allow" in value
+			? [
+					value.enabled,
+					value.allow,
+					String(value.cpus),
+					String(value.memory_gib),
+					String(value.disk_gib),
+					value.internet,
+					String(value.ports).replaceAll(" ", ""),
+					value.auto_network,
+				]
+			: stringArray(value)
+				? [...value].sort()
+				: folderRows(value)
+					? value.map((row) => [row.source, row.name, row.read_only])
+					: settingsRows(value)
+						? value.map((row) =>
+								Object.entries(row).sort(([a], [b]) => a.localeCompare(b)),
+							)
+						: value;
 	return JSON.stringify(normalized(a)) === JSON.stringify(normalized(b));
 }
 export function changedForms(

@@ -24,7 +24,9 @@ RUN if [ "$(uname -m)" = aarch64 ]; then \
     && ln -s /opt/betterwright/node_modules/.bin/betterwright /usr/local/bin/betterwright \
     && chmod -R a+rX /opt/betterwright
 RUN cp /opt/pi-security/packages/pi-sandbox/src/browser/*.mjs /opt/betterwright/
-COPY check.mjs check-runtime.mjs browser.md /opt/betterwright/
-RUN node /opt/betterwright/check-runtime.mjs
+COPY check.mjs check-runtime.mjs browser.md configure-worker.mjs /opt/betterwright/
+RUN node /opt/betterwright/configure-worker.mjs \
+    && node --check /opt/betterwright/node_modules/betterwright/dist/src/worker.js \
+    && node /opt/betterwright/check-runtime.mjs
 ENV BETTERWRIGHT_CHROMIUM_ROOT=/opt/betterwright/.betterwright/chromium
 USER node

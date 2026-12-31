@@ -46,10 +46,34 @@ class SearchBudget(unittest.TestCase):
                      {'role': 'user', 'content': [{'type': 'text', 'text': 'Find routes'}]},
                      {'role': 'tool', 'content': 'Source A', 'tool_call_id': 'a'}]
 
-    def test_factory_default_refreshes_cached_configuration(self):
+    def test_install_sets_factory_limit_and_refreshes_cached_settings(self):
         self.assertEqual(self.config.DEFAULT_CONFIG['tool_loop_guardrails']['loop_caps'],
                          {'max_web_searches': 10, 'max_subagents': 5})
         self.assertEqual(self.config._LOAD_CONFIG_CACHE, {})
+
+    def test_six_and_ten_are_independent_across_turns(self):
+        agents = {}
+        for limit in (6, 10):
+            guard = type(self.guard)()
+            guard.config = SimpleNamespace(loop_caps=SimpleNamespace(max_web_searches=limit))
+            agents[limit] = SimpleNamespace(_tool_guardrails=guard)
+        for _ in range(2):
+            for agent in agents.values():
+                agent._tool_guardrails._turn_web_search_count = 0
+            for index in range(12):
+                for limit, agent in agents.items():
+                    guard = agent._tool_guardrails
+                    rows, tools = self.plan(agent, self.rows, self.tools)
+                    outcome = guard._check_loop_cap('web_search', {}, None)
+                    if index < limit:
+                        self.assertIn(f'up to {limit} web_search', tools[0]['function']['description'])
+                        self.assertEqual(outcome, 'native')
+                    else:
+                        self.assertFalse(tools)
+                        self.assertEqual(guard._turn_web_search_count, limit)
+                        self.assertIn('did not run', outcome[-1])
+                        for text in ('Source A', 'Answer now', 'new user message', f'{limit} of {limit}'):
+                            self.assertIn(text, rows[-1]['content'])
 
     def test_exact_limit_overflow_and_reset_leave_history_and_tools_intact(self):
         original = deepcopy((self.rows, self.tools))

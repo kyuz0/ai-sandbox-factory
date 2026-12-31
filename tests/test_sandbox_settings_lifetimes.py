@@ -179,9 +179,19 @@ class SandboxSettingsLifetimes(unittest.IsolatedAsyncioTestCase):
                 try:
                     form.begin_creation_check(draft, {})
                     self.assertTrue(await asyncio.to_thread(started.wait, 10))
-                    form.query_one('#back', Button).press()
-                    cover = Screen()
-                    await app.push_screen(cover)
+                    # The pilot now watches the cover. Wait for the queued Back
+                    # to reach the original form before allowing it to resume.
+                    handled = asyncio.Event()
+                    back = form.action_back
+                    def observe_back():
+                        back()
+                        handled.set()
+                    with patch.object(form, 'action_back', observe_back):
+                        form.query_one('#back', Button).press()
+                        cover = Screen()
+                        await app.push_screen(cover)
+                        await asyncio.wait_for(handled.wait(), 10)
+                    self.assertIn(form, app.screen_stack)
                     await pilot.pause()
                 finally:
                     release.set()

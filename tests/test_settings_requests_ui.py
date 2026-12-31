@@ -89,6 +89,33 @@ class RequestUI(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(screen.query_one('#request-approve', Button).visible)
             self.assertEqual(str(screen.query_one('#request-approve', Button).label), 'Approve changes')
 
+    async def test_scratch_reset_review_identifies_disk_loss_before_approval(self):
+        from ai_sandbox_factory import scratch
+        manager = Manager()
+        request = {'version': 2, 'changes': [{'type': 'scratch_vm', 'action': 'reset', 'revision': 'a' * 64}],
+                   'reason': '[bold]Reset[/bold] the guest after the experiment.'}
+        manager.current = settings_requests.presentation({**manager.current, 'request': request})
+        self.enterContext(patch('ai_sandbox_factory.host_platform.require_scratch'))
+        policy = scratch.normalize({})
+        status = dict(state='stopped', revision='a' * 64, policy=policy, size=policy, internet=False, ports=[])
+        state = self.root / 'example'
+        state.mkdir()
+        (state / 'config.json').write_text('{"name": "example", "engine": "podman"}')
+        with patch.object(scratch, 'status', return_value=status):
+            notes = scratch.plan(state, 'reset')['summary']
+        manager.reviewed.update(summary=manager.current['summary'], groups=manager.current['groups'],
+                                notes=notes, reason=request['reason'])
+        app = Cockpit(self.root, FakeService([]))
+        async with app.run_test(size=(80, 24)) as pilot:
+            screen = await self.page(app, manager, pilot)
+            self.assertEqual(app.focused.id, 'request-back')
+            self.assertIn('Reset this sandbox’s scratch VM', ' '.join(
+                str(w.render()) for w in screen.query_one('#request-changes').query(Static)))
+            self.assertIn('erase', ' '.join(str(w.render()) for w in screen.query_one('#request-effects').query(Static)))
+            self.assertIn(request['reason'], str(screen.query_one('#request-reason').render()))
+            await pilot.press('escape')
+            self.assertFalse(manager.calls)
+
     async def test_package_review_keeps_names_effects_and_approval_visible_at_small_size(self):
         from ai_sandbox_factory.system_packages import INSTALL_NOTES, REQUEST_NOTES
         manager=Manager()

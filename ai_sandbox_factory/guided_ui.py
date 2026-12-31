@@ -10,6 +10,8 @@ from . import network_ui, settings_catalog, creation_workspace, hosted_models, l
 from .credentials_ui import LocalKeysDialog
 from .models_ui import HostedProviders, ProviderDialog
 from .settings_controls import NATIVE_APPROVAL_LABELS
+from .scratch_ui import ScratchFields, delegation, dimensions, workspace_access
+from .tui_widgets import WrappingCollapsible
 from .tui_widgets import Checkbox, Details, EntryDialog, Feedback, active_ui_owner, live_event_control
 
 
@@ -145,6 +147,7 @@ class GuidedSetup(Vertical):
     #guided-model-result { margin: 1 0 0 0; }
     #guided-summary { margin: 0 0 1 0; }
     #guided-access-help { margin-bottom: 1; }
+    #guided-vm { margin-top: 1; height: auto; }
     GuidedSetup Button:focus { text-style: bold underline; }
     '''
 
@@ -238,6 +241,18 @@ class GuidedSetup(Vertical):
                                 ('Manual · Ask me', 'manual')] if self.agent == 'pi' else
                                [(NATIVE_APPROVAL_LABELS[self.agent], 'automatic'), ('Ask for approval', 'manual')])
                     yield Select(choices, value='automatic', allow_blank=False, id='guided-approval')
+            vm = simple_setup.scratch_choices()
+            with WrappingCollapsible(title='Scratch VM · Off', id='guided-vm'):
+                yield Static('Root access inside a Linux VM with Docker and Compose. Starts only on request. '
+                             'Project files stay separate.',
+                             classes='setting-help')
+                if vm['hint']:
+                    yield Static(vm['hint'], classes='setting-help')
+                yield Checkbox('Enable Scratch VM', id='guided-vm-enabled')
+                yield Checkbox('Allow create, start and stop without asking', id='guided-vm-auto')
+                yield Static('', id='guided-vm-help', classes='setting-help')
+                yield Checkbox('Let the VM use the sandbox’s web access', id='guided-vm-web')
+                yield Static('', id='guided-vm-limits', classes='setting-help')
         with Vertical(id='guided-review'):
             yield Details([], id='guided-summary')
             with Horizontal():
@@ -291,13 +306,70 @@ class GuidedSetup(Vertical):
             else:
                 self.show_step(self.step)
 
+    def read_vm(self):
+        vm = self.screen.query_one(ScratchFields).policy
+        custom = bool(vm['allow']) and vm['allow'] != simple_setup.VM_ACTIONS
+        auto = self.query_one('#guided-vm-auto', Checkbox)
+        web = self.query_one('#guided-vm-web', Checkbox)
+        enable = self.query_one('#guided-vm-enabled', Checkbox)
+        with enable.prevent(Checkbox.Changed):
+            enable.value = vm['enabled']
+        auto.display = vm['enabled'] and not custom
+        web.display = vm['enabled']
+        for selector in ('#guided-vm-help', '#guided-vm-limits'):
+            self.query_one(selector).display = vm['enabled']
+        with auto.prevent(Checkbox.Changed), web.prevent(Checkbox.Changed):
+            auto.value = bool(vm['allow'])
+            web.value = vm['internet']
+        help_text = 'Reset and delete still need your approval.'
+        if custom:
+            help_text = delegation(vm) + '. Change actions in Expert.'
+            if {'reset', 'delete'}.intersection(vm['allow']):
+                help_text += ' The agent can erase VM files without asking.'
+        self.query_one('#guided-vm-help', Static).update(help_text)
+        limits = dimensions(vm) + (' · ' + workspace_access(vm) if vm['ports'] else '')
+        if vm['enabled'] and vm['auto_network']:
+            limits += ' · Agent can change connections within limits'
+        self.query_one('#guided-vm-limits', Static).update(limits + '. Edit limits and connections in Expert.')
+        self.vm_title(vm)
+
+    def vm_title(self, vm):
+        label = 'Scratch VM · ' + simple_setup.scratch_label(vm)
+        if vm['enabled'] and not vm['internet']:
+            label += ' · Web off'
+        if vm['enabled'] and vm['allow'] and vm['auto_network']:
+            label += ' · Agent can change connections'
+        self.query_one('#guided-vm', WrappingCollapsible).title = label
+
+    @on(Checkbox.Changed, '#guided-vm-enabled')
+    @on(Checkbox.Changed, '#guided-vm-auto')
+    @on(Checkbox.Changed, '#guided-vm-web')
+    def vm_changed(self, event):
+        event.stop()
+        if active_ui_owner(self) and self.simple and live_event_control(self, event.checkbox):
+            self.sync_vm()
+
+    def sync_vm(self):
+        fields = self.screen.query_one(ScratchFields)
+        auto = self.query_one('#guided-vm-auto', Checkbox)
+        vm = dict(fields.policy, enabled=self.query_one('#guided-vm-enabled', Checkbox).value,
+                  internet=self.query_one('#guided-vm-web', Checkbox).value)
+        if not vm['allow'] or vm['allow'] == simple_setup.VM_ACTIONS:
+            vm['allow'] = list(simple_setup.VM_ACTIONS) if auto.value else []
+        if vm != fields.policy:
+            fields.update_policy(vm)
+            self.read_vm()
+
     def read_expert(self):
         """Project the current fields. Keep custom Expert grants intact."""
         from .sandbox_tui import WebsiteGroups
+        self.read_vm()
         grouped = self.screen.query_one(WebsiteGroups).selected()
         self.extra_hosts = any(host != 'local-model.internal'
                                for host, _ in sandbox.parse_rules(self.screen.query_one('#allowlist', TextArea).text))
         preset = next((p['id'] for p in simple_setup.presets() if set(p['groups']) == set(grouped)), 'custom')
+        self.previous_sites = preset.endswith('-previous')
+        preset = preset.removesuffix('-previous')
         self.custom_sites = preset == 'custom' or (self.extra_hosts and preset == 'model')
         self.mode = self.select('network').value
         public = self.query_one('#guided-public', Checkbox)
@@ -529,7 +601,8 @@ class GuidedSetup(Vertical):
         news = self.query_one('#guided-news', Checkbox).value
         developer = self.query_one('#guided-developer', Checkbox).value
         if developer:
-            return 'both' if news else 'developer'
+            key = 'both' if news else 'developer'
+            return key + '-previous' if self.previous_sites else key
         return 'news' if news else 'model'
 
     def set_unrestricted(self, unrestricted):
@@ -549,11 +622,13 @@ class GuidedSetup(Vertical):
     def access_changed(self):
         preset = self.site_preset if self.mode == 'allowlist' else self.mode
         self.query_one('#guided-public').display = self.mode != 'unrestricted'
+        if preset in ('news', 'model'):
+            self.previous_sites = False
         restricted = preset == 'model'
         self.query_one('#guided-groups').display = not self.custom_sites and self.mode == 'allowlist'
         self.query_one('#guided-unrestricted', Button).label = (
             'Restore restrictions' if self.mode == 'unrestricted' else 'Allow unrestricted access…')
-        self.query_one('#guided-sites').display = preset in ('news', 'developer', 'both')
+        self.query_one('#guided-sites').display = preset.removesuffix('-previous') in ('news', 'developer', 'both')
         if self.query('#guided-search'):
             search = self.query_one('#guided-search', Checkbox)
             search.disabled = restricted
@@ -565,7 +640,9 @@ class GuidedSetup(Vertical):
         hint = {
             'model': 'No website groups. Required model and sign-in services remain available.',
             'news': 'News and press, reference and science. Allowed sites can receive uploads.',
-            'developer': 'GitHub, Python, npm, Rust, Read the Docs. These sites can receive uploads.',
+            'developer': 'Docker Hub, GitHub, Python, npm, Rust and Read the Docs. Sites can receive uploads.',
+            'developer-previous': 'Developer sites without Docker Hub. Sites can receive uploads.',
+            'both-previous': 'Both groups without Docker Hub. Sites can receive uploads.',
             'both': 'Both groups are allowed. Sites in either group can receive uploads.',
             'custom': 'Custom sites set in Expert. Allowed sites can receive uploads.',
             'public-web': settings_catalog.NETWORK_HELP['public-web'],
@@ -612,6 +689,7 @@ class GuidedSetup(Vertical):
     def sync(self, *, strict):
         """Write just the simple fields into the existing form before its normal validation."""
         form = self.screen
+        self.sync_vm()
         if not form.native:
             port = ''
             self.last_source = self.source

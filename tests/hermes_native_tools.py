@@ -126,23 +126,27 @@ def search_allowance():
 
     config = ToolCallGuardrailConfig.from_mapping(load_config().get('tool_loop_guardrails', {}))
     assert config.loop_caps.max_web_searches == 10
-    for saved in (0, 6, 12):
-        caps = ToolCallGuardrailConfig.from_mapping({'loop_caps': {'max_web_searches': saved}}).loop_caps
-        assert caps.max_web_searches == saved
-    controller = ToolCallGuardrailController(config)
+    controllers = {}
+    for saved in (0, 6, 10, 12):
+        selected = ToolCallGuardrailConfig.from_mapping({'loop_caps': {'max_web_searches': saved}})
+        assert selected.loop_caps.max_web_searches == saved
+        controllers[saved] = ToolCallGuardrailController(selected)
 
-    def attempt(number):
-        return controller.before_call('web_search', {'query': f'synthetic route {number}'})
+    def attempt(item):
+        saved, number = item
+        return controllers[saved].before_call('web_search', {'query': f'synthetic route {number}'})
 
     with ThreadPoolExecutor(max_workers=12) as pool:
-        decisions = list(pool.map(attempt, range(12)))
-    assert sum(d.allows_execution for d in decisions) == 10
-    assert sum(d.action == 'steer' and d.code == 'loop_web_search_cap' for d in decisions) == 2
-    assert controller.halt_decision is None
-    controller.reset_for_turn()
-    assert attempt(0).allows_execution
-    assert controller._turn_web_search_count == 1
-    print('Native Hermes stopped two excess searches without aborting the answer and reset for the next turn.')
+        for turn in range(2):
+            decisions = list(pool.map(attempt, [(cap, n) for n in range(12) for cap in (6, 10)]))
+            for i, cap in enumerate((6, 10)):
+                batch = decisions[i::2]
+                assert sum(d.allows_execution for d in batch) == cap
+                assert sum(d.action == 'steer' and d.code == 'loop_web_search_cap' for d in batch) == 12 - cap
+                assert controllers[cap].halt_decision is None
+                controllers[cap].reset_for_turn()
+                assert controllers[cap]._turn_web_search_count == 0
+    print('Factory Hermes default', config.loop_caps.max_web_searches, 'and independent six/ten limits passed.')
 
 
 search_allowance()

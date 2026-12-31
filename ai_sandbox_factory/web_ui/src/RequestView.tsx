@@ -2,7 +2,7 @@ import { ArrowLeft, LoaderCircle, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, newID } from "./api";
 import type { Job, RequestReview, RequestStatus } from "./types";
-import { useFooterSpace } from "./useFooterSpace";
+import { useActionError } from "./useActionError";
 
 export function RequestView({
 	name,
@@ -20,11 +20,13 @@ export function RequestView({
 	const [status, setStatus] = useState<RequestStatus | null>(null);
 	const [review, setReview] = useState<RequestReview | null>(null);
 	const [error, setError] = useState("");
-	const [decisionError, setDecisionError] = useState("");
+	const [decisionError, setDecisionError, errorRef] =
+		useActionError<HTMLParagraphElement>();
 	const [busy, setBusy] = useState(false);
 	const [refresh, setRefresh] = useState(0);
 	const mounted = useRef(true);
-	const footer = useFooterSpace();
+	const back = useRef<HTMLButtonElement>(null);
+	useEffect(() => back.current?.focus(), []);
 	const decision = useRef<{
 		review: string;
 		choice: string;
@@ -35,7 +37,9 @@ export function RequestView({
 		mounted.current = true;
 		if (refresh > 0) {
 			setReview(null);
+			setError("");
 			setDecisionError("");
+			back.current?.focus();
 		}
 		let active = true;
 		let timer: ReturnType<typeof setTimeout>;
@@ -63,7 +67,7 @@ export function RequestView({
 				if (active)
 					setError(reason instanceof Error ? reason.message : String(reason));
 			} finally {
-				if (active) timer = setTimeout(load, 2000);
+				if (active && !initial) timer = setTimeout(load, 2000);
 			}
 		}
 		void load();
@@ -72,7 +76,7 @@ export function RequestView({
 			mounted.current = false;
 			clearTimeout(timer);
 		};
-	}, [name, requestId, refresh]);
+	}, [name, requestId, refresh, setDecisionError]);
 	async function decide(choice: "approve" | "reject") {
 		if (!review || busy) return;
 		if (
@@ -107,6 +111,40 @@ export function RequestView({
 		}
 	}
 	const pending = status?.state === "pending";
+	useEffect(() => {
+		if (!pending && document.activeElement === document.body) {
+			back.current?.focus();
+		}
+	}, [pending]);
+	if (!status || (pending && !review)) {
+		return (
+			<div className="request-detail">
+				<h1>Settings request</h1>
+				<div className="review-actions" key="actions">
+					<button type="button" ref={back} onClick={onBack}>
+						<ArrowLeft size={18} />
+						Back
+					</button>
+					{error && (
+						<button
+							type="button"
+							onClick={() => setRefresh((value) => value + 1)}
+						>
+							Retry
+						</button>
+					)}
+				</div>
+				{error ? (
+					<p className="error" role="alert">
+						{error}
+					</p>
+				) : (
+					<p role="status">Reading request…</p>
+				)}
+			</div>
+		);
+	}
+	const vm = review?.runtime_effect === "scratch";
 	const groups = review?.groups?.length
 		? review.groups
 		: status?.groups?.length
@@ -118,16 +156,44 @@ export function RequestView({
 					},
 				];
 	return (
-		<div className="request-detail settings-page">
-			<button type="button" className="breadcrumb" onClick={onBack}>
-				<ArrowLeft size={20} /> All requests / {name}
-			</button>
-			<h1>Settings request</h1>
-			<p className="subtitle">
-				{name} · {status?.status_label || "Reading request…"}
-			</p>
+		<div className="request-detail">
+			<h1>{vm ? "Scratch VM" : "Settings request"}</h1>
+			{(!vm || !pending) && (
+				<p className="subtitle" role="status">
+					{name} · {status.status_label}
+				</p>
+			)}
+			<div className="review-actions" key="actions">
+				<button type="button" ref={back} onClick={onBack}>
+					<ArrowLeft size={18} />
+					Back
+				</button>
+				{pending && (
+					<button
+						type="button"
+						className="primary"
+						disabled={
+							!review?.ready ||
+							busy ||
+							(Boolean(unconfirmed) && unconfirmed !== "approve")
+						}
+						onClick={() => decide("approve")}
+					>
+						{busy ? <LoaderCircle className="spin" size={18} /> : null}
+						{review?.approve_label || "Approve changes"}
+					</button>
+				)}
+			</div>
+			{vm && pending && (
+				<section className="request-consequences">
+					<strong>{review.notes[0]}</strong>
+					{review.notes.slice(1).map((note) => (
+						<p key={note}>{note}</p>
+					))}
+				</section>
+			)}
 			{decisionError ? (
-				<p className="error" role="alert">
+				<p className="error" role="alert" ref={errorRef} tabIndex={-1}>
 					{decisionError}
 				</p>
 			) : null}
@@ -136,26 +202,48 @@ export function RequestView({
 					{error}
 				</p>
 			) : null}
-			<button
-				type="button"
-				disabled={busy}
-				onClick={() => setRefresh((value) => value + 1)}
-			>
-				<RefreshCw size={20} /> Refresh review and status
-			</button>
-			<section className="form-section">
-				<h2>Requested changes</h2>
-				{groups.map((group) => (
-					<section className="request-group" key={group.label}>
-						<h3>{group.label}</h3>
-						<ul>
-							{group.summary.map((line) => (
-								<li key={line}>{line}</li>
-							))}
-						</ul>
-					</section>
-				))}
-			</section>
+			{!vm && pending && (
+				<p className="subtitle">
+					These are the agent’s changes. Your own saved drafts stay separate.
+				</p>
+			)}
+			{pending && (
+				<div className="request-actions">
+					<button
+						type="button"
+						disabled={
+							!review ||
+							busy ||
+							(Boolean(unconfirmed) && unconfirmed !== "reject")
+						}
+						onClick={() => decide("reject")}
+					>
+						Reject request
+					</button>
+					<button
+						type="button"
+						disabled={busy}
+						onClick={() => setRefresh((value) => value + 1)}
+					>
+						<RefreshCw size={20} /> Refresh review and status
+					</button>
+				</div>
+			)}
+			{(!vm || !pending) && (
+				<section className="form-section">
+					<h2>Requested changes</h2>
+					{groups.map((group) => (
+						<section className="request-group" key={group.label}>
+							<h3>{group.label}</h3>
+							<ul>
+								{group.summary.map((line) => (
+									<li key={line}>{line}</li>
+								))}
+							</ul>
+						</section>
+					))}
+				</section>
+			)}
 			<section className="form-section">
 				<h2>Agent’s reason</h2>
 				<p className="request-reason">
@@ -164,14 +252,14 @@ export function RequestView({
 						"No reason is available for this request."}
 				</p>
 			</section>
-			{review ? (
+			{review && !vm && pending ? (
 				<section className="form-section request-consequences">
 					<h2>What will happen</h2>
 					{review.notes.map((note) => (
 						<p key={note}>{note}</p>
 					))}
 					{review.message ? <p className="notice">{review.message}</p> : null}
-					{!review.ready && pending ? (
+					{!review.ready ? (
 						<button type="button" onClick={onSettings}>
 							Open sandbox settings
 						</button>
@@ -192,39 +280,6 @@ export function RequestView({
 					<p className="error request-reason">{status.host_error}</p>
 				</section>
 			) : null}
-			<footer ref={footer} className="draft-footer request-actions">
-				<span>
-					{pending
-						? "These are the agent’s changes. Your own saved drafts stay separate."
-						: "This request is no longer awaiting a decision."}
-				</span>
-				<button
-					type="button"
-					disabled={
-						!pending ||
-						!review ||
-						busy ||
-						(Boolean(unconfirmed) && unconfirmed !== "reject")
-					}
-					onClick={() => decide("reject")}
-				>
-					Reject request
-				</button>
-				<button
-					type="button"
-					className="primary"
-					disabled={
-						!pending ||
-						!review?.ready ||
-						busy ||
-						(Boolean(unconfirmed) && unconfirmed !== "approve")
-					}
-					onClick={() => decide("approve")}
-				>
-					{busy ? <LoaderCircle className="spin" size={18} /> : null}
-					{review?.approve_label || "Approve changes"}
-				</button>
-			</footer>
 		</div>
 	);
 }

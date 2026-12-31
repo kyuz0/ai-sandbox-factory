@@ -1,6 +1,6 @@
 """Receiver-private settings request slots; host jobs own application outcomes."""
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import json
@@ -16,6 +16,7 @@ else:
     import request_contract as contract
 
 TERMINAL = frozenset(('applied', 'rejected', 'cancelled', 'failed', 'interrupted', 'already_satisfied'))
+SCRATCH_LIFETIME = timedelta(hours=1)
 
 
 HISTORY_LIMIT = 200
@@ -214,12 +215,22 @@ class Store:
         with self.lock:
             return _read(self._instance(instance)['capabilities'])
 
+    def _slots(self, row):
+        active = _read(row['active'])
+        if (active and active['state'] == 'pending' and active.get('expires_at')
+                and timestamp() >= active['expires_at']):
+            active.update(state='cancelled', updated_at=timestamp(),
+                          message='The scratch VM request expired. Check status and submit a fresh request if needed.')
+            self.database.execute('UPDATE instances SET active=NULL,latest=? WHERE instance=?',
+                                  (json.dumps(active), row['instance']))
+            return None, active
+        return active, _read(row['latest'])
+
     def get(self, instance, request_id=None):
         if request_id is not None:
             contract.identifier(request_id)
         with self.lock:
-            row = self._instance(instance)
-            active, latest = _read(row['active']), _read(row['latest'])
+            active, latest = self._slots(self._instance(instance))
             if request_id is None:
                 return active or latest
             result = next((value for value in (active, latest) if value and value['id'] == request_id), None)
@@ -229,14 +240,15 @@ class Store:
 
     def summaries(self):
         with self.lock:
-            return [{'instance': row['instance'], **self.public(_read(row['active']) or _read(row['latest']))}
-                    for row in self.database.execute('SELECT * FROM instances ORDER BY instance')]
+            return [{'instance': row['instance'], **self.public(active or latest)}
+                    for row in self.database.execute('SELECT * FROM instances ORDER BY instance').fetchall()
+                    for active, latest in (self._slots(row),)]
 
     @staticmethod
     def public(value):
         if value is None:
             return {'state': 'none'}
-        result = {key: value[key] for key in ('id', 'state', 'created_at', 'updated_at', 'message') if key in value}
+        result = {key: value[key] for key in ('id', 'state', 'created_at', 'updated_at', 'message', 'expires_at') if key in value}
         # Status stays compact even when the submitted destination list is long.
         types = [item['type'] for item in contract.intents(value['request'])]
         result['intent'] = types[0] if len(types) == 1 else 'settings_changes'
@@ -252,20 +264,22 @@ class Store:
                 raise ValueError('This sandbox is being deleted or has been disconnected from settings requests. Reopen it from Factory before requesting changes.')
             if any(item['type'] not in _read(row['capabilities']) for item in contract.intents(value)):
                 raise ValueError('This settings change is not available for this sandbox. Check sandbox_request schema.')
-            active = _read(row['active'])
+            active, _ = self._slots(row)
             if active:
                 if active['hash'] == digest:
                     return self.public(active)
                 raise ValueError(f'Request {active["id"]} is {active["state"]}. Check its status; cancel it only while pending before submitting a different request.')
             current = {'id': secrets.token_hex(16), 'state': 'pending', 'hash': digest,
                        'request': value, 'created_at': timestamp()}
+            if contract.intents(value)[0]['type'] in contract.SCRATCH:
+                current['expires_at'] = (datetime.now(timezone.utc) + SCRATCH_LIFETIME).isoformat(timespec='seconds')
             self.database.execute('UPDATE instances SET active=? WHERE instance=?', (json.dumps(current), instance))
             return self.public(current)
 
     def _pending(self, instance, request_id):
         contract.identifier(request_id)
         row = self._instance(instance)
-        active = _read(row['active']) if row['enabled'] else None
+        active = self._slots(row)[0] if row['enabled'] else None
         if not active or active['id'] != request_id or active['state'] != 'pending':
             raise ValueError(f'Request {request_id} is no longer pending. Check its current status before deciding.')
         return active

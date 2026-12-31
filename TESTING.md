@@ -57,6 +57,25 @@ The eight CI groups partition one suite per Python version. If a group fails,
 rerun that group on unchanged inputs with `--shard GROUP 8`. Retain the other
 successful groups and check that all eight finished on the same source.
 
+## Scratch VM on Linux
+
+Run the focused `test_scratch`, `test_scratch_ui`, `test_manager_scratch` and
+`test_settings_requests_contract` modules through the geometry runner. Then
+use a private wheel installation with the [scratch extra and KVM](docs/scratch-vm.md).
+Run the two live fixtures sequentially on a disk with room for two guest disks
+and the host reserve. Use the existing Playwright environment for the second.
+
+```sh
+python tests/scratch_linux_live.py --cli /absolute/path/to/ai-sandbox-factory
+python tests/browser_manager_scratch_live.py --cli /absolute/path/to/ai-sandbox-factory --output /tmp/factory-scratch-report
+```
+
+The CLI fixture checks SSH, allowlisted package and registry traffic, Compose,
+offline mode, transfer, disk growth, retained state and reset. The browser
+fixture exercises the installed manager, its actual editor, lifecycle workers
+and workspace retention. Each creates a private directory under `/var/tmp`
+and retains it for inspection on failure.
+
 ## GPU changes
 
 GPU permission and request checks run without GPU hardware:
@@ -2914,6 +2933,14 @@ podman run --rm --network none --security-opt label=disable --entrypoint node \
   -v "$PWD/tests/local_browser_chromium.mjs:/opt/betterwright/local-check.mjs:ro" \
   FACTORY_IMAGE /opt/betterwright/local-check.mjs
 ```
+
+For browser lifetime changes, append `--check-idle` to leave a page untouched
+for 32 minutes and verify its unsaved state. Also use a fresh FrostPi sandbox
+with Developer sites and Scratch VM enabled. Ask Pi to run a Docker website
+in the VM and show it. Open the link in the reply, close the viewer tab and
+leave the chat idle for 32 minutes. Open the same link in a fresh browser
+context, reload the site and interact with it. Verify that stopping the VM
+closes the preview and that stopping the sandbox closes the viewer.
 
 The dependency's `browser-network.test.mjs` checks HTTP routing, CONNECT tunnels,
 exact loopback addresses and socket cleanup. `reviewer-scheduler.test.ts` and

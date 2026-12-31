@@ -32,8 +32,8 @@ checked. Clear it to give an agent access to developer sites alone.
 | --- | --- |
 | Neither list | Required model or sign-in services only. No additional websites or optional search. |
 | News & reference | Press, reference and science sites. |
-| Developer sites | GitHub, Python, npm, Rust and Read the Docs. |
-| Both lists | All eight categories from the two lists. |
+| Developer sites | Docker Hub, GitHub, Python, npm, Rust and Read the Docs. |
+| Both lists | All categories in News & reference and Developer sites. |
 
 Inspect the included categories to search the current local lists. A leading dot
 includes subdomains. Lists can refresh at creation. Allowed sites can receive
@@ -63,10 +63,17 @@ the network rules. Pi starts with automatic review. Choose interactive review or
 manual approval if you want to participate in decisions. Other agents show their
 own approval behaviour.
 
+On Linux, **Access → Scratch VM** lets the agent request a separate machine
+with root access and Docker Compose. Factory asks you before each VM action
+by default. You can let it handle create, start and stop requests automatically
+and turn off web access for the VM independently. For sizes, workspace ports
+and individual permissions, use **Expert → Resources & environment**.
+[Set up the host and manage the VM](scratch-vm.md).
+
 **Use saved setup…** suggests the agent, local ports, website lists and approval
 setting from a compatible restricted sandbox. Pick a fresh workspace and confirm
 the model or sign-in, then check Review. Credentials, extra folders, search,
-custom destinations and other grants are excluded. Use [Copy settings](#copy-a-setup-to-a-new-sandbox)
+custom destinations, VM permissions and other grants are excluded. Use [Copy settings](#copy-a-setup-to-a-new-sandbox)
 for the full configuration. Choose **Expert** from the start to use workstation
 defaults. When a draft has advanced choices Simple cannot represent, keep
 editing in Expert.
@@ -155,6 +162,13 @@ Reopen Hermes to apply the change.
 On supported rootless Podman hosts, **Open** launches the Hermes Webapp on this
 computer. Use **Editor → Hermes CLI** for a terminal session. Both use the
 sandbox’s private Hermes home. See [Voice input and output](voice-input.md) for dictation and **Read aloud**.
+
+For an interactive demo in the Hermes Webapp, ask for a self-contained HTML
+file in the preview pane. JavaScript in the file can handle interactions locally.
+For a site that needs a running server, ask Hermes to test it in its own browser
+and show a screenshot. In a browser or mobile app, `localhost` points to your
+device. Connecting to Hermes does not publish servers running inside the sandbox
+or its [Scratch VM](scratch-vm.md#preview-a-website).
 
 Hermes keeps memory, searchable chat history, skills and preferences in its
 private home. By default Hermes runs its own terminal, file tools and headless
@@ -523,6 +537,12 @@ Review the affected components and interruptions before applying anything.
 For example, `ai-sandbox-factory update-containers dev --preview` shows
 the plan for `dev`. See [container updates](image-builds.md#container-updates)
 for custom profiles and builds Factory cannot compare.
+
+**Optional on Linux** — To give an agent a private VM with Docker, run
+`ai-sandbox-factory scratch doctor` on the Factory host. Save your work
+before [enabling Scratch VM](scratch-vm.md#enable-scratch-vm) on an existing
+sandbox. Factory replaces its main container and interrupts running tasks.
+If you leave Scratch off, no setup is needed.
 
 **Activity on existing sandboxes.** To record new connections and see
 permission history, review updates for older gateways and request services.
@@ -897,8 +917,8 @@ for Pi, or **Enable the browser** under **Browser** for the other agents. Add
 saved choices.
 Ask the agent to show its browser. Open the link shared in chat to access the live browser
 window, including the tab bar and popup windows. Type, click, navigate and switch tabs
-normally. When you have finished, tell the agent to continue; it keeps the same
-browser state.
+normally. Pausing the conversation leaves your tabs open. When you have
+finished, tell the agent to continue in the same browser session.
 
 Use **Observe** to stop sending mouse and keyboard input, **Paste text** or
 **Copy text** for explicit clipboard transfers, and **Reconnect** after a dropped

@@ -7,6 +7,7 @@ Run `ai-sandbox-factory COMMAND --help` for every option of a command.
 - [Get commands from the TUI](#get-commands-from-the-tui)
 - [Creation files and credentials](#creation-files-and-credentials)
 - [Inspect and change settings](#inspect-and-change-settings)
+- [Manage a Linux scratch VM](scratch-vm.md#cli)
 - [Models and keys](#models-and-keys)
 - [Import and export settings](sharing.md#command-line)
 - [Copies and profiles](#copies-and-profiles)

@@ -62,7 +62,7 @@ def check(config, state):
         proxy = sandbox.inspect(config, gateway)
         policy = sandbox.local_policy_update(config, state)
         if policy is not None:
-            issues.append('The gateway rules do not match the saved local ports.')
+            issues.append('The gateway rules do not match the saved sandbox settings.')
             repair.append('policy')
         if running:
             if not proxy or not proxy['State']['Running']:

@@ -17,6 +17,13 @@ class ContainerBaseTests(unittest.TestCase):
             if relative.parts[0] == 'profiles' or relative.is_relative_to(
                     Path('containers/dev/profile-authoring/example')):
                 continue
+            if relative == Path('containers/scratch/Dockerfile'):
+                # This archive is loaded as the guest filesystem. Factory runs
+                # no container from it. Check the entire vendor recipe here.
+                self.assertRegex(dockerfile.read_text(),
+                                 r'\AFROM docker\.io/library/docker:29\.\d+\.\d+-dind@sha256:[0-9a-f]{64}\n'
+                                 r'RUN apk add --no-cache socat curl\n?\Z')
+                continue
             stages = set()
             for line in dockerfile.read_text().splitlines():
                 match = re.match(r'FROM\s+(\S+)', line, re.I)

@@ -1171,7 +1171,7 @@ class TUITests(unittest.TestCase):
             self.assertTrue(await pilot.click('#preserve-activity'))
             await pilot.click('#yes')
             await self.ready(app,pilot)
-            self.assertEqual(service.calls, [['delete','alpha','--preserve-activity']])
+            self.assertEqual(service.calls, [['delete','alpha','--scratch-revision','absent','--preserve-activity']])
 
     async def test_selection_delete_cancel_and_preserved_other_entry(self):
         service=FakeService(self.records);app=Cockpit(self.root,service)
@@ -1184,7 +1184,7 @@ class TUITests(unittest.TestCase):
             self.assertEqual(app.screen.sandbox_name, 'beta')
             await pilot.press('enter');await pilot.pause();self.assertFalse(service.calls)
             await self.delete_menu(app,pilot);await pilot.click('#yes');await self.ready(app,pilot)
-            self.assertEqual(service.calls,[['delete','beta']])
+            self.assertEqual(service.calls,[['delete','beta','--scratch-revision','absent']])
             await pilot.click('#job-hide');await self.ready(app,pilot)
             self.assertEqual([r['name'] for r in app.records],['alpha'])
             await pilot.press('q')
@@ -1598,10 +1598,10 @@ class TUITests(unittest.TestCase):
         app=Cockpit(self.root,FakeService(self.records))
         async with app.run_test(size=(80,24)) as pilot:
             await self.ready(app,pilot);self.assertEqual(app.theme,'cockpit-gold')
-            for name in ['settings','new','create-from','import-settings','more','packages','all-activity','jobs','factory-review']:
+            for name in ['settings','new','create-from','import-settings','more','packages','scratch-list','all-activity','jobs','factory-review']:
                 b=app.query_one('#'+name,Button)
                 self.assertLessEqual(b.region.right,80,name);self.assertLessEqual(b.region.bottom,23,name)
-            self.assertEqual(sum(button.display for button in app.query('#home Button')), 10)
+            self.assertEqual(sum(button.display for button in app.query('#home Button')), 11)
             app.save_screenshot(filename='sandbox-home-declutter.svg',path='/tmp')
             await self.settings_page(app,pilot,action="network-settings")
             self.assertLessEqual(app.screen.query_one('#apply',Button).region.bottom,23)
@@ -2046,7 +2046,31 @@ class TUITests(unittest.TestCase):
             cell = table.get_cell_coordinate('alpha', 'alerts')
             region = table._get_cell_region(cell)
             self.assertLess(table.region.x + region.right, app.size.width)
-            await pilot.click('#sandboxes', offset=(region.x + 3, region.y))
+            # A screen can be selected before its widgets mount and queue focus.
+            async def click_while_mounting(target, selector, **kwargs):
+                composing, release = asyncio.Event(), asyncio.Event()
+                compose = target._compose
+
+                async def delayed_compose(screen):
+                    composing.set()
+                    await release.wait()
+                    await compose(screen)
+
+                with patch.object(target, '_compose', delayed_compose):
+                    click = asyncio.create_task(pilot.click(selector, **kwargs))
+                    try:
+                        await asyncio.wait_for(composing.wait(), timeout=12)
+                        self.assertIsInstance(app.screen, target)
+                        self.assertIsNone(app.focused)
+                    finally:
+                        release.set()
+                        self.assertTrue(await click)
+
+            def alerts_focused():
+                return isinstance(app.screen, SandboxAlerts) and app.focused is not None
+
+            await click_while_mounting(SandboxAlerts, '#sandboxes', offset=(region.x + 3, region.y))
+            await wait_for(pilot, alerts_focused)
             self.assertIsInstance(app.screen, SandboxAlerts)
             self.assertEqual(len(app.screen.query('.sandbox-alert')), 2)
             descriptions = [str(widget.render()) for widget in app.screen.query('.sandbox-alert-description')]
@@ -2058,22 +2082,7 @@ class TUITests(unittest.TestCase):
             self.assertEqual(app.focused.id, 'sandbox-alert-rebuild')
             await pilot.press('tab')
             self.assertEqual(app.focused.id, 'close-alerts')
-            # Pushing the selected screen precedes composing and focusing its controls.
-            composing, release = asyncio.Event(), asyncio.Event()
-            compose = SSHScreen._compose
-            async def delayed_compose(screen):
-                composing.set()
-                await release.wait()
-                await compose(screen)
-            with patch.object(SSHScreen, '_compose', delayed_compose):
-                click = asyncio.create_task(pilot.click('#sandbox-alert-ssh-key-alert'))
-                try:
-                    await asyncio.wait_for(composing.wait(), timeout=12)
-                    self.assertIsInstance(app.screen, SSHScreen)
-                    self.assertIsNone(app.focused)
-                finally:
-                    release.set()
-                    self.assertTrue(await click)
+            await click_while_mounting(SSHScreen, '#sandbox-alert-ssh-key-alert')
             await wait_for(pilot, lambda: app.focused is not None and app.focused.id == 'ssh-unlock')
             self.assertIs(app.focused, app.screen.query_one('#ssh-unlock', Button))
             await pilot.press('escape')
@@ -2081,6 +2090,7 @@ class TUITests(unittest.TestCase):
             table.move_cursor(row=cell.row, column=cell.column)
             table.focus()
             await pilot.press('enter')
+            await wait_for(pilot, alerts_focused)
             upgrade = app.screen.query_one('#sandbox-alert-rebuild', Button)
             self.assertEqual(str(upgrade.label), 'Update to FrostPi…')
             await pilot.press('tab')

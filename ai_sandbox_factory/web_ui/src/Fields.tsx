@@ -23,10 +23,11 @@ import {
 import { GPUChoices } from "./GPUChoices";
 import { ModelDiscovery } from "./ModelDiscovery";
 import { NetworkComparison, networkDescription } from "./NetworkComparison";
+import { ScratchFields } from "./ScratchFields";
 import { SettingRows } from "./SettingRows";
 import { SpeechModels } from "./SpeechModels";
 import { MicrophoneTest, SpeechOutput } from "./SpeechOutput";
-import type { Control, Field, Value, Values } from "./types";
+import type { Control, Field, ScratchPolicy, Value, Values } from "./types";
 
 function MultiField({
 	field,
@@ -375,12 +376,14 @@ function FieldGroup({
 export function ControlFields({
 	control,
 	sandbox,
+	onScratch,
 	edits,
 	onChange,
 	showHeading = true,
 }: {
 	control: Control;
 	sandbox?: { name: string; instance: string };
+	onScratch?: () => void;
 	edits: Record<string, Values>;
 	onChange: (section: string, key: string, value: Value) => void;
 	showHeading?: boolean;
@@ -494,18 +497,28 @@ export function ControlFields({
 			}
 			return true;
 		});
-	const renderInput = (field: Field) => (
-		<FieldInput
-			field={
-				field.key === "search_mode" && searchModes
-					? { ...field, choices: searchModes }
-					: field
-			}
-			value={values[field.key]}
-			values={values}
-			onChange={(value) => onChange(control.id, field.key, value)}
-		/>
-	);
+	const renderInput = (field: Field) =>
+		field.type === "scratch_vm" ? (
+			<ScratchFields
+				hint={field.help}
+				provisioned={field.provisioned}
+				value={values[field.key] as ScratchPolicy}
+				onChange={(v) => onChange(control.id, field.key, v)}
+				dirty={!equal(values[field.key], field.value)}
+				onManage={onScratch}
+			/>
+		) : (
+			<FieldInput
+				field={
+					field.key === "search_mode" && searchModes
+						? { ...field, choices: searchModes }
+						: field
+				}
+				value={values[field.key]}
+				values={values}
+				onChange={(value) => onChange(control.id, field.key, value)}
+			/>
+		);
 	const renderField = (field: Field) => (
 		<Fragment key={field.key}>
 			{renderInput(field)}
@@ -965,6 +978,7 @@ export function ControlFields({
 		>
 			{showHeading &&
 			control.id !== "gpu-access" &&
+			control.id !== "scratch-vm" &&
 			control.id !== "network" ? (
 				control.id.startsWith("hosted:") ||
 				control.id.startsWith("model-provider:") ? (

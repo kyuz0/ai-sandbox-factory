@@ -1,9 +1,10 @@
 """Export and import chats from the sandbox list."""
 
+import asyncio
 from pathlib import Path
 import subprocess
 
-from textual import on
+from textual import on, work
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, Checkbox, Input, Label, Static
@@ -40,10 +41,8 @@ def backup_message(path, count):
 def delete_confirmation(app, name, agent, message=None, *, preserve=False):
     record = next((row for row in getattr(app, 'records', []) if row.get('name') == name), {})
     services = (record.get('config', {}).get('profile') or {}).get('services', {})
-    screen = DeleteSandbox(name, has_config=True, agent=agent, backup=message, preserve=preserve, services=list(services),
-                           retained_volumes=record.get('config', {}).get('profile_service_retained_volumes', []),
-                           on_choice=lambda yes: app.operation('Deleting ' + name, screen.command()) if yes else None)
-    app.push_screen(screen)
+    DeleteSandbox.review(app, name, has_config=True, agent=agent, backup=message, preserve=preserve, services=list(services),
+                         retained_volumes=record.get('config', {}).get('profile_service_retained_volumes', []))
 
 
 class ChatTransfer(ModalScreen):
@@ -244,6 +243,15 @@ class DeleteSandbox(ChoiceDialog[bool]):
     DeleteSandbox #delete-sandbox-content { height: auto; max-height: 55vh; scrollbar-size-vertical: 1; }
     """
 
+    @classmethod
+    def review(cls, app, name, **options):
+        def accepted(yes):
+            if yes:
+                app.operation('Deleting ' + name, screen.command())
+
+        screen = cls(name, on_choice=accepted, **options)
+        app.push_screen(screen)
+
     def __init__(self, name, *, has_config, agent='pi', backup=None, services=(), retained_volumes=(), preserve=False, on_choice=None):
         super().__init__(on_choice=on_choice)
         self.sandbox_name = name
@@ -254,9 +262,10 @@ class DeleteSandbox(ChoiceDialog[bool]):
         self.backup = backup
         self.services = services
         self.retained_volumes = retained_volumes
+        self.scratch_revision = 'absent'
 
     def command(self):
-        return ['delete', self.sandbox_name] + (['--preserve-activity'] if self.preserve else [])
+        return ['delete', self.sandbox_name, '--scratch-revision', self.scratch_revision] + (['--preserve-activity'] if self.preserve else [])
 
     @on(Checkbox.Changed, '#preserve-activity')
     def preservation_changed(self, event):
@@ -266,6 +275,10 @@ class DeleteSandbox(ChoiceDialog[bool]):
         with Vertical(id='confirm-box'):
             yield Label(f'Delete sandbox · {self.sandbox_name}', markup=False, classes='title')
             with VerticalScroll(id="delete-sandbox-content"):
+                from .scratch_ui import show_vm_controls
+                if hasattr(self.app, 'state_root') and show_vm_controls(self.app.state_root / self.sandbox_name):
+                    self.scratch_revision = None
+                    yield Static('Checking the scratch VM…', id='delete-vm', classes='chat-note', markup=False)
                 if self.has_config:
                     yield Checkbox('Preserve activity history', value=self.preserve, id='preserve-activity', compact=True)
                     yield Static('Off deletes recent lifecycle, network and permission records. On saves them in Activity → Saved '
@@ -299,13 +312,36 @@ class DeleteSandbox(ChoiceDialog[bool]):
                 yield Button('Cancel', id='cancel')
                 if self.can_export:
                     yield Button(f'{EXPORT}…', id='delete-export-chats', variant='primary')
-                yield Button('Delete sandbox', id='yes', variant='error')
+                yield Button('Delete sandbox', id='yes', variant='error', disabled=self.scratch_revision is None)
 
     def on_mount(self):
         self.query_one('#chat-backup-status', Static).display = False
         if self.backup:
             self.show_backup(self.backup)
         self.query_one('#cancel', Button).focus()
+        if self.scratch_revision is None:
+            self.check_scratch()
+
+    @work(exit_on_error=False)
+    async def check_scratch(self):
+        from . import manager_scratch
+        try:
+            revision = await asyncio.to_thread(manager_scratch.parent_revision, self.app.state_root / self.sandbox_name)
+        except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+            if live_ui_owner(self):
+                self.query_one('#delete-vm', Static).update(f'Cannot verify the scratch VM. {error} Cancel and review again.')
+            return
+        if not live_ui_owner(self):
+            return
+        notice = self.query_one('#delete-vm', Static)
+        if revision is not None:
+            notice.styles.text_style = 'bold'
+            notice.update('This closes SSH sessions and permanently deletes the scratch VM and all files on its disk. '
+                          'Chat history export does not include these files.')
+        else:
+            notice.display = False
+        self.scratch_revision = revision or 'absent'
+        self.query_one('#yes', Button).disabled = False
 
     def action_cancel(self):
         self.dismiss(False)
@@ -318,7 +354,8 @@ class DeleteSandbox(ChoiceDialog[bool]):
     @on(Button.Pressed, '#yes')
     def delete_pressed(self, event):
         event.stop()
-        self.dismiss(True)
+        if self.scratch_revision is not None:
+            self.dismiss(True)
 
     @on(Button.Pressed, '#delete-export-chats')
     def export_pressed(self, event):

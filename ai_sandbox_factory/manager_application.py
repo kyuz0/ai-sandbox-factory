@@ -163,7 +163,7 @@ class Application:
             yield state, generation, config
 
     def inventory(self, *, polling=False):
-        from . import editor_settings
+        from . import editor_settings, scratch
         result = []
         from . import container_batch, library_updates
         records = self.service.inventory(recover_requests=False)
@@ -194,6 +194,8 @@ class Application:
                     with operation_locks.sandbox(name, 'read the selected client for'):
                         state = self.state(name)
                         client = {'default_client': editor_settings.load(state)['mode'], 'instance': self.instance(state)}
+                        if scratch.rules.enabled(config) or scratch.present(state):
+                            client['scratch_vm'] = True
                 except operation_locks.LockBusy:
                     client = {'client_busy': True}
                 except (ValueError, OSError) as error:
@@ -215,6 +217,26 @@ class Application:
                            'setup_platform': host_platform.setup_platform()}
         return {'sandboxes': result, 'factory_updates': container_batch.summary(records), 'library': packages, 'root': self.store.identity, 'jobs': self.jobs(), **self._setup,
                 'capabilities': {'settings': True, 'apply': True, 'lifecycle': True, 'creation': True}}
+
+    def scratch_vms(self):
+        import shlex
+        from . import cli_recipes, scratch
+        rows = scratch.inventory(self.store.root)
+        for row in rows:
+            if row['ready']:
+                # The terminal receiving the clipboard may have a different PATH.
+                row['command'] = shlex.join([*cli_recipes.command(absolute=True), '--state-dir', str(self.store.root),
+                                             'scratch', 'ssh', row['name']])
+        return rows
+
+    def scratch_status(self, name, body):
+        from . import scratch
+        if set(body) != {'instance'}:
+            raise ValueError('Choose the sandbox instance whose scratch VM you want to view.')
+        with self.sandbox(name, identifier(body['instance'])) as (state, _, _):
+            status = scratch.status(state)
+            return {key: status[key] for key in ('state', 'revision', 'ready', 'ssh', 'policy', 'size',
+                                                 'internet', 'ports', 'error', 'dispatcher')}
 
     def settings(self, name):
         with self.sandbox(name) as (state, generation, config):
@@ -274,6 +296,7 @@ class Application:
                 continue
             fields = {field['key']: field for field in described[key].get('fields', [])
                       if (field.get('type') in ('checkbox', 'text', 'textarea', 'select', 'multi')
+                          or field.get('type') == 'scratch_vm' and key == 'resources'
                           or key == 'directory' and field['key'] == 'extra_folders' and field.get('row_kind') == 'folders'
                           or manager_rows.supported(key,field))
                       and not field.get('secret') and not field.get('private')}
@@ -283,6 +306,9 @@ class Application:
                 raise ValueError(f'Draft section {key!r} contains an unavailable or private field. Credentials are never saved in drafts.')
             for field, value in values.items():
                 kind = fields[field]['type']
+                if kind == 'scratch_vm':
+                    from . import manager_scratch
+                    manager_scratch.draft(value)
                 if kind == 'rows':
                     from . import folders
                     values = {**values, field: (manager_rows.draft(key,fields[field],value) if manager_rows.supported(key,fields[field]) else folders.draft_rows(value))}
@@ -344,6 +370,9 @@ class Application:
                 raise ValueError('Change at least one setting before reviewing it.')
             discovery = {}
             for section in sections:
+                if section['section'] == 'resources' and 'scratch_vm' in section['values']:
+                    from . import manager_scratch
+                    section['values'] = {**section['values'], 'scratch_vm': manager_scratch.policy(section['values']['scratch_vm'])}
                 if section['section'] == 'skills-source':
                     from . import manager_skills
                     values = manager_skills.safe_values(section['values'])

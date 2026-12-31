@@ -16,7 +16,7 @@ import errno
 import fcntl
 import hashlib
 import json
-from . import web_access, network_groups, communications
+from . import web_access, network_groups, communications, scratch
 import os
 from pathlib import Path
 import re
@@ -36,6 +36,7 @@ from .sandbox_options import (MAIN_AGENT_SANDBOX, RESOURCE_PREFIX, SANDBOX_NAME,
 ROOT = Path(__file__).resolve().parent
 LABEL = 'io.pi-sandbox-factory.name'
 EDITABLE_SETTINGS = frozenset({'gpus', 'image_source', 'repositories', 'aws_access', 'working_directory', 'extra_folders', 'ssh', 'advisors', 'network', 'allowlist', 'memory', 'subagents', 'env_file', 'options', 'skill_source', 'skill_path', 'remove_skills', 'library_skills', 'local_model_ports', 'model_providers', 'curlie_list'})
+EDITABLE_SETTINGS |= {'scratch_vm'}
 PI_VERSION = '1.11.0'
 LIFECYCLE_COMMANDS = ('update-containers', 'service-data-export', 'service-data-restore', 'profile-fork', 'profile-review', 'profile-apply', 'create', 'build', 'up', 'down',
                       'delete', 'update', 'recreate', 'network', 'policy', 'install-system-packages',
@@ -290,7 +291,7 @@ def directory(value):
     return path
 
 
-def squid_config(rules, groups=None, *, public_web=False):
+def squid_config(rules, groups=None, *, guest_addresses=None, unrestricted=False, services=(), public_web=False):
     lines = [
         'http_port 127.0.0.1:3128',
         'visible_hostname pi-sandbox-factory-gateway',
@@ -309,6 +310,19 @@ def squid_config(rules, groups=None, *, public_web=False):
         'http_access deny !sandbox_methods',
         # Reject unknown names before forwarding, so denied requests cause no DNS.
     ]
+    # One Squid, one destination list. Only the host relay can reach the
+    # guest port. Never trust a request header to identify a guest.
+    guest = guest_addresses is not None
+    if guest:
+        lines += [
+            f'http_port 127.0.0.1:{scratch.rules.WEB_PORT} name=scratch',
+            'acl scratch myportname scratch',
+            'acl scratch_connect method CONNECT', 'acl scratch_http port 80', 'acl scratch_tls port 443',
+            'acl scratch_internal dstdomain -n .internal .local .localhost',
+            'http_access deny scratch scratch_connect !scratch_tls',
+            'http_access deny scratch !scratch_connect !scratch_http',
+            'http_access deny scratch scratch_internal',
+        ]
     category = network_groups.acl(groups or {}) if not public_web else []
     declarations = [line for line in category if line.startswith('acl ')]
     category_access = [line for line in category if not line.startswith('acl ')]
@@ -316,14 +330,23 @@ def squid_config(rules, groups=None, *, public_web=False):
     # Match literal addresses without resolving a different hostname to the
     # same IP. Keep the hostname guard ahead of any DNS-based forwarding.
     names, allowed = [], []
+    workspace_only = set(services).difference(rules)
+    rules = rules + [pair for pair in dict.fromkeys(services) if pair in workspace_only]
     for i, (host, port) in enumerate(rules):
         address = literal_address(host)
         if address is None:
             names.append(host)
             allowed.append(i)
             continue
+        private = (not address.is_global or address.is_multicast or
+                   guest and str(address) in guest_addresses or (host, port) in workspace_only)
+        scope = ' !scratch' if guest and private else ''
         lines += [f'acl ip_{i} dst -n {address}/{address.max_prefixlen}', f'acl port_{i} port {port}',
-                  f'http_access allow ip_{i} port_{i}']
+                  f'http_access allow ip_{i} port_{i}{scope}']
+    if guest and (names or category or unrestricted or public_web):
+        lines.append('acl scratch_local dst ' + ' '.join([network_groups.PRIVATE_RANGES, *guest_addresses]))
+        if unrestricted:
+            lines += ['http_access deny scratch scratch_local', 'http_access allow scratch']
     if names and not public_web:
         lines += ['acl sandbox_hosts dstdomain -n ' + ' '.join(sorted(set(names))),
                   'http_access deny !sandbox_hosts' + (' !category_hosts' if category else '')]
@@ -332,8 +355,12 @@ def squid_config(rules, groups=None, *, public_web=False):
     for i in allowed:
         host, port = rules[i]
         lines += [f'acl host_{i} dstdomain -n {host}', f'acl port_{i} port {port}']
+    if guest and not unrestricted and (names or category or public_web):
+        # Keep the no-DNS name check above the resolved-address check.
+        lines.append('http_access deny scratch scratch_local')
     for i in allowed:
-        lines.append(f'http_access allow host_{i} port_{i}')
+        scope = ' !scratch' if guest and rules[i] in workspace_only else ''
+        lines.append(f'http_access allow host_{i} port_{i}{scope}')
     if public_web:
         # Exact grants above also cover approved private services and custom ports.
         # Require a resolved address. A DNS failure is never an implicit grant.
@@ -351,8 +378,12 @@ def squid_config(rules, groups=None, *, public_web=False):
     return '\n'.join(lines + category_access + ['http_access deny all', ''])
 
 
+def guest_gateway_access(config):
+    return scratch.rules.enabled(config) and host_platform.scratch_supported()
+
+
 def needs_gateway(config):
-    return network_mode(config) != 'unrestricted' or bool(config.get('local_model_gateway'))
+    return network_mode(config) != 'unrestricted' or bool(config.get('local_model_gateway')) or guest_gateway_access(config)
 
 
 def local_gateway_rules(config):
@@ -363,10 +394,15 @@ def local_gateway_rules(config):
 
 
 def network_policy(config, rules):
-    # On a bridge only the inference companion uses this socket. The workspace
-    # keeps its own networking and no unrestricted destinations are proxied.
+    addresses = None
+    if guest_gateway_access(config):
+        try:
+            addresses = host_platform.scratch_driver().host_addresses()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            # Leave the guest port closed if host addresses cannot be excluded.
+            pass
     if network_mode(config) == 'unrestricted':
-        return squid_config(local_gateway_rules(config))
+        return squid_config([], services=local_gateway_rules(config), guest_addresses=addresses, unrestricted=True)
     from . import hosted_models
     selected = options(config.get('options'))
     destinations = [('aws-access.internal', 19432)] if config.get('aws_access') else []
@@ -374,8 +410,8 @@ def network_policy(config, rules):
         destinations += (web_access.destinations(selected['web_access'])
                          + communications.destinations(selected['communications'])
                          + hosted_models.destinations(config.get('hosted_connections', {})))
-    combined = list(dict.fromkeys(rules + destinations))
-    return squid_config(combined, config.get('website_groups', {}),
+    return squid_config(list(dict.fromkeys(rules)), config.get('website_groups', {}),
+                        guest_addresses=addresses, services=destinations,
                         public_web=network_mode(config) == 'public-web')
 
 
@@ -925,9 +961,11 @@ def ensure_gateway(config):
 def local_policy_update(config, state):
     # Older launchers wrote the website policy even on unrestricted networks.
     # The bridge for a local model or speech server has a separate, finite scope.
-    if network_mode(config) != 'unrestricted' or not config.get('local_model_gateway'):
+    restricted = network_mode(config) != 'unrestricted'
+    if not guest_gateway_access(config) and (restricted or not config.get('local_model_gateway')):
         return None
-    expected = network_policy(config, [])
+    rules = parse_rules((state / 'allowlist.txt').read_text()) if restricted else []
+    expected = network_policy(config, rules)
     path = state / 'squid.conf'
     if path.is_symlink():
         raise ValueError('Refusing to change a linked gateway configuration.')
@@ -1144,6 +1182,7 @@ def _up(config, state, *, prepare_sign_in=True, workspace_only=False):
                 args += ['--label', gpu_access.BINDING_LABEL + '=' + gpu_binding]
             args += folders.mounts(config)
             args += request_mounts
+            args += scratch.mounts(config, state)
             args += profile_runtime.mounts(state)
             args += profile_edit.mounts(config)
             args += profile_services.mounts(config, state)
@@ -1253,6 +1292,7 @@ def _up(config, state, *, prepare_sign_in=True, workspace_only=False):
                 profile_services.ready(config, state)
             from . import container_updates
             container_updates.record_applied(config, state)
+            scratch.started(config, state)
             print(f'Ready: {dev}; workspace /workspace; engine {engine}; network {network_mode(config)}')
             return started_dev
         time.sleep(0.25)
@@ -1334,6 +1374,9 @@ def _delete(config, state, *, preserve_activity=False):
     volumes = set(run([config['engine'], 'volume', 'ls', '--format', '{{.Name}}'],
                       capture=True).stdout.splitlines())
     if preserve_activity:
+        scratch.check_parent_stop(state)
+        if scratch.present(state):
+            scratch.plan(state, 'delete')
         from . import activity_archive
         try:
             copy = activity_archive.save(state)
@@ -1341,6 +1384,7 @@ def _delete(config, state, *, preserve_activity=False):
             raise ValueError(f'Could not save activity. Deletion did not start. {exc} '
                              'Retry or explicitly delete without preserving activity.') from exc
         print(f"Activity saved in Activity → Saved ({copy['id']}).", flush=True)
+    scratch.parent_stop(config, state, delete=True)
     request_access.disable(config, state)
     from . import browser_shell
     browser_shell.stop(state)
@@ -1570,6 +1614,9 @@ def _create(args, state):
     config['image_source'] = image_sources.choice(getattr(args, 'image_source', None) or image_sources.DEFAULT)
     from . import gpu_access
     config['gpus'] = gpu_access.selection(getattr(args, 'gpu', None))
+    if getattr(args, 'scratch_lifecycle', None) or getattr(args, 'scratch_vm', None):
+        from .cli_scratch import creation_policy
+        config['scratch_vm'] = creation_policy(args)
     gpu_access.validate(config)
     config['image_refs'] = {}
     if connection:
@@ -2159,6 +2206,15 @@ def apply_settings(config, state, changes, *, apply_gate=None, revision=None):
     allowed = EDITABLE_SETTINGS | {'expected_library_skills', 'expected_extra_folders', 'expected_model_providers'}
     if not isinstance(changes, dict) or set(changes) - allowed:
         raise ValueError('Unknown editable sandbox setting')
+    if set(changes) == {'scratch_vm'}:
+        policy = scratch.validate_change(state, changes['scratch_vm'])
+        # Before first start there are no SSH mounts to replace. Starting just
+        # the workspace here would bypass setup of its companion volumes.
+        if (scratch.rules.enabled(config) == policy['enabled']
+                or all(inspect(config, name) is None for name in names(config)[:2])):
+            if updating.begin_apply(apply_gate):
+                scratch.save_policy(state, config, policy)
+            return
     if 'aws_access' in changes:
         changes = {**changes, 'aws_access': aws_access.settings(changes['aws_access'])}
         if set(changes) == {'aws_access'}:
@@ -2217,6 +2273,8 @@ def prepare_settings(config, state, changes):
     updated['memory'] = memory_limit(updated.get('memory'))
     from . import gpu_access
     updated['gpus'] = gpu_access.selection(updated.get('gpus'))
+    if 'scratch_vm' in changes:
+        updated['scratch_vm'] = scratch.validate_change(state, changes['scratch_vm'])
     if type(updated.get('subagents', False)) is not bool:
         raise ValueError('subagents must be a boolean')
     validate_env(updated.get('env_file'), state_root=Path(state).parent)
@@ -2263,7 +2321,7 @@ def _apply_replacement_settings(config, state, changes, apply_gate):
                 and text == (state / 'allowlist.txt').read_text()
                 and {key: value for key, value in config.items() if key != 'gpus'}
                 == {key: value for key, value in updated.items() if key != 'gpus'})
-    if set(changes) == {'gpus'} or gpu_only:
+    if set(changes) in ({'gpus'}, {'scratch_vm'}) or gpu_only:
         profile_replacement.apply(config, updated, state, text=text, workspace_only=True)
     else:
         profile_replacement.apply(config, updated, state, text=text)
@@ -2292,7 +2350,10 @@ def update_network(config, state, text, groups=None, *, download_curlie=True, cu
             config.get('website_groups'), download_curlie=download_curlie, curlie_revision=curlie_revision)
     policy = network_policy(updated, rules)
     changed = policy != old_policy
+    scratch_changed = changed or old_text != text or updated.get('website_groups') != config.get('website_groups')
     try:
+        if scratch_changed:
+            scratch.disconnect(state)
         # Preserve the inode of the bind-mounted policy file.
         (state / 'squid.conf').write_text(policy)
         if changed and current and current['State']['Running']:
@@ -2302,16 +2363,27 @@ def update_network(config, state, text, groups=None, *, download_curlie=True, cu
         profile_services.update_policy(updated, state, text, updated.get('website_groups', {}))
         refresh_shell_network(updated, state)
         activity.save_config(state, updated)
+        if scratch_changed:
+            scratch.started(updated, state)
         if old_text != text:
             activity.record(state, 'edited')
     except Exception:
         (state / 'squid.conf').write_text(old_policy)
         (state / 'allowlist.txt').write_text(old_text)
-        profile_services.update_policy(config, state, old_text, config.get('website_groups', {}))
-        refresh_shell_network(config, state)
-        if current and current['State']['Running']:
-            restart_existing(config, proxy)
-            ensure_gateway(config)
+        try:
+            if scratch_changed:
+                activity.save_config(state, config)
+                scratch.disconnect(state)
+            profile_services.update_policy(config, state, old_text, config.get('website_groups', {}))
+            refresh_shell_network(config, state)
+        finally:
+            # Reload the old rules even if a relay failed. Reconnect the VM
+            # only after the gateway confirms readiness.
+            if current and current['State']['Running']:
+                restart_existing(config, proxy)
+                ensure_gateway(config)
+        if scratch_changed:
+            scratch.started(config, state)
         raise
     print('Network rules updated. Main agent sandbox and terminals preserved; gateway connections may need to reconnect.')
     return updated
@@ -2529,6 +2601,8 @@ def main(*, startup_notice=''):
     new.add_argument('--image-source', choices=['prebuilt', 'local'], help='Use tested prebuilt Factory images or build locally with the normal cache')
     new.add_argument('--memory', default=None, help='Optional memory limit, e.g. 8g; default: no explicit limit')
     new.add_argument('--gpu', action='append', default=None, help='Grant one GPU identifier from gpu list; repeat for several. Default: off')
+    new.add_argument('--scratch-lifecycle', help='Scratch VM actions allowed without review: all, none or comma-separated actions')
+    new.add_argument('--scratch-vm', help='Scratch VM policy as a JSON object')
     new.add_argument('--skill', action='append', default=[], help='Skill library identifier; repeat to select several')
     new.add_argument('--skill-source', help='Additional skill Git repository URL')
     new.add_argument('--skill-path', default='.', help='Skill folder in the additional repository')
@@ -2580,6 +2654,7 @@ def main(*, startup_notice=''):
         if command == 'delete':
             cmd.add_argument('--preserve-activity', action='store_true',
                              help='Save retained lifecycle, network and permission history before deletion')
+            cmd.add_argument('--scratch-revision', help=argparse.SUPPRESS)
         if command in ('build', 'recreate'):
             cmd.add_argument('--image-source', choices=['prebuilt', 'local'], help='Override image setup for this build only')
         if command in ('update-containers', 'update', 'recreate', 'install-system-packages', 'profile-fork', 'profile-apply', 'service-data-export', 'service-data-restore'):
@@ -2677,6 +2752,8 @@ def main(*, startup_notice=''):
     from . import cli_lifecycle, cli_management
     cli_lifecycle.register(sub)
     cli_management.register(sub)
+    from . import cli_scratch
+    cli_scratch.register(sub)
     from . import cli_models
     cli_models.register(sub)
     args = parser.parse_args()
@@ -2899,6 +2976,11 @@ def sandbox_command(args, state, parser):
         return
     if args.command == 'delete':
         from . import creation
+        # The lifecycle lock must cover the comparison and every deletion path.
+        revision = getattr(args, 'scratch_revision', None)
+        if revision is not None:
+            from . import manager_scratch
+            manager_scratch.check(state, {'scratch_revision': None if revision == 'absent' else revision})
         reservation = creation.saved_reservation(state)
         if args.preserve_activity and (not (state / 'config.json').exists()
                                        or reservation and not os.path.lexists(state / creation.READY)):
@@ -3007,6 +3089,7 @@ def sandbox_command(args, state, parser):
         start_mobile(config, state)
     elif args.command == 'down':
         from . import browser_shell
+        scratch.parent_stop(config, state)
         browser_shell.stop(state)
         if down(config):
             activity.lifecycle(state, 'stopped')

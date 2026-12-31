@@ -25,6 +25,11 @@ class Field:
     choice_groups: tuple = ()
 
     def describe(self, config, state, *, discover_gpus=True):
+        if self.key == 'scratch_vm':
+            from . import scratch
+            from . import host_platform
+            return {'key': self.key, 'type': self.kind, 'label': self.label, 'value': scratch.policy(config),
+                    'help': host_platform.scratch_setup_hint()}
         if self.key == 'gpus':
             from . import gpu_access
             saved = [{'id': value, 'label': value} for value in gpu_access.selection(config.get('gpus'))]
@@ -87,6 +92,7 @@ FEATURES = (
 RESOURCES = (Field('gpus', 'GPU access', 'multi'),
              Field('memory', 'Memory limit', 'text', help='For example 8g. Leave empty for no explicit limit.'),
              Field('image_source', image_sources.LABEL, 'select', choices=image_sources.CHOICES))
+SCRATCH_VM = Field('scratch_vm', 'Scratch VM', 'scratch_vm')
 
 
 def groups(config):
@@ -216,7 +222,12 @@ def describe_host(config, state):
                     'help': 'Lets Pi read channels and threads, search messages, download files and send replies using its configured Slack account.'}],
         'help': 'Changing this permission joins the global review and restarts sandbox processes. Configure tokens separately after Apply; enabling Slack does not copy credentials or verify sign-in.'}]
         if primary_workspace.agent(config) == 'pi' else [])
-    return [*describe(config,state), *([advisor] if advisor else []),
+    controls = describe(config, state)
+    for row in controls:
+        if row['id'] == 'resources':
+            from . import scratch
+            row['fields'].append({**SCRATCH_VM.describe(config, state), 'provisioned': scratch.present(state)})
+    return [*controls, *([advisor] if advisor else []),
             *([documents] if documents else []),
             *channels,
             {'id':'environment','label':'Environment file','fields':[
@@ -284,12 +295,20 @@ def prepare(config, state, section, values):
         raise ValueError(f'Settings section {section!r} is not available for this sandbox. Reload its current settings.')
     title, fields = available[section]
     allowed = {field.key:field for field in fields}
+    if section == 'resources':
+        allowed[SCRATCH_VM.key] = SCRATCH_VM
     if not isinstance(values, dict) or set(values) - allowed.keys():
         raise ValueError(f'{title} accepts only these settings: {", ".join(allowed)}. Reload the form.')
     changed = {}
     selected_options = options(config.get('options'))
     for key,value in values.items():
         field = allowed[key]
+        if key == 'scratch_vm':
+            from . import scratch
+            policy = scratch.normalize(value)
+            if policy != scratch.policy(config):
+                changed[key] = policy
+            continue
         if field.kind == 'checkbox' and type(value) is not bool:
             raise ValueError(f'{field.label} must be on or off.')
         if field.kind == 'multi' and (not isinstance(value,list) or any(not isinstance(item,str) for item in value)):
@@ -327,12 +346,17 @@ def prepare(config, state, section, values):
             changes['options'] = {**selected_options, **option_changes}
     if 'extra_folders' in changed:
         changes['expected_extra_folders'] = changed['extra_folders']
-    return {'operation':'update', 'changes':changes, 'title':title,
-            'summary':[{'label':allowed[key].label, 'before':folders.captions(allowed[key].describe(config,state)['value']) if key == 'extra_folders' else allowed[key].describe(config,state)['value'],
-                        'after':folders.captions(value) if key == 'extra_folders' else value,
-                        'type':'textarea' if key == 'extra_folders' else allowed[key].kind,
-                        'choices':allowed[key].describe(config,state)['choices'] if key == 'gpus' else allowed[key].choices}
-                       for key,value in changed.items()]}
+    summary = []
+    for key, value in changed.items():
+        field = allowed[key].describe(config, state)
+        before, after, kind = field['value'], value, field['type']
+        if key == 'extra_folders':
+            before, after, kind = folders.captions(before), folders.captions(after), 'textarea'
+        if key == 'scratch_vm':
+            before, after, kind = '\n'.join(scratch.summary(before)), '\n'.join(scratch.summary(after)), 'textarea'
+        summary.append({'label': field['label'], 'before': before, 'after': after, 'type': kind,
+                        'choices': field.get('choices', ())})
+    return {'operation':'update', 'changes':changes, 'title':title, 'summary':summary}
 
 # New settings must have fields above, a connector adapter declaration, or an
 # explicit dedicated flow. The completeness test prevents silent omissions.
@@ -345,6 +369,7 @@ DEDICATED_OPTIONS = {
     'communications':'Channel setup and private credentials.',
 }
 DEDICATED_SETTINGS = {
+    'scratch_vm':'Host-only scratch VM permissions and limits under Resources & environment.',
     'advisors':'Advisor selection and sign-in.',
     'env_file':'Host credential environment file selection.',
     'model_providers':'Provider setup, discovery and private credentials.',

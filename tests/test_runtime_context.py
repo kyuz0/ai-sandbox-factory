@@ -53,6 +53,9 @@ class SandboxContextTests(unittest.TestCase):
             self.assertIsNone(changes(session_id=mode))
             self.assertIn('Network: ' + label, text)
             self.assertIn('native terminal and file tools', text)
+            for phrase in ('localhost means their device', 'Never offer a loopback link', 'browser_exec',
+                           'If desktop_preview is available', 'self-contained HTML file', 'labeled screenshot'):
+                self.assertEqual(text.count(phrase), 1, phrase)
             self.assertNotIn('workspace_shell', text)
             self.assertIn((sandbox.ROOT / 'profiles/base/profile.md').read_text().strip(), text)
             self.assertNotIn('bash_escalate', text)
@@ -68,6 +71,7 @@ class SandboxContextTests(unittest.TestCase):
         notice = changes(session_id='allowlist')['context']
         self.assertIn('Network: Unrestricted', notice)
         self.assertNotIn('native terminal and file tools', notice)
+        self.assertNotIn('Never offer a loopback link', notice)
         self.assertLess(len(notice), 1024)
         row = {'role': 'user', 'content': 'Question', 'api_content': 'Question\n\n' + notice}
         self.assertIsNone(changes('allowlist', [row]))

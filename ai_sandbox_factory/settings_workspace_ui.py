@@ -13,6 +13,7 @@ from rich.text import Text
 from . import network_ui, settings_catalog, voice_output
 from .voice_input_ui import OutputDiscovery
 from .image_generation_ui import ImageDiscovery
+from .scratch_ui import ScratchFields
 from . import browser_features, settings_batch, settings_controls, settings_draft, settings_jobs
 from .tui_widgets import (Bullet, Checkbox, Command, Details, Feedback, WrappingCollapsible,
                           active_ui_owner, live_event_control, live_ui_owner)
@@ -50,7 +51,10 @@ class Field(Vertical):
     def compose(self):
         field, value = self.descriptor, self.initial
         kind = field['type']
-        if kind == 'checkbox':
+        if kind == 'scratch_vm':
+            yield ScratchFields({'scratch_vm': field['value']}, value=value, name=self.screen.sandbox_name,
+                                remembered=self.screen.scratch_actions, provisioned=field.get('provisioned', False))
+        elif kind == 'checkbox':
             yield Checkbox(field['label'], value=bool(value), id='field-value')
         else:
             yield Label(field['label'], markup=False)
@@ -105,6 +109,8 @@ class Field(Vertical):
 
     def value(self):
         kind = self.descriptor['type']
+        if kind == 'scratch_vm':
+            return self.query_one(ScratchFields).policy
         if kind == 'multi':
             return [choice.choice_key for choice in self.query(Checkbox) if choice.value]
         if kind == 'rows':
@@ -261,6 +267,7 @@ class SettingsWorkspace(Screen):
 
     def __init__(self, name, *, initial=None):
         super().__init__()
+        self.scratch_actions = []
         self.sandbox_name = name
         self.initial = initial
         self.model = None
@@ -399,6 +406,7 @@ class SettingsWorkspace(Screen):
     @on(Input.Changed)
     @on(Select.Changed)
     @on(Checkbox.Changed)
+    @on(ScratchFields.Changed)
     @on(TextArea.Changed)
     def changed(self, event):
         control = getattr(event, 'control', None)
@@ -528,6 +536,9 @@ class SettingsWorkspace(Screen):
                     or self._render_owner is not None):
                 return
             self.capture()
+            if self.current == 'resources' and self.model.descriptors == descriptors:
+                # Returning from a VM dialog must keep focus and the expanded draft.
+                return
             self.model.refresh(descriptors)
             await self.show_section(self.current_section())
         except (OSError, ValueError) as error:
@@ -701,6 +712,8 @@ class SettingsWorkspace(Screen):
             self.action_back()
         elif event.button.id == 'settings-discard':
             self.model.discard(self.current)
+            if self.current == 'resources':
+                self.scratch_actions.clear()
             await self.show_section(self.current)
         elif event.button.id == 'settings-review' and not event.button.disabled:
             self.review()

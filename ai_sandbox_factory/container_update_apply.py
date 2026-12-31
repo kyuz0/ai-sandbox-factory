@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from . import (activity, aws_access, connector_settings, connectors, container_updates, image_builds,
                image_sources, inference, operation_locks, primary_agents, profile_replacement,
-               profile_runtime, profile_services, sandbox, sandbox_advisors, sandbox_ssh, updating)
+               profile_runtime, profile_services, sandbox, sandbox_advisors, sandbox_ssh, scratch, updating)
 from .job_progress import Progress
 
 
@@ -100,7 +100,7 @@ def restore_runtime(config, state, previous, credentials, restore):
     from . import request_access
     roles = container_updates.runtime_roles(config)
     services = {profile_services.container(config, service): service for service in profile_services.selected(config)}
-    workspace = sandbox.names(config)[0]
+    workspace, gateway = sandbox.names(config)[:2]
 
     def resume(name, record):
         held = sandbox.inspect(config, record['Id'])
@@ -127,6 +127,8 @@ def restore_runtime(config, state, previous, credentials, restore):
             restore('running state ' + name, lambda name=name, record=record: resume(name, record))
     if previous.get(workspace) and previous[workspace]['State']['Running']:
         restore('previous sandbox startup', lambda: sandbox.up(config, state, prepare_sign_in=False, workspace_only=True))
+    elif workspace not in previous and previous.get(gateway) and previous[gateway]['State']['Running']:
+        restore('previous scratch VM web access', lambda: scratch.reconnect(config, state, web_only=True))
     if workspace in previous:
         restore('previous settings-request connection',lambda:request_access.restore_connection(config,state,previous[workspace]))
 
@@ -185,6 +187,11 @@ def apply(config, state, reviewed, *, apply_gate=None):
                 profile_replacement.apply(config, updated, state, retain_previous=True,
                                           allow_service_changes=reviewed['profile_services'], workspace_only=True)
             else:
+                # The VM web relay targets the gateway by container ID. A workspace
+                # replacement reconnects it on startup, a gateway-only update must do it here.
+                gateway = sandbox.names(config)[1]
+                if gateway in helper_names and old[gateway]['State']['Running']:
+                    scratch.reconnect(updated, state, web_only=True)
                 activity.save_config(state, updated)
             for name, info in old.items():
                 if not info or not info['State']['Running']:

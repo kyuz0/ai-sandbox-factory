@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import stat
+import sys
 from threading import local
 import time
 
@@ -72,6 +73,17 @@ def engine_child(name):
     """
     held = factory_child(name)
     return {'pass_fds': held['pass_fds']} if held else {}
+
+
+def daemon_launcher(argv):
+    """Keep engine_child's lock in a finite waiter, out of long-lived monitors.
+
+    Podman can pass inherited descriptors to conmon on detached runs. Let a
+    separate host process wait for the CLI with all extra descriptors closed
+    in the CLI itself, even if the calling Factory worker exits early.
+    """
+    return [sys.executable, '-I', '-c',
+            'import subprocess, sys; sys.exit(subprocess.call(sys.argv[1:], close_fds=True))', *argv]
 
 
 def in_use(name):
@@ -163,6 +175,10 @@ def image_artifact(engine, reference, cancelled=None):
 
 def proxy_image(engine):
     return _lock(f'proxy-image:{engine}', busy='Waiting for the shared network gateway image…', wait=True)
+
+
+def scratch_admission():
+    return _lock('scratch-admission', busy='Checking other scratch VM allocations…', wait=True, quiet=True)
 
 
 def defaults(path, *, wait=False):

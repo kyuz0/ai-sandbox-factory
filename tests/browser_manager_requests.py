@@ -28,6 +28,7 @@ from ai_sandbox_factory.connectors.companion.request_broker import Receiver
 from ai_sandbox_factory.connectors.companion.request_store import Store
 from ai_sandbox_factory.containers.dev.shared import request_contract as contract
 from ai_sandbox_factory.sandbox_options import write_json
+from manager_geometry import assert_action_groups, assert_review_actions
 
 
 def check(output):
@@ -38,7 +39,7 @@ def check(output):
         root = Path(temporary)
         state_root, workspace = root / 'state', root / 'workspace'
         workspace.mkdir()
-        name = 'manager-request-browser'
+        name = 'manager-request-' + secrets.token_hex(6)
         created = subprocess.run([sys.executable, '-m', 'ai_sandbox_factory', '--state-dir', str(state_root),
             'create', name, '--profile', 'base', '--workspace', str(workspace), '--engine', 'podman',
             '--network', 'unrestricted', '--editor', 'cli', '--no-browser', '--json'],
@@ -103,6 +104,7 @@ def check(output):
                     expect(page.get_by_text('Read public documentation for this task.', exact=True)).to_be_visible()
                     confirm = page.get_by_role('button', name='Confirm available', exact=True)
                     expect(confirm).to_be_enabled()
+                    assert_review_actions(page, 'request-confirm', output)
                     expect(page.get_by_role('heading', level=1)).to_have_count(1)
                     page.screenshot(path=str(output / 'request-review.png'), full_page=True)
                     with page.expect_response(lambda response: response.url.endswith('/request-decision')) as approval:
@@ -136,7 +138,14 @@ def check(output):
                     expect(page.get_by_role('button', name='Approve changes', exact=True)).to_be_disabled()
                     page.set_viewport_size({'width': 390, 'height': 844})
                     expect(page.get_by_role('button', name='Reject request', exact=True)).to_be_visible()
-                    page.wait_for_function('''() => { const content = document.querySelector('.request-detail'); const footer = content.querySelector('footer'); return parseFloat(getComputedStyle(content).paddingBottom) >= footer.getBoundingClientRect().height + 24; }''')
+                    assert_review_actions(page, 'request-reject', output)
+                    assert_action_groups(page, selector='.request-actions')
+                    assert page.locator('.request-detail').evaluate('''content => {
+                        const actions = content.querySelector('.request-actions').getBoundingClientRect();
+                        const body = content.querySelector('.form-section').getBoundingClientRect();
+                        const gap = parseFloat(getComputedStyle(content).getPropertyValue('--space-section'));
+                        return gap > 0 && actions.height > 0 && body.height > 0 && body.top >= actions.bottom + gap;
+                    }''')
                     page.screenshot(path=str(output / 'request-narrow.png'))
                     overflow = page.evaluate('''() => [...document.querySelectorAll('body *')].map(element => ({tag:element.tagName, cls:element.className, text:element.textContent?.slice(0,90), right:element.getBoundingClientRect().right})).filter(item => item.right > innerWidth + 1)''')
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), overflow[:12]
