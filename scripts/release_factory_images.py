@@ -58,9 +58,9 @@ def ensure_release(version, run):
                          f'{found.stderr or found.stdout}. Retry release publication; no release was created.')
     previous = previous_release(run)
     guide = f'https://github.com/{REPOSITORY}/blob/{version}/docs/usage.md#update-factory-and-sandboxes'
-    intro = (f'[Upgrade instructions for existing sandboxes]({guide})\n\n'
-             'Updating Factory leaves sandbox containers in place. Review **Container updates** '
-             'after upgrading. Image digests, dependency versions and scan evidence are attached.')
+    intro = ('- After upgrading Factory, restart the manager.\n'
+             f'- [Update your sandboxes separately]({guide}) when you’re ready.\n\n'
+             'The attached file lists the container images, software versions and security scan results.')
     run(['gh', 'release', 'create', version, '--repo', REPOSITORY, '--verify-tag',
          '--title', 'AI Sandbox Factory ' + version, '--notes', intro, '--generate-notes',
          *(['--notes-start-tag', previous] if previous else [])], check=True)

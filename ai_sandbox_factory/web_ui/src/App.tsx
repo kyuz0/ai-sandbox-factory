@@ -69,7 +69,7 @@ type View =
 	| { kind: "service-setup"; data: SettingsData; tab: ServiceTab }
 	| { kind: "creation"; source: string }
 	| { kind: "activity"; name: string; instance: string; saved?: boolean }
-	| { kind: "diagnostics"; name: string }
+	| { kind: "diagnostics"; name: string; initialArea?: "Maintenance" }
 	| { kind: "transfers" | "chat-copy"; name: string; instance: string }
 	| {
 			kind: "packages" | "cli-recipe" | "service-data";
@@ -316,6 +316,11 @@ export function App() {
 
 	const connected = inventory !== null;
 	const update = useApplicationUpdate(connected);
+	const dashboard = view.kind === "page" && view.page === "sandboxes";
+	const showUpdate =
+		dashboard &&
+		update?.available &&
+		dismissedNotices.factory !== update.available;
 	useEffect(() => {
 		if (!connected || loading) return;
 		const timer = setInterval(() => void refresh(false, true), 5000);
@@ -533,7 +538,17 @@ export function App() {
 						</button>
 					) : null}
 				</div>
-				<ApplicationUpdate update={update} />
+				{showUpdate && update.available ? (
+					<ApplicationUpdate
+						key={update.available}
+						update={update}
+						close={noticeClose(
+							"factory",
+							update.available,
+							"Dismiss Factory update",
+						)}
+					/>
+				) : null}
 				{inventory?.setup_issues?.length &&
 				dismissedNotices.setup !== JSON.stringify(inventory.setup_issues) ? (
 					<section
@@ -845,12 +860,13 @@ export function App() {
 						root={inventory.root}
 						back={() => void navigate("sandboxes")}
 						jobs={showJob}
-						maintenance={(name) =>
-							void transition({ kind: "diagnostics", name })
+						maintenance={(name, initialArea) =>
+							void transition({ kind: "diagnostics", name, initialArea })
 						}
 					/>
 				) : view.kind === "diagnostics" ? (
 					<DiagnosticsView
+						initialArea={view.initialArea}
 						key={view.name}
 						name={view.name}
 						onOpenBrowser={(instance) =>
@@ -1486,9 +1502,7 @@ export function App() {
 						) : null}
 					</>
 				)}
-				{view.kind === "page" && view.page === "sandboxes" ? (
-					<ReleaseNotes update={update} />
-				) : null}
+				{dashboard && !showUpdate ? <ReleaseNotes update={update} /> : null}
 			</main>
 			{sandboxOpen.handoff ? (
 				<TerminalDialog

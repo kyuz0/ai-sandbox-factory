@@ -178,7 +178,7 @@ agent. [Copy a chat between agents](docs/usage.md#continue-a-chat-with-another-a
 *FrostPi updates a hiking route planner and runs its tests in the sandbox.*
 
 Check **Release notes** on the Sandboxes page, press **F1** on the terminal
-dashboard, or run `ai-sandbox-factory self-update --check`. Read the
+dashboard, or run `ai-sandbox-factory self-update --notes`. Read the
 [upgrade guide](docs/usage.md#update-factory-and-sandboxes) before upgrading.
 Upgrade Factory with **Upgrade now** or `pipx upgrade ai-sandbox-factory`.
 For Pi, use **Actions… → Update sources and recreate…** to rebuild using the

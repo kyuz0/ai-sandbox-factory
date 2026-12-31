@@ -131,6 +131,8 @@ class FactoryReviewTests(unittest.IsolatedAsyncioTestCase):
         items = [dict(name=name, profile='Custom', state='running', status='available',
                       changes=[dict(label='Network gateways', count=2)], notes=[], effects=[])
                  for name in ('alpha','beta')]
+        items[1]['effects'] = ['Network requests may be interrupted.']
+        items.extend(dict(items[0], name=f'current-{i}', status='current', changes=[]) for i in range(10))
         with patch.object(container_batch, 'preview', return_value=dict(
                 revision='a'*32,items=items,selected=['alpha','beta'])):
             for size in ((80,24),(120,40)):
@@ -145,15 +147,24 @@ class FactoryReviewTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(str(update.label), 'Update Factory containers in 2 sandboxes')
                     self.assertLessEqual(update.region.right, size[0])
                     self.assertGreaterEqual(update.region.width, len(str(update.label)) + 2)
+                    self.assertEqual(view.visible_names, ['alpha', 'beta'])
+                    self.assertFalse(view.query_one('#batch-search').display)
+                    await pilot.click('#batch-details')
+                    self.assertEqual(len(view.visible_names), 12)
+                    self.assertTrue(view.query_one('#batch-search').display)
                     self.assertEqual(view.query_one('#batch-search').region.y, view.query_one('#batch-all').region.y)
+                    self.assertLessEqual(view.query_one('#batch-details').region.right, size[0])
                     await pilot.click('#batch-clear')
                     self.assertTrue(view.query_one('#batch-apply', Button).disabled)
                     await pilot.click('#batch-all')
                     view.query_one('#batch-search', Input).value='beta'
                     await pilot.pause()
                     self.assertEqual(view.visible_names,['beta'])
+                    status = view.query_one('#batch-status', Static)
+                    self.assertIn('Network requests', str(status.render()))
                     view.query_one(OptionList).focus()
                     await pilot.press('space')
+                    self.assertNotIn('Network requests', str(status.render()))
                     self.assertEqual(view.selected,{'alpha'})
                     await pilot.press('escape')
                     self.assertIs(app.screen,app.screen_stack[0])
@@ -178,6 +189,8 @@ class FactoryReviewTests(unittest.IsolatedAsyncioTestCase):
                 await pilot.click(button)
                 await pilot.pause()
                 self.assertEqual(str(button.label),'Review again')
+                self.assertFalse(app.screen.query_one('#batch-tools').display)
+                self.assertEqual(app.screen.query_one('#batch-list').option_count, 0)
                 await pilot.click(button)
                 await pilot.pause()
                 await pilot.click(button)

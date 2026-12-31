@@ -59,6 +59,24 @@ class UpdatePlanTests(unittest.TestCase):
             self.live['gateway'].pop('State')
         self.assertTrue(self.plan()['workspace'])
 
+    def test_batch_impact_follows_the_helpers_even_if_workspace_is_stopped(self):
+        self.recipe.return_value = 'new'
+        self.roles['ssh'] = {'ssh'}
+        self.live['ssh'] = dict(Id='ssh-1', Image='ssh')
+        self.metadata['image_artifacts'].append({**self.artifact, 'role': 'ssh', 'image_id': 'ssh'})
+        self.save_build()
+        for item in self.live.values():
+            item['State'] = {'Running': False}
+        stopped = updates.plan(self.config, self.state, scope='factory')
+        self.assertEqual(stopped['roles'], ['gateway', 'ssh'])
+        self.assertEqual(stopped['effects'], [])
+        self.live['gateway']['State']['Running'] = True
+        mixed = updates.plan(self.config, self.state, scope='factory')
+        self.assertEqual(mixed['effects'], ['Network requests may be interrupted.'])
+        self.assertNotEqual(mixed['revision'], stopped['revision'])
+        self.live['ssh']['State']['Running'] = True
+        self.assertIn('unlocked again', ' '.join(updates.plan(self.config, self.state, scope='factory')['effects']))
+
     def test_missing_gateway_peer_does_not_block_independent_update(self):
         self.roles['gateway'].add('missing-proxy')
         self.roles['ssh'] = {'ssh'}

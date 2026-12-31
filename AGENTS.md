@@ -4,7 +4,20 @@ AI Sandbox Factory manages Pi, Codex, Claude Code and Antigravity sandboxes with
 Read `README.md` and `TESTING.md`. For package work, use `docs/profiles.md`,
 `docs/providers.md` and the runnable `examples/`.
 
+## Publication blocker — cognitive overload
+
+Every screen, menu, notice, dialog and CLI response must pass the
+[anti-clutter checklist](docs/web-ui-design.md#anti-clutter-checklist).
+Verify the rendered experience before handoff or publication. If the user
+must scan past secondary information to find the point or the next action,
+simplify and retest. Passing functional tests cannot waive this requirement.
+
 ## Preparing a PR or release
+
+Use plain language. Lead with the change users will notice. Give any steps
+as short bullets in the order people take them. Keep technical references
+at the end. Read the generated introduction and highlights together and
+remove repetition.
 
 1. Write a PR title that tells users what changes. GitHub lists merged PR
    titles in the release notes. The PR body is not copied into the release.

@@ -277,7 +277,9 @@ class ReleaseImageRetention(unittest.TestCase):
                     self.assertEqual(cmd[cmd.index('--notes-start-tag') + 1], 'v2026.11.26.3')
                     intro = cmd[cmd.index('--notes') + 1]
                     self.assertIn('/blob/v2026.11.27.1/docs/usage.md#update-factory-and-sandboxes', intro)
-                    self.assertIn('scan evidence', intro)
+                    self.assertTrue(intro.startswith('- After upgrading Factory, restart the manager.'))
+                    self.assertIn('\n- [Update your sandboxes separately]', intro)
+                    self.assertIn('security scan results', intro)
                 else:
                     with self.assertRaisesRegex(ValueError, 'fixture service error'):
                         release.ensure_release('v2026.11.27.1', run)

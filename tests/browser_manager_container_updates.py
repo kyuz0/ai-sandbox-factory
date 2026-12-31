@@ -52,7 +52,31 @@ def check(cli, output):
                 def button(label):
                     return page.get_by_role('button',name=label,exact=True)
 
+                small = [dict(item, state='stopped', effects=[], attention=False) for item in items[:2]]
+                small[0].update(workspace_update=True, profile='Built-in',
+                                notes=['Workspace update available separately under Maintenance.'])
+                review.update(selected=names[:2], items=small)
                 button('Review across all sandboxes').press('Enter')
+                expect(button('Update Factory containers in 2 sandboxes')).to_be_enabled()
+                expect(page.get_by_role('searchbox')).to_have_count(0)
+                expect(page.get_by_label('Selected only')).to_have_count(0)
+                expect(page.get_by_role('row').filter(has_text=names[0])).to_have_count(1)
+                expect(button('Troubleshooting')).to_have_count(0)
+                expect(page.get_by_text('Network requests may be interrupted.')).to_have_count(0)
+                for width in (1440,820,390):
+                    page.set_viewport_size(dict(width=width,height=720))
+                    assert_page_width(page)
+                    assert_action_groups(page)
+                    page.screenshot(path=str(output / f'{engine}-stopped-{width}.png'))
+                    first = button(names[0]+', view details')
+                    first.press('Enter')
+                    expect(button('Review workspace update')).to_be_visible()
+                    page.keyboard.press('Escape')
+                    expect(first).to_be_focused()
+                button('Back').click()
+                review.update(selected=names, items=items)
+                button('Review across all sandboxes').press('Enter')
+                expect(page.get_by_text('Network requests may be interrupted.')).to_have_count(1)
                 button('Clear all').wait_for()
                 assert_review_actions(page,'container updates',output)
                 for width in (1440,820,390):
@@ -68,12 +92,14 @@ def check(cli, output):
                     page.keyboard.press('Escape')
                     expect(first).to_be_focused()
                 button('Clear all').click()
+                expect(page.get_by_text('Network requests may be interrupted.')).to_have_count(0)
                 expect(button('Update Factory containers in 0 sandboxes')).to_be_disabled()
                 button('Select all').click()
                 button('Next page').click()
                 page.get_by_label('Include '+names[-1]).uncheck()
                 search=page.get_by_role('searchbox',name='Search eligible sandboxes')
                 search.fill(names[0])
+                expect(page.get_by_text('Network requests may be interrupted.')).to_be_visible()
                 expect(page.get_by_label('Include '+names[0])).to_be_checked()
                 button('Update Factory containers in 30 sandboxes').click()
                 expect(page.get_by_role('alert')).to_be_visible()
@@ -113,7 +139,7 @@ def check(cli, output):
                 page.route('**/api/jobs', lambda route: route.fulfill(json={'jobs': [job]}))
                 button('Review across all sandboxes').click()
                 expect(button('View jobs')).to_be_visible()
-                expect(button('Update Factory containers in 0 sandboxes')).to_be_disabled()
+                expect(button('Update Factory containers in 0 sandboxes')).to_have_count(0)
                 assert len(delayed) == 1
                 assert not errors, errors
                 page.unroute_all(behavior='wait')

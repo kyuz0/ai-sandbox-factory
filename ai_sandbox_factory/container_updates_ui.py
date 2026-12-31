@@ -109,6 +109,7 @@ class FactoryUpdates(Screen):
             yield Input(placeholder='Filter sandboxes', compact=True, id='batch-search')
             yield Button('Select all', id='batch-all')
             yield Button('Clear all', id='batch-clear')
+            yield Button('Show details', id='batch-details')
         yield OptionList(id='batch-list')
         yield Footer()
 
@@ -145,7 +146,8 @@ class FactoryUpdates(Screen):
             if not self.is_mounted:
                 return
             self.selected = set(self.review['selected'])
-            self.query_one('#batch-tools').display = True
+            self.show_details = False
+            self.query_one('#batch-search', Input).value = ''
             self.redraw_list()
             self.query_one('#batch-list').focus()
         except Exception as error:
@@ -156,10 +158,13 @@ class FactoryUpdates(Screen):
             return
         if isinstance(error, manager_jobs.ReviewRefused) and not self.job:
             self.review = self.submission = None
+            self.query_one('#batch-tools').display = False
+            self.query_one('#batch-list', OptionList).clear_options()
         self.cancelling = False
         self.poll_failed = self.job is not None
         self.query_one('#batch-status', Static).update(str(error))
         button = self.query_one('#batch-apply', Button)
+        button.display = True
         button.label = 'Check job again' if self.submission or self.job else 'Review again'
         button.disabled = False
 
@@ -170,24 +175,42 @@ class FactoryUpdates(Screen):
         button = self.query_one('#batch-apply', Button)
         button.label = f'Update Factory containers in {count} sandbox' + ('' if count == 1 else 'es')
         button.disabled = not count
-        query = self.query_one('#batch-search', Input).value.casefold()
+        button.display = bool(self.review['selected'])
+        items = self.review['items']
+        primary = [i for i in items if i['status'] == 'available' or i.get('attention')]
+        extra = len(primary) < len(items) or any(i.get('workspace_update') for i in primary)
+        rows = items if self.show_details else primary
+        search = self.query_one('#batch-search', Input)
+        search.display = len(rows) > 10
+        query = search.value.casefold() if search.display else ''
+        multiple = len(self.review['selected']) > 1
+        self.query_one('#batch-tools').display = extra or multiple or search.display
+        details = self.query_one('#batch-details', Button)
+        details.display = extra
+        details.label = 'Hide details' if self.show_details else 'Show details'
+        for control in ('#batch-all', '#batch-clear'):
+            self.query_one(control).display = multiple
         listing = self.query_one('#batch-list', OptionList)
         position = listing.highlighted or 0
         listing.clear_options()
         self.visible_names = []
-        for item in sorted(self.review['items'], key=lambda i: i['status'] != 'available'):
+        effects = {}
+        for item in sorted(rows, key=lambda i: (i['status'] != 'available', not i.get('attention'))):
             name = item['name']
             mark = '[x]' if name in self.selected else '[ ]' if item['status'] == 'available' else '–'
-            lines = [f"{mark} {name} · {item['profile']} · {item['state']}", labels(item),
-                     *item['effects'], *['Not included · ' + note for note in item['notes']]]
+            if name in self.selected:
+                effects.update(dict.fromkeys(item['effects']))
+            notes = item['notes'] if self.show_details or item.get('attention') else []
+            lines = [f"{mark} {name} · {item['state']} · {item['profile']}", labels(item), *notes]
             text = '\n    '.join(filter(None, lines))
             if query in text.casefold():
                 self.visible_names.append(name)
                 listing.add_option(Text(text))
         listing.highlighted = min(position, len(self.visible_names) - 1) if self.visible_names else None
-        self.query_one('#batch-status', Static).update(
-            f"{len(self.visible_names)} of {len(self.review['items'])} shown · {count} selected across all results. "
-            'Workspaces and profile services stay unchanged. Stopped sandboxes stay stopped.')
+        summary = f"{len(self.visible_names)} shown · {count} selected in total. " if query else ''
+        scope = ('Only the listed containers change. Stopped sandboxes stay stopped.'
+                 if self.review['selected'] else 'No Factory container updates available.')
+        self.query_one('#batch-status', Static).update(summary + scope + ('\n' + ' '.join(effects) if effects else ''))
 
     @on(Input.Changed, '#batch-search')
     def search(self):
@@ -211,6 +234,9 @@ class FactoryUpdates(Screen):
         if action == 'batch-apply':
             event.button.disabled = True
             self.run_worker(self.submit())
+        elif self.review and action == 'batch-details':
+            self.show_details = not self.show_details
+            self.redraw_list()
         elif self.review and action in ('batch-all', 'batch-clear'):
             self.selected = set(self.review['selected']) if action == 'batch-all' else set()
             self.redraw_list()
@@ -246,6 +272,7 @@ class FactoryUpdates(Screen):
             self.job = job
             done = job['status'] in manager_jobs.TERMINAL
             button = self.query_one('#batch-apply', Button)
+            button.display = True
             button.label = 'Review remaining' if done else 'Cancel remaining updates'
             button.disabled = not done and bool(cancelling)
             message = job.get('error') or (job['completion'] if done else 'Updating one sandbox at a time…')

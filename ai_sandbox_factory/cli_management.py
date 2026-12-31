@@ -305,19 +305,29 @@ def logs(args):
 
 
 def self_update(args):
-    if args.check:
+    if args.check or args.notes:
         installed = updates.installed_version()
         available = updates.available_update(installed)
         if args.json:
-            emit(args, {'installed': installed, 'available': available})
+            result = {'installed': installed, 'available': available}
+            if args.notes:
+                result['links'] = updates.release_links(installed, available)
+            return emit(args, result)
+        if args.notes:
+            for label, url in updates.release_links(installed, available).items():
+                print(f'{label}  {url}')
+            print('Check for sandbox updates with ai-sandbox-factory list --updates.')
             return
-        print(f'Installed Factory {installed}')
         if available:
             print(f'Factory {available} is available.')
-        for label, url in updates.release_links(installed, available).items():
-            print(f'{label}  {url}')
-        print(updates.GUIDANCE)
-        print('Run ai-sandbox-factory list --updates to check your sandboxes.')
+            if updates.pipx_install():
+                print('To update, run ' + ' '.join(updates.UPGRADE_COMMAND))
+            else:
+                print('Update Factory using the same method you used to install it.')
+            print('If the web manager is running, run ai-sandbox-factory web and confirm the restart.')
+        else:
+            print(f'Installed Factory {installed}')
+        print('For release notes, run ai-sandbox-factory self-update --notes.')
     else:
         if not updates.pipx_install():
             raise ValueError('This installation is not managed by pipx. Update it using its original installation method.')
@@ -325,13 +335,15 @@ def self_update(args):
             if not sys.stdin.isatty():
                 raise ValueError('Factory upgrade needs confirmation. Run self-update --check, then self-update --yes to install it.')
             print(updates.GUIDANCE, file=sys.stderr)
-            print('Run self-update --check for release notes and upgrade instructions.', file=sys.stderr)
+            print('For release notes, run ai-sandbox-factory self-update --notes.', file=sys.stderr)
             print('Upgrade this Factory installation? [y/N] ', file=sys.stderr, end='', flush=True)
             if sys.stdin.readline().strip().lower() not in ('y', 'yes'):
                 emit(args, 'Factory upgrade cancelled.')
                 return
         updates.upgrade(lambda line: print(line, file=sys.stderr))
-        emit(args, 'Factory updated. Restart any open manager, then run ai-sandbox-factory list --updates to review sandbox containers.')
+        emit(args, 'Factory updated.\n'
+             'If the web manager is running, run ai-sandbox-factory web and confirm the restart.\n'
+             'Check for sandbox updates with ai-sandbox-factory list --updates.')
 
 
 def register(sub):
@@ -407,4 +419,5 @@ def register(sub):
     p = sub.add_parser('self-update', help='Check for or install a Factory update')
     choice = p.add_mutually_exclusive_group()
     choice.add_argument('--check', action='store_true'); choice.add_argument('--yes', action='store_true', help='Confirm installing the upgrade')
+    choice.add_argument('--notes', action='store_true', help='Show release links and upgrade guidance without installing')
     p.add_argument('--json', action='store_true'); p.set_defaults(cli_handler=self_update)

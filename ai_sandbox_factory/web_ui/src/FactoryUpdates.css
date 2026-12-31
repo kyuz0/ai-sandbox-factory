@@ -32,6 +32,9 @@
 	clear: both;
 	overflow-wrap: anywhere;
 }
+.factory-impact {
+	color: var(--brand-gold);
+}
 .factory-review h2 {
 	margin-top: var(--space-section);
 }

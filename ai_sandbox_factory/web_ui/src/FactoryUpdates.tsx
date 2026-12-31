@@ -1,3 +1,4 @@
+import { ChevronDown } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { APIError, api, newID } from "./api";
 import { CollectionTable } from "./CollectionTable";
@@ -10,6 +11,7 @@ type Item = {
 	state: string;
 	profile: string;
 	attention: boolean;
+	workspace_update?: boolean;
 	status: string;
 	changes: { label: string; count: number; members: string[] }[];
 	effects: string[];
@@ -47,7 +49,7 @@ export function FactoryUpdates({
 	root: string;
 	back: () => void;
 	jobs: () => void;
-	maintenance: (name: string) => void;
+	maintenance: (name: string, initialArea?: "Maintenance") => void;
 }) {
 	const [review, setReview] = useState<Review | null>(null);
 	const [selected, setSelected] = useState<string[]>([]);
@@ -146,9 +148,15 @@ export function FactoryUpdates({
 	}
 	const eligible = review?.items.filter((i) => i.status === "available") ?? [];
 	const excluded =
-		review?.items.filter(
-			(i) => i.attention || (i.status === "available" && i.notes.length > 0),
-		) ?? [];
+		review?.items.filter((i) => i.status !== "available" && i.attention) ?? [];
+	const large = eligible.length > 10;
+	const effects = [
+		...new Set(
+			eligible
+				.filter((item) => selected.includes(item.name))
+				.flatMap((item) => item.effects),
+		),
+	];
 	const current =
 		review?.items.filter((i) => i.status !== "available" && !i.attention) ?? [];
 	const rows = (items: Item[], include: boolean) =>
@@ -157,38 +165,64 @@ export function FactoryUpdates({
 				.map((c) => c.label + (c.count > 1 ? " × " + c.count : ""))
 				.join(", ");
 			const status = item.profile + " · " + item.state;
+			const workspace = item.workspace_update ? (
+				<button
+					type="button"
+					key="workspace"
+					onClick={() => maintenance(item.name, "Maintenance")}
+				>
+					Review workspace update
+				</button>
+			) : null;
+			const troubleshoot = item.attention ? (
+				<button
+					key={item.name}
+					type="button"
+					onClick={() => maintenance(item.name)}
+				>
+					Troubleshooting
+				</button>
+			) : null;
 			return {
 				id: item.name,
 				name: item.name,
-				description: include ? components : item.notes.join(" "),
+				description: include
+					? [components, ...(item.attention ? item.notes : [])].join(". ")
+					: item.notes.join(" "),
+				detailAction: include || item.attention ? workspace : null,
+				error: include && item.attention ? item.notes.join(" ") : undefined,
 				version: status,
 				details: [
 					["Profile and state", status],
 					...item.changes.map((c) => [c.label, c.members.join(", ")]),
 					["Impact", item.effects.join(" ")],
-					["Not included", item.notes.join(" ")],
+					[
+						"Separate updates",
+						include && !item.attention ? item.notes.join(" ") : "",
+					],
 				] as [string, string][],
 				actions: include ? (
-					<label className="factory-include">
-						<input
-							type="checkbox"
-							aria-label={"Include " + item.name}
-							checked={selected.includes(item.name)}
-							onChange={(e) =>
-								setSelected(
-									e.target.checked
-										? [...selected, item.name]
-										: selected.filter((n) => n !== item.name),
-								)
-							}
-						/>{" "}
-						Include
-					</label>
-				) : item.attention ? (
-					<button type="button" onClick={() => maintenance(item.name)}>
-						Troubleshooting
-					</button>
-				) : null,
+					<>
+						<label className="factory-include">
+							<input
+								type="checkbox"
+								aria-label={"Include " + item.name}
+								checked={selected.includes(item.name)}
+								onChange={(e) =>
+									setSelected(
+										e.target.checked
+											? [...selected, item.name]
+											: selected.filter((n) => n !== item.name),
+									)
+								}
+							/>{" "}
+							Include
+						</label>
+						{troubleshoot}
+					</>
+				) : (
+					(troubleshoot ?? workspace)
+				),
 			};
 		});
 	const count = existing ? 0 : (retry?.selected.length ?? selected.length);
@@ -201,20 +235,22 @@ export function FactoryUpdates({
 				<button type="button" onClick={back}>
 					Back
 				</button>
-				<button
-					className="primary"
-					type="button"
-					disabled={pending || !count}
-					onClick={submit}
-				>
-					{pending
-						? "Submitting…"
-						: retry
-							? "Retry same submission"
-							: "Update Factory containers in " +
-								count +
-								(count === 1 ? " sandbox" : " sandboxes")}
-				</button>
+				{!existing && (retry || eligible.length > 0) ? (
+					<button
+						className="primary"
+						type="button"
+						disabled={pending || !count}
+						onClick={submit}
+					>
+						{pending
+							? "Submitting…"
+							: retry
+								? "Retry same submission"
+								: "Update Factory containers in " +
+									count +
+									(count === 1 ? " sandbox" : " sandboxes")}
+					</button>
+				) : null}
 			</div>
 			{error ? (
 				<div
@@ -257,32 +293,33 @@ export function FactoryUpdates({
 				</>
 			) : review ? (
 				<>
-					<p>
-						Workspaces, profile services and data stay in place. Stopped
-						sandboxes stay stopped. Factory updates one sandbox at a time.
-					</p>
 					{eligible.length ? (
 						<>
-							<h2>Available updates</h2>
-							<ul>
-								{[...new Set(eligible.flatMap((item) => item.effects))].map(
-									(effect) => (
-										<li key={effect}>{effect}</li>
-									),
-								)}
-							</ul>
+							<p>
+								Only the listed containers change. Stopped sandboxes stay
+								stopped.
+							</p>
+							{effects.length ? (
+								<p className="factory-impact" role="status">
+									{effects.join(" ")}
+								</p>
+							) : null}
 							<div className="factory-tools">
-								<strong aria-live="polite">
-									{count} of {eligible.length} selected across all pages
-								</strong>
+								{large ? (
+									<strong aria-live="polite">
+										{count} of {eligible.length} selected in total
+									</strong>
+								) : null}
 								<button
 									type="button"
+									disabled={count === eligible.length}
 									onClick={() => setSelected(review.selected)}
 								>
 									Select all
 								</button>
 								<button
 									type="button"
+									disabled={!count && !chosenOnly}
 									onClick={() => {
 										setSelected([]);
 										showChosen(false);
@@ -290,17 +327,20 @@ export function FactoryUpdates({
 								>
 									Clear all
 								</button>
-								<label className="factory-include">
-									<input
-										type="checkbox"
-										checked={chosenOnly}
-										onChange={(e) => showChosen(e.target.checked)}
-									/>{" "}
-									Selected only
-								</label>
+								{large ? (
+									<label className="factory-include">
+										<input
+											type="checkbox"
+											checked={chosenOnly}
+											onChange={(e) => showChosen(e.target.checked)}
+										/>{" "}
+										Selected only
+									</label>
+								) : null}
 							</div>
 							<CollectionTable
 								label="eligible sandboxes"
+								showSearch={large}
 								keepVersionOnNarrow
 								columnLabels={{
 									name: "Sandbox",
@@ -315,6 +355,22 @@ export function FactoryUpdates({
 								)}
 								searchHint="Sandbox or container…"
 							/>
+							<details className="explanation">
+								<summary>
+									<ChevronDown size={16} aria-hidden="true" />
+									How updates work
+								</summary>
+								<p>
+									Factory updates one sandbox at a time. It replaces each listed
+									group together, including containers that are already up to
+									date.
+								</p>
+								<p>
+									Your workspace, profile services and data stay unchanged.
+									Select a sandbox name to see its containers and any separate
+									workspace update.
+								</p>
+							</details>
 						</>
 					) : (
 						<p role="status">No Factory container updates available.</p>
@@ -322,10 +378,12 @@ export function FactoryUpdates({
 					{current.length ? (
 						<details className="explanation">
 							<summary>
-								Up to date or no applicable containers ({current.length})
+								<ChevronDown size={16} aria-hidden="true" />
+								No Factory updates needed ({current.length})
 							</summary>
 							<CollectionTable
 								label="current sandboxes"
+								showSearch={current.length > 10}
 								columnLabels={{
 									name: "Sandbox",
 									description: "Result",
@@ -337,9 +395,10 @@ export function FactoryUpdates({
 					) : null}
 					{excluded.length ? (
 						<>
-							<h2>Not included</h2>
+							<h2>Needs attention ({excluded.length})</h2>
 							<CollectionTable
 								label="other results"
+								showSearch={excluded.length > 10}
 								columnLabels={{
 									name: "Sandbox",
 									description: "Reason",

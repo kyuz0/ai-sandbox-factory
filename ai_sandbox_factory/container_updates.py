@@ -419,15 +419,21 @@ def plan(config, state, *, current=None, cache=None, scope='sandbox'):
         ] if result['workspace'] else ['Only the listed Factory helper containers restart.']) if changed else []
         if result['profile_services']:
             result['effects'].append('Changed profile services restart. Factory keeps their previous data under Saved service data.')
-        if helpers_only and changed:
-            if 'gateway' in changed:
+        if helpers_only:
+            # A helper can be running even when its workspace is stopped.
+            active = {role for role in changed if any(
+                (live[n].get('State') or {}).get('Running') is not False for n in roles[role])}
+            result['effects'] = []
+            if 'gateway' in active:
                 result['effects'].append('Network requests may be interrupted.')
-            if 'inference' in changed:
-                result['effects'].append('Active model requests may be interrupted.')
-            if any(len(roles[r]) > 1 for r in changed):
-                result['effects'].append('All containers in each listed group are replaced together, including current members.')
-        if 'ssh' in changed:
-            result['effects'].append('Unlocked SSH & Git keys need to be unlocked again after this update.')
+            if 'inference' in active:
+                result['effects'].append('Model requests may be interrupted.')
+            if active - {'gateway', 'inference', 'ssh'}:
+                result['effects'].append('Running Factory services in this update will restart.')
+        else:
+            active = changed
+        if 'ssh' in active:
+            result['effects'].append('SSH and Git keys must be unlocked again after the update.')
         # Incomplete evidence never silently turns into a claim that everything is current.
         result['unknown'] = missing
         result['status'] = 'available' if changed else 'unknown' if missing else 'current'
