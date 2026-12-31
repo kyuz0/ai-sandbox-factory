@@ -43,6 +43,7 @@ import type { CreationSetupTarget } from "./CreationFollowups";
 import { CreationView } from "./CreationView";
 import { DefaultsView } from "./DefaultsView";
 import { DiagnosticsView } from "./DiagnosticsView";
+import { FactoryUpdates } from "./FactoryUpdates";
 import { JobsView } from "./JobsView";
 import { KeepEditing } from "./LeavePasswords";
 import { LibraryView } from "./LibraryView";
@@ -61,6 +62,7 @@ import { useSandboxOpen } from "./useSandboxOpen";
 type Page =
 	"activity" | "sandboxes" | "library" | "defaults" | "jobs" | "requests";
 type View =
+	| { kind: "factory-updates" }
 	| { kind: "page"; page: Page; skillDiscovery?: string; updatesFor?: string }
 	| { kind: "request"; name: string; id: string }
 	| { kind: "settings"; data: SettingsData }
@@ -838,6 +840,15 @@ export function App() {
 						onRequest={(name, id) => void openRequest({ name, id })}
 						onBack={() => void navigate("sandboxes")}
 					/>
+				) : view.kind === "factory-updates" && inventory ? (
+					<FactoryUpdates
+						root={inventory.root}
+						back={() => void navigate("sandboxes")}
+						jobs={showJob}
+						maintenance={(name) =>
+							void transition({ kind: "diagnostics", name })
+						}
+					/>
 				) : view.kind === "diagnostics" ? (
 					<DiagnosticsView
 						key={view.name}
@@ -951,7 +962,7 @@ export function App() {
 											: page === "requests"
 												? "Review what your agents need, separately from your own settings drafts."
 												: page === "jobs"
-													? "Track operations started from this web manager."
+													? "Track operations and Factory container updates."
 													: "Profiles, providers, skills and prompt add-ons."}
 									</p>
 								</div>
@@ -959,6 +970,31 @@ export function App() {
 						) : null}
 						{page === "sandboxes" ? (
 							<>
+								{inventory?.factory_updates?.total ? (
+									<section
+										className="factory-summary"
+										aria-label="Factory-managed containers"
+									>
+										<div>
+											<strong>Factory-managed containers</strong>
+											{inventory.factory_updates.available} of{" "}
+											{inventory.factory_updates.total} sandboxes have updates
+											{inventory.factory_updates.unknown
+												? " · " +
+													inventory.factory_updates.unknown +
+													" need attention"
+												: ""}
+										</div>
+										<button
+											type="button"
+											onClick={() =>
+												void transition({ kind: "factory-updates" })
+											}
+										>
+											Review across all sandboxes
+										</button>
+									</section>
+								) : null}
 								<div className="table-tools">
 									<label className="search-box">
 										<Search size={21} />
@@ -1394,6 +1430,9 @@ export function App() {
 							)
 						) : page === "jobs" ? (
 							<JobsView
+								onReviewContainers={() =>
+									void transition({ kind: "factory-updates" })
+								}
 								onSavedActivity={(name) =>
 									void transition({
 										kind: "activity",

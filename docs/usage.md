@@ -504,7 +504,12 @@ Restart the manager. You can reopen **Release notes** below the sandbox list
 or press **F1** on the terminal dashboard. Updating Factory leaves running
 sandboxes and their installed containers in place.
 
-Check **Container updates** or run `ai-sandbox-factory list --updates`.
+On the web or terminal dashboard, choose **Review across all sandboxes**.
+The review covers all saved sandboxes, including custom profiles, regardless
+of the dashboard filter. Select which sandboxes should receive Factory-managed
+containers. Workspaces, profile services and databases stay in place.
+
+For a workspace or an individual sandbox, check **Container updates** or run `ai-sandbox-factory list --updates`.
 Review the affected components and interruptions before applying anything.
 For example, `ai-sandbox-factory update-containers dev --preview` shows
 the plan for `dev`. See [container updates](image-builds.md#container-updates)

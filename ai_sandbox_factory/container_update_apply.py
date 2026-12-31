@@ -9,7 +9,7 @@ from .job_progress import Progress
 
 
 def _check_review(config, state, reviewed):
-    current = container_updates.plan(config, state)
+    current = container_updates.plan(config, state, scope=reviewed.get('scope', 'sandbox'))
     if current['status'] != 'available':
         raise ValueError(current.get('reason') or f'No container update is available for {config["name"]!r}.')
     if current['revision'] != reviewed['revision']:
@@ -24,7 +24,7 @@ def _prepare(config, state, reviewed, roles):
         return
     # The advisor recipe uses the installed extension lock. A helper-only update
     # must not change the source snapshot attached to the running workspace.
-    build = {**config, 'common': sandbox.common_profile(), 'image_refs': dict(config.get('image_refs', {}))}
+    build = {**config, 'common': sandbox.common_profile(), 'image_refs': dict(config.get('image_refs') or {})}
     builders = {'advisor': sandbox_advisors.build, 'aws': aws_access.build, 'ssh': sandbox_ssh.build,
                 'inference': inference.build, 'connector': connectors.build}
     with image_sources.recording() as artifacts:
@@ -39,7 +39,7 @@ def _prepare(config, state, reviewed, roles):
                 raise ValueError(f'Cannot update {role}: the build did not record its image identity. '
                                  'Check the selected image source and retry.')
     config['image_refs'] = build['image_refs']
-    config['image_artifacts'] = [item for item in config.get('image_artifacts', []) if item['role'] not in roles]
+    config['image_artifacts'] = [item for item in (config.get('image_artifacts') or []) if item['role'] not in roles]
     config['image_artifacts'].extend(artifacts.values())
 
 
@@ -155,6 +155,8 @@ def apply(config, state, reviewed, *, apply_gate=None):
         with progress.stage('Prepare container images'), sandbox.cancellable_build(cancelled):
             _prepare(updated, state, reviewed, roles)
             credentials = {}
+            if ('advisor' in helpers or 'gateway' in helpers) and sandbox_advisors.enabled(config):
+                sandbox_advisors.check_ownership(config)
             if primary_agents.enabled(config) and (main or 'gateway' in helpers):
                 primary_agents.check_ownership(config)
             if 'connector' in helpers:
@@ -168,6 +170,8 @@ def apply(config, state, reviewed, *, apply_gate=None):
                 config, updated, state, replacement_names=main | helper_names | dependencies,
                 defer_preparation=True, credentials=credentials) as prepare:
             old = {name: sandbox.inspect(config, name) for name in helper_names | dependencies}
+            if any(not old[name] for name in helper_names):
+                raise ValueError('A reviewed container disappeared. Check the sandbox and review updates again.')
             prepare()
             if helpers:
                 _retain(config, {name: old[name] for name in helper_names})

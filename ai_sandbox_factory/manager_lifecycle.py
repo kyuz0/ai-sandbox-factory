@@ -174,7 +174,7 @@ def launch(store, job, lock_fd, *, private_input=None):
     try:
         if private_input is not None and (job.get('kind') not in ('connection', 'service-key', 'creation', 'defaults') or not isinstance(private_input, str)):
             raise ValueError('Private input can be sent only to its designated credential, creation or defaults worker.')
-        child = {} if job.get('kind') in ('library', 'defaults') else operation_locks.factory_child(job['name'])
+        child = {} if job.get('kind') in ('library', 'defaults', 'container-batch') else operation_locks.factory_child(job['name'])
         child['pass_fds'] = tuple(dict.fromkeys((*child.get('pass_fds', ()), lock_fd)))
         path = store.path / 'jobs' / f'{job["id"]}.log'
         with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600), 'w') as log:
@@ -189,6 +189,7 @@ def launch(store, job, lock_fd, *, private_input=None):
                       'chat-copy': 'ai_sandbox_factory.manager_chat_copy',
                       'service-key': 'ai_sandbox_factory.manager_service_keys',
                       'defaults': 'ai_sandbox_factory.manager_defaults',
+                      'container-batch': 'ai_sandbox_factory.container_batch',
                       'library': 'ai_sandbox_factory.manager_library'}.get(job.get('kind'), 'ai_sandbox_factory.manager_lifecycle')
             process = subprocess.Popen(host_platform.python_command(module,
                 str(store.root), job['id'], str(lock_fd)), stdin=subprocess.PIPE,
@@ -210,7 +211,8 @@ def launch(store, job, lock_fd, *, private_input=None):
                 process.stdin.close()
     except Exception as error:
         if not handoff:
-            manager_jobs.publish(store, job['id'], {'status': 'failed', 'error':
+            unstarted = {'steps': [{**step, 'status': 'cancelled', 'error': 'Not started.'} for step in job['steps']]} if job.get('kind') == 'container-batch' else {}
+            manager_jobs.publish(store, job['id'], {**unstarted, 'status': 'failed', 'error':
                 f'Could not start {job["title"]} for {job["name"]}: {error}. No operation input was handed to a worker. Correct the cause and create a new review.'}, expected=('admitted',))
         else:
             manager_jobs.dispatch_error(store, job['id'], error)

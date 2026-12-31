@@ -830,12 +830,22 @@ to inspect errors and their dismissal.
 ### Container maintenance
 
 Container update eligibility uses applied image receipts, including local builds.
-Run `test_container_updates`, `test_container_update_apply` and
+Run `test_container_batch`, `test_container_updates`, `test_container_update_apply` and
 `test_container_updates_ui` for offline assessment, stale reviews, partial
 updates, cancellation, rollback and CLI/TUI parity. `test_cli_management` exercises
 the public list, inspect and preview commands. Render `container-updates-dashboard`,
 `container-updates-helpers`, `container-updates-workspace`, `container-updates-help`,
 `container-updates-custom` and `container-updates-unknown` at the standard sizes.
+
+Run `python tests/browser_manager_container_updates.py /path/to/ai-sandbox-factory --output /tmp/factory-updates`
+against the installed wheel for Chromium and Firefox selection, paging, keyboard
+access, layout and lost-reply checks. The list and failed reply are synthetic.
+For real updates, create disposable built-in, custom and editable sandboxes
+with a previous release that used a different gateway. Stop one and keep
+another running. Apply separate selections from the CLI, terminal dashboard
+and web dashboard. Verify the selected gateways changed, workspace identities
+and start times stayed the same, the stopped sandbox stayed stopped and
+unapplied workspace changes are still available.
 
 `python tests/container_updates_lifecycle.py` uses disposable Podman containers
 and an authenticated browser editor. It checks helper-only and workspace updates,

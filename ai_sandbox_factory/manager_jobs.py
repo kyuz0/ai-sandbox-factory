@@ -95,6 +95,8 @@ def admit(store, review, invocation, fingerprint, saved, *, job_id=None):
                'title': saved['plan']['title'], 'completion': saved['plan'].get('completion', 'Settings updated.'),
                'status': 'admitted', 'created': time.time(), 'updated': time.time(), 'steps': [],
                **{field: saved[field] for field in ('kind', 'request_binding', 'request_id', 'decision') if field in saved}}
+        if job.get('kind') == 'container-batch':
+            job['steps'] = [{'id': name, 'label': name, 'status': 'pending'} for name in saved['selected']]
         if job.get('kind') == 'creation' and saved.get('credential_commitment'):
             job['creation_credentials'] = saved['credential_commitment']
         if job.get('kind') == 'request':
@@ -219,6 +221,9 @@ def observe(store, key):
     if job.get('kind') == 'defaults':
         from . import manager_defaults
         return manager_defaults.observe(store, job)
+    if job.get('kind') == 'container-batch':
+        from . import container_batch
+        return container_batch.observe(store, job)
     if job.get('kind') == 'library':
         from . import manager_library
         return manager_library.observe(store, job)

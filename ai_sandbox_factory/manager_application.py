@@ -165,7 +165,7 @@ class Application:
     def inventory(self, *, polling=False):
         from . import editor_settings
         result = []
-        from . import library_updates
+        from . import container_batch, library_updates
         records = self.service.inventory(recover_requests=False)
         packages = library_updates.inventory(records)
         for row in records:
@@ -213,7 +213,7 @@ class Application:
         if self._setup is None or not polling:
             self._setup = {'setup_issues': host_platform.setup_issues(),
                            'setup_platform': host_platform.setup_platform()}
-        return {'sandboxes': result, 'library': packages, 'root': self.store.identity, 'jobs': self.jobs(), **self._setup,
+        return {'sandboxes': result, 'factory_updates': container_batch.summary(records), 'library': packages, 'root': self.store.identity, 'jobs': self.jobs(), **self._setup,
                 'capabilities': {'settings': True, 'apply': True, 'lifecycle': True, 'creation': True}}
 
     def settings(self, name):

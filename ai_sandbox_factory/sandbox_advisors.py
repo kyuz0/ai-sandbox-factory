@@ -155,15 +155,19 @@ def up(config, state, *, only=None):
     check_ownership(config)
     worker, proxy, socket, home, egress = names(config)
     engine = config['engine']
-    for volume in (socket, home, egress):
+    include_worker = only is None or worker in only
+    volumes = (socket, home, egress) if include_worker else (egress,)
+    for volume in volumes:
         if core.run([engine, 'volume', 'inspect', volume], capture=True, check=False, stderr=subprocess.DEVNULL).returncode:
             core.run([engine, 'volume', 'create', '--label', f'{core.LABEL}={config["name"]}', volume])
     target = state / 'advisor'
     target.mkdir(exist_ok=True, mode=0o700)
-    # Host directory is private; config itself is readable by the container user.
-    (target / 'config.json').write_text(json.dumps(provider_config(settings), indent=2) + '\n')
-    (target / 'config.json').chmod(0o644)
-    (target / 'squid.conf').write_text(core.squid_config(rules(settings)))
+    if include_worker:
+        # Host directory is private; config itself is readable by the container user.
+        (target / 'config.json').write_text(json.dumps(provider_config(settings), indent=2) + '\n')
+        (target / 'config.json').chmod(0o644)
+    if only is None or proxy in only:
+        (target / 'squid.conf').write_text(core.squid_config(rules(settings)))
     for name in (proxy, worker):
         if only is not None and name not in only:
             continue

@@ -246,22 +246,26 @@ def up(config, state, *, only=None, check_ready=True):
     selected = agent(config)
     label = ['--label', f'{core.LABEL}={config["name"]}',
              '--label', f'{core.LABEL}.role=primary-agent']
-    for name in (socket, home, egress, editor_volume(config)):
+    include_controller = only is None or controller in only
+    volumes = (socket, home, egress, editor_volume(config)) if include_controller else (egress,)
+    for name in volumes:
         if not volume(config, name):
             core.run([engine, 'volume', 'create', *label, name])
     directory = Path(state) / 'primary-agent'
     directory.mkdir(mode=0o700, exist_ok=True)
-    write_json(directory / 'settings.json', {
-        'native_approval': options(config.get('options'))['native_approval'],
-        'agent': selected, 'browser': options(config.get('options'))['browser'],
-        'network_mode': core.settings_catalog.network_transport(core.network_mode(config)),
-        'working_directory': folders.container_cwd(config),
-    })
-    prepare_workspace(config, state)
-    write_context(config, state)
-    proxy_conf = directory / 'squid.conf'
-    # This file stays on the same inode across startups because Squid bind-mounts it.
-    proxy_conf.write_text(core.squid_config(network_rules(selected)))
+    if include_controller:
+        write_json(directory / 'settings.json', {
+            'native_approval': options(config.get('options'))['native_approval'],
+            'agent': selected, 'browser': options(config.get('options'))['browser'],
+            'network_mode': core.settings_catalog.network_transport(core.network_mode(config)),
+            'working_directory': folders.container_cwd(config),
+        })
+        prepare_workspace(config, state)
+        write_context(config, state)
+    if only is None or proxy in only:
+        proxy_conf = directory / 'squid.conf'
+        # This file stays on the same inode across startups because Squid bind-mounts it.
+        proxy_conf.write_text(core.squid_config(network_rules(selected)))
     for name in (proxy, controller):
         if only is not None and name not in only:
             continue

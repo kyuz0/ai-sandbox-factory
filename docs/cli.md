@@ -559,6 +559,7 @@ These commands can be cancelled: `create --start`, `copy`, `update`, `recreate`,
 | **Settings → Editor** | `editor set` |
 | **Install system packages…** | `install-system-packages dev PACKAGE…` |
 | **Update sources and recreate…**, **Rebuild sandbox…** | `recreate dev` |
+| **Review across all sandboxes** | `update-containers --all --scope factory --preview`, then `update-containers --all --scope factory --revision REVIEW_ID` with optional repeated `--exclude NAME` |
 | **Container updates…** | `inspect dev --section updates`, then `update-containers dev --revision REVIEW_ID` |
 | **Create editable copy…** | `profile-fork` |
 | **Export settings…** | `export-settings NAME --output FILE` |
