@@ -5216,7 +5216,7 @@ class Cockpit(App):
     CreateSSHDialog:nocolor .dialog-actions Button:focus { color: black; background: white; text-style: bold underline; }
     Screen:nocolor Button.toolbar-control:focus,
     Screen:nocolor Select.toolbar-control:focus > SelectCurrent { background: white; color: black; }
-    #factory-summary { height: auto; margin: 0 0 1 0; }
+    #factory-summary { display: none; height: auto; margin: 0 0 1 0; }
     #factory-summary Static { width: 1fr; }
     #factory-summary Button { height: 1; width: auto; margin: 0; }
     #dashboard-filters { height: 3; margin: 0 0 1 0; }
@@ -5573,10 +5573,15 @@ class Cockpit(App):
             return
         from .container_batch import summary
         counts = summary(records)
-        label = f"Factory containers · {counts['available']}/{counts['total']} updates"
+        details = []
+        if counts['available']:
+            details.append(f"{counts['available']} to update")
         if counts['unknown']:
-            label += f" · {counts['unknown']} unknown"
-        self.query_one('#factory-count', Static).update(label)
+            details.append(f"{counts['unknown']} incomplete")
+        if not details and self.query_one('#factory-review', Button).has_focus:
+            self.query_one('#search', Input).focus()
+        self.query_one('#factory-summary').display = bool(details)
+        self.query_one('#factory-count', Static).update(' · '.join(['Factory containers', *details]))
         self.records = records
         self.query_one('#create-from', Button).disabled = not records
         self.render_records()

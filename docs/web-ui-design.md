@@ -50,6 +50,10 @@ A failed item blocks publication.
 - [ ] **Remove first.** For each line, link and control, ask what the user
   would lose without it. Remove duplicates, filler and irrelevant options.
   Keep useful references behind one clearly named control.
+- [ ] **Check when there is nothing to do.** Remove the entire notice and
+  its action when everything is current. For example, never show “0 of 2
+  sandboxes have updates”. Keep failed checks visible. Verify first load,
+  refresh and the moment the last update finishes.
 - [ ] **Lead with the action.** Put the status beside the action or exact
   command. Show only instructions that fit this installation and selection.
   Keep a clear way back or a way to dismiss the notice.

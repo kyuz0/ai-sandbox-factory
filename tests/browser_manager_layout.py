@@ -73,6 +73,7 @@ def check(output):
             cleanup.enter_context(patch('ai_sandbox_factory.updates.pipx_install', autospec=True, return_value=True))
             cleanup.enter_context(patch.object(fixture.app.service, 'inventory', autospec=True, return_value=[{
                 'name': name, 'workspace': str(fixture.root / ('project-' + name)), 'profile': 'base',
+                'factory_updates': {'status': 'current'},
                 'config': {**fixture.config, 'name': name}, 'dev': 'running', 'settings_request': {},
             } for name in ('example', 'another-sandbox')]))
             listener = socket.socket()
@@ -97,6 +98,14 @@ def check(output):
                         page.goto(http.pair())
                         expect(page).to_have_title('AI Sandbox Factory')
                         expect(page.get_by_role('heading', name='Sandboxes', exact=True)).to_be_visible()
+                        expect(page.get_by_role('row').filter(has_text='another-sandbox')).to_be_visible()
+                        expect(page.locator('.factory-summary')).to_have_count(0)
+                        expect(page.get_by_text('1–2 of 2 sandboxes')).to_have_count(0)
+                        expect(page.locator('.requests-list')).to_have_count(0)
+                        page.get_by_role('button', name='Requests', exact=True).press('Enter')
+                        expect(page.get_by_text('No settings requests need your attention.')).to_be_visible()
+                        expect(page.get_by_text('Needs your review')).to_have_count(0)
+                        page.get_by_role('button', name='Sandboxes', exact=True).press('Enter')
                         expect(page.get_by_role('row').filter(has_text='another-sandbox')).to_be_visible()
                         inventory = fixture.app.service.inventory.return_value
                         records = [{**inventory[0], 'name': f'project-{i:02d}'} for i in range(28)]

@@ -99,7 +99,15 @@ const navigation = [
 ] as const;
 const running = (row: Sandbox) => row.status === "running";
 
+function containerNotice(updates: Inventory["factory_updates"]) {
+	return updates && (updates.available > 0 || updates.unknown > 0)
+		? updates
+		: null;
+}
+
 export function App() {
+	const reviewButton = useRef<HTMLButtonElement>(null);
+	const sandboxSearch = useRef<HTMLInputElement>(null);
 	const sandboxOpen = useSandboxOpen();
 	const [dismissedOpening, setDismissedOpening] = useState<string | null>(null);
 	useEffect(() => {
@@ -262,6 +270,12 @@ export function App() {
 				polling ? "/api/inventory?poll=1" : "/api/inventory",
 			);
 			if (identity === request.current) {
+				if (
+					reviewButton.current === document.activeElement &&
+					!containerNotice(value.factory_updates)
+				) {
+					sandboxSearch.current?.focus();
+				}
 				setInventory(value);
 				setError("");
 				setDismissedNotices((current) => ({
@@ -429,6 +443,7 @@ export function App() {
 	const setupName = { macos: "Mac", windows: "Windows", linux: "Linux" }[
 		setupPlatform
 	];
+	const updates = containerNotice(inventory?.factory_updates);
 	const rows = (inventory?.sandboxes || []).filter(
 		(row) =>
 			`${row.name} ${row.workspace} ${row.profile}`
@@ -455,7 +470,7 @@ export function App() {
 		);
 	const requestList = inventory && (
 		<section className="requests-list">
-			<h2>Needs your review</h2>
+			{requests.length ? <h2>Needs your review</h2> : null}
 			{requests.length ? (
 				requests.map((row) => (
 					<div className="request-row" key={row.name}>
@@ -972,36 +987,41 @@ export function App() {
 													? "Jobs"
 													: "Settings requests"}
 									</h1>
-									<p className="subtitle">
-										{page === "sandboxes"
-											? "Create, open and manage your isolated workspaces."
-											: page === "requests"
+									{page !== "sandboxes" ? (
+										<p className="subtitle">
+											{page === "requests"
 												? "Review what your agents need, separately from your own settings drafts."
 												: page === "jobs"
 													? "Track operations and Factory container updates."
 													: "Profiles, providers, skills and prompt add-ons."}
-									</p>
+										</p>
+									) : null}
 								</div>
 							</header>
 						) : null}
 						{page === "sandboxes" ? (
 							<>
-								{inventory?.factory_updates?.total ? (
+								{updates ? (
 									<section
 										className="factory-summary"
 										aria-label="Factory-managed containers"
 									>
 										<div>
-											<strong>Factory-managed containers</strong>
-											{inventory.factory_updates.available} of{" "}
-											{inventory.factory_updates.total} sandboxes have updates
-											{inventory.factory_updates.unknown
-												? " · " +
-													inventory.factory_updates.unknown +
-													" need attention"
-												: ""}
+											{updates.available > 0 ? (
+												<div>
+													Factory container updates for {updates.available}{" "}
+													{updates.available === 1 ? "sandbox" : "sandboxes"}
+												</div>
+											) : null}
+											{updates.unknown > 0 ? (
+												<div>
+													Couldn’t check container updates for {updates.unknown}{" "}
+													{updates.unknown === 1 ? "sandbox" : "sandboxes"}
+												</div>
+											) : null}
 										</div>
 										<button
+											ref={reviewButton}
 											type="button"
 											onClick={() =>
 												void transition({ kind: "factory-updates" })
@@ -1015,6 +1035,7 @@ export function App() {
 									<label className="search-box">
 										<Search size={21} />
 										<input
+											ref={sandboxSearch}
 											aria-label="Find a sandbox"
 											placeholder="Find a sandbox…"
 											value={query}
@@ -1045,12 +1066,14 @@ export function App() {
 										Refresh
 									</button>
 								</div>
-								{rows.length > 0 && (
-									<p role="status" className="quiet">
-										{start + 1}–{Math.min(start + perPage, rows.length)} of{" "}
-										{rows.length} {rows.length === 1 ? "sandbox" : "sandboxes"}
-									</p>
-								)}
+								{rows.length > 0 &&
+									(pages > 1 || query || filter !== "all") && (
+										<p role="status" className="quiet">
+											{start + 1}–{Math.min(start + perPage, rows.length)} of{" "}
+											{rows.length}{" "}
+											{rows.length === 1 ? "sandbox" : "sandboxes"}
+										</p>
+									)}
 								<div className="sandbox-table-wrap">
 									<table className="sandbox-table">
 										<thead>
@@ -1424,7 +1447,7 @@ export function App() {
 										)}
 									</div>
 								) : null}
-								{requestList}
+								{requests.length ? requestList : null}
 							</>
 						) : page === "requests" ? (
 							activeRequest ? (

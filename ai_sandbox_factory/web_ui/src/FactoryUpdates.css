@@ -15,10 +15,6 @@
 	border-radius: 6px;
 	margin-block: var(--space-group);
 }
-.factory-summary strong {
-	display: block;
-	margin-bottom: 4px;
-}
 .factory-summary button {
 	white-space: normal;
 	min-width: 0;
