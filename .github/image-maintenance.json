@@ -1,6 +1,6 @@
 {
-  "checked_at": "2026-12-31T18:09:46.660214+00:00",
-  "candidate_run": "53012539573",
+  "checked_at": "2027-01-01T15:12:51.534439+00:00",
+  "candidate_run": "53155375553",
   "components": {
     "bases": {
       "current": "declared base tags",
@@ -9,7 +9,7 @@
       "status": "current"
     }
   },
-  "base_commit": "eeaabc69fbf89656434a9e113cb6ea3ae7d2d334",
+  "base_commit": "07fe3c171e69367a348ea4b498de110e4786c759",
   "review_head": "",
-  "image_index_sha256": "56ad39a3c573d0b70e9b63bac021ff721eee156680b89c3dd5879f400644db89"
+  "image_index_sha256": "f7f807cd9889d702c164b7e10d652c1f94137c0930470f374082969868abb6ab"
 }
