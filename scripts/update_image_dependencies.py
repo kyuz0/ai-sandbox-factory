@@ -264,6 +264,46 @@ def only_pi_sdk_refresh(previous, candidate, comparison):
     return bool(edits)
 
 
+def transitive_patches(previous, candidate, comparison):
+    """Recognize npm patch updates without accepting any new build inputs."""
+    files = comparison.get('files')
+    if not files or len(files) != 1 or files[0].get('filename') != 'package-lock.json' or files[0].get('status') != 'modified':
+        return []
+    old, new = previous.copy(), candidate.copy()
+    before, after = old.pop('package-lock.json').copy(), new.pop('package-lock.json').copy()
+    old_entries, new_entries = before.pop('packages'), after.pop('packages')
+    if old != new or before != after or before.get('lockfileVersion') != 3 or old_entries.keys() != new_entries.keys():
+        return []
+    direct = {name for path, manifest in old.items() if path.endswith('package.json')
+              for group in ('dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies')
+              for name in manifest.get(group, {})}
+    changes = []
+    for path, entry in old_entries.items():
+        updated = new_entries[path]
+        if entry == updated:
+            continue
+        match = re.fullmatch(r'node_modules/((?:@[a-z0-9._-]+/)?[a-z0-9][a-z0-9._-]*)', path)
+        if not match or match[1] in direct:
+            return []
+        name = match[1]
+        a, b = entry.copy(), updated.copy()
+        start, end = stable(a.pop('version')), stable(b.pop('version'))
+        if start.rsplit('.', 1)[0] != end.rsplit('.', 1)[0] or int(start.split('.')[-1]) >= int(end.split('.')[-1]):
+            return []
+        for record, version in ((a, start), (b, end)):
+            url = f'https://registry.npmjs.org/{name}/-/{name.split("/")[-1]}-{version}.tgz'
+            integrity = record.pop('integrity', '')
+            if record.pop('resolved', None) != url or not re.fullmatch(r'sha512-[A-Za-z0-9+/]{86}==', integrity):
+                return []
+            dist = request(f'https://registry.npmjs.org/{urllib.parse.quote(name, safe="")}/{version}')['dist']
+            if dist['tarball'] != url or dist['integrity'] != integrity:
+                raise ValueError(f'{name} {version} does not match the npm registry archive or integrity hash.')
+        if a != b:
+            return []
+        changes.append(f'{name} {start} → {end}')
+    return changes
+
+
 def require_source_compatibility(repository, commit):
     runs = request(f'https://api.github.com/repos/{repository}/actions/workflows/compat-latest.yml/runs?head_sha={commit}&per_page=100')['workflow_runs']
     # The remote status filter can omit a completed run in the exact-commit
@@ -346,6 +386,9 @@ def security_sources(edits, *, release_check=False):
         if only_pi_sdk_refresh(previous, files, comparison):
             require_source_compatibility(repository, old['commit'])
             routine.append(f'Pi SDK-only refresh {old["commit"]} → {commit}')
+        elif patches := transitive_patches(previous, files, comparison):
+            require_source_compatibility(repository, old['commit'])
+            routine.extend(patches)
         else:
             routine = []
     if routine:

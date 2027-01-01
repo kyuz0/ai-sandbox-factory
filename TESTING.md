@@ -184,8 +184,12 @@ assertion to advance. Current upstream versions can change during verification;
 keep the independent final freshness gate enabled. Receipt entries under
 `advisory_components` report ordinary validated version drift: leave the tested
 pin and source/image evidence untouched and run the separate dependency updates.
-Pi SDK version availability in pi-packages is advisory only after the native
-source and compatibility checks pass. Unknown or failed checks, source or
+A pi-packages update can wait for maintenance if it only advances the Pi SDK
+or only updates indirect npm dependencies to newer patch versions. For the
+latter, verify the registry archive URL and integrity hash at both versions.
+The package list, other metadata and all files outside the lock must match.
+Check the pinned archive, native sources, ancestry and successful compatibility
+runs for both revisions before treating the change as routine. Unknown or failed checks, source or
 digest mismatches, non-routine lock changes and blocking security findings
 still prevent publication; preparing a newer build never substitutes for the
 candidate's own verification.
@@ -721,6 +725,13 @@ The `installed-lifecycle` artifact contains their logs. The previous-release
 upgrade has a separate `released-image-upgrade` artifact.
 
 All three runners can carry original PR results onto an ordinary `main` merge.
+A dashboard-only PR and its merge can also use the preceding merged PR's
+original results. Compare every changed path against the explicit list in
+`scripts/verification_reuse.py`. Check both sides of moves. Only a tagged
+version change in `pyproject.toml` can separate that earlier merge from the
+base. Changes to `sandbox_tui.py` require fresh terminal and recovery tests.
+A manager process change, workflow edit or unknown path requires full checks.
+Always pair the installed browser launcher and test the changed screens locally.
 Setup, Docker Hub sign-in and the upgrade from the previous release always run.
 Reuse requires a matching Git tree, declared image index and runner contract:
 runner image, Python packages and build backend, requested host/browser package
@@ -775,7 +786,9 @@ as pip's upload cutoff. A package released during review cannot shift that
 window. After a day, or without a matching merge shape, installs use the live
 index. The measured environment must still match before any reuse.
 
-Python tests, packaging and published-image checks remain live on `main`.
+Every PR runs all Python groups. On `main`, each group can reuse its own
+successful execution for the identical Git tree, runner image, interpreter and
+installed Python dependencies. Packaging and published-image checks stay live.
 Candidate, maintenance, manual and fork runs do not reuse these receipts. Select
 **Checks and release → Run workflow** on `main` to force a complete fresh run.
 
