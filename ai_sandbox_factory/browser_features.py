@@ -35,7 +35,7 @@ def web_search(config):
         fields = [field('included', 'Include this provider', 'checkbox', True)]
         if name in ('openai', 'searxng'):
             fields.append(field('endpoint', 'Server URL' if name == 'searxng' else 'Responses endpoint',
-                                value=row['endpoint'], help='Leave empty for the standard OpenAI endpoint.' if name == 'openai' else 'Enter your SearXNG server URL.'))
+                                value=row['endpoint'], help='Leave empty for the standard OpenAI endpoint.' if name == 'openai' else 'Use a server that accepts JSON searches.'))
         if name == 'openai':
             fields.append(field('model', 'Search model', value=row['model']))
         if name != 'searxng':
@@ -48,8 +48,7 @@ def web_search(config):
         child = dict(id='search-provider:' + name, label=label, icon='search', fields=fields,
                      settings_revision=version, status=('Key saved' if row['has_key'] else
                          'Ready' if saved and web_access.ready(name, row) else 'Not configured'),
-                     help='Search keys are kept in this sandbox, separately from exported settings. '
-                          'Changing an endpoint does not reuse its previous key.')
+                     help='' if name == 'searxng' else 'Changing an endpoint does not reuse its previous key.')
         if saved is None:
             child.update(action='add-search-provider', action_label='Review provider')
         (children if saved else available).append(child)
@@ -58,15 +57,15 @@ def web_search(config):
     return dict(id='web-search', label='Web Search', status='On' if value['enabled'] else 'Off',
                 settings_revision=version, fields=[field('enabled', 'Enable Web Search', 'checkbox', value['enabled']),
                     {**field('search_mode', 'Search mode', 'select', value['mode']),
-                     'choices':[('Automatic fallback', 'auto'), *[('Only ' + web_access.SERVICES[name][0], name) for name in value['providers']]],
+                     'choices':web_access.mode_choices(value),
                      'depends':'enabled'},
                     *([field('hermes_read_pages', 'Read pages with the search provider', 'checkbox', pages, depends='enabled')]
                       if hermes else [])], children=children,
                 help=web_access.HERMES_HELP if hermes else 'Provider endpoints are allowed automatically. Reading a website still uses the sandbox network rules. '
-                     'Automatic fallback uses the configured providers; Only limits search to one provider.')
+                     'Automatic can try another provider even when a search has no results.')
 
 
-def prepare_search(config, section, values):
+def prepare_search(config, section, values, *, batch=False):
     value = copy.deepcopy(options(config.get('options'))['web_access'])
     values = dict(values)
     hermes = config.get('primary_agent') == 'hermes'
@@ -77,6 +76,10 @@ def prepare_search(config, section, values):
         raise ValueError('Web Search changed while this form was open. Discard edits and review its current settings.')
     keys, clear_keys, summary = {}, [], []
     if section == 'web-search':
+        if hermes and 'search_mode' in values:
+            if any(name not in web_access.HERMES_PROVIDERS for name in web_access.provider_order(
+                    values['search_mode'], value['providers'])):
+                raise ValueError('Choose a supported Hermes search provider.')
         if hermes and 'hermes_read_pages' in values:
             pages = values.pop('hermes_read_pages')
             if type(pages) is not bool:
@@ -93,7 +96,7 @@ def prepare_search(config, section, values):
             if selected != value[setting]:
                 summary.append(dict(label='Enable Web Search' if key == 'enabled' else 'Search mode',
                                     type='checkbox' if key == 'enabled' else 'select', before=value[setting], after=selected,
-                                    choices=[] if key == 'enabled' else web_search(config)['fields'][1]['choices']))
+                                    choices=[] if key == 'enabled' else web_access.mode_choices({**value, 'mode': selected})))
                 value[setting] = selected
     else:
         name = section.removeprefix('search-provider:')
@@ -132,8 +135,8 @@ def prepare_search(config, section, values):
             value['providers'].pop(name, None)
             if previous and previous['has_key'] and name != 'searxng':
                 clear_keys.append(name)
-            if value['mode'] == name:
-                value['mode'] = 'auto'
+            if not batch:
+                web_access.reconcile_removal(value)
         label = web_access.SERVICES[name][0]
         if bool(previous) != included:
             summary.append(dict(label='Include ' + label, type='checkbox', before=previous is not None,after=included))
@@ -154,7 +157,8 @@ def prepare_search(config, section, values):
             public_after = {key:val for key,val in row.items() if key != 'has_key'}
             if public_before == public_after:
                 value['providers'][name]['has_key'] = previous['has_key']
-    value = web_access.settings(value)
+    if not batch:
+        value = web_access.settings(value)
     selected = options(config.get('options'))
     changes = {}
     if value != selected['web_access'] or pages != selected['hermes_read_pages']:

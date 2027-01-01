@@ -160,7 +160,9 @@ def web_settings(search, preferences):
     # fallback so a query or page URL stays with the providers the user chose.
     web = {'keyless_rescue': False}
     native = preferences.get('web') or {}
-    if (search['mode'] != 'auto' or any(row['has_key'] for row in search['providers'].values())
+    providers = search['providers']
+    if (search['mode'] != 'auto' or providers.get('searxng', {}).get('endpoint')
+            or any(row['has_key'] for row in providers.values())
             or not any(native.get(key) for key in ('backend', 'search_backend', 'extract_backend'))):
         web.update(search_backend='factory', extract_backend='factory')
     return {'web': web}

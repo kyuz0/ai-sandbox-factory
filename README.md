@@ -161,6 +161,9 @@ Change network rules, approvals, Web Search and Skills, or install packages,
 without returning to the terminal. Review the effect before applying.
 [Browser toolbar](docs/browser-editor.md#sandbox-toolbar)
 
+[Use SearXNG](docs/web-access.md#use-searxng) for keyless search in Pi,
+FrostPi, Hermes or OpenCode. Pi and Hermes also let you choose backup providers.
+
 Agents can request additional destinations, a Web Search change or installation of
 Debian packages for you to review. [Sandbox settings requests](docs/settings-requests.md)
 

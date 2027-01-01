@@ -265,6 +265,17 @@ def check(output):
                         "button", name="Sandboxes", exact=True
                     ).click()
                     created = page.get_by_role("row").filter(has=page.get_by_text(name, exact=True))
+                    created.get_by_role("button", name="Choose a model", exact=True).click(timeout=90000)
+                    page.get_by_role("radio", name=re.compile("mistral-factory-test")).check(timeout=90000)
+                    page.get_by_role("button", name="Review model choice").click()
+                    with page.expect_response("**/models/apply") as chosen:
+                        page.get_by_role("button", name="Apply model operation").click()
+                    assert chosen.value.ok
+                    status = page.locator(f'[data-job-id="{chosen.value.json()["id"]}"] .job-status')
+                    expect(status).to_have_attribute("data-status", "succeeded", timeout=120000)
+                    page.get_by_role("navigation", name="Main navigation").get_by_role(
+                        "button", name="Sandboxes", exact=True
+                    ).click()
                     with page.expect_popup() as popup:
                         created.get_by_role("button", name="Open", exact=True).click()
                     editor = popup.value
@@ -350,6 +361,10 @@ def check(output):
                     milestone("Verified Factory request approval")
                     assert "docs.example.test:443" in (state_root / name / "allowlist.txt").read_text()
                     editor.close()
+                    # End dashboard polling before handing the sandbox to the CLI.
+                    page.close()
+                    manager.stop(state_root)
+                    manager_started = False
                     pref = output / "client.json"
                     pref.write_text(json.dumps({"mode": "cli"}))
                     command("editor", "set", name, "--settings-file", str(pref))

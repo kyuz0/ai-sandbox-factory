@@ -158,6 +158,76 @@ function MultiField({
 	);
 }
 
+function SearchOrder({
+	field,
+	providers,
+	values,
+	onChange,
+}: {
+	field: Field;
+	providers: [string, string][];
+	values: Values;
+	onChange: (mode: string) => void;
+}) {
+	const requested = String(values.search_mode).split(",");
+	const order = requested.filter((id) =>
+		providers.some(([, name]) => id === name),
+	);
+	const automatic = requested[0] === "auto";
+	const primary: [string, string][] = [
+		["Automatic fallback", "auto"],
+		...providers.map(([name, id]): [string, string] => [
+			order.length < 2 ? `Only ${name}` : name,
+			id,
+		]),
+	];
+	if (!automatic && !order.length) primary.unshift(["Choose a provider", ""]);
+	function change(position: number, id: string) {
+		if (id === "auto") return onChange(id);
+		const next = order.slice();
+		if (!id) next.splice(position);
+		else {
+			const old = next.indexOf(id);
+			if (old !== -1) next[old] = next[position];
+			next[position] = id;
+		}
+		if (next.length) onChange(next.join(","));
+	}
+	return (
+		<>
+			<FieldInput
+				field={{ ...field, choices: primary }}
+				value={automatic ? "auto" : (order[0] ?? "")}
+				values={values}
+				onChange={(value) => change(0, String(value))}
+			/>
+			{order
+				.slice(0, Math.max(0, providers.length - 1))
+				.map((previous, index) => {
+					const position = index + 1;
+					const choices = providers.filter(
+						([, id]) => !order.slice(0, position).includes(id),
+					);
+					return (
+						<FieldInput
+							key={previous}
+							field={{
+								...field,
+								key: `fallback-${position}`,
+								label:
+									position === 1 ? "If search fails" : `Fallback ${position}`,
+								choices: [["No fallback", ""], ...choices],
+							}}
+							value={order[position] ?? ""}
+							values={values}
+							onChange={(value) => change(position, String(value))}
+						/>
+					);
+				})}
+		</>
+	);
+}
+
 function FieldInput({
 	field,
 	value,
@@ -388,28 +458,38 @@ export function ControlFields({
 	onChange: (section: string, key: string, value: Value) => void;
 	showHeading?: boolean;
 }) {
-	const searchModes =
+	const searchProviders =
 		control.id === "web-search"
-			? ([
-					["Automatic fallback", "auto"],
-					...flatten(control.children || [])
-						.filter(
-							(child) =>
-								child.id.startsWith("search-provider:") &&
-								(edits[child.id]?.included ?? !child.action),
-						)
-						.map((child) => [
-							`Only ${child.label}`,
-							child.id.slice("search-provider:".length),
-						]),
-				] as [string, string][])
-			: undefined;
+			? flatten(control.children || [])
+					.filter(
+						(child) =>
+							child.id.startsWith("search-provider:") &&
+							(edits[child.id]?.included ?? !child.action),
+					)
+					.map(
+						(child) =>
+							[child.label, child.id.slice("search-provider:".length)] as [
+								string,
+								string,
+							],
+					)
+			: [];
 	const values: Values = Object.fromEntries(
 		control.fields.map((field) => [
 			field.key,
 			edits[control.id]?.[field.key] ?? field.value,
 		]),
 	);
+	function changeSearchProvider(section: string, key: string, value: Value) {
+		onChange(section, key, value);
+		if (key !== "included" || value !== false) return;
+		const order = String(values.search_mode).split(",");
+		const id = section.slice("search-provider:".length);
+		if (!order.includes(id)) return;
+		const remaining = order.filter((name) => name !== id);
+		if (!remaining.length) onChange("web-search", "enabled", false);
+		onChange("web-search", "search_mode", remaining.join(",") || "auto");
+	}
 	const grouped = new Set(
 		control.fields.filter((field) => field.group).map((field) => field.group),
 	);
@@ -507,13 +587,16 @@ export function ControlFields({
 				dirty={!equal(values[field.key], field.value)}
 				onManage={onScratch}
 			/>
+		) : field.key === "search_mode" ? (
+			<SearchOrder
+				field={field}
+				providers={searchProviders}
+				values={values}
+				onChange={(value) => onChange(control.id, field.key, value)}
+			/>
 		) : (
 			<FieldInput
-				field={
-					field.key === "search_mode" && searchModes
-						? { ...field, choices: searchModes }
-						: field
-				}
+				field={field}
 				value={values[field.key]}
 				values={values}
 				onChange={(value) => onChange(control.id, field.key, value)}
@@ -1091,7 +1174,9 @@ export function ControlFields({
 							key={child.id}
 							control={child}
 							edits={edits}
-							onChange={onChange}
+							onChange={
+								control.id === "web-search" ? changeSearchProvider : onChange
+							}
 						/>
 					))}
 			{control.help ? (

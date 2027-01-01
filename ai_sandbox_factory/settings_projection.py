@@ -32,7 +32,7 @@ STATE_POLICY = {
 }
 OPTION_POLICY = {
     'choice': frozenset({'approval', 'approval_model', 'native_approval', 'inner_sandbox', 'goals',
-        'scheduling', 'question_forms', 'browser', 'codex_web_search', 'claude_web_search', 'agy_web_search', 'hermes_read_pages',
+        'scheduling', 'question_forms', 'browser', 'codex_web_search', 'claude_web_search', 'agy_web_search', 'hermes_read_pages', 'opencode_searxng_url',
         'protect_credentials', 'protect_browser_credentials', 'compaction_recall', 'disabled_skills',
         'website_groups', 'communications', 'knowledge_embedding', 'knowledge_embedding_provider',
         'knowledge_embedding_url', 'knowledge_embedding_model', 'voice_input', 'voice_input_port',

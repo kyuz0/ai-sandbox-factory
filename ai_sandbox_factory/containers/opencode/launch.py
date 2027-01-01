@@ -47,6 +47,9 @@ def configuration(runtime, settings, providers):
         'agents': {agent: {'permissions': [{'action': 'edit', 'resource': '*', 'effect': 'ask'}]}
                    for agent in ('build', 'general')},
     }
+    if endpoint := runtime.get('searxng_url'):
+        config['plugins'].append({'package': '/opt/opencode/searxng', 'options': {'endpoint': endpoint}})
+        config['websearch'] = {'provider': 'searxng'}
     skills = [path for path in settings.get('skills', [])
               if isinstance(path, str) and path.startswith('/opt/extra-skills/')]
     if skills:

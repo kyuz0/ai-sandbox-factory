@@ -398,7 +398,7 @@ class SearchProviderDialog(EntryDialog):
             return
         name = self.query_one('#search-provider-name', Select).value
         if event.button.id == 'search-remove':
-            if name == self.selected_mode:
+            if name in self.selected_mode.split(','):
                 self.query_one('#search-provider-error', Static).update('Choose another search mode before removing this provider.')
             else:
                 self.dismiss((name, None, None))
@@ -558,6 +558,9 @@ class WebAccessForm(Vertical):
                     yield Label('Search mode')
                     yield Select(self.mode_choices(), value=self.value['mode'], allow_blank=False, id='web-mode')
                     yield Feedback('', id='web-config-error', markup=False)
+                with Vertical(classes='setting', id='web-backup-setting'):
+                    yield Label('If search fails')
+                    yield Select([('No fallback', '')], value='', allow_blank=False, id='web-backup')
                 yield Vertical(id='web-provider-list')
                 with Horizontal(classes='buttons'):
                     yield Button('Add provider', id='web-add')
@@ -599,7 +602,36 @@ class WebAccessForm(Vertical):
         await self.refresh_providers()
 
     def mode_choices(self):
-        return [('Automatic fallback', 'auto')] + [('Only ' + web_access.SERVICES[name][0], name) for name in self.providers]
+        return web_access.mode_choices(self.value)
+
+    def update_backup(self, mode):
+        order = mode.split(',')
+        choices = [(web_access.SERVICES[name][0], name) for name in self.providers if name not in order]
+        self.query_one('#web-backup-setting').display = mode != 'auto' and bool(choices or len(order) > 1)
+        if mode == 'auto':
+            return
+        backup = self.query_one('#web-backup', Select)
+        if len(order) > 1:
+            choices.insert(0, ('Remove ' + web_access.SERVICES[order[-1]][0], '-'))
+        with backup.prevent(Select.Changed):
+            backup.set_options([('Add fallback…' if len(order) > 1 else 'No fallback', ''), *choices])
+            backup.value = ''
+
+    @on(Select.Changed, '#web-backup')
+    async def backup_changed(self, event):
+        if not event.value or event.value != event.select.value:
+            return
+        mode = self.query_one('#web-mode', Select)
+        order = mode.value.split(',')
+        if event.value == '-':
+            order.pop()
+        else:
+            order.append(event.value)
+        self.value['mode'] = ','.join(order)
+        with mode.prevent(Select.Changed):
+            mode.set_options(self.mode_choices())
+            mode.value = self.value['mode']
+        await self.refresh_providers()
 
     async def on_mount(self):
         if getattr(self.screen, 'setting', None) not in (None, 'network-settings'):
@@ -652,9 +684,10 @@ class WebAccessForm(Vertical):
             return
         rows = []
         mode = self.query_one('#web-mode', Select).value
+        self.update_backup(mode)
         for name, row in self.providers.items():
             status = ('API key configured' if row['has_key'] else 'No API key required') if name == 'exa' else ('Server configured' if row['endpoint'] else 'Server URL missing · inactive') if name == 'searxng' else ('API key configured' if row['has_key'] else 'API key missing · inactive')
-            if mode not in ('auto', name):
+            if mode != 'auto' and name not in mode.split(','):
                 status += ' · saved, not used'
             rows.append(Horizontal(Static(web_access.SERVICES[name][0] + '\n' + status, markup=False), Button('Edit', id='web-edit-' + name), classes='search-provider-row'))
         if rows:
@@ -662,7 +695,7 @@ class WebAccessForm(Vertical):
         if self._provider_refresh is not request or not live_ui_owner(listing):
             return
         self.query_one('#web-add', Button).disabled = len(self.providers) == len(self.services)
-        names = [web_access.SERVICES[n][0] for n, row in self.providers.items() if mode in ('auto', n) and web_access.ready(n, row)]
+        names = [web_access.SERVICES[n][0] for n in web_access.provider_order(mode, self.providers) if web_access.ready(n, self.providers[n])]
         self.query_one('#web-active', Static).update('Active providers: ' + (', '.join(names) or 'none'))
         self.sync_fields()
 
@@ -672,11 +705,14 @@ class WebAccessForm(Vertical):
         self.query_one('#web-fields').display = enabled
         mode = self.query_one('#web-mode', Select).value
         self.query_one('#web-section', Collapsible).title = WEB_SEARCH_LABEL + ' · ' + (
-            ('Automatic fallback' if mode == 'auto' else 'Only ' + web_access.SERVICES[mode][0]) if enabled else 'Off')
+            web_access.mode_label(mode) if enabled else 'Off')
 
     @on(Select.Changed, '#web-mode')
     async def mode_changed(self):
-        await self.refresh_providers()
+        mode = self.query_one('#web-mode', Select).value
+        if isinstance(mode, str):
+            self.value['mode'] = mode
+            await self.refresh_providers()
 
     @on(Button.Pressed)
     async def edit_provider(self, event):
@@ -3759,7 +3795,13 @@ class SettingsForm(Screen):
         with Collapsible(title=category.label, collapsed=True, id=category.section, classes='spaced-form-fields'):
             with Collapsible(title=NETWORK_LABEL, collapsed=True, id='network-section'):
                 yield from self.compose_network_fields(value, selected)
-            if self.primary != 'opencode':
+            if self.primary == 'opencode':
+                with Collapsible(title=WEB_SEARCH_LABEL, collapsed=True, id='opencode-provider'):
+                    with Vertical(classes='setting'):
+                        yield Label('SearXNG server URL')
+                        yield Input(selected['opencode_searxng_url'], id='opencode-searxng-url')
+                        yield Static(web_access.OPENCODE_HELP, classes='setting-help')
+            else:
                 yield WebAccessForm(selected['web_access'], self.defaults_mode,
                                     read_pages=selected['hermes_read_pages'] if self.primary == 'hermes' else None)
 
@@ -4345,6 +4387,8 @@ class SettingsForm(Screen):
         key = {}
         if self.primary == 'opencode':
             selected.update(web_access=web_access.settings({'enabled': False}), voice_input=False)
+            if self.setting in (None, 'network-settings'):
+                selected['opencode_searxng_url'] = inp('opencode-searxng-url')
         elif self.setting in (None, 'network-settings'):
             if self.primary == 'hermes':
                 selected['hermes_read_pages'] = check('hermes-read-pages')

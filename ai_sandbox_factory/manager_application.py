@@ -11,7 +11,7 @@ from .sandbox_options import SANDBOX_NAME
 
 # Section ownership follows the shared settings catalog for the selected agent.
 SECTION_CATEGORY = {
-    'network': 'network-settings', 'destinations': 'network-settings', 'web-search': 'network-settings',
+    'opencode-provider': 'network-settings', 'network': 'network-settings', 'destinations': 'network-settings', 'web-search': 'network-settings',
     'hermes-connectors': 'network-settings',
     'approvals': 'approval-settings', 'features': 'agent-tools', 'browser': 'primary-browser',
     'models': 'models', 'provider-plugins': 'models', 'resources': 'resources', 'directory': 'folders', 'skills': 'skills',
@@ -320,11 +320,18 @@ class Application:
                 if fields[field].get('network_endpoint'):
                     from . import model_providers
                     model_providers.public_endpoint(value, fields[field]['label'])
+                if key == 'opencode-provider' and field == 'opencode_searxng_url':
+                    from . import web_access
+                    web_access.provider_settings('searxng', {'endpoint':value})
                 if key.startswith('search-provider:') and field == 'endpoint':
                     from . import web_access
                     web_access.provider_settings(key.removeprefix('search-provider:'), {'endpoint':value})
                 if kind in ('select', 'multi') and choices and not (key == 'prompt' and field == 'prompt_choice'):
                     allowed = {choice[1] for choice in choices}
+                    if key == 'web-search' and field == 'search_mode':
+                        from . import web_access
+                        web_access.provider_order(value, ())
+                        allowed.add(value)
                     if any(item not in allowed for item in (value if kind == 'multi' else [value])):
                         raise ValueError(f'Choose {fields[field]["label"]!r} from the displayed options; the unavailable choice was not saved.')
             result.append({'section': key, 'values': values})

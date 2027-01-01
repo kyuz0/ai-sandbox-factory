@@ -34,8 +34,8 @@ def provider_settings(name, value):
     endpoint = result['endpoint']
     if endpoint:
         parsed = urlsplit(endpoint)
-        if (parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username
-                or parsed.password or parsed.query or parsed.fragment or any(c.isspace() for c in endpoint)):
+        if (parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username is not None
+                or parsed.password is not None or parsed.query or parsed.fragment or any(c.isspace() for c in endpoint)):
             raise ValueError('Search endpoint must be an HTTP(S) URL without credentials, query or fragment')
         host = parsed.hostname
         if not re.fullmatch(r'[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?', host) or '..' in host:
@@ -52,6 +52,9 @@ def provider_settings(name, value):
             raise ValueError('Invalid search endpoint port') from None
         if port is not None and not 1 <= port <= 65535:
             raise ValueError('Invalid search endpoint port')
+    if endpoint and name == 'searxng':
+        path = parsed.path.rstrip('/').removesuffix('/search').rstrip('/')
+        result['endpoint'] = parsed._replace(path=path).geturl()
     if endpoint and name not in ('openai', 'searxng'):
         raise ValueError('Custom endpoints are supported for OpenAI Responses and SearXNG')
     if result['model'] and name != 'openai':
@@ -79,15 +82,55 @@ def settings(value=None):
     if type(result['enabled']) is not bool or not isinstance(result['providers'], dict):
         raise ValueError('Invalid web access settings')
     result['providers'] = {name: provider_settings(name, row) for name, row in result['providers'].items()}
-    if result['mode'] != 'auto' and result['mode'] not in result['providers']:
+    order = provider_order(result['mode'], result['providers'])
+    if any(name not in result['providers'] for name in order):
         raise ValueError('Choose another search mode before removing its provider')
     return result
 
 
-HERMES_PROVIDERS = ('exa', 'brave', 'tavily')
-HERMES_HELP = ('Automatic fallback tries Exa, Brave Search and Tavily in order, skipping unconfigured providers. '
-               'Choose “Only” to limit queries to one provider. Page reading sends URLs to Exa or Tavily. '
-               'Direct browsing follows network rules.')
+HERMES_PROVIDERS = ('exa', 'brave', 'tavily', 'searxng')
+HERMES_HELP = 'Automatic tries configured providers in order: SearXNG, Exa, Brave Search, then Tavily.'
+OPENCODE_HELP = 'Enter a server URL to use SearXNG by default. Leave it blank to keep OpenCode’s provider picker.'
+
+
+def provider_order(mode, providers):
+    """Explicit modes list provider IDs in priority order, independent of JSON key order."""
+    if mode == 'auto':
+        return list(providers)
+    if not isinstance(mode, str):
+        raise ValueError('Choose a search provider.')
+    order = mode.split(',')
+    if len(set(order)) != len(order) or any(name not in SERVICES for name in order):
+        raise ValueError('Choose each search provider only once.')
+    return order
+
+
+def reconcile_removal(search):
+    """Removing the last explicit choice must never opt in to another provider."""
+    if search['mode'] == 'auto':
+        return
+    order = [n for n in provider_order(search['mode'], ()) if n in search['providers']]
+    if not order:
+        search['enabled'] = False
+    search['mode'] = ','.join(order) or 'auto'
+
+
+def mode_label(mode):
+    if mode == 'auto':
+        return 'Automatic fallback'
+    labels = [SERVICES[name][0] for name in provider_order(mode, ())]
+    return 'Only ' + labels[0] if len(labels) == 1 else ' → '.join(labels)
+
+
+def mode_choices(value):
+    modes = ['auto', *value['providers']]
+    if value['mode'] not in modes:
+        modes.append(value['mode'])
+    return [(mode_label(mode), mode) for mode in modes]
+
+
+def opencode_search(url):
+    return settings({'enabled': bool(url), 'mode': 'searxng', 'providers': {'searxng': {'endpoint': url}}})
 
 
 def hermes_page_reading(selected):
@@ -98,7 +141,7 @@ def hermes_settings(value):
     """Project shared defaults without changing an unsupported Only selection into an active one."""
     value = settings(value)
     providers = {k: v for k, v in value['providers'].items() if k in HERMES_PROVIDERS}
-    if not providers or value['mode'] not in ('auto', *providers):
+    if not providers or any(n not in providers for n in provider_order(value['mode'], providers)):
         return settings()
     return {**value, 'providers': providers}
 
@@ -135,8 +178,9 @@ def ready(name, row):
 
 def active(value):
     value = settings(value)
-    return {name: row for name, row in value['providers'].items()
-            if value['enabled'] and value['mode'] in ('auto', name) and ready(name, row)}
+    providers = value['providers']
+    return {name: providers[name] for name in provider_order(value['mode'], providers)
+            if value['enabled'] and ready(name, providers[name])}
 
 
 def update_key_status(value, statuses, changed):
@@ -170,6 +214,12 @@ def extension_config(value, restricted=True):
     config = {'provider': value['mode'], 'webSearch': search,
               'workflow': 'none', 'allowBrowserCookies': False,
               'fetchRouting': {'providers': ['http'], 'allowRemoteHostedProviders': False}}
+    if ',' in value['mode']:
+        # pi-web-access ignores searchRouting whenever a top-level provider is set.
+        del config['provider']
+        if providers:
+            config['searchRouting'] = {'providers': list(providers), 'useCurrentModel': False,
+                                       'fallbackOn': ['network', 'transient', 'quota', 'invalid-response']}
     if not providers:
         config['commands'] = {'websearch': {'enabled': False}}
     if restricted:

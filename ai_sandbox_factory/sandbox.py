@@ -407,7 +407,9 @@ def network_policy(config, rules):
     selected = options(config.get('options'))
     destinations = [('aws-access.internal', 19432)] if config.get('aws_access') else []
     if primary_workspace.uses_inference(primary_workspace.agent(config)):
-        destinations += (web_access.destinations(selected['web_access'])
+        search = (web_access.opencode_search(selected['opencode_searxng_url'])
+                  if primary_workspace.agent(config) == 'opencode' else selected['web_access'])
+        destinations += (web_access.destinations(search)
                          + communications.destinations(selected['communications'])
                          + hosted_models.destinations(config.get('hosted_connections', {})))
     return squid_config(list(dict.fromkeys(rules)), config.get('website_groups', {}),
@@ -1833,6 +1835,7 @@ def prepare_options(config, state):
         write_json(target / (agent + '.json'), {
             'endpoints': endpoints, 'settings_requests': True, 'sandbox_context': True,
             'browser': selected['browser'],
+            **({'searxng_url': selected['opencode_searxng_url']} if selected['opencode_searxng_url'] else {}),
         } if agent == 'opencode' else {
             'endpoints': endpoints,
             'synthesis': voice_output.runtime(config),

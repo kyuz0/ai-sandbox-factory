@@ -2258,6 +2258,15 @@ results skip review, automatic page retrieval through search is rejected, and ea
 explicit fetch produces one approval notice with its reason, including denials.
 Use authorized test credentials when checking paid search providers.
 
+Run `node tests/check_opencode_search.mjs` to check OpenCode response handling.
+Check the installed manager with a JSON-enabled SearXNG server. Add it and
+choose it first in one review, save, reopen and check the order. Use the
+native search tools in Pi, FrostPi, Hermes and OpenCode. Confirm the selected
+destination in Activity. For Pi and Hermes, retry with an unavailable server
+and Exa as backup, then with Only SearXNG. Confirm that no other provider
+receives the query in Only mode. Clear the OpenCode URL and verify that the
+native provider picker is available again.
+
 For provider fallback checks, also configure SearXNG with
 `http://local-model.internal:PORT`, where PORT is the fixture port already allowed
 for the test sandbox. Keep search mode `auto` and Exa configured. Run with

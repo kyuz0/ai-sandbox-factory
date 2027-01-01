@@ -155,6 +155,19 @@ class PrimaryAgentsUI(unittest.TestCase):
                 app.screen.query_one('#search-save', Button).press()
                 await wait_for(pilot, lambda: app.screen is review and review.query('#web-edit-' + provider))
             mode = review.query_one('#web-mode', Select)
+            review.query_one('#web-add', Button).press()
+            await wait_for(pilot, lambda: app.screen is not review and app.screen.is_mounted
+                           and app.screen.query_one('#search-provider-name', Select).value == 'searxng')
+            app.screen.query_one('#search-endpoint', Input).value = 'https://sx.example.org'
+            app.screen.query_one('#search-save', Button).press()
+            await wait_for(pilot, lambda: app.screen is review and review.query('#web-edit-searxng'))
+            mode.value = 'searxng'
+            await pilot.pause()
+            backup = review.query_one('#web-backup', Select)
+            for pick, order in [('exa', 'searxng,exa'), ('brave', 'searxng,exa,brave'), ('-', 'searxng,exa')]:
+                backup.value = pick
+                await wait_for(pilot, lambda: mode.value == order and backup.value == '')
+                self.assertEqual(review.collect()[0]['options']['web_access']['mode'], order)
             for pick in ('brave', 'tavily', 'exa', 'auto'):
                 mode.value = pick
                 await pilot.pause()

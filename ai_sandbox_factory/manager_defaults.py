@@ -251,7 +251,8 @@ def _compiled(store, data, entered):
             if f['type'] in ('select','multi'):
                 allowed = {v for _, v in f['choices']}
                 if key == 'web-search' and name == 'search_mode':
-                    allowed.update(web_access.SERVICES)
+                    web_access.provider_order(value, web_access.SERVICES)
+                    allowed.add(value)
                 if key == 'document-search' and name == 'knowledge_embedding_provider':
                     allowed.update(registry.choices('provider'))
                 if any(v not in allowed for v in (value if f['type'] == 'multi' else [value])):
@@ -281,8 +282,6 @@ def _compiled(store, data, entered):
                 selected['web_access']['providers'][name] = new['providers'][name]
             else:
                 selected['web_access']['providers'].pop(name, None)
-                if selected['web_access']['mode'] == name:
-                    selected['web_access']['mode'] = 'auto'
             search_rows.update(prepared['web_keys'])
             rewrite_keys |= bool(prepared['web_keys'] or prepared['clear_keys'])
             public_fields = {fields[k]['label'] for k in ('endpoint', 'model') if k in fields and name in new['providers']}
@@ -333,6 +332,8 @@ def _compiled(store, data, entered):
             for key, dest in (('enabled','enabled'), ('search_mode','mode')):
                 if key in fields:
                     selected['web_access'][dest] = fields[key]
+    if not any(row['section'] == 'web-search' and 'search_mode' in row['values'] for row in data['sections']):
+        web_access.reconcile_removal(selected['web_access'])
     if (selected['web_access']['mode'] != original_search['mode']
             and not any(row['section'] == 'web-search' and 'search_mode' in row['values'] for row in data['sections'])):
         group = next((g for g in groups if g['id'] == 'web-search'), None)
