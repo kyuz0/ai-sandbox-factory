@@ -12,7 +12,7 @@ def open_client(mode):
 
 
 def enables_pi_search(original, draft):
-    if original.get('primary_agent', 'pi') not in ('pi', 'hermes', 'opencode'):
+    if original.get('primary_agent', 'pi') != 'pi':
         return False
     before = options(original.get('options'))['web_access']
     after = options(draft.get('options'))['web_access']
@@ -44,6 +44,7 @@ def editor_migration(config):
 
 # Keep every options key explicit so new settings require an effect assessment.
 OPTION_GROUPS = {
+    'opencode_searxng_url': WEB_SEARCH_LABEL,
     'hermes_read_pages': WEB_SEARCH_LABEL,
     'hermes_hosted_connectors': 'Nous-hosted connectors',
     'codex_web_search': WEB_SEARCH_LABEL,

@@ -29,11 +29,14 @@ def check_web(tool_name, **kwargs):
     if mode in ('brave', 'tavily') and not selected['providers'][mode]['has_key']:
         label = 'Brave Search' if mode == 'brave' else 'Tavily'
         return {'action': 'block', 'message': f'Only {label} is selected. Add its API key in Factory.'}
+    from .search import providers
+    active = providers(selected)
+    if not active:
+        return {'action': 'block', 'message': 'Configure a search provider in Factory first.'}
     if tool_name == 'web_extract':
         if not json.loads((RUNTIME / 'hermes.json').read_text())['read_pages']:
             return {'action': 'block', 'message': 'Enable page reading in Factory first.'}
-        from .search import providers
-        if not any(name != 'brave' for name in providers()):
+        if not any(name in ('exa', 'exa-free', 'tavily') for name in active):
             return {'action': 'block', 'message': 'Select Exa or Tavily in Factory to read pages.'}
 
 

@@ -74,9 +74,17 @@ def configure(agent, runtime, updates=None, status_only=False, export_keys=False
     if status_only:
         return statuses
     base = json.loads((runtime / 'web-search.json').read_text())
-    active = [name for name, row in providers.items()
-              if selection['enabled'] and selection['mode'] in ('auto', name)
-              and (name == 'exa' or (bool(row['endpoint']) if name == 'searxng' else (row['has_key'] and statuses[name])))]
+    # Keep Factory's routing order when a stored credential disappears.
+    mode = selection['mode']
+    order = providers if mode == 'auto' else mode.split(',')
+    active = [name for name in order if selection['enabled'] and name in providers
+              and (name == 'exa' or (bool(providers[name]['endpoint']) if name == 'searxng'
+                                     else providers[name]['has_key'] and statuses[name]))]
+    if 'searchRouting' in base:
+        if active:
+            base['searchRouting']['providers'] = active
+        else:
+            del base['searchRouting']
     # Credentials can disappear independently of the public provider selection.
     # The extension requires a nonempty allowlist, even when search is disabled.
     if active:

@@ -28,6 +28,8 @@ def controls(draft, profile, *, gpu_inventory=None):
     vm = settings_controls.SCRATCH_VM
     result = [network, gpu, control('scratch-vm', 'resources', vm.label, [vm.describe(draft, None)])]
     if agent == 'opencode':
+        result.append(control('opencode-provider', 'network-settings', settings_catalog.WEB_SEARCH_LABEL,
+                              [settings_controls.OPENCODE_SEARCH.describe(draft, None)]))
         return result
     specs = settings_controls.groups(draft)
     approval_id = 'approval-settings' if primary_workspace.uses_inference(agent) else 'primary-approvals'
@@ -94,6 +96,7 @@ def public_sections(rows):
         'skills': {'builtins': list, 'selected': list, 'settings_revision': str},
         'web-search': {'enabled': bool, 'hermes_read_pages': bool, 'search_mode': str, 'settings_revision': str},
         'copy-search': {'include_source_search_keys': bool},
+        'opencode-provider': {'opencode_searxng_url': str},
         'hermes-connectors': {'hermes_hosted_connectors': bool},
         **{agent + '-search': {key: bool} for agent, key in primary_workspace.WEB_SEARCH_OPTIONS.items()}}
     for name in web_access.SERVICES:
@@ -215,7 +218,10 @@ def apply_sections(draft, profile, sections, entered, *, require_private=True):
             draft['options'].update(values)
     if require_private and entered.keys() != {name for name, intent in private_actions.items() if intent == 'replace'}:
         raise ValueError('Each entered Web Search key requires its own selected provider in the creation draft.')
-    search['mode'] = mode if mode is not None else search['mode'] if search['mode'] in search['providers'] else 'auto'
+    if mode is not None:
+        search['mode'] = mode
+    else:
+        web_access.reconcile_removal(search)
     draft['options'] = options(draft['options'])
     if private_actions:
         draft['_search_key_actions'] = private_actions

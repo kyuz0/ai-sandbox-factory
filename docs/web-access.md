@@ -53,12 +53,40 @@ Enable **Web Search** under **Network and Web Search** to add `web_search` and
 start a new Pi or FrostPi chat to use the new tools. Saved conversations keep their
 previous tools and remain available. [Search extension](https://github.com/nicobailon/pi-web-access)
 
-**Search mode** starts with **Automatic fallback** and keyless Exa. Add OpenAI,
-Brave, Tavily or a SearXNG server with **Add provider**. Exa accepts an optional
-API key in its Edit dialog. Automatic mode uses pi-web-access's built-in provider
-selection and fallback among your configured providers; adding a provider does
-not set its priority. Choose **Only Exa**, **Only Brave**, etc. to restrict searches
-to one provider, including requests where the agent names a provider explicitly.
+### Use SearXNG
+
+Use a [SearXNG server that accepts JSON searches](https://docs.searxng.org/dev/search_api.html).
+You need its address, for example `https://search.example.org`. No API key is needed.
+The server receives your query and may pass it to several search engines.
+
+For **Pi, FrostPi or Hermes**, open **Network and Web Search** in Settings
+or in the Expert setup.
+
+1. Enable **Web Search**. Choose **Add provider → SearXNG** and enter the server URL.
+2. Select **Only SearXNG** under **Search mode**.
+3. For a backup, choose another configured provider under **If search fails**.
+   For example, choose Exa, then Brave Search. Each backup can receive the same query.
+   Leave **No fallback** selected to keep searches on SearXNG.
+4. Review the changes and apply them.
+
+For **OpenCode**, enter the **SearXNG server URL** in the same section.
+This sets the default for its built-in web search tool. Clear the URL to use
+OpenCode’s usual provider picker. OpenCode uses one provider at a time.
+
+Use a server name the sandbox can reach. For a service on the Factory host
+with the local gateway configured, use `http://local-model.internal:PORT`.
+If the server returns HTTP 403, check its JSON settings and access rules.
+
+### Choose a search order
+
+With an explicit order, each query starts with your first ready provider.
+A temporary service failure or rate limit can send the query to the next
+provider. A valid empty SearXNG response or HTTP 403 ends that search.
+Pi can also stop at its overall timeout before reaching a backup.
+
+**Automatic fallback** keeps Pi’s built-in selection among the configured
+providers. A new Pi setup starts with keyless Exa. Pi also supports OpenAI,
+Brave Search and Tavily. Exa accepts an optional API key in its Edit dialog.
 
 Each row shows whether its key or server URL is configured. Providers missing
 required settings are inactive. In an **Only…** mode, other providers stay saved
@@ -231,6 +259,21 @@ Pass an options file during creation or as `options` in an `update` settings fil
 ```
 
 Save Brave’s key with the command above to activate it.
+
+For SearXNG first and Exa as a backup in Pi or Hermes, use the following options.
+The order comes from `mode`. Set it to `"searxng"` to use only SearXNG.
+
+```json
+{
+  "web_access": {
+    "enabled": true,
+    "mode": "searxng,exa",
+    "providers": {"searxng": {"endpoint": "https://search.example.org"}, "exa": {}}
+  }
+}
+```
+
+For OpenCode, use `{"opencode_searxng_url": "https://search.example.org"}`.
 
 For an existing sandbox, keep your manual rules in a file and pass category IDs
 such as `dev-python` and `ut1-press`. [Category IDs](../ai_sandbox_factory/network-catalog/groups.json)

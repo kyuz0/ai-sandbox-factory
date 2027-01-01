@@ -74,6 +74,29 @@ with tempfile.TemporaryDirectory() as folder:
         result = backend.search(query)
         assert [p for p, _, _ in calls] == expected, calls
         assert result['success'] == (mode != 'exa')
+    from unittest.mock import patch
+    import httpx
+    policy['providers']['searxng'] = {'endpoint': 'https://sx.example.org', 'has_key': False}
+    for mode, status, data, expected in [
+            ('auto', 200, {'results': [{'title': 'A', 'url': a}]}, 'searxng'),
+            ('searxng,exa', 200, {'results': []}, 'searxng'),
+            ('searxng,exa', 200, {'results': [], 'unresponsive_engines': ['one']}, 'exa'),
+            ('searxng,exa', 200, {}, 'exa'), ('searxng,exa', 503, {}, 'exa'),
+            ('searxng,exa', 302, {}, None), ('searxng,exa', 402, {}, 'exa'),
+            ('searxng,exa', 429, {}, 'exa'), ('searxng,exa', 403, {}, None),
+            ('searxng', 503, {}, None)]:
+        policy['mode'] = mode
+        settings.write_text(json.dumps(policy))
+        calls.clear()
+        response = httpx.Response(status, json=data, request=httpx.Request('GET', 'https://sx.example.org/search'))
+        with patch.object(adapter.httpx, 'get', return_value=response) as get:
+            result = backend.search('success')
+            assert get.call_count == 1
+            assert get.call_args.kwargs['params'] == {'q': 'success', 'format': 'json'}
+        assert result.get('provider') == expected and result['success'] == bool(expected), result
+        assert [p for p, _, _ in calls] == (['exa'] if expected == 'exa' else [])
+    assert not backend.supports_extract()
+    del policy['providers']['searxng']
     policy['providers']['brave'] = {'has_key': True}
     for mode, query, expected in [('auto', 'error', ['exa', 'brave']), ('auto', 'empty', ['exa', 'brave']),
                                   ('auto', 'success', ['exa']), ('auto', 'both empty', ['exa', 'brave', 'tavily']),

@@ -23,6 +23,11 @@ class OpenCode(unittest.IsolatedAsyncioTestCase):
         providers = {'test': row, 'other': {**row, 'baseUrl': other}}
         settings = {'defaultProvider': 'test', 'defaultModel': 'second', 'skills': ['/opt/extra-skills/guide']}
         empty = configure({}, settings, providers)
+        self.assertNotIn('websearch', empty)
+        sx = configure({'searxng_url': 'https://search.example.org'}, settings, providers)
+        self.assertEqual(sx['websearch'], {'provider': 'searxng'})
+        self.assertIn({'package': '/opt/opencode/searxng', 'options': {'endpoint': 'https://search.example.org'}},
+                      sx['plugins'])
         self.assertNotIn('model', empty)
         self.assertIn('factory', empty['mcp']['servers'])
         (root / 'settings-request.json').write_text('{}')

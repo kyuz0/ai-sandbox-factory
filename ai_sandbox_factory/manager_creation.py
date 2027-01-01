@@ -496,7 +496,7 @@ def review_groups(draft, profile):
         *([('Additional destinations', draft.get('allowlist', '') or 'None')] if draft['network'] != 'unrestricted' else []),
         *([('Website categories', ', '.join(network_groups.catalog()[key]['title'] for key in selected['website_groups']) or 'None')]
           if draft['network'] == 'allowlist' else []),
-        ('Web Search', 'On' if search['enabled'] else 'Off'), ('Search mode', search['mode']),
+        ('Web Search', 'On' if search['enabled'] else 'Off'), ('Search mode', web_access.mode_label(search['mode'])),
         ('Search providers', ', '.join(web_access.SERVICES[key][0] for key in web_access.active(search)) or 'None')])
     add(settings_catalog.CATEGORIES['approval-settings'].label if primary_workspace.uses_inference(agent) else settings_catalog.categories(agent)['primary-approvals'].label, [(settings_catalog.CONTROL_LABELS[key],
         'On' if selected[key] is True else 'Off' if selected[key] is False else selected[key])
@@ -548,8 +548,10 @@ def review_groups(draft, profile):
             matching['rows'].append({'label': label, 'value': value})
     network_group = next(row for row in groups if row['label'] == settings_catalog.CATEGORIES['network-settings'].label)
     network_group['rows'].append({'label': 'Search provider settings', 'value': '\n'.join(
-        f'{web_access.SERVICES[name][0]}: {row["endpoint"] or "Default endpoint"}; {row["model"] or "Automatic model"}; '
-        + ('saved API key selected' if row['has_key'] else 'no saved API key') for name, row in search['providers'].items()) or 'None'})
+        ' · '.join(filter(None, (web_access.SERVICES[name][0], row['endpoint'], row['model'],
+                                 'Saved API key' if row['has_key'] else '',
+                                 '' if web_access.ready(name, row) else 'Inactive')))
+        for name, row in search['providers'].items()) or 'None'})
     if not primary_workspace.uses_inference(agent):
         native_search = primary_workspace.WEB_SEARCH_OPTIONS[agent]
         shared_network = ('Network', 'Additional destinations', 'Website categories', REVIEW_OPTIONS['network-settings'][native_search])
@@ -568,6 +570,8 @@ def review_groups(draft, profile):
         groups = [group for group in groups if group['label'] in available or group['label'] == 'Sandbox']
     if agent == 'opencode':
         network_group['rows'] = [row for row in network_group['rows'] if row['label'] in ('Network', 'Additional destinations', 'Website categories')]
+        if selected['opencode_searxng_url']:
+            network_group['rows'].append({'label': 'SearXNG server URL', 'value': selected['opencode_searxng_url']})
     if agent == 'hermes':
         network_group['rows'].append({'label': settings_catalog.HERMES_HOSTED_LABEL,
                                       'value': display(selected['hermes_hosted_connectors'])})

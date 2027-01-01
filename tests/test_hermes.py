@@ -42,6 +42,10 @@ class HermesClient(unittest.TestCase):
         self.assertEqual(web(web_access.settings(), native)['agent']['disabled_toolsets'], ['other', 'web'])
         search = web_access.settings({'enabled': True})
         self.assertNotIn('search_backend', web(search, native)['web'])
+        search['providers']['searxng'] = web_access.provider_settings('searxng', {})
+        self.assertNotIn('search_backend', web(search, native)['web'])
+        search['providers']['searxng']['endpoint'] = 'https://search.example.org'
+        self.assertEqual(web(search, native)['web']['search_backend'], 'factory')
         search['providers'] = {name: {'has_key': True} for name in ('tavily', 'exa')}
         config = {'primary_agent': 'hermes', 'options': {'web_access': search, 'hermes_read_pages': True}}
         for mode, names in [('auto', ('exa', 'tavily')), ('exa', ('exa',)), ('tavily', ('tavily',))]:

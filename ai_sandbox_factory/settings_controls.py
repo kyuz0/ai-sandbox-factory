@@ -6,7 +6,7 @@ shared settings, network and package operations, not in browser handlers.
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import image_generation, voice_input, voice_output, folders, image_sources, primary_workspace, profile_edit, profile_services, settings_catalog
+from . import web_access, image_generation, voice_input, voice_output, folders, image_sources, primary_workspace, profile_edit, profile_services, settings_catalog
 from .sandbox_options import APPROVAL_MODES, options
 
 NATIVE_APPROVAL_LABELS = {'codex': 'Approve for me', 'claude': 'Auto', 'agy': 'Allow configured tools'}
@@ -92,6 +92,8 @@ FEATURES = (
 RESOURCES = (Field('gpus', 'GPU access', 'multi'),
              Field('memory', 'Memory limit', 'text', help='For example 8g. Leave empty for no explicit limit.'),
              Field('image_source', image_sources.LABEL, 'select', choices=image_sources.CHOICES))
+OPENCODE_SEARCH = Field('opencode_searxng_url', 'SearXNG server URL', 'text', option=True,
+                        help=web_access.OPENCODE_HELP)
 SCRATCH_VM = Field('scratch_vm', 'Scratch VM', 'scratch_vm')
 
 
@@ -154,6 +156,7 @@ def groups(config):
     if selected in ('hermes', 'opencode'):
         del result['features']
     if selected == 'opencode':
+        result['opencode-provider'] = (settings_catalog.WEB_SEARCH_LABEL, (OPENCODE_SEARCH,))
         label, fields = result['models']
         result['models'] = (label, tuple(field for field in fields if field.key == 'local_model_ports'))
     return result
@@ -284,7 +287,7 @@ def prepare(config, state, section, values):
     if section == 'skills':
         return browser_features.prepare_skills(config, values)
     if section == 'web-search' and primary_workspace.uses_inference(primary_workspace.agent(config)) or section.startswith('search-provider:'):
-        if not primary_workspace.uses_inference(primary_workspace.agent(config)):
+        if primary_workspace.agent(config) not in ('pi', 'hermes'):
             raise ValueError('Search providers apply to Pi sandboxes. Use this agent’s built-in Web Search setting.')
         return browser_features.prepare_search(config, section, values)
     if section.startswith('connector:'):
@@ -325,6 +328,8 @@ def prepare(config, state, section, values):
                                          private_paths=[config.get('pi_config')])
         if key == 'local_model_ports':
             value = value.strip()
+        if key == 'opencode_searxng_url':
+            value = web_access.provider_settings('searxng', {'endpoint': value})['endpoint']
         selected = value if field.kind == 'multi' else [value]
         if field.choices and any(item not in {value for _,value in field.choices} for item in selected):
             raise ValueError(f'Choose {field.label} from its listed options.')

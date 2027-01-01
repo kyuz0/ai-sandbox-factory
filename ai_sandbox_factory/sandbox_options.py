@@ -42,7 +42,7 @@ APPROVAL_MODES = {
 }
 DEFAULTS = {**voice_input.DEFAULTS, **voice_output.DEFAULTS, **image_generation.DEFAULTS, 'approval': 'automatic', 'approval_model': 'current', 'native_approval': 'automatic', 'inner_sandbox': True, 'goals': True,
             'scheduling': True, 'question_forms': True, 'browser': True, 'codex_web_search': False,
-            'claude_web_search': False, 'agy_web_search': False, 'hermes_read_pages': False,
+            'claude_web_search': False, 'agy_web_search': False, 'hermes_read_pages': False, 'opencode_searxng_url': '',
             'hermes_hosted_connectors': False,
             'protect_credentials': True, 'protect_browser_credentials': True, 'compaction_recall': 'lite',
             'knowledge_embedding': 'off', 'knowledge_embedding_provider': '', 'knowledge_embedding_url': '', 'knowledge_embedding_model': '',
@@ -130,6 +130,8 @@ def options(value=None):
     if not isinstance(disabled, list) or any(x not in SKILLS for x in disabled):
         raise ValueError('Unknown disabled skill')
     result['web_access'] = web_access.settings(result['web_access'])
+    result['opencode_searxng_url'] = web_access.provider_settings(
+        'searxng', {'endpoint': result['opencode_searxng_url']})['endpoint']
     result['communications'] = communications.settings(result['communications'])
     result['git_identity'] = git_settings.identity(result['git_identity'])
     result['website_groups'] = network_groups.selected(result['website_groups'])

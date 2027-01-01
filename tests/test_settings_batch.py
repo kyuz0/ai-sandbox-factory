@@ -157,6 +157,19 @@ class CombinedSettings(unittest.TestCase):
         self.assertEqual(plan['changes']['local_model_ports'], '18080')
         self.assertEqual(plan['changes']['allowlist'], '')
 
+    def test_add_and_choose_provider_in_same_review(self):
+        self.config['options'] = options()
+        revision = browser_features.web_search(self.config)['settings_revision']
+        edits = [('web-search', {'enabled': True, 'search_mode': 'searxng,exa'}),
+                 ('search-provider:searxng', {'included': True, 'endpoint': 'https://search.example.org'})]
+        prepared = [(key, browser_features.prepare_search(self.config, key,
+                     {**fields, 'settings_revision': revision}, batch=True)) for key, fields in edits]
+        for sections in (prepared, prepared[::-1]):
+            plan = settings_batch.compose(self.config, self.state, sections)
+            self.assertEqual(list(web_access.active(plan['changes']['options']['web_access'])), ['searxng', 'exa'])
+        with self.assertRaises(ValueError):
+            settings_batch.compose(self.config, self.state, prepared[:1])
+
     def test_search_provider_edits_merge_with_mode_and_other_options(self):
         providers = {name: web_access.provider_settings(name, {'has_key': True})
                      for name in ('brave', 'tavily')}

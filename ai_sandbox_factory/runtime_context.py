@@ -152,17 +152,22 @@ def snapshot(config, state):
                     'and continue on the same tab. Use localhost for project servers inside this sandbox.')
             else:
                 instructions.append('Interactive browsing is off. Ask the user to enable Browser in sandbox Settings if needed.')
-            instructions.append(
-                'Web search is built into OpenCode. Call websearch with a query. Exa supports keyless search. '
-                'An empty MCP list or a missing API key does not mean Exa is unavailable. '
-                'OpenCode remembers the user’s provider choice. For a specific provider on first use, tell the '
-                'user to select Choose another provider and then its name. The first option selects randomly. '
-                'The tool takes no provider argument. If a search fails and you cannot identify the provider, '
-                'ask which one the user selected. Never claim a specific provider ran without evidence. '
-                'Use the returned links directly when the user asks for search results. '
-                'If webfetch or a download fails, check access to the page or file host separately. '
-                'Do not probe the shell, MCP registry or credentials to diagnose a blocked page.')
-            if mode == 'allowlist':
+            if selected['opencode_searxng_url']:
+                instructions.append('SearXNG is the default for websearch. Use webfetch to read a result. '
+                                    'If a page is blocked, check its host and port separately. '
+                                    'Do not probe credentials or switch providers to bypass a restriction.')
+            else:
+                instructions.append(
+                    'Web search is built into OpenCode. Call websearch with a query. Exa supports keyless search. '
+                    'An empty MCP list or a missing API key does not mean Exa is unavailable. '
+                    'OpenCode remembers the user’s provider choice. For a specific provider on first use, tell the '
+                    'user to select Choose another provider and then its name. The first option selects randomly. '
+                    'The tool takes no provider argument. If a search fails and you cannot identify the provider, '
+                    'ask which one the user selected. Never claim a specific provider ran without evidence. '
+                    'Use the returned links directly when the user asks for search results. '
+                    'If webfetch or a download fails, check access to the page or file host separately. '
+                    'Do not probe the shell, MCP registry or credentials to diagnose a blocked page.')
+            if mode == 'allowlist' and not selected['opencode_searxng_url']:
                 instructions.append(
                     'For restricted web search, check factory_sandbox_context for the provider destination. '
                     'A failed search can mean blocked network access. If the user names a provider, use its '
@@ -178,6 +183,8 @@ def snapshot(config, state):
         instructions.extend(_profile_instructions(config, state))
         client_context['securityGuidance'] = '\n\n'.join(part for part in instructions if part)
     if agent == 'opencode':
+        if selected['opencode_searxng_url']:
+            values['Web Search'] = 'SearXNG'
         values['Tool permissions'] = 'OpenCode controls tool approvals. Factory reviews changes to sandbox access separately.'
     elif agent == 'hermes':
         values['Tool permissions'] = 'Hermes controls tools inside the container. Factory reviews changes to sandbox access.'

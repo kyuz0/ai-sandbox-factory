@@ -179,17 +179,16 @@ container user, including credentials in mounted folders. Only mount folders
 you intend to share. Read-only mounts prevent writes but still allow reads.
 Review requests for additional folders and network access in Factory.
 
-Under **Network and Web Search**, enable **Web Search**. Exa works without a
-key or with your own API key. To use Brave as a backup, keep Exa, choose
-**Add provider → Brave Search**, enter your Brave API key and select
-**Automatic fallback**. Hermes tries Exa, Brave Search and Tavily in that
-order, skipping unconfigured providers. A failed or empty search tries the
-next provider. Each new query starts with the first provider again.
+Under **Network and Web Search**, enable **Web Search**.
+[Add SearXNG](web-access.md#use-searxng) with a server URL or use Exa without a key.
+Brave Search and Tavily require keys.
 
-Choose **Only Exa**, **Only Brave Search** or **Only Tavily** to keep queries
-with one service. **Read pages with the search provider** sends page URLs
-to Exa or Tavily for extraction. Fallback sends only the URLs still missing.
-Brave Search supplies search results only.
+- **Automatic fallback** tries ready providers in this order — SearXNG, Exa,
+  Brave Search, then Tavily.
+- To set your own order, select a provider and choose a backup under
+  **If search fails**. Leave **No fallback** selected to use just one provider.
+- **Read pages with the search provider** sends page URLs to Exa or Tavily.
+  SearXNG and Brave Search provide search results only.
 
 Hermes allows up to 10 web searches per user turn by default. Each search
 in a batch counts separately. At the limit Hermes gets a chance to answer from

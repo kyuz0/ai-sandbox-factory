@@ -23,6 +23,55 @@ def project_search(root, selection, changes=None):
 
 
 class WebAccessTests(unittest.TestCase):
+    def test_explicit_order_survives_serialization_and_missing_keys(self):
+        chosen = web_access.settings({'enabled': True, 'mode': 'searxng,brave,exa',
+            'providers': {'brave': {'has_key': True}, 'exa': {}, 'openai': {'has_key': True},
+                          'searxng': {'endpoint': 'https://search.example.org/sub/search/'}}})
+        chosen = json.loads(json.dumps(chosen, sort_keys=True))
+        self.assertEqual(list(web_access.active(chosen)), ['searxng', 'brave', 'exa'])
+        self.assertEqual(list(web_access.active(web_access.hermes_settings(chosen))), ['searxng', 'brave', 'exa'])
+        with tempfile.TemporaryDirectory() as root:
+            _, config = project_search(root, chosen)
+            self.assertNotIn('provider', config)
+            self.assertEqual(config['searxngBaseUrl'], 'https://search.example.org/sub')
+            self.assertEqual(config['searchRouting']['providers'], ['searxng', 'exa'])
+            self.assertEqual(config['webSearch']['allowedProviders'], ['searxng', 'exa'])
+            self.assertFalse(config['searchRouting']['useCurrentModel'])
+            _, config = project_search(root, chosen, {'brave': 'synthetic'})
+            self.assertEqual(config['searchRouting']['providers'], ['searxng', 'brave', 'exa'])
+            chosen['enabled'] = False
+            _, config = project_search(root, chosen)
+            self.assertFalse(config['webSearch']['enabled'])
+            self.assertNotIn('searchRouting', config)
+            self.assertNotIn('braveApiKey', config)
+            chosen.update(enabled=True, mode='brave,searxng')
+            chosen['providers']['searxng']['endpoint'] = ''
+            _, config = project_search(root, chosen, {'brave': ''})
+            self.assertFalse(config['webSearch']['enabled'])
+            self.assertNotIn('searchRouting', config)
+
+    def test_explicit_order_never_expands_on_removal(self):
+        for invalid in ['exa,exa', 'exa,', 'auto,exa', 'exa,missing', 'exa,brave', ['exa']]:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                web_access.settings({'mode': invalid})
+        search = {'mode': 'searxng,brave', 'providers': {'exa': {}, 'brave': {'has_key': True}}, 'enabled': True}
+        web_access.reconcile_removal(search)
+        self.assertEqual(search['mode'], 'brave')
+        del search['providers']['brave']
+        web_access.reconcile_removal(search)
+        self.assertFalse(search['enabled'])
+        self.assertFalse(web_access.destinations(search))
+
+    def test_opencode_endpoint_is_optional_and_scoped(self):
+        self.assertFalse(web_access.destinations(web_access.opencode_search('')))
+        for endpoint in ['http://search', 'http://search/', 'http://search/search/']:
+            self.assertEqual(options({'opencode_searxng_url': endpoint})['opencode_searxng_url'], 'http://search')
+        self.assertEqual(web_access.destinations(web_access.opencode_search('https://sx.example.org:8888')),
+                         [('sx.example.org', 8888)])
+        for url in ['https://username@sx.example.org', 'http://sx.example.org?q=secret', 'file:///example']:
+            with self.assertRaises(ValueError):
+                options({'opencode_searxng_url': url})
+
     def test_reviewed_endpoint_is_checked_by_the_actual_helper_before_any_credential_write(self):
         import runpy
         helper = runpy.run_path(str(Path(__file__).resolve().parents[1] /

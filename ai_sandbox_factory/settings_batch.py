@@ -178,6 +178,13 @@ def compose(config, state, sections):
         if path[0] in _CONNECTOR_LISTS:
             continue
         _put(combined, path, value)
+    # Validate search membership once, after all provider and order edits.
+    if any(path[:2] == ('options', 'web_access') for path in edits):
+        from . import web_access
+        search = combined['options']['web_access']
+        if ('options', 'web_access', 'mode') not in edits:
+            web_access.reconcile_removal(search)
+        combined['options']['web_access'] = web_access.settings(search)
     if any(path[0] == 'connector_ids' for path in edits):
         members = set(baseline['connector_ids'])
         for path, enabled in edits.items():
@@ -306,7 +313,10 @@ def prepare_forms(service, name, forms, *, discovery=None, editor_private=None, 
                 fields = row['values']
                 if key.startswith('search-provider:') and key.removeprefix('search-provider:') in entered:
                     fields = {**fields, 'api_key': entered[key.removeprefix('search-provider:')]}
-                value = settings_controls.prepare(config, state, key, fields)
+                if (key == 'web-search' or key.startswith('search-provider:')) and primary_workspace.agent(config) in ('pi', 'hermes'):
+                    value = browser_features.prepare_search(config, key, fields, batch=True)
+                else:
+                    value = settings_controls.prepare(config, state, key, fields)
             prepared.append((key, value))
         plan = preview(service, name, compose(config, state, prepared))
         return {**plan, 'review_groups': grouped_review(plan['groups'], profile=plan.get('profile')), 'id': secrets.token_hex(16)}
