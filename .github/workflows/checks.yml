@@ -150,6 +150,14 @@ jobs:
     needs: release-preflight
     name: Python tests (${{ matrix.runtime }}, group ${{ matrix.group }})
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    env:
+      PYTHON_LANE: ${{ matrix.runtime }}-${{ matrix.group }}
+      VERIFICATION_SOURCE_REF: ${{ inputs.ref }}
+      CANDIDATE_INDEX_FILE: ${{ inputs.candidate_index || inputs.published_candidates && 'published' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -160,11 +168,30 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
+          fetch-depth: 0
       - uses: ./.github/actions/setup-python
         with:
           minimum: ${{ matrix.runtime == 'minimum' }}
-      - run: python -m pip install -e '.[test]'
-      - run: python tests/check_button_heights.py --shard ${{ matrix.group }} 8
+      - name: Install declared test dependencies
+        run: python -m pip install -e '.[test]'
+      - name: Check original PR verification
+        id: verification
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/verification_reuse.py --job python --receipt /tmp/factory-python/receipt.json
+      - name: Run Python test group
+        if: steps.verification.outputs.reused != 'true'
+        run: python tests/check_button_heights.py --shard ${{ matrix.group }} 8
+      - name: Seal original PR verification
+        if: &original-check success() && github.event_name == 'pull_request' && inputs.ref == '' && inputs.candidate_index == '' && !inputs.published_candidates && steps.verification.outputs.reused != 'true'
+        run: python scripts/verification_reuse.py --job python --receipt /tmp/factory-python/receipt.json --seal
+      - uses: actions/upload-artifact@v7
+        continue-on-error: true
+        if: *original-check
+        with:
+          name: verification-python-${{ env.PYTHON_LANE }}-${{ github.run_attempt }}
+          path: /tmp/factory-python/receipt.json
+          if-no-files-found: warn
   package:
     needs: release-preflight
     runs-on: ubuntu-latest
@@ -375,11 +402,11 @@ jobs:
           name: fresh-sandbox
           path: /tmp/factory-fresh-sandbox
       - name: Seal original PR verification
-        if: success() && github.event_name == 'pull_request' && inputs.ref == '' && inputs.candidate_index == '' && !inputs.published_candidates
+        if: *original-check
         run: python scripts/verification_reuse.py --job fresh-sandbox --receipt /tmp/factory-verification-fresh-sandbox/receipt.json --seal
       - uses: actions/upload-artifact@v7
         continue-on-error: true
-        if: success() && github.event_name == 'pull_request' && inputs.ref == '' && inputs.candidate_index == '' && !inputs.published_candidates
+        if: *original-check
         with:
           name: verification-fresh-sandbox-${{ github.run_attempt }}
           path: /tmp/factory-verification-fresh-sandbox/receipt.json
@@ -462,11 +489,11 @@ jobs:
             /tmp/factory-prebuilt-check/registry-requests.json
             /tmp/factory-prebuilt-check/pull-recovery-result.json
       - name: Seal original PR verification
-        if: success() && github.event_name == 'pull_request' && inputs.ref == '' && inputs.candidate_index == '' && !inputs.published_candidates
+        if: *original-check
         run: python scripts/verification_reuse.py --job prebuilt-images --receipt /tmp/factory-verification-prebuilt-images/receipt.json --seal
       - uses: actions/upload-artifact@v7
         continue-on-error: true
-        if: success() && github.event_name == 'pull_request' && inputs.ref == '' && inputs.candidate_index == '' && !inputs.published_candidates
+        if: *original-check
         with:
           name: verification-prebuilt-images-${{ github.run_attempt }}
           path: /tmp/factory-verification-prebuilt-images/receipt.json
@@ -577,11 +604,11 @@ jobs:
           name: installed-lifecycle
           path: /tmp/factory-lifecycle
       - name: Seal original PR verification
-        if: success() && github.event_name == 'pull_request' && inputs.ref == '' && inputs.candidate_index == '' && !inputs.published_candidates
+        if: *original-check
         run: python scripts/verification_reuse.py --job released-upgrade --receipt /tmp/factory-verification-released-upgrade/receipt.json --seal
       - uses: actions/upload-artifact@v7
         continue-on-error: true
-        if: success() && github.event_name == 'pull_request' && inputs.ref == '' && inputs.candidate_index == '' && !inputs.published_candidates
+        if: *original-check
         with:
           name: verification-released-upgrade-${{ github.run_attempt }}
           path: /tmp/factory-verification-released-upgrade/receipt.json

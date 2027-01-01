@@ -140,6 +140,85 @@ class VerificationReuse(unittest.TestCase):
                 self.assertEqual(proof, {'run_id': 101, 'attempt': 1, 'job_id': 13, 'pr': 7})
                 self.assertEqual(reason, '')
 
+    def test_python_results_are_bound_to_actual_interpreter_group_and_full_tree(self):
+        for state in (self.current, self.receipt):
+            state.update(job='python', lane='minimum-1')
+            state.pop('host_probe')
+        self.artifact['name'] = 'verification-python-minimum-1-1'
+        workflow = yaml.safe_load((self.root / reuse.WORKFLOW).read_text())
+        steps = workflow['jobs']['python']['steps']
+        self.job.update(name='Python tests (minimum, group 1)', steps=[
+            {'name': step['name'], 'status': 'completed', 'conclusion': 'success'} for step in steps if 'run' in step])
+        self.assertIsNotNone(self.decide()[0])
+        for change in ({'lane': 'latest-1'}, {'lane': 'minimum-2'}, {'tree': 'a' * 40}, {'sealed': False}):
+            with self.subTest(change=change), patch.dict(self.receipt, change):
+                self.rejected()
+        with patch.dict(self.receipt['environment'], python_packages='changed'):
+            self.rejected()
+        with patch.dict(self.job, name='Python tests (latest, group 1)'):
+            self.rejected()
+        step = next(s for s in self.job['steps'] if s['name'] == 'Run Python test group')
+        with patch.dict(step, conclusion='skipped'):
+            self.rejected()
+        with patch.dict(self.artifact, expired=True):
+            self.rejected()
+
+    def test_dashboard_checks_require_original_evidence_on_the_actual_base(self):
+        self.git('checkout', '-qb', 'notice')
+        path = self.root / 'ai_sandbox_factory/web_ui/src/App.tsx'
+        path.parent.mkdir(parents=True)
+        path.write_text('dashboard')
+        self.commit('Change dashboard')
+        head = self.git('rev-parse', 'HEAD').strip()
+        self.git('checkout', '-q', 'main')
+        self.git('merge', '--no-ff', '-qm', 'Test merge', head)
+        commit = self.git('rev-parse', 'HEAD').strip()
+        self.env.update(GITHUB_EVENT_NAME='pull_request', GITHUB_REF='refs/pull/8/merge',
+                        GITHUB_BASE_REF='main', GITHUB_SHA=commit)
+        self.current.update(commit=commit, tree=self.git('rev-parse', 'HEAD^{tree}').strip(),
+                            workflow_ref=f'{reuse.REPOSITORY}/{reuse.WORKFLOW}@refs/pull/8/merge')
+        self.consumer.update(event='pull_request', head_sha=head)
+        for key in reuse.JOBS:
+            self.select_job(key)
+            self.assertEqual(self.decide()[0]['pr'], 7)
+            with patch.dict(self.receipt, reused=True):
+                self.rejected()
+            with patch.dict(self.receipt, tree=self.current['tree']):
+                self.rejected()
+            with patch.dict(self.consumer, head_repository={'full_name': 'fork/repo'}):
+                self.rejected()
+            with patch.dict(self.env, GITHUB_BASE_REF='other'):
+                self.rejected()
+            with patch.dict(self.artifact, expired=True):
+                self.rejected()
+        self.env.update(GITHUB_EVENT_NAME='push', GITHUB_REF='refs/heads/main')
+        self.current.update(workflow_ref=f'{reuse.REPOSITORY}/{reuse.WORKFLOW}@refs/heads/main')
+        self.consumer.update(event='push', head_sha=commit)
+        self.assertEqual(self.decide()[0]['pr'], 7)
+
+    def test_scoped_diff_rejects_mixed_paths_renames_deletions_and_symlinks(self):
+        app = self.root / 'ai_sandbox_factory/web_ui/src/App.tsx'
+        app.parent.mkdir(parents=True)
+        app.write_text('view')
+        self.commit('Dashboard')
+        self.assertTrue(reuse.dashboard_only(self.root, self.merged, 'HEAD', 'fresh-sandbox'))
+        self.assertFalse(reuse.dashboard_only(self.root, self.merged, 'HEAD', 'python'))
+        (self.root / 'ai_sandbox_factory/sandbox_tui.py').write_text('terminal')
+        self.commit('TUI')
+        self.assertFalse(reuse.dashboard_only(self.root, self.merged, 'HEAD', 'released-upgrade'))
+        self.assertTrue(reuse.dashboard_only(self.root, self.merged, 'HEAD', 'prebuilt-images'))
+        app.unlink()
+        app.symlink_to('App')
+        self.commit('Link')
+        self.assertFalse(reuse.dashboard_only(self.root, self.merged, 'HEAD', 'fresh-sandbox'))
+        app.unlink()
+        (self.root / 'source.txt').rename(app)
+        self.commit('Move runtime source into a dashboard path')
+        self.assertFalse(reuse.dashboard_only(self.root, self.merged, 'HEAD', 'fresh-sandbox'))
+        app.unlink()
+        self.commit('Delete')
+        self.assertFalse(reuse.dashboard_only(self.root, self.merged, 'HEAD', 'fresh-sandbox'))
+
     def test_squash_merge_with_identical_tree_and_head_is_supported(self):
         self.git('checkout', '-qb', 'squashed', self.base)
         self.git('merge', '--squash', self.head)
@@ -760,12 +839,22 @@ raise SystemExit(reuse.main(['--job','fresh-sandbox','--receipt',str(reuse.ROOT/
                 self.assertIn("steps.fresh.outcome == 'success'", step['if'])
         prebuilt = jobs['prebuilt-images']['steps']
         controlled = [step for step in prebuilt if 'verification.outputs.reused' in step.get('if', '') and 'run' in step]
-        self.assertEqual([step['name'] for step in controlled], ['Require prebuilt acquisition, pull cancellation, and profile recovery'])
-        images, = controlled
+        self.assertEqual([step['name'] for step in controlled], [
+            'Require prebuilt acquisition, pull cancellation, and profile recovery', 'Seal original PR verification'])
+        images, seal = controlled
+        self.assertIn('--seal', seal['run'])
         self.assertIn('tests/prebuilt_images_integration.py', images['run'])
         self.assertIn('--profiles', images['run'])
         self.assertNotIn('continue-on-error', images)
-        for key in ('python', 'package', 'published-plan', 'published-native', 'published-helpers', 'release'):
+        python = jobs['python']['steps']
+        group = next(step for step in python if '--shard' in step.get('run', ''))
+        self.assertEqual(group['if'], "steps.verification.outputs.reused != 'true'")
+        self.assertIn('matrix.runtime', jobs['python']['env']['PYTHON_LANE'])
+        self.assertIn('matrix.group', jobs['python']['env']['PYTHON_LANE'])
+        for key in (*reuse.JOBS, 'python'):
+            seal = next(step for step in jobs[key]['steps'] if step.get('name') == 'Seal original PR verification')
+            self.assertIn("steps.verification.outputs.reused != 'true'", seal['if'])
+        for key in ('package', 'published-plan', 'published-native', 'published-helpers', 'release'):
             self.assertNotIn('verification.outputs', json.dumps(jobs[key]), key)
 
     def test_upgrade_always_runs_and_only_verified_independent_checks_can_move_off_the_main_path(self):

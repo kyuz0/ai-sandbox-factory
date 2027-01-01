@@ -139,6 +139,87 @@ class SourceUpdates(unittest.TestCase):
         new['package-lock.json']['packages']['node_modules/other']['version'] = '1.0.1'
         self.assertFalse(updates.only_pi_sdk_refresh(old, new, compare))
 
+    def test_only_verified_indirect_patch_updates_are_release_advisories(self):
+        self.available = self.runtime
+        self.selected = 'd' * 40
+        name = '@test/utility'
+
+        def package(version):
+            return {'version': version, 'resolved': f'https://registry.npmjs.org/{name}/-/utility-{version}.tgz',
+                    'integrity': 'sha512-' + ('a' if version == '1.1.1' else 'b') * 86 + '=='}
+
+        def archive(version):
+            return {'package.json': {'dependencies': {'@anthropic-ai/sandbox-runtime': self.runtime}},
+                    'scripts/container-sources.json': {
+                        'sandbox-runtime': {'url': 'https://codeload.github.com/anthropics/sandbox-runtime/tar.gz/' + 'b' * 40},
+                        'bubblewrap': {'url': 'https://codeload.github.com/containers/bubblewrap/tar.gz/' + 'c' * 40}},
+                    'package-lock.json': {'lockfileVersion': 3, 'packages': {
+                        'node_modules/@anthropic-ai/sandbox-runtime': {'version': self.runtime},
+                        'node_modules/' + name: package(version)}}}
+
+        previous, candidate = archive('1.1.1'), archive('1.1.2')
+        comparison = {'status': 'ahead', 'behind_by': 0, 'base_commit': {'sha': self.current},
+                      'merge_base_commit': {'sha': self.current},
+                      'files': [{'filename': 'package-lock.json', 'status': 'modified'}]}
+        before = self.pin.read_bytes()
+        for issue in ('none', 'missing prior check', 'missing new check', 'wrong hash', 'wrong URL', 'unrelated'):
+            def fetch(url, **kwargs):
+                if '/compare/' in url:
+                    return {**comparison, 'behind_by': int(issue == 'unrelated')}
+                if 'actions/workflows' in url:
+                    sha = self.current if self.current in url else self.selected
+                    missing = 'missing prior check' if sha == self.current else 'missing new check'
+                    return {'workflow_runs': [] if issue == missing else [
+                        {'head_sha': sha, 'status': 'completed', 'conclusion': 'success'}]}
+                if 'utility/' in url:
+                    record = package(url.rsplit('/', 1)[1])
+                    return {'dist': {'tarball': 'other' if issue == 'wrong URL' else record['resolved'],
+                                     'integrity': 'other' if issue == 'wrong hash' else record['integrity']}}
+                return self.fetch(url, **kwargs)
+
+            with self.subTest(issue=issue), patch.object(updates, 'request', side_effect=fetch), \
+                    patch.object(updates, 'archive_manifests', side_effect=[candidate, previous]):
+                result = updates.update(self.root, release_check=True, components=['security'])['security']
+                self.assertEqual(self.pin.read_bytes(), before)
+                self.assertEqual(updates.routine_update('security', result), issue == 'none')
+                if issue == 'none':
+                    self.assertEqual(result['available'], [name + ' 1.1.1 → 1.1.2'])
+                else:
+                    self.assertEqual(result['status'], 'failed')
+
+        for change in ('direct', 'different source', 'install script', 'minor', 'added', 'removed', 'downgrade',
+                       'same version', 'changed dependencies', 'mixed', 'renamed', 'missing comparison'):
+            old, new, diff = json.loads(json.dumps([previous, candidate, comparison]))
+            entries = new['package-lock.json']['packages']
+            target = entries['node_modules/' + name]
+            if change == 'direct':
+                for doc in (old, new):
+                    doc['package.json']['dependencies'][name] = '^1.1.0'
+            elif change == 'different source':
+                new['scripts/container-sources.json'].clear()
+            elif change == 'install script':
+                target['hasInstallScript'] = True
+            elif change == 'minor':
+                target.update(package('1.2.0'))
+            elif change == 'added':
+                entries['node_modules/extra'] = target
+            elif change == 'removed':
+                entries.clear()
+            elif change == 'downgrade':
+                target.update(package('1.1.0'))
+            elif change == 'same version':
+                target['version'] = '1.1.1'
+            elif change == 'changed dependencies':
+                target['dependencies'] = {'extra': '*'}
+            elif change == 'mixed':
+                diff['files'].append({'filename': 'src/tool.ts', 'status': 'modified'})
+            elif change == 'renamed':
+                diff['files'][0]['status'] = 'renamed'
+            else:
+                diff.clear()
+            with self.subTest(change=change), patch.object(updates, 'request', side_effect=fetch):
+                self.assertFalse(updates.transitive_patches(old, new, diff))
+
     def test_verified_source_updates_commit_archive_and_checksum_together(self):
         self.runtime = self.available
         self.selected = 'd' * 40

@@ -1,4 +1,4 @@
-"""Carry an original PR container-check verdict onto its identical merged tree."""
+"""Verify original PR results for unchanged test inputs."""
 import argparse
 from hashlib import sha256
 import io
@@ -169,6 +169,10 @@ def environment(environ, *, policy_root=Path('/proc/sys')):
     # Direct-reference URLs can contain credentials. Store their fingerprint,
     # rather than putting pip's literal output in a public artifact.
     packages = command([sys.executable, '-m', 'pip', 'freeze', '--all', '--exclude-editable'])
+    python = {'runner': image, 'python': command([sys.executable, '-VV']).strip(),
+              'python_packages': sha256('\n'.join(sorted(packages.splitlines())).encode()).hexdigest()}
+    if environ.get('GITHUB_JOB') == 'python':
+        return python
     browsers = sorted(path.name for path in browser_path.iterdir()
                       if path.is_dir() and not path.name.startswith('.')) if browser_path.is_dir() else []
     browser_job = environ.get('GITHUB_JOB') in ('fresh-sandbox', 'released-upgrade')
@@ -181,8 +185,7 @@ def environment(environ, *, policy_root=Path('/proc/sys')):
     info = json.loads(command(['podman', 'info', '--format=json']))
     if int(policies['user/max_user_namespaces'] or '0') <= 0:
         raise ValueError('Rootless verification requires a positive user namespace capacity')
-    return {'runner': image, 'python': command([sys.executable, '-VV']).strip(),
-            'python_packages': sha256('\n'.join(sorted(packages.splitlines())).encode()).hexdigest(),
+    return {**python,
             'runtime_packages': sorted(selected.splitlines()), 'container_runtime': runtime_identity(info),
             'pasta': command(['pasta', '--version']).strip() if shutil.which('pasta') else None,
             'browsers': browsers if browser_job else [],
@@ -217,7 +220,13 @@ def snapshot(root, job, environ):
         raise ValueError('The committed image index is empty or malformed; run the container checks')
     if environ.get('GITHUB_JOB') != job:
         raise ValueError(f'Job {environ.get("GITHUB_JOB")!r} cannot issue proof for {job!r}')
-    return {'format': 2, 'repository': environ.get('GITHUB_REPOSITORY'), 'job': job,
+    matrix = {}
+    if job == 'python':
+        lane = environ.get('PYTHON_LANE', '')
+        if not re.fullmatch(r'(minimum|latest)-[1-9][0-9]*', lane):
+            raise ValueError('Missing Python runtime or test group')
+        matrix['lane'] = lane
+    return {**matrix, 'format': 2, 'repository': environ.get('GITHUB_REPOSITORY'), 'job': job,
             'run_id': integer(int(environ['GITHUB_RUN_ID']), 'Run ID'),
             'run_attempt': integer(int(environ['GITHUB_RUN_ATTEMPT']), 'Run attempt'),
             'workflow_ref': environ.get('GITHUB_WORKFLOW_REF'),
@@ -291,7 +300,8 @@ def verify_receipt(receipt, current, source, pull, jobs, *, root, receipt_attemp
     for key, expected in (('format', 2), ('repository', REPOSITORY), ('job', current['job']),
                           ('run_id', run_id), ('run_attempt', receipt_attempt), ('reused', False), ('sealed', True),
                           ('mode', 'ordinary'), ('tree', current['tree']),
-                          ('image_index', current['image_index']), ('host_probe', True)):
+                          ('image_index', current['image_index']),
+                          ('lane', current['lane']) if current['job'] == 'python' else ('host_probe', True)):
         if type(receipt.get(key)) is not type(expected) or receipt.get(key) != expected:
             raise ValueError(f'Original verification {key} differs from the current checked inputs')
     previous, present = receipt.get('environment'), current['environment']
@@ -305,7 +315,12 @@ def verify_receipt(receipt, current, source, pull, jobs, *, root, receipt_attemp
     if receipt.get('workflow_ref') != expected_ref:
         raise ValueError('Original verification did not check the ordinary PR merge reference')
     head = pull['head']['sha']
-    preflight, job = original_execution(jobs, source, head, JOBS[current['job']], receipt_attempt)
+    if current['job'] == 'python':
+        runtime, group = current['lane'].split('-')
+        label = f'Python tests ({runtime}, group {group})'
+    else:
+        label = JOBS[current['job']]
+    preflight, job = original_execution(jobs, source, head, label, receipt_attempt)
     markers = [SOURCE_STEP.fullmatch(step.get('name', '')) for step in preflight.get('steps', [])
                if step.get('status') == 'completed' and step.get('conclusion') == 'success']
     commits = [match[1] for match in markers if match]
@@ -340,15 +355,81 @@ def same_source(source, workflow_id, head):
             and source.get('status') == 'completed' and source.get('conclusion') == 'success')
 
 
+# Only the manager dashboard and its dedicated tests. The released-upgrade
+# fixtures also run the terminal dashboard, so they need an unchanged TUI.
+DASHBOARD = {
+    'ai_sandbox_factory/web_ui/src/' + name for name in
+    ('ApplicationUpdate.tsx', 'App.tsx', 'FactoryUpdates.css', 'style.css')
+} | {
+    'ai_sandbox_factory/manager_assets/index.html', 'ai_sandbox_factory/manager_assets/.vite/manifest.json',
+    'docs/usage.md', 'docs/web-ui-design.md', 'docs/web-manager.md',
+    'tests/browser_manager_container_updates.py', 'tests/browser_manager_layout.py',
+    'tests/test_container_updates_ui.py',
+}
+
+
+def dashboard_only(root, base, commit, job):
+    if job not in JOBS:
+        return False
+    diff = command(['git', 'diff', '--raw', '--no-renames', '-z', base, commit, '--'], root=root)
+    fields = diff.split('\0')
+    if not diff or fields.pop() or len(fields) % 2:
+        return False
+    for meta, path in zip(fields[::2], fields[1::2]):
+        old, new, _, _, status = meta.split()
+        if (old, new, status) not in {(':100644', '100644', 'M'), (':100644', '000000', 'D'),
+                                     (':000000', '100644', 'A')}:
+            return False
+        if path in DASHBOARD or re.fullmatch(r'ai_sandbox_factory/manager_assets/assets/index-[\w-]+\.(js|css)', path):
+            continue
+        if path == 'ai_sandbox_factory/sandbox_tui.py' and job != 'released-upgrade':
+            continue
+        return False
+    return True
+
+
+def dashboard_base(root, commit, job):
+    """Use only the preceding merge, crossing at most one generated version bump."""
+    parents = command(['git', 'show', '-s', '--format=%P', commit], root=root).split()
+    if len(parents) != 2 or not dashboard_only(root, parents[0], commit, job):
+        return None
+    base = parents[0]
+    prior = command(['git', 'show', '-s', '--format=%P', base], root=root).split()
+    if len(prior) == 1 and command(['git', 'diff', '--name-only', prior[0], base], root=root) == 'pyproject.toml\n':
+        # The release workflow writes only the package version after CI.
+        patch = command(['git', 'diff', '-U0', prior[0], base, '--', 'pyproject.toml'], root=root).splitlines()
+        if len(patch) != 7 or not re.fullmatch(r'-version = "[0-9.]+"', patch[-2]):
+            return None
+        tag = command(['git', 'describe', '--tags', '--exact-match', '--match', 'v[0-9]*', base], root=root).strip()
+        if not re.fullmatch(r'v[0-9.]+', tag) or patch[-1] != f'+version = "{tag[1:]}"':
+            return None
+        base = prior[0]
+    return base
+
+
 def decide(current, environ, *, root=ROOT):
     """Return original run provenance, or an explanation requiring fresh tests."""
-    expected_ref = f'{REPOSITORY}/{WORKFLOW}@refs/heads/main'
-    if (environ.get('GITHUB_EVENT_NAME') != 'push' or environ.get('GITHUB_REF') != 'refs/heads/main'
-            or current['repository'] != REPOSITORY or current['workflow_ref'] != expected_ref
+    event, ref = environ.get('GITHUB_EVENT_NAME'), environ.get('GITHUB_REF', '')
+    pr = event == 'pull_request' and re.fullmatch(r'refs/pull/[0-9]+/merge', ref)
+    if (not (pr or (event == 'push' and ref == 'refs/heads/main'))
+            or current['repository'] != REPOSITORY or current['workflow_ref'] != f'{REPOSITORY}/{WORKFLOW}@{ref}'
             or current['mode'] != 'ordinary'):
-        return None, 'Only an ordinary main push may carry forward an original PR verification'
-    if current.get('host_probe') is not True:
+        return None, 'Only ordinary PRs and main pushes can reuse checks'
+    if current['job'] != 'python' and current.get('host_probe') is not True:
         return None, 'The current runner has not passed its rootless container and mount probe'
+    commit = current['commit']
+    head_sha = commit
+    if pr:
+        if environ.get('GITHUB_BASE_REF') != 'main':
+            return None, 'Only PRs targeting main can reuse checks'
+        head_sha = command(['git', 'rev-parse', commit + '^2'], root=root).strip()
+    base = dashboard_base(root, commit, current['job'])
+    if pr and not base:
+        return None, 'Run the original checks for this PR'
+    if base:
+        # Keep the actual checkout in the diagnostic record. Validate the
+        # original receipt against the entire base tree, never a partial hash.
+        current = {**current, 'commit': base, 'tree': command(['git', 'rev-parse', base + '^{tree}'], root=root).strip()}
     prefix = f'repos/{REPOSITORY}'
     pulls = [pull for pull in pages(f'{prefix}/commits/{current["commit"]}/pulls?per_page=100')
              if pull.get('merged_at') and pull.get('merge_commit_sha') == current['commit']
@@ -363,9 +444,10 @@ def decide(current, environ, *, root=ROOT):
     consumer = api(f'{prefix}/actions/runs/{current["run_id"]}')
     if (consumer.get('path') != WORKFLOW or consumer.get('workflow_id') != workflow_id
             or consumer.get('id') != current['run_id'] or consumer.get('run_attempt') != current['run_attempt']
-            or consumer.get('event') != 'push' or consumer.get('head_sha') != current['commit']
+            or consumer.get('event') != event or consumer.get('head_sha') != head_sha
+            or (pr and (consumer.get('head_repository') or {}).get('full_name') != REPOSITORY)
             or (consumer.get('repository') or {}).get('full_name') != REPOSITORY):
-        return None, 'Only the direct checks workflow on the current main source may reuse verification'
+        return None, 'Only the direct checks workflow on the current source may reuse verification'
     head = pull['head']['sha']
     source_runs = f'{prefix}/actions/workflows/{workflow_id}/runs?event=pull_request&head_sha={head}&per_page=100'
     candidates = pages(source_runs, 'workflow_runs')
@@ -385,7 +467,8 @@ def decide(current, environ, *, root=ROOT):
             # Select the newest receipt name before checking validity. Never
             # fall back past a broken, expired or ambiguous newer receipt.
             names = {artifact.get('name') for artifact in artifacts}
-            prefix_name = f'verification-{current["job"]}-'
+            lane = current.get('lane')
+            prefix_name = f'verification-{current["job"]}-' + (f'{lane}-' if lane else '')
             receipt_attempt = next((n for n in range(attempt, 0, -1) if f'{prefix_name}{n}' in names), attempt)
             name = f'{prefix_name}{receipt_attempt}'
             matches = [artifact for artifact in artifacts if artifact.get('name') == name]
@@ -464,25 +547,28 @@ def seal(path, current, environ):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--job', choices=JOBS, required=True)
+    parser.add_argument('--job', choices=[*JOBS, 'python'], required=True)
     parser.add_argument('--receipt', type=Path, required=True)
     parser.add_argument('--seal', action='store_true', help='Confirm original inputs again after successful functional steps')
     args = parser.parse_args(argv)
     environ = dict(os.environ)
+    label = JOBS.get(args.job, 'Python ' + environ.get('PYTHON_LANE', ''))
     if args.seal:
         try:
-            host_probe(ROOT)
+            if args.job != 'python':
+                host_probe(ROOT)
             current = snapshot(ROOT, args.job, environ)
-            current['host_probe'] = True
+            if args.job != 'python':
+                current['host_probe'] = True
             seal(args.receipt, current, environ)
-            message = f'{JOBS[args.job]}: original verification receipt sealed after successful functional checks'
+            message = f'{label}: original verification receipt sealed after successful functional checks'
         except HostProbeCleanupError as error:
             args.receipt.unlink(missing_ok=True)
             emit(str(error), environ)
             return 1
         except Exception as error:
             args.receipt.unlink(missing_ok=True)
-            message = f'{JOBS[args.job]}: no reusable receipt was sealed: {error}'
+            message = f'{label}: no reusable receipt was sealed: {error}'
         emit(message, environ)
         return 0
     reused, reason, current = None, '', None
@@ -492,14 +578,14 @@ def main(argv=None):
         inputs_path.unlink(missing_ok=True)
         current = snapshot(ROOT, args.job, environ)
         write_receipt(args.receipt.with_name('inputs.json'), current)
-        if current['mode'] == 'ordinary' and environ.get('GITHUB_EVENT_NAME') in ('pull_request', 'push'):
+        if args.job != 'python' and current['mode'] == 'ordinary' and environ.get('GITHUB_EVENT_NAME') in ('pull_request', 'push'):
             host_probe(ROOT)
             current = snapshot(ROOT, args.job, environ)
             current['host_probe'] = True
             write_receipt(args.receipt.with_name('inputs.json'), current)
         reused, reason = decide(current, environ, root=ROOT)
         write_receipt(inputs_path, {**current, 'reused': bool(reused), 'reason': redacted(reason, environ)})
-        if environ.get('GITHUB_EVENT_NAME') == 'pull_request' and current['mode'] == 'ordinary':
+        if not reused and environ.get('GITHUB_EVENT_NAME') == 'pull_request' and current['mode'] == 'ordinary':
             write_receipt(args.receipt, current)
     except HostProbeCleanupError as error:
         retain_failure(inputs_path, current, str(error), environ)
@@ -516,9 +602,9 @@ def main(argv=None):
             output.write('reused=' + decision + '\n')
     if reused:
         url = f'https://github.com/{REPOSITORY}/actions/runs/{reused["run_id"]}/job/{reused["job_id"]}'
-        message = f'{JOBS[args.job]}: reused original PR #{reused["pr"]} verification, attempt {reused["attempt"]}: {url}'
+        message = f'{label}: reused original PR #{reused["pr"]} verification, attempt {reused["attempt"]}: {url}'
     else:
-        message = f'{JOBS[args.job]}: running fresh checks. {reason}'
+        message = f'{label}: running fresh checks. {reason}'
     emit(message, environ)
     return 0
 
