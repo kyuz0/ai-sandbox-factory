@@ -70,7 +70,7 @@ def check(output):
                 side_effect=lambda: {'skills': skill_rows.copy(), 'discoveries': [], 'drafts': [], 'discovery_errors': []}))
             fixture.update_check.return_value = '2099.12.31.102532'
             cleanup.enter_context(patch('ai_sandbox_factory.updates.installed_version', autospec=True, return_value='2099.12.30.225858'))
-            cleanup.enter_context(patch('ai_sandbox_factory.updates.pipx_install', autospec=True, return_value=True))
+            pipx = cleanup.enter_context(patch('ai_sandbox_factory.updates.pipx_install', autospec=True, return_value=True))
             cleanup.enter_context(patch.object(fixture.app.service, 'inventory', autospec=True, return_value=[{
                 'name': name, 'workspace': str(fixture.root / ('project-' + name)), 'profile': 'base',
                 'factory_updates': {'status': 'current'},
@@ -194,29 +194,54 @@ def check(output):
                         page.set_viewport_size({'width': 1536, 'height': 1024})
                         update = page.get_by_role('status', name='Factory update', exact=True)
                         expect(update).to_contain_text('Factory 2099.12.31.102532 is available')
-                        expect(update.locator('code')).to_have_text(['pipx upgrade ai-sandbox-factory',
+                        expect(page.locator('.application-update code')).to_have_text(['pipx upgrade ai-sandbox-factory',
                                                                     'ai-sandbox-factory web'])
                         banner = page.locator('.application-update')
-                        summary = banner.locator('summary')
-                        for width in (1440, 834, 390):
+                        expect(banner.get_by_role('link')).to_have_count(1)
+                        release = banner.get_by_role('link', name='Release notes')
+                        expect(release).to_have_attribute('href',
+                            'https://github.com/kyuz0/ai-sandbox-factory/releases/tag/v2099.12.31.102532')
+                        expect(release).to_have_attribute('rel', 'noreferrer')
+                        expect(banner).not_to_contain_text('Container updates')
+                        expect(banner.locator('summary')).to_have_count(0)
+                        page.context.grant_permissions(['clipboard-read', 'clipboard-write'], origin=http.origin)
+                        for width in (1440, 834, 390, 320):
                             page.set_viewport_size(dict(width=width, height=800))
-                            expect(banner.get_by_role('link')).to_have_count(0)
-                            expect(summary).to_have_text('Release notes')
+                            expect(release).to_be_visible()
                             assert_page_width(page)
-                            page.screenshot(path=str(output / f'notice-{width}.png'))
-                            summary.press('Enter')
-                            expect(banner.get_by_role('link')).to_have_count(5)
-                            assert_page_width(page)
-                            summary.press('Space')
-                            expect(summary).to_be_focused()
+                            assert banner.evaluate("""box => [...box.querySelectorAll('.update-command')].every(row => {
+                                const code = row.querySelector('code'), copy = row.querySelector('button');
+                                const r = row.getBoundingClientRect(), b = box.getBoundingClientRect();
+                                const c = code.getBoundingClientRect(), k = copy.getBoundingClientRect();
+                                return getComputedStyle(row).backgroundColor !== getComputedStyle(box).backgroundColor
+                                    && getComputedStyle(row).backgroundColor !== 'rgba(0, 0, 0, 0)'
+                                    && parseInt(getComputedStyle(code).fontWeight) >= 600
+                                    && r.left >= b.left && r.right <= b.right && c.right <= k.left + 1
+                                    && k.width >= 32 && k.height >= 32 && k.right <= r.right
+                                    && document.elementFromPoint(k.x+k.width/2, k.y+k.height/2).closest('button') === copy;
+                            })""")
+                            banner.screenshot(path=str(output / f'notice-{width}.png'))
+                        for command in ('pipx upgrade ai-sandbox-factory', 'ai-sandbox-factory web'):
+                            button = banner.get_by_role('button', name='Copy ' + command, exact=True)
+                            button.press('Enter')
+                            expect(button.locator('..').locator('..')).to_contain_text('Copied')
+                            assert page.evaluate('navigator.clipboard.readText()') == command
+                            expect(button).to_be_focused()
+                        page.evaluate("() => { navigator.clipboard.writeText = async () => { throw Error('denied'); }; }")
+                        button.press('Space')
+                        expect(banner).to_contain_text('copy it manually')
+                        page.evaluate("delete navigator.clipboard.writeText")
+                        button.press('Enter')
+                        expect(banner).not_to_contain_text('copy it manually')
+                        expect(banner).not_to_contain_text('Copied', timeout=5000)
                         page.set_viewport_size(dict(width=1536, height=1024))
                         banner.get_by_role('button', name='Dismiss Factory update').press('Enter')
                         expect(banner).to_have_count(0)
-                        footer = page.locator('.factory-releases')
-                        footer.locator('summary').press('Enter')
-                        expect(footer.get_by_role('link')).to_have_count(5)
-                        expect(footer.locator('code').first).to_have_text('pipx upgrade ai-sandbox-factory')
-                        footer.locator('summary').press('Enter')
+                        release_footer = page.locator('.factory-releases')
+                        release_footer.locator('summary').press('Enter')
+                        expect(release_footer.get_by_role('link')).to_have_count(5)
+                        expect(release_footer.locator('code').first).to_have_text('pipx upgrade ai-sandbox-factory')
+                        release_footer.locator('summary').press('Enter')
                         page.evaluate('window.scrollTo(0,0)')
                         with page.expect_response('**/api/inventory*'):
                             page.get_by_role('button', name='Refresh', exact=True).click()
@@ -719,8 +744,40 @@ def check(output):
                         assert_modal_actions(page, handoff, handoff.get_by_role('button', name='Close', exact=True), output=output / 'terminal-command', require_scroll=True)
                         page.keyboard.press('Escape')
                         expect(shell).to_be_focused()
+                        page.reload()
+                        expect(banner).to_be_visible()
+                        page.route('**/api/inventory', lambda route: route.abort('internetdisconnected'), times=1)
+                        page.get_by_role('button', name='Refresh', exact=True).click()
+                        disconnected = page.get_by_role('alert').filter(has_text='Can’t reach the web manager')
+                        expect(disconnected).to_be_visible()
+                        expect(banner).to_have_count(0)
+                        release_footer.locator('summary').press('Enter')
+                        expect(release_footer.locator('code')).to_have_count(0)
+                        disconnected.get_by_role('button', name='Copy ai-sandbox-factory web').press('Enter')
+                        expect(disconnected).to_contain_text('Copied')
+                        assert page.evaluate('navigator.clipboard.readText()') == 'ai-sandbox-factory web'
+                        disconnected.get_by_role('button', name='Retry').press('Enter')
+                        expect(disconnected).to_have_count(0)
+                        expect(banner).to_be_visible()
+                        pipx.return_value = False
+                        http.update_checked -= 901
+                        page.reload()
+                        expect(banner.get_by_role('link', name='upgrade guide')).to_be_visible()
+                        expect(banner.get_by_role('link', name='Release notes')).to_be_visible()
+                        expect(banner.locator('code')).to_have_text(['ai-sandbox-factory web'])
+                        expect(banner).not_to_contain_text('pipx')
+                        fixture.update_check.return_value = None
+                        http.update_checked -= 901
+                        page.reload()
+                        expect(release_footer.locator('summary')).to_be_visible()
+                        expect(banner).to_have_count(0)
+                        release_footer.locator('summary').press('Enter')
+                        expect(release_footer.locator('code')).to_have_count(0)
+                        expect(release_footer.get_by_role('link', name='Installed release')).to_have_attribute(
+                            'href', 'https://github.com/kyuz0/ai-sandbox-factory/releases/tag/v2099.12.30.225858')
                         assert not errors, errors
                         expected_validation_console = Counter({
+                            ('/api/inventory', 'Failed to load resource: net::ERR_INTERNET_DISCONNECTED'): 1,
                             ('/api/creation/review', 'Failed to load resource: the server responded with a status of 409 (Conflict)'): 6,
                             ('/api/sandboxes/example/preview', 'Failed to load resource: the server responded with a status of 409 (Conflict)'): 6,
                         })

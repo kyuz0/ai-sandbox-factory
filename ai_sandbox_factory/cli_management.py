@@ -316,15 +316,14 @@ def self_update(args):
         if args.notes:
             for label, url in updates.release_links(installed, available).items():
                 print(f'{label}  {url}')
-            print('Check for sandbox updates with ai-sandbox-factory list --updates.')
             return
         if available:
             print(f'Factory {available} is available.')
             if updates.pipx_install():
-                print('To update, run ' + ' '.join(updates.UPGRADE_COMMAND))
+                print('Run in a terminal:\n  ' + ' '.join(updates.UPGRADE_COMMAND))
             else:
                 print('Update Factory using the same method you used to install it.')
-            print('If the web manager is running, run ai-sandbox-factory web and confirm the restart.')
+            print('To reopen the web manager, run:\n  ai-sandbox-factory web')
         else:
             print(f'Installed Factory {installed}')
         print('For release notes, run ai-sandbox-factory self-update --notes.')
@@ -334,7 +333,7 @@ def self_update(args):
         if not args.yes:
             if not sys.stdin.isatty():
                 raise ValueError('Factory upgrade needs confirmation. Run self-update --check, then self-update --yes to install it.')
-            print(updates.GUIDANCE, file=sys.stderr)
+            print('Open web manager tabs will disconnect.', file=sys.stderr)
             print('For release notes, run ai-sandbox-factory self-update --notes.', file=sys.stderr)
             print('Upgrade this Factory installation? [y/N] ', file=sys.stderr, end='', flush=True)
             if sys.stdin.readline().strip().lower() not in ('y', 'yes'):
@@ -342,8 +341,7 @@ def self_update(args):
                 return
         updates.upgrade(lambda line: print(line, file=sys.stderr))
         emit(args, 'Factory updated.\n'
-             'If the web manager is running, run ai-sandbox-factory web and confirm the restart.\n'
-             'Check for sandbox updates with ai-sandbox-factory list --updates.')
+             'To reopen the web manager, run:\n  ai-sandbox-factory web')
 
 
 def register(sub):

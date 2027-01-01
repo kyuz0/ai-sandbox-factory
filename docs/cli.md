@@ -520,7 +520,8 @@ the current defaults before saving.
 `self-update --check` shows the available version and how to install it.
 Use `self-update --notes` for the release notes and upgrade guide.
 `self-update` upgrades a pipx installation and asks for confirmation. In a
-script, add `--yes`. Running sandboxes keep running.
+script, add `--yes`. Installing a new version closes the web manager.
+Run `ai-sandbox-factory web` to reopen it.
 
 ## Scripts and cancellation
 
