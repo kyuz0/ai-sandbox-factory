@@ -19,6 +19,7 @@ import { ActionMenu } from "./ActionMenu";
 import { ActivityView } from "./ActivityView";
 import {
 	ApplicationUpdate,
+	Command,
 	ReleaseNotes,
 	useApplicationUpdate,
 } from "./ApplicationUpdate";
@@ -273,6 +274,7 @@ export function App() {
 		}
 	}
 
+	const disconnected = "Can’t reach the web manager.";
 	const refresh = useCallback(async (manual = false, polling = false) => {
 		if (manual)
 			setDismissedNotices((current) => ({ ...current, inventory: "" }));
@@ -281,7 +283,10 @@ export function App() {
 		try {
 			const value = await api<Inventory>(
 				polling ? "/api/inventory?poll=1" : "/api/inventory",
-			);
+			).catch((reason) => {
+				if (reason instanceof TypeError) throw new Error(disconnected);
+				throw reason;
+			});
 			if (identity === request.current) {
 				if (
 					reviewButton.current === document.activeElement &&
@@ -346,6 +351,7 @@ export function App() {
 	const dashboard = view.kind === "page" && view.page === "sandboxes";
 	const showUpdate =
 		dashboard &&
+		error !== disconnected &&
 		update?.available &&
 		dismissedNotices.factory !== update.available;
 	useEffect(() => {
@@ -631,7 +637,14 @@ export function App() {
 					<div className="error dismissible-notice" role="alert">
 						{noticeClose("inventory", error, "Dismiss inventory error")}
 						<Info size={22} />
-						<span>{error}</span>
+						{error === disconnected ? (
+							<div>
+								{error} Reopen it in a terminal.
+								<Command command="ai-sandbox-factory web" />
+							</div>
+						) : (
+							<span>{error}</span>
+						)}
 						<button type="button" onClick={() => void refresh(true)}>
 							Retry
 						</button>
@@ -1579,7 +1592,12 @@ export function App() {
 						) : null}
 					</>
 				)}
-				{dashboard && !showUpdate ? <ReleaseNotes update={update} /> : null}
+				{dashboard ? (
+					<ReleaseNotes
+						update={update}
+						showSteps={!showUpdate && error !== disconnected}
+					/>
+				) : null}
 			</main>
 			{sandboxOpen.handoff ? (
 				<TerminalDialog

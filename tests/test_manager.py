@@ -363,7 +363,8 @@ class ManagerHTTP(ManagerFixture, unittest.IsolatedAsyncioTestCase):
             for response in responses:
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertEqual(response.json(), {'installed':'2026.12.25.1', 'available':'2026.12.29.2',
-                    'links': updates.release_links('2026.12.25.1', '2026.12.29.2'), 'guidance': updates.GUIDANCE,
+                    'links': updates.release_links('2026.12.25.1', '2026.12.29.2'),
+                    'notes_url': updates.REPOSITORY + '/releases/tag/v2026.12.29.2',
                     'command':['pipx','upgrade','ai-sandbox-factory'], 'pipx':True})
             self.update_check.assert_called_once_with('2026.12.25.1')
             self.http.update_checked -= 901

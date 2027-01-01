@@ -5,6 +5,7 @@ from pathlib import Path
 import shlex
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -17,6 +18,52 @@ class Terminal(io.StringIO):
 
 
 class WebLaunch(unittest.TestCase):
+    def test_installed_manager_stops_on_upgrade_and_reopens_without_a_prompt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            root = site / 'state'
+            root.mkdir()
+            package = site / 'ai_sandbox_factory'
+            package.symlink_to(Path(manager.__file__).parent, target_is_directory=True)
+
+            def install(number):
+                for previous in site.glob('*.dist-info'):
+                    previous.rename(previous.with_suffix('.old'))
+                metadata = site / f'ai_sandbox_factory-2026.1.1.{number}.dist-info'
+                metadata.mkdir()
+                (metadata / 'WHEEL').write_text('Wheel-Version: 1.0\n')
+                version = metadata / 'METADATA'
+                version.write_text(f'Name: ai-sandbox-factory\nVersion: 2026.1.1.{number}\n')
+                return version
+
+            # Run the real child against private package metadata. No browser
+            # or CLI check should be needed to end the old process.
+            with patch.object(host_platform, '__file__', str(site / 'bootstrap' / 'host_platform.py')):
+                version = install(1)
+                first = manager.start(root)
+                endpoint = host_platform.control_path(root / '.manager')
+                try:
+                    contents = version.read_text()
+                    version.unlink()
+                    time.sleep(1.3)
+                    version.write_text(contents)
+                    self.assertEqual(manager.start(root).split('#')[0], first.split('#')[0])
+                    install(2)
+                    deadline = time.monotonic() + 15
+                    while endpoint.exists() and time.monotonic() < deadline:
+                        time.sleep(.05)
+                    self.assertFalse(endpoint.exists(), 'Old manager kept serving after upgrade')
+                    reopened = manager.start(root)
+                    self.assertNotEqual(first, reopened)
+                    before = endpoint.stat()
+                    install(3)
+                    # Immediate reopen can race the periodic check.
+                    manager.open_for_cli(root, 0, no_browser=True)
+                    self.assertNotEqual(endpoint.stat().st_ctime_ns, before.st_ctime_ns)
+                finally:
+                    if endpoint.exists():
+                        manager.stop(root)
+
     def running_manager(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

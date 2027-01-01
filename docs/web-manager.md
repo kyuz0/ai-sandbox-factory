@@ -70,16 +70,23 @@ ai-sandbox-factory web status
 ai-sandbox-factory web stop
 ```
 
-After a Factory update, run `ai-sandbox-factory --web-ui`. If another version is
-still running, type **y** to restart the web manager or press Enter to leave it
-running. A restart disconnects existing manager tabs. Sandboxes keep running
-and saved drafts are preserved. In a script, use the command printed by Factory
-to stop and reopen the manager.
+Choose **Release notes** beside the new version to see what changed.
+For a pipx installation, run these commands in order.
 
-When a newer Factory release is available, a notice shows the installed and
-available versions and `pipx upgrade ai-sandbox-factory`. Run the update in your
-terminal, then run `ai-sandbox-factory --web-ui` again. Installations managed another
-way should use their original installation method.
+1. Update Factory. The web manager closes and your sandboxes keep running.
+
+   ```sh
+   pipx upgrade ai-sandbox-factory
+   ```
+
+2. Reopen the manager with your usual options.
+
+   ```sh
+   ai-sandbox-factory web
+   ```
+
+If an older manager asks to restart, type **y**. For other installation
+methods, see the [upgrade guide](usage.md#update-factory-and-sandboxes).
 
 Library uses tabs for Profiles, Provider plugins, Skills, AWS access, System
 prompt add-ons and Updates. Package and skill lists support search by name, description or

@@ -66,11 +66,19 @@ A failed item blocks publication.
   where applicable. Verify that updates do not reopen dismissed content or
   lose work. Record what was visible before opening details.
 
-**Example — an update is available.** A banner fails if five links, two
-version numbers and a paragraph about containers come before the install
-command. Show the available version and the command together. Put release
-history, comparisons and background under **Release notes**. A user who
-cannot use that command should see instructions for their installation.
+- [ ] **Make commands stand out.** Give each command its own line. On the
+  web, use a contrasting code surface with a copy button. Check the actual
+  contrast, keyboard focus, copied text and manual fallback on a phone and
+  desktop. Keep explanations and shell prompts out of the copied text.
+- [ ] **Check the destination.** Follow the link or open the disclosure.
+  Its first content must answer the question on the label. Remove generic
+  caveats and unrelated actions from both the notice and its details.
+
+**Example — an update is available.** Show the new version, the install
+command and how to reopen the manager. **Release notes** goes straight to
+that version’s changes. A reminder about sandbox containers and five links
+fail this check even behind a disclosure. Keep comparisons and older releases
+under **Updates and releases** below the sandbox list.
 
 **Example — two stopped sandboxes.** Show each sandbox once, already
 selected for the recommended update. Keep separate workspace updates in

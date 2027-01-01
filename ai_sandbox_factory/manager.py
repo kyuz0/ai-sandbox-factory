@@ -13,7 +13,7 @@ import sys
 import stat
 import time
 
-from . import host_platform
+from . import host_platform, updates
 from .cli import COMMAND
 from .manager_store import Store
 
@@ -42,6 +42,8 @@ def control(root, action, *, expected_endpoint=None):
             frame.extend(chunk)
             if len(frame) > 16384:
                 raise ValueError('The local manager control reply exceeded 16 KiB. Check its server.log.')
+        if not frame:
+            raise ConnectionResetError('The web manager closed its control connection.')
         value = json.loads(frame)
         if value.get('error'):
             raise ValueError(value['error'])
@@ -53,19 +55,24 @@ def start(root, port=0):
     store = Store(root)
     lock_fd = os.open(store.path / 'server.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     with os.fdopen(lock_fd, 'a+') as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            deadline = time.monotonic() + 20
-            while True:
+        deadline = time.monotonic() + 20
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
                 try:
                     endpoint = host_platform.control_path(store.path).stat()
                     info = control(root, 'status')
-                    break
-                except (FileNotFoundError, ConnectionRefusedError):
+                except (FileNotFoundError, ConnectionRefusedError, ConnectionResetError, BrokenPipeError):
+                    info = None
+                if info is None or info.get('stopping'):
                     if time.monotonic() >= deadline:
+                        if info:
+                            raise ValueError('The old web manager is still shutting down. Try opening it again in a moment.')
                         raise ValueError('The web manager owns this root but its control socket is not ready. Check its server.log; no second controller was started.') from None
                     time.sleep(.05)
+                    continue
             if info.get('root') != store.identity:
                 raise ValueError('The running web manager belongs to a different state directory. Check --state-dir before trying again.')
             if not info.get('build') or not isinstance(info.get('port'), int):
@@ -150,6 +157,7 @@ def stop(root, *, expected_endpoint=None):
 async def serve(root, port, ready_fd, lock_fd):
     import uvicorn
     from .manager_http import HTTP
+    running_version = updates.package_version()
     store = Store(root)
     lock_path = store.path / 'server.lock'
     if lock_fd is None:
@@ -183,13 +191,25 @@ async def serve(root, port, ready_fd, lock_fd):
     path = host_platform.control_path(http.application.store.root / '.manager')
     path.unlink(missing_ok=True)
 
+    async def stop_after_upgrade():
+        # External pipx upgrades don't call Factory. Use the same graceful
+        # shutdown as web stop, even if nobody has a browser tab open.
+        if running_version and not server.should_exit:
+            installed = await asyncio.to_thread(updates.package_version)
+            if installed and installed != running_version:
+                http.stop_reads()
+                server.should_exit = True
+
     async def handle(reader, writer):
         try:
             action = (await asyncio.wait_for(reader.readline(), 5)).decode().strip()
             if action == 'pair':
                 value = {'url': http.pair()}
             elif action == 'status':
+                await stop_after_upgrade()
                 value = {'root': http.application.store.identity, 'build': http.build, 'port': selected}
+                if server.should_exit:
+                    value['stopping'] = True
             elif action == 'stop':
                 http.stop_reads()
                 server.should_exit = True
@@ -216,6 +236,9 @@ async def serve(root, port, ready_fd, lock_fd):
                 os.write(ready_fd, (http.pair() + '\n').encode())
                 os.close(ready_fd)
                 ready_fd = None
+            while running_version and not server.should_exit and not task.done():
+                await asyncio.wait({task}, timeout=1)
+                await stop_after_upgrade()
             await task
     finally:
         listener.close()

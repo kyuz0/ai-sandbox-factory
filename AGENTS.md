@@ -12,6 +12,13 @@ Verify the rendered experience before handoff or publication. If the user
 must scan past secondary information to find the point or the next action,
 simplify and retest. Passing functional tests cannot waive this requirement.
 
+Apply the same test to expanded help and generated releases. **Release notes**
+must open the changes for that version directly. Keep generic upgrade advice
+in the guide. Give runnable commands their own high-contrast, selectable
+code block with a copy control on the web. Verify the destination and copy
+the exact command from a narrow screen. A monospace word buried in a
+sentence or a disclosure full of unrelated links fails this check.
+
 ## Preparing a PR or release
 
 Use plain language. Lead with the change users will notice. Give any steps

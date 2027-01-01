@@ -505,7 +505,7 @@ prompt for a pending model choice before starting the client. In the picker,
 
 ### Before upgrading Factory
 
-- On the web, open **Release notes** and choose **What’s new**.
+- On the web, choose **Release notes** beside the new version.
 - On the terminal dashboard, choose **Notes**.
 - On the command line, run `ai-sandbox-factory self-update --notes`.
 
@@ -515,15 +515,26 @@ between published versions. If a release page is still being published,
 use this guide and check the [release history](https://github.com/kyuz0/ai-sandbox-factory/releases)
 again later.
 
-### After upgrading Factory
+### Upgrade Factory
 
-- If the web manager is running, run `ai-sandbox-factory web` again with your
-  usual options and confirm the restart. Open manager tabs disconnect.
+- For a pipx installation, run `pipx upgrade ai-sandbox-factory`.
+- For a Git checkout, run `git pull --ff-only` and reinstall the package.
+- For a pip installation, use the same Python environment and installation
+  command with `--upgrade`.
+
+### Reopen Factory
+
+Installing a new package version closes the web manager. Sandboxes keep running.
+
+- Run `ai-sandbox-factory web` again with your usual options. If you’re
+  upgrading from an older release or running from source, confirm the
+  restart when prompted.
 - If you use the terminal dashboard, reopen it after upgrading.
 
-You can reopen **Release notes** below the sandbox list
-or press **F1** on the terminal dashboard. Updating Factory leaves running
-sandboxes and their installed containers in place.
+Find **Updates and releases** below the sandbox list or press **F1** on the
+terminal dashboard.
+
+### Update sandbox containers
 
 The web and terminal dashboards show **Review across all sandboxes** only
 when Factory finds container updates or can’t check a sandbox.
@@ -566,7 +577,6 @@ Custom thinking settings take precedence.
 `ai-sandbox-factory --version` shows the installed Factory version. With pipx,
 use **Upgrade now** or `pipx upgrade ai-sandbox-factory`. If you hide the Factory
 upgrade job, reopen it from **Jobs…** and choose **Restart Factory** when it finishes.
-For a source checkout, pull the changes and reinstall the package.
 
 Update a Pi sandbox with **Actions… → Update sources and recreate…**. For Codex,
 Claude, and Antigravity, choose **Rebuild sandbox…**. Use **Cancel update** while

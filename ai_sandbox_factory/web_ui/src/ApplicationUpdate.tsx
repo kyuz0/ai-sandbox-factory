@@ -1,4 +1,4 @@
-import { ChevronDown, ExternalLink } from "lucide-react";
+import { Check, ChevronDown, Copy, ExternalLink } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { api } from "./api";
 
@@ -8,7 +8,7 @@ interface Update {
 	command: string[];
 	pipx: boolean;
 	links: Record<string, string>;
-	guidance: string;
+	notes_url: string | null;
 }
 
 export function useApplicationUpdate(connected: boolean) {
@@ -40,36 +40,82 @@ export function useApplicationUpdate(connected: boolean) {
 	return connected ? update : null;
 }
 
+export function Command({ command }: { command: string }) {
+	const [result, setResult] = useState("");
+	useEffect(() => {
+		if (result !== "Copied") return;
+		const timer = setTimeout(() => setResult(""), 2000);
+		return () => clearTimeout(timer);
+	}, [result]);
+
+	async function copy() {
+		try {
+			await navigator.clipboard.writeText(command);
+			setResult("Copied");
+		} catch {
+			setResult("Select the command and copy it manually.");
+		}
+	}
+
+	return (
+		<>
+			<div className="update-command">
+				<code>{command}</code>
+				<button
+					type="button"
+					onClick={copy}
+					aria-label={`Copy ${command}`}
+					title="Copy command"
+				>
+					{result === "Copied" ? <Check size={17} /> : <Copy size={17} />}
+				</button>
+			</div>
+			<span
+				aria-live="polite"
+				className={result === "Copied" ? "sr-only" : undefined}
+			>
+				{result}
+			</span>
+		</>
+	);
+}
+
+function ReleaseLink({ label, url }: { label: string; url: string }) {
+	return (
+		<a
+			href={url}
+			target="_blank"
+			rel="noreferrer"
+			aria-label={`${label} (opens in a new tab)`}
+		>
+			{label} <ExternalLink size={14} aria-hidden="true" />
+		</a>
+	);
+}
+
 function Instructions({ update }: { update: Update }) {
 	return (
 		<ol className="update-steps">
 			<li>
 				{update.pipx ? (
 					<>
-						In a terminal, run <code>{update.command.join(" ")}</code>
+						Run in a terminal. The manager will close.
+						<Command command={update.command.join(" ")} />
 					</>
 				) : (
 					<>
-						Update Factory{" "}
-						{update.links?.["Upgrade guide"] ? (
-							<a
-								href={update.links["Upgrade guide"]}
-								aria-label="using the upgrade guide (opens in a new tab)"
-								target="_blank"
-								rel="noreferrer"
-							>
-								using the upgrade guide
-							</a>
-						) : (
-							"the same way you installed it"
-						)}
+						Follow the{" "}
+						<ReleaseLink
+							label="upgrade guide"
+							url={update.links["Upgrade guide"]}
+						/>
 						.
 					</>
 				)}
 			</li>
 			<li>
-				Run <code>ai-sandbox-factory web</code> with your usual options and
-				confirm the restart.
+				Reopen with your usual options.
+				<Command command="ai-sandbox-factory web" />
 			</li>
 		</ol>
 	);
@@ -84,45 +130,42 @@ export function ApplicationUpdate({
 }) {
 	return (
 		<div className="application-update">
-			<div role="status" aria-label="Factory update">
-				<strong>Factory {update.available} is available</strong>
+			<div>
+				<div
+					className="update-heading"
+					role="status"
+					aria-label="Factory update"
+				>
+					<strong>Factory {update.available} is available</strong>
+					{update.notes_url ? (
+						<ReleaseLink label="Release notes" url={update.notes_url} />
+					) : null}
+				</div>
 				<Instructions update={update} />
 			</div>
 			{close}
-			<ReleaseNotes update={update} inNotice />
 		</div>
 	);
 }
 
 export function ReleaseNotes({
 	update,
-	inNotice = false,
+	showSteps,
 }: {
 	update: Update | null;
-	inNotice?: boolean;
+	showSteps: boolean;
 }) {
 	if (!update?.links) return null;
 	return (
 		<details className="factory-releases explanation">
 			<summary>
 				<ChevronDown size={16} aria-hidden="true" />
-				{inNotice
-					? "Release notes"
-					: "Factory " + update.installed + " · Release notes"}
+				Factory {update.installed} · Updates and releases
 			</summary>
-			{!inNotice && update.available ? <Instructions update={update} /> : null}
-			<p>{update.guidance}</p>
+			{showSteps && update.available ? <Instructions update={update} /> : null}
 			<div className="release-links">
-				{Object.entries(update.links ?? {}).map(([label, url]) => (
-					<a
-						key={url}
-						href={url}
-						target="_blank"
-						rel="noreferrer"
-						aria-label={`${label} (opens in a new tab)`}
-					>
-						{label} <ExternalLink size={14} aria-hidden="true" />
-					</a>
+				{Object.entries(update.links).map(([label, url]) => (
+					<ReleaseLink key={url} label={label} url={url} />
 				))}
 			</div>
 		</details>

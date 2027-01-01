@@ -5511,7 +5511,7 @@ class Cockpit(App):
     def action_release_notes(self):
         if self.dashboard_live() and self.screen is self.screen_stack[0]:
             self.push_screen(FactoryUpdateDetails('Factory release notes',
-                f'Installed Factory {self.version}\n\n{updates.GUIDANCE}\n\nOpen on GitHub',
+                'Open on GitHub',
                 links=updates.release_links(self.version, self.available_version)))
 
     def confirm_update(self):
@@ -5523,14 +5523,13 @@ class Cockpit(App):
             return
         self.push_screen(Confirm(
             f'Upgrade AI Sandbox Factory to {self.available_version}?\n'
-            'Runs pipx upgrade ai-sandbox-factory, then restarts this manager.\n'
-            f'{updates.GUIDANCE}', 'Upgrade', confirm_by_default=True, on_choice=self.upgrade))
+            'This dashboard will restart. Open web manager tabs will disconnect.', 'Upgrade', confirm_by_default=True, on_choice=self.upgrade))
 
     def upgrade(self, confirmed):
         if confirmed and not self.jobs_active():
             self.upgrade_job = self.start_task(None, 'Upgrade Factory', updates.upgrade,
                 working='Installing Factory update', on_success=lambda _: self.exit(result=updates.RELAUNCH),
-                followup_label='Restart Factory', success_message='Restart Factory, then review Container updates for your sandboxes.')
+                followup_label='Restart Factory', success_message='Restart Factory to use the update.')
 
     def upgrade_pending(self):
         return self.upgrade_job is not None and self.upgrade_job.result != 'Failed'

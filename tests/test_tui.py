@@ -321,7 +321,8 @@ class TUITests(unittest.TestCase):
                 self.assertLessEqual(upgrade.region.right, size[0])
                 self.assertTrue(await pilot.click('#application-notes'))
                 await pilot.pause()
-                self.assertIn('Container updates', app.screen.message)
+                self.assertEqual(app.screen.message, 'Open on GitHub')
+                self.assertIn('Upgrade guide', app.screen.links)
                 link = app.screen.query_one('Link')
                 self.assertTrue(link.url.endswith('/releases/tag/v2099.1.1.1'))
                 with patch.object(app, 'open_url') as opened:

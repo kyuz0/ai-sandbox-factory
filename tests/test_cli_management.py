@@ -645,7 +645,9 @@ class LogsAndSelfUpdate(CliCase):
                 install.assert_not_called()
             self.assertIn('releases/tag/v2026.12.30.2', text)
             self.assertIn('Upgrade guide', text)
-            self.assertIn('list --updates', text)
+            self.assertTrue(text.startswith('What’s new in 2026.12.30.2'))
+            self.assertNotIn('list --updates', text)
+            self.assertIn('\n  pipx upgrade ai-sandbox-factory\n', pipx)
             self.assertEqual(self.json_ok('self-update', '--check')[0],
                              {'installed': '2026.11.26.1', 'available': '2026.12.30.2'})
         with patch.object(updates, 'installed_version', return_value='2026.11.26'), \

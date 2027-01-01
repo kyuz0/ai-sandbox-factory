@@ -174,7 +174,9 @@ def check(cli):
                     expect(summary).to_be_visible(timeout=30000)
                     summary.press('Enter')
                     notes = page.locator('.factory-releases')
-                    expect(notes).to_contain_text('Container updates')
+                    expect(notes).not_to_contain_text('Container updates')
+                    expect(notes.get_by_role('link', name='All releases')).to_have_attribute(
+                        'href', 'https://github.com/kyuz0/ai-sandbox-factory/releases')
                     guide = notes.get_by_role('link', name='Upgrade guide', exact=False)
                     expect(guide).to_be_visible()
                     assert guide.get_attribute('href').endswith('/docs/usage.md#update-factory-and-sandboxes')
