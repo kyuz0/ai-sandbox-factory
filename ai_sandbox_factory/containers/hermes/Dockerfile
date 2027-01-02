@@ -1,5 +1,5 @@
 ARG BASE_IMAGE
-FROM docker.io/nousresearch/hermes-agent@sha256:9f8dd7b15c93167a77a9fc0b72eca822d1ff35c322f5cdd0381c3bb18ca3d312 AS upstream
+FROM docker.io/nousresearch/hermes-agent@sha256:321d1f195d57d4662b7a3677216017ee38ca0fd461e5a01ac2ccb5cac0545527 AS upstream
 FROM ${BASE_IMAGE}
 USER root
 # Hermes ships Chromium in /opt/hermes. Its shared libraries live in the upstream OS layer.
